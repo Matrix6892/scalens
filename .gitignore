@@ -1,0 +1,8 @@
+.DS_Store
+*.log
+.tmp/
+
+# Reproducible Node artifacts.
+src/delegate-to-opus/scripts/mcp-server/node_modules/
+src/delegate-to-opus/scripts/mcp-server/dist/
+
