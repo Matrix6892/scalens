@@ -10,6 +10,12 @@ outside Git. The old copied tree plus development-only runtime audits and
 stale gates were removed; `events.jsonl`, `profile.json`, and the managed
 worktree directory were preserved.
 
+The live activation smoke also passed on 2026-08-01: `opus_status` proved
+Claude Code 2.1.220, first-party Claude.ai Max subscription billing, exact
+`claude-opus-5`, disabled extra usage, and sufficient quota. A bounded PRODUCE
+turn completed with `filesystem:none`, no web or fan-out, effective `high`
+effort, Sol-owned deterministic review, and recorded feedback.
+
 ## Next action
 
 Read the user's next requested change, edit only `src/delegate-to-opus/`, run
@@ -24,10 +30,6 @@ repository; restarting ChatGPT reloads MCP code after a build.
 
 ## Open threads
 
-- The fresh repository MCP schema smoke passed, but `opus_status` returned
-  `auth_not_subscription` with `logged_in: false` on 2026-08-01. Before the
-  next live delegation, run `claude auth login --claudeai` with the Max account
-  and repeat `opus_status`; never bypass the guard.
 - Restart `/Applications/ChatGPT.app` after MCP source changes so the persistent
   process loads the new `dist` build.
 - `claude.ts`, `index.ts`, and `bridge.test.ts` are large; refactor only around
