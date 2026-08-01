@@ -15,18 +15,21 @@ This repository is the canonical development source for the local
    adaptive learning, deployment, or the MCP surface.
 5. Run `git status --short` and `./scripts/check.sh` before editing.
 
-## Source and deployment
+## Source and activation
 
 - Canonical source: `src/delegate-to-opus/`
-- Installed deployment: `/Users/mshkurat/.codex/skills/delegate-to-opus/`
+- Active skill link: `/Users/mshkurat/.codex/skills/delegate-to-opus` ->
+  `/Users/mshkurat/repos/delegate-to-opus/src/delegate-to-opus`
 - Runtime state: `/Users/mshkurat/.codex/state/delegate-to-opus/`
 - MCP configuration: `/Users/mshkurat/.codex/config.toml`, server name
   `opus_subscription`
 
-Edit only the canonical source. Never treat the installed deployment or
-runtime state as source code. Deploy intentionally with
-`./scripts/deploy-local.sh --apply`, then restart the canonical
-`/Applications/ChatGPT.app` so its existing MCP process reloads the build.
+Edit only the canonical source. The active skill path is deliberately a direct
+symlink, not a copied deployment. Run `./scripts/check.sh`, confirm activation
+with `./scripts/activate-local.sh --check`, then restart the canonical
+`/Applications/ChatGPT.app` so its persistent MCP process reloads the generated
+`dist` build. Use `./scripts/activate-local.sh --apply` only if the link is
+absent; the script refuses to replace any occupied path.
 
 Do not commit runtime telemetry (`events.jsonl`, `profile.json`), credentials,
 OAuth material, worktrees, `node_modules`, or generated `dist` files.
@@ -66,9 +69,8 @@ Run:
 ```bash
 ./scripts/bootstrap.sh   # first checkout or dependency change
 ./scripts/check.sh       # normal full gate
-./scripts/deploy-local.sh           # dry-run deployment diff
-./scripts/deploy-local.sh --apply   # explicit local installation
+./scripts/activate-local.sh --check # verify the active source link
+./scripts/activate-local.sh --apply # create the link only when absent
 ```
 
 The full gate must finish green before claiming completion.
-

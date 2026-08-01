@@ -17,13 +17,15 @@ src/delegate-to-opus/                 canonical installable skill
   references/                        progressive-disclosure guidance and evals
   scripts/mcp-server/                TypeScript MCP bridge and tests
 docs/audits/                          frozen design inputs, FUSE, verification
-scripts/                              development, validation, deployment
+scripts/                              bootstrap, validation, local activation
 continue.md                           current cross-session handoff
 ```
 
-The installed copy under `~/.codex/skills/delegate-to-opus` is a deployment,
-not a second source tree. Personal feedback and lifecycle data stay under
-`~/.codex/state/delegate-to-opus` and are deliberately not versioned.
+`~/.codex/skills/delegate-to-opus` is a stable symlink directly to the
+canonical source above, not a second source tree. The MCP config can keep using
+that stable path while its entry point resolves into this repository. Personal
+feedback and lifecycle data stay under `~/.codex/state/delegate-to-opus` and
+are deliberately not versioned.
 
 ## Runtime flow
 
@@ -78,14 +80,13 @@ For a fresh checkout:
 For every change:
 
 1. Establish a green baseline with `./scripts/check.sh`.
-2. Edit `src/delegate-to-opus/`, not the installed copy.
+2. Edit `src/delegate-to-opus/`, not the stable symlink path.
 3. Keep documentation, runtime descriptions, telemetry, and eval expectations
    aligned.
 4. Run `./scripts/check.sh` again.
-5. Inspect `./scripts/deploy-local.sh` dry-run output.
-6. Deploy with `./scripts/deploy-local.sh --apply` only when the source is
-   accepted.
-7. Restart `/Applications/ChatGPT.app` before a live MCP smoke test.
+5. Confirm `./scripts/activate-local.sh --check` reports the canonical source.
+6. Restart `/Applications/ChatGPT.app` before a live MCP smoke test whenever
+   MCP source or dependencies changed.
 
 `check.sh` runs TypeScript build/tests, `npm audit`, skill validation, and XML
 validation. The current migrated baseline is 27 passing tests, 42 unique evals,
@@ -103,15 +104,22 @@ Treat `claude_permission_denied` as successful containment: narrow the task or
 switch to `filesystem_access: none` with supplied context. Never weaken the
 sandbox.
 
-## Deployment contract
+## Activation contract
 
-`deploy-local.sh` is dry-run by default. With `--apply`, it:
+`activate-local.sh --check` validates the repository and proves that the stable
+Codex skill path resolves to the canonical source. With `--apply`, it:
 
 - reruns the full project gate;
-- synchronizes only the installable skill files;
-- installs the locked Node dependencies in the deployment;
-- rebuilds the deployed MCP server;
+- requires the generated MCP entry point to exist;
+- creates one direct symlink only when the target path is absent;
+- refuses broken links, links to another source, copied directories, and all
+  other occupied targets;
 - leaves runtime state and managed worktrees untouched.
+
+There is intentionally no file synchronization step. Run `bootstrap.sh` after
+a fresh checkout or dependency change, and `check.sh` after every edit. The
+skill instructions are visible through the link on the next task; the
+persistent MCP process keeps its loaded JavaScript until ChatGPT is restarted.
 
 The existing MCP config points to:
 
@@ -120,4 +128,3 @@ The existing MCP config points to:
 ```
 
 Do not point it at a temporary worktree or generated audit copy.
-
