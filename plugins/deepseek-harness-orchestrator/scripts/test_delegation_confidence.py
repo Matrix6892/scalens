@@ -1,0 +1,225 @@
+#!/usr/bin/env python3
+"""Deterministic self-check for the Orch delegation-learning scorer.
+
+Covers exactly:
+1. advancement: >=3 comparable accepted_first_pass records WITH gate+critic
+   coverage -> emerging; >=5 with >=80% accepted -> reliable
+2. non-advancement: many accepted_first_pass records WITHOUT critic or gate
+   coverage -> unproven
+3. downgrade/staleness: a reliable family gets an escaped defect -> at most
+   emerging; a toolchain-epoch change -> stale
+4. one anecdote: a single accepted record -> unproven AND routing no_change
+
+Plus regression locks from the 2026-08-16 critic findings: mixed coverage
+never reaches reliable, a rejected newest record never reaches reliable, the
+staleness boundary fires exactly past STALE_DAYS, and the family report
+distinguishes accepted-first-pass from accepted-after-rework. Version 1 and 2
+records dual-read but remain separate comparable cohorts.
+
+Deterministic: every record carries an explicit timestamp and every score is
+computed against the fixed --now below. Exit 0 green, nonzero otherwise.
+"""
+
+import os
+import sys
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+
+import delegation_confidence as score
+
+NOW = "2026-08-16T12:00:00Z"
+EPOCH = "2026-08-16"
+NEWER_EPOCH = "2026-08-17"
+
+
+def rec(day, hour, outcome="accepted_first_pass", gate=True, critic=True, escaped=0):
+    """One comparable accepted record with fixed timestamps."""
+    return {
+        "schema_version": 1,
+        "ts": "2026-08-%02dT%02d:00:00Z" % (day, hour),
+        "task_family": "rust-preview-packet",
+        "model": "deepseek-v4-pro",
+        "harness": "deepseek-harness",
+        "profile": "orchestration-full",
+        "toolchain_epoch": EPOCH,
+        "outcome": outcome,
+        "gate_covered": gate,
+        "gate_name": "cargo test" if gate else None,
+        "critic_covered": critic,
+        "critic_name": "fresh critic" if critic else None,
+        "critic_findings_accepted": 0,
+        "critic_findings_rejected": 0,
+        "escaped_defects": escaped,
+    }
+
+
+def state_of(recs, epoch=EPOCH, now=NOW, stale_days=score.STALE_DAYS):
+    validated = [score.validate_record(r) for r in recs]
+    return score.family_state(validated, score.parse_ts(now), epoch, stale_days)
+
+
+def v2(record):
+    upgraded = dict(record)
+    upgraded.update({
+        "schema_version": 2,
+        "reasoning": "max",
+        "harness_release": "dsh-v0.1.0-rc.7",
+        "agent_mode": "dsh-headless-native",
+        "brief_version": "orch-brief-v1",
+        "context_digest": "a" * 64,
+        "skill_digest": "b" * 64,
+        "understanding_policy": "required",
+    })
+    return upgraded
+
+
+checks = []
+
+
+def check(name, condition):
+    checks.append((name, bool(condition)))
+
+
+# 1. advancement
+check("3 full-coverage accepted_first_pass -> emerging",
+      state_of([rec(13, 10 + i) for i in range(3)])[0] == "emerging")
+check("5 full-coverage 100% accepted -> reliable",
+      state_of([rec(13, 10 + i) for i in range(5)])[0] == "reliable")
+
+# 2. non-advancement without critic or gate coverage
+check("no gate and no critic -> unproven",
+      state_of([rec(13, 10 + i, gate=False, critic=False) for i in range(5)])[0] == "unproven")
+check("gate without critic -> unproven",
+      state_of([rec(13, 10 + i, critic=False) for i in range(5)])[0] == "unproven")
+check("critic without gate -> unproven",
+      state_of([rec(13, 10 + i, gate=False) for i in range(5)])[0] == "unproven")
+
+# 3. downgrade / staleness
+reliable = [rec(13, 10 + i) for i in range(5)]
+with_defect = reliable + [rec(16, 9, outcome="accepted_after_rework", escaped=1)]
+check("escaped defect drops reliable to <= emerging",
+      state_of(with_defect)[0] in ("unproven", "emerging"))
+old_defect = [rec(12, 10, escaped=1)] + [rec(13, 10 + i) for i in range(4)]
+check("old escaped defect caps the ladder at emerging",
+      state_of(old_defect)[0] == "emerging")
+check("toolchain-epoch change -> stale",
+      state_of(reliable, epoch=NEWER_EPOCH)[0] == "stale")
+
+# 3a. regression locks from the 2026-08-16 critic findings
+mixed = [rec(13, 10 + i) for i in range(5)] + [rec(16, 9, critic=False)]
+check("mixed coverage (5 full + 1 uncovered) is not reliable",
+      state_of(mixed)[0] != "reliable")
+rej_newest = [rec(13, 10 + i) for i in range(4)] + [rec(16, 9, outcome="rejected")]
+check("rejected newest record is not reliable",
+      state_of(rej_newest)[0] == "unproven")
+
+
+def rec_ts(ts, **kwargs):
+    r = rec(13, 10, **kwargs)
+    r["ts"] = ts
+    return r
+
+
+check("stale boundary: 21d+1s old evidence is stale",
+      state_of([rec_ts("2026-07-26T11:59:59Z")])[0] == "stale")
+check("stale boundary: 21d-1s old evidence is not age-stale",
+      state_of([rec_ts("2026-07-26T12:00:01Z")])[0] == "unproven")
+
+# 4. one anecdote
+single = [rec(16, 8)]
+single_state = state_of(single)[0]
+check("single record -> unproven", single_state == "unproven")
+single_routing = score.routing_recommendation(single_state, 1)
+check("single record -> routing no_change", single_routing["action"] == "no_change")
+check("recommendation is prospective/sol-owned/versioned",
+      single_routing["prospective"] and single_routing["sol_owned"]
+      and single_routing["versioned"])
+
+# Whole-pipeline mechanism invariants through the real scoring seam.
+report = score.score_records(
+    [score.validate_record(single[0])], score.parse_ts(NOW), EPOCH, score.STALE_DAYS)
+mechanism = report["mechanism"]
+check("mechanism never mutates policy/routes/prompts",
+      not mechanism["mutates_policy"] and not mechanism["mutates_routes"]
+      and not mechanism["mutates_prompts"])
+check("mechanism routing is Sol-owned", mechanism["routing_owner"] == "sol")
+check("report families are bucketed, not global",
+      report["families"][0]["task_family"] == "rust-preview-packet")
+
+# Outcome distinction is visible in the derived family report.
+dist = score.score_records(
+    [score.validate_record(rec(13, 10)),
+     score.validate_record(rec(13, 11, outcome="accepted_after_rework"))],
+    score.parse_ts(NOW), EPOCH, score.STALE_DAYS)
+fam = dist["families"][0]
+check("family report distinguishes first-pass from after-rework",
+      fam["accepted_first_pass"] == 1 and fam["accepted_after_rework"] == 1
+      and fam["rejected"] == 0)
+
+# v1 remains readable but cannot contaminate a comparable v2 route cohort.
+legacy = score.validate_record(rec(13, 10))
+current = score.validate_record(v2(rec(13, 11)))
+dual = score.score_records(
+    [legacy, current], score.parse_ts(NOW), EPOCH, score.STALE_DAYS)
+check("v1 and v2 dual-read", dual["records"] == 2)
+check("v1 and v2 remain separate cohorts",
+      {family["cohort"] for family in dual["families"]} == {"legacy-v1", "v2"})
+check("legacy record is normalized without invented v2 identity",
+      legacy["cohort"] == "legacy-v1" and "reasoning" not in legacy)
+check("v2 record retains exact invocation identity",
+      current["reasoning"] == "max"
+      and current["harness_release"] == "dsh-v0.1.0-rc.7"
+      and current["agent_mode"] == "dsh-headless-native")
+bad_v2 = v2(rec(13, 12))
+bad_v2.pop("skill_digest")
+try:
+    score.validate_record(bad_v2)
+except ValueError:
+    bad_v2_rejected = True
+else:
+    bad_v2_rejected = False
+check("v2 missing route evidence is rejected", bad_v2_rejected)
+
+# Candidate Lessons are versioned and full-cost evidence can retain review,
+# waiting and provider cost without making any field mandatory when unknown.
+lesson_record = rec(16, 10)
+lesson_record["lesson"] = {
+    "version": "v1",
+    "cause": "broad packet mixed identity and learning surfaces",
+    "falsifier": "a comparable broad packet needs no more review than a narrow one",
+    "holdout": "next identity-only packet",
+    "expiry": "after two comparable holdouts",
+    "rollback": "remove the routing note",
+}
+lesson_record["cost"] = {
+    "wall_s": 60.0,
+    "critic_s": 10.0,
+    "waiting_s": 5.0,
+    "provider_cost_usd": 0.0,
+}
+normalized = score.validate_record(lesson_record)
+check("Candidate Lesson requires and retains a version",
+      normalized["lesson"]["version"] == "v1")
+check("full-cost evidence retains critic/wait/provider cost",
+      normalized["cost"]["critic_s"] == 10.0
+      and normalized["cost"]["waiting_s"] == 5.0
+      and normalized["cost"]["provider_cost_usd"] == 0.0)
+missing_version = rec(16, 11)
+missing_version["lesson"] = {
+    "cause": "x", "falsifier": "x", "holdout": "x",
+    "expiry": "x", "rollback": "x",
+}
+try:
+    score.validate_record(missing_version)
+except ValueError:
+    missing_version_rejected = True
+else:
+    missing_version_rejected = False
+check("unversioned Candidate Lesson is rejected", missing_version_rejected)
+
+for name, ok in checks:
+    print(("PASS: " if ok else "FAIL: ") + name)
+if any(not ok for _, ok in checks):
+    print("ORCH-LEARNING SELFCHECK: FAILED", file=sys.stderr)
+    sys.exit(1)
+print("ORCH-LEARNING SELFCHECK: OK (%d checks)" % len(checks))

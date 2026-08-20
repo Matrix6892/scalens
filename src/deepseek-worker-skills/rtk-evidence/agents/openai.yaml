@@ -1,0 +1,4 @@
+interface:
+  display_name: "RTK Evidence"
+  short_description: "Compress noisy build output with raw recovery"
+  default_prompt: "Use $rtk-evidence for noisy test or build output without weakening verification."

@@ -18,6 +18,18 @@ if [[ ! -f "$validator" ]]; then
   exit 2
 fi
 
+PYTHONDONTWRITEBYTECODE=1 python3 \
+  "$repo_root/plugins/deepseek-harness-orchestrator/scripts/test_delegation_confidence.py"
+PYTHONDONTWRITEBYTECODE=1 python3 \
+  "$repo_root/plugins/deepseek-harness-orchestrator/scripts/test_brief_compiler.py"
+"$repo_root/scripts/check-orch-identity.sh"
+python3 "$repo_root/plugins/deepseek-harness-orchestrator/scripts/validate_profiles.py"
+uv run --with pyyaml python "$validator" \
+  "$repo_root/plugins/deepseek-harness-orchestrator/skills/orchestrate-deepseek-harness"
+python3 -m json.tool \
+  "$repo_root/plugins/deepseek-harness-orchestrator/.codex-plugin/plugin.json" \
+  >/dev/null
+
 (
   cd "$server_root"
   npm test
@@ -35,5 +47,4 @@ if [[ -n "$duplicate_ids" ]]; then
   exit 1
 fi
 
-print "GREEN: TypeScript tests, npm audit, skill validation, XML, and $eval_count unique evals"
-
+print "GREEN: Orch confidence/identity/profile/plugin gates, TypeScript tests, npm audit, skill validation, XML, and $eval_count unique evals"

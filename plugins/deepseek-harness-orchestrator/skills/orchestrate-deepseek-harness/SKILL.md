@@ -1,0 +1,121 @@
+---
+name: orchestrate-deepseek-harness
+description: "Orch's canonical main orchestration skill: route project work through pinned DeepSeek Harness profiles, with Pro orchestration by default and bounded Flash subworkers only when a comparable full-cost test supports them."
+---
+
+# Orchestrate DeepSeek Harness
+
+This is **Orch's canonical main orchestration skill**. GPT-5.6 Sol (ChatGPT) is
+the sole orchestrator, planner, verifier, integrator and acceptance authority.
+DeepSeek Pro coordinates substantial delegated work by default — no user prefix
+is required; an explicit user request may override routing within safety
+limits. Models and harnesses are adapters behind replaceable seams, not
+hardcoded semantic roles. H00/Claude and the Delegate Opus legacy adapter are
+currently unavailable and are not part of the active runtime.
+
+Use this skill when the user asks for DeepSeek, Harness, a Pro coordinator,
+overnight waves, or worker orchestration. No prefix is required: Pro
+orchestration is the default for substantial delegated work.
+
+## Product contract
+
+1. Start with the smallest useful team. One coordinator and one Worker is the
+   default experiment, not six idle Workers.
+2. Choose one proven route from the versioned Harness, mode, model and task
+   manifests in `../../assets/capability-profiles.json`. An upstream mode name
+   is only `declared_unproven` until the exact connector passes a probe.
+3. Compile a self-contained recipient-specific Brief with
+   `../../scripts/brief_compiler.py`: stable cache prefix first, minimal Context
+   Capsule next, at most three current Candidate Lessons, and task-specific
+   data last. Authority and stop conditions are immutable Sol-owned inputs.
+4. Every actor invokes Ponytail before substantive work. Load only task-relevant
+   curated skills. RTK is allowed only for a command class with prior paired
+   evidence; currently that is noisy `cargo test`, with raw output retained.
+5. Workers never write the primary checkout and never receive real provider
+   credentials. A narrow operating-system sandbox and external checks remain
+   authoritative.
+6. Material work requires deterministic checks, a cheap independent Critic and
+   Sol adjudication. A model's self-review cannot accept its own work.
+7. Before acceptance, build a per-actor `AttemptReceipt` from durable session
+   logs and validate it with `brief_compiler.py validate-attempt`. A Worker
+   claim cannot prove its own skill invocation; a dropped child skill blocks
+   acceptance until one bounded rework passes.
+8. Record complete cost: first-pass result, rework, wall time, model usage,
+   cache reads, waiting, Critic and Sol time, integration and escaped defects.
+
+## Harness mode routing
+
+- Headless `native` is proven as `standard-equivalent` for planning, research
+  and foreground Pro/Flash coordination.
+- Headless `code` is proven as `PTC-equivalent`; use it for tool-heavy work only
+  when full cost beats native under an unchanged oracle.
+- Web `minimal` and `cordis/creation` exist in RC7 but are
+  `declared_unproven` through this connector. Never silently substitute native
+  or code for them. Creator remains shell-level and must never write a target
+  project.
+
+RC7 headless persistence is proven for fresh durable sessions, not for
+continuing the same Worker across an understanding/adjudication boundary. Use
+a separate execution attempt with the accepted UnderstandingReceipt digest
+until a continuable connector is proven.
+
+## Adaptive understanding
+
+Use an `UnderstandingReceipt` before execution for a new task family, prior
+understanding failure, interdisciplinary work, medical/business meaning or an
+external effect. A precise verification, mechanical edit or proven repeat may
+skip it when no material trigger applies. Validate the shape with
+`brief_compiler.py validate-understanding`; Pro judges semantic alignment, and
+Sol retains acceptance. After one rebrief, a second conflict stops the branch.
+Never show routine paraphrases to the user; a genuinely new product decision
+still returns to the owner.
+
+For the pinned Harness, foreground subagent `output` is an array of typed
+objects. Persist only `type === "text"` entries before judging settlement; do
+not `join()` objects or retry because the result rendered as `[object Object]`.
+This narrow rule is backed by the 2026-08-16 final-critique failure plus a
+single-word shape counter-probe. Re-check and remove it when the pinned Harness
+response contract changes.
+
+## Learning rule
+
+After Sol adjudicates a material delegation, record its outcome in Orch's local
+runtime-state JSONL ledger and validate it with
+`scripts/delegation_confidence.py`; `scripts/test_delegation_confidence.py`
+provides the deterministic host self-check. Never commit the ledger. One
+anecdote never changes routing: with fewer than two
+comparable records the recommendation is always `no_change`, and every
+recommendation is prospective, Sol-owned and versioned — the mechanism never
+mutates policy, routes or prompts itself.
+
+Turn a failure into a Candidate Lesson with a cause, falsifier, holdout,
+version, expiry and rollback. Promote only after comparable repeated evidence
+or immediately repair a security invariant with a counter-probe. Apply changes
+to new sessions only. Keep, rollback or remove the change at its decision
+boundary; never grow folklore from one anecdote.
+
+When a deterministic host oracle is already assigned but unavailable inside a
+cell, perform one capability confirmation and stop. Do not spend model reasoning
+emulating `rustfmt`, compilation, lint or another exact tool. Report the gate as
+unverified and let the external owner run it. Two 2026-08-16 Pro/max Rust cells
+repeated the same toolchain denial; the later Critic spent substantial time on
+false formatting claims while the host oracle immediately found both real fmt
+drift and a missing trait import. Re-check this rule when the cell gains the
+exact toolchain or the task has no external oracle.
+
+Manual Rust ownership/borrow reasoning in a toolchain-less cell is likewise a
+hypothesis, never PASS evidence. Two 2026-08-16 candidate waves crossed an
+invalid borrow that the host compiler rejected. Keep design review useful, but
+reserve compilation acceptance for the assigned host gate; remove this note if
+comparable cells gain the pinned Rust toolchain or repeated holdouts stop
+showing the failure class.
+
+## Overnight limits
+
+No overnight automation is enabled: the hourly heartbeat automation
+`deepseek-overnight-orchestration` is currently PAUSED. Never claim otherwise.
+
+Do not overlap waves. Ramp gradually toward ceilings of one Pro coordinator,
+six Pro Workers and five Flash subworkers at depth two. Stop on unknown model,
+quota, credential or sandbox state; quality regression; unsafe machine load;
+growing Sol review backlog; two no-value waves; or fourteen admitted waves.

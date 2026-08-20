@@ -1,0 +1,420 @@
+#!/usr/bin/env python3
+"""Deterministic Orch Work Packet -> recipient-specific Brief compiler.
+
+Pure Python standard library. Provider/model/mode facts live in the route
+manifest; the common Work Packet is deliberately host-neutral.
+"""
+
+from __future__ import annotations
+
+import argparse
+import hashlib
+import json
+import sys
+from pathlib import Path
+
+
+ROOT = Path(__file__).resolve().parents[1]
+DEFAULT_MANIFEST = ROOT / "assets" / "capability-profiles.json"
+BRIEF_VERSION = "orch-brief-v1"
+PACKET_VERSION = 1
+UNDERSTANDING_STATUSES = {"aligned", "needs_context", "conflict"}
+ATTEMPT_STATUSES = {"accepted_first_pass", "accepted_after_rework", "rejected"}
+FORBIDDEN_PACKET_KEYS = {
+    "provider", "model", "harness", "reasoning", "agent_mode", "tools_mode"
+}
+REQUIRED_PACKET_FIELDS = (
+    "packet_id", "task_family", "outcome", "deliverables", "non_goals",
+    "constraints", "acceptance_oracles", "context_plan", "authority",
+    "stop_conditions",
+)
+UNDERSTANDING_FIELDS = (
+    "status", "restated_outcome", "deliverables", "non_goals", "constraints",
+    "assumptions", "conflicts", "verification_plan", "first_action",
+)
+ATTEMPT_FIELDS = (
+    "schema_version", "packet_id", "status", "invocation_plan", "actors",
+    "checks", "usage", "result",
+)
+INVOCATION_FIELDS = (
+    "route_id", "harness", "harness_release", "model", "reasoning",
+    "agent_mode", "brief_version", "context_digest", "skill_digest",
+    "understanding_policy", "understanding_receipt_digest",
+)
+ACTOR_FIELDS = (
+    "actor_id", "session_id", "role", "model", "agent_mode",
+    "required_skills", "skills_invoked", "skill_evidence",
+)
+REQUIRED_GATE_SIGNALS = {
+    "new_task_family", "past_understanding_error", "cross_disciplinary",
+    "medical_or_business", "external_effect",
+}
+SKIP_GATE_SIGNALS = {"exact_verification", "mechanical_change", "proven_repeat"}
+
+
+def canonical_json(value) -> str:
+    return json.dumps(value, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
+
+
+def digest(value) -> str:
+    return hashlib.sha256(canonical_json(value).encode()).hexdigest()
+
+
+def _nonempty(value, name):
+    if not isinstance(value, str) or not value.strip():
+        raise ValueError(f"{name} must be a non-empty string")
+    return value.strip()
+
+
+def _string_list(value, name):
+    if not isinstance(value, list) or any(not isinstance(v, str) or not v.strip() for v in value):
+        raise ValueError(f"{name} must be a list of non-empty strings")
+    return [v.strip() for v in value]
+
+
+def validate_packet(packet):
+    if not isinstance(packet, dict):
+        raise ValueError("Work Packet must be an object")
+    if packet.get("schema_version") != PACKET_VERSION:
+        raise ValueError(f"Work Packet schema_version must be {PACKET_VERSION}")
+    forbidden = sorted(FORBIDDEN_PACKET_KEYS.intersection(packet))
+    if forbidden:
+        raise ValueError("provider-specific fields belong in route facts: " + ", ".join(forbidden))
+    for field in REQUIRED_PACKET_FIELDS:
+        if field not in packet:
+            raise ValueError(f"Work Packet missing {field}")
+    for field in ("packet_id", "task_family", "outcome"):
+        _nonempty(packet[field], field)
+    for field in ("deliverables", "non_goals", "constraints", "acceptance_oracles", "stop_conditions"):
+        _string_list(packet[field], field)
+    context = packet["context_plan"]
+    if not isinstance(context, dict):
+        raise ValueError("context_plan must be an object")
+    if set(context) != {"must_know", "may_discover", "excluded", "relevant_failures"}:
+        raise ValueError("context_plan must contain must_know, may_discover, excluded, relevant_failures")
+    for field, value in context.items():
+        _string_list(value, f"context_plan.{field}")
+    authority = packet["authority"]
+    if not isinstance(authority, dict) or set(authority) != {"acceptance_owner", "worker_may_decide"}:
+        raise ValueError("authority must contain acceptance_owner and worker_may_decide")
+    _nonempty(authority["acceptance_owner"], "authority.acceptance_owner")
+    _string_list(authority["worker_may_decide"], "authority.worker_may_decide")
+    lessons = packet.get("candidate_lessons", [])
+    if not isinstance(lessons, list) or len(lessons) > 3:
+        raise ValueError("candidate_lessons must contain at most 3 entries")
+    for index, lesson in enumerate(lessons):
+        if not isinstance(lesson, dict):
+            raise ValueError(f"candidate_lessons[{index}] must be an object")
+        for field in ("version", "cause", "falsifier", "holdout", "expiry", "rollback"):
+            _nonempty(lesson.get(field), f"candidate_lessons[{index}].{field}")
+    return packet
+
+
+def load_route(manifest, route_id):
+    if manifest.get("schemaVersion") != 2:
+        raise ValueError("manifest schemaVersion must be 2")
+    try:
+        route = manifest["routes"][route_id]
+        harness = manifest["harnesses"][route["harnessId"]]
+        mode = manifest["agentModes"][route["agentModeId"]]
+        model = manifest["modelTargets"][route["modelTargetId"]]
+        capability = manifest["capabilityProfiles"][route["capabilityProfileId"]]
+    except KeyError as exc:
+        raise ValueError(f"unknown or incomplete route: {exc.args[0]}") from exc
+    if mode.get("status") != "proven":
+        raise ValueError(f"agent mode {route['agentModeId']} is not proven")
+    if mode.get("harnessId") != route["harnessId"]:
+        raise ValueError("route agent mode belongs to another Harness")
+    return {
+        "route_id": route_id,
+        "harness_id": route["harnessId"],
+        "harness": harness,
+        "agent_mode_id": route["agentModeId"],
+        "agent_mode": mode,
+        "model_target_id": route["modelTargetId"],
+        "model_target": model,
+        "capability_profile_id": route["capabilityProfileId"],
+        "capability_profile": capability,
+    }
+
+
+def understanding_policy(signals):
+    if not isinstance(signals, dict) or any(not isinstance(value, bool) for value in signals.values()):
+        raise ValueError("understanding signals must be a boolean object")
+    unknown = set(signals) - REQUIRED_GATE_SIGNALS - SKIP_GATE_SIGNALS
+    if unknown:
+        raise ValueError("unknown understanding signals: " + ", ".join(sorted(unknown)))
+    reasons = sorted(name for name in REQUIRED_GATE_SIGNALS if signals.get(name))
+    if reasons:
+        return {"policy": "required", "reasons": reasons}
+    skips = sorted(name for name in SKIP_GATE_SIGNALS if signals.get(name))
+    return {
+        "policy": "skip" if skips else "required",
+        "reasons": skips or ["unproven_task_class"],
+    }
+
+
+def validate_understanding(receipt, conflict_count=0):
+    if not isinstance(receipt, dict) or set(receipt) != set(UNDERSTANDING_FIELDS):
+        raise ValueError("UnderstandingReceipt has unknown or missing fields")
+    if "score" in receipt:
+        raise ValueError("UnderstandingReceipt must not contain a numeric score")
+    status = receipt["status"]
+    if status not in UNDERSTANDING_STATUSES:
+        raise ValueError("UnderstandingReceipt status must be aligned, needs_context, or conflict")
+    for field in ("restated_outcome", "first_action"):
+        _nonempty(receipt[field], field)
+    for field in ("deliverables", "non_goals", "constraints", "assumptions", "conflicts", "verification_plan"):
+        _string_list(receipt[field], field)
+    if status == "aligned" and receipt["conflicts"]:
+        raise ValueError("aligned receipt cannot contain conflicts")
+    if status != "aligned" and not receipt["conflicts"]:
+        raise ValueError(f"{status} receipt must explain the mismatch")
+    return {
+        "valid": True,
+        "execute": status == "aligned",
+        "stop_branch": status != "aligned" and conflict_count >= 1,
+        "status": status,
+        "receipt_digest": digest(receipt),
+    }
+
+
+def _sha256(value, name):
+    value = _nonempty(value, name)
+    if len(value) != 64 or any(char not in "0123456789abcdef" for char in value):
+        raise ValueError(f"{name} must be a lowercase SHA-256 digest")
+    return value
+
+
+def validate_attempt(receipt):
+    """Validate a Sol-built receipt against durable per-actor evidence."""
+    if not isinstance(receipt, dict) or set(receipt) != set(ATTEMPT_FIELDS):
+        raise ValueError("AttemptReceipt has unknown or missing fields")
+    if receipt["schema_version"] != 1:
+        raise ValueError("AttemptReceipt schema_version must be 1")
+    _nonempty(receipt["packet_id"], "packet_id")
+    if receipt["status"] not in ATTEMPT_STATUSES:
+        raise ValueError("AttemptReceipt status is invalid")
+
+    invocation = receipt["invocation_plan"]
+    if not isinstance(invocation, dict) or set(invocation) != set(INVOCATION_FIELDS):
+        raise ValueError("AttemptReceipt invocation_plan has unknown or missing fields")
+    for field in INVOCATION_FIELDS[:7]:
+        _nonempty(invocation[field], f"invocation_plan.{field}")
+    for field in ("context_digest", "skill_digest"):
+        _sha256(invocation[field], f"invocation_plan.{field}")
+    policy = invocation["understanding_policy"]
+    understanding_digest = invocation["understanding_receipt_digest"]
+    if policy not in {"required", "skip"}:
+        raise ValueError("invocation_plan.understanding_policy must be required or skip")
+    if policy == "required":
+        _sha256(understanding_digest, "invocation_plan.understanding_receipt_digest")
+    elif understanding_digest is not None:
+        raise ValueError("skipped understanding must not invent a receipt digest")
+
+    actors = receipt["actors"]
+    if not isinstance(actors, list) or not actors:
+        raise ValueError("AttemptReceipt actors must be a non-empty list")
+    actor_ids = set()
+    sessions = set()
+    for index, actor in enumerate(actors):
+        prefix = f"actors[{index}]"
+        if not isinstance(actor, dict) or set(actor) != set(ACTOR_FIELDS):
+            raise ValueError(f"{prefix} has unknown or missing fields")
+        for field in ("actor_id", "session_id", "role", "model", "agent_mode"):
+            _nonempty(actor[field], f"{prefix}.{field}")
+        if actor["actor_id"] in actor_ids or actor["session_id"] in sessions:
+            raise ValueError("AttemptReceipt actor and session identities must be unique")
+        actor_ids.add(actor["actor_id"])
+        sessions.add(actor["session_id"])
+        required = set(_string_list(actor["required_skills"], f"{prefix}.required_skills"))
+        invoked = set(_string_list(actor["skills_invoked"], f"{prefix}.skills_invoked"))
+        if not {"ponytail", "orch-worker"}.issubset(required):
+            raise ValueError(f"{prefix} must require ponytail and orch-worker")
+        if not required.issubset(invoked):
+            raise ValueError(f"{prefix} is missing invoked skills: " + ", ".join(sorted(required - invoked)))
+        if actor["skill_evidence"] != "durable_session_log":
+            raise ValueError(f"{prefix}.skill_evidence must be durable_session_log")
+
+    checks = receipt["checks"]
+    if not isinstance(checks, list) or not checks:
+        raise ValueError("AttemptReceipt checks must be a non-empty list")
+    for index, check in enumerate(checks):
+        if not isinstance(check, dict) or set(check) != {"name", "status", "evidence"}:
+            raise ValueError(f"checks[{index}] has unknown or missing fields")
+        _nonempty(check["name"], f"checks[{index}].name")
+        _nonempty(check["evidence"], f"checks[{index}].evidence")
+        if check["status"] not in {"pass", "fail", "blocked"}:
+            raise ValueError(f"checks[{index}].status is invalid")
+    if receipt["status"] != "rejected" and any(check["status"] != "pass" for check in checks):
+        raise ValueError("an accepted attempt cannot contain a failed or blocked check")
+
+    usage = receipt["usage"]
+    if not isinstance(usage, dict) or set(usage) != {
+        "input_tokens", "output_tokens", "cache_read_tokens", "wall_s"
+    }:
+        raise ValueError("AttemptReceipt usage has unknown or missing fields")
+    for field in ("input_tokens", "output_tokens", "cache_read_tokens"):
+        value = usage[field]
+        if isinstance(value, bool) or not isinstance(value, int) or value < 0:
+            raise ValueError(f"usage.{field} must be a non-negative integer")
+    wall_s = usage["wall_s"]
+    if isinstance(wall_s, bool) or not isinstance(wall_s, (int, float)) or wall_s < 0:
+        raise ValueError("usage.wall_s must be a non-negative number")
+    _nonempty(receipt["result"], "result")
+    return {"valid": True, "receipt_digest": digest(receipt)}
+
+
+def _bullets(values):
+    return "\n".join(f"- {value}" for value in values) or "- none"
+
+
+def compile_brief(packet, manifest, route_id, skills, understanding_signals):
+    validate_packet(packet)
+    route = load_route(manifest, route_id)
+    policy = understanding_policy(understanding_signals)
+    skills = _string_list(skills, "skills")
+    required = set(route["capability_profile"]["requiredSkills"])
+    if not required.issubset(skills):
+        raise ValueError("route is missing required skills: " + ", ".join(sorted(required - set(skills))))
+
+    stable = {
+        "brief_version": BRIEF_VERSION,
+        "protocol": "orch-adaptive-briefing",
+        "quality_contract": {
+            "deterministic_gate": True,
+            "independent_critic": True,
+            "sol_acceptance": True,
+            "primary_checkout_write": False,
+            "real_credentials": False,
+        },
+        "route": {
+            "harness": route["harness"]["harness"],
+            "harness_release": route["harness"]["release"],
+            "harness_commit": route["harness"]["commit"],
+            "agent_mode": route["agent_mode_id"],
+            "native_preset": route["agent_mode"]["nativePreset"],
+            "model_provider": route["model_target"]["provider"],
+            "model": route["model_target"]["model"],
+            "reasoning": route["model_target"]["reasoning"],
+            "capability_profile": route["capability_profile_id"],
+        },
+        "skills": skills,
+        "understanding_policy": policy,
+    }
+    context = packet["context_plan"]
+    stable_text = canonical_json(stable)
+    context_digest = digest(context)
+    skill_digest = digest(skills)
+    lines = [
+        "# Orch Adaptive Brief",
+        "",
+        "## Stable cache prefix",
+        "",
+        "```json",
+        stable_text,
+        "```",
+        "",
+        "## Context Capsule",
+        "",
+        "### Must know",
+        _bullets(context["must_know"]),
+        "",
+        "### May discover",
+        _bullets(context["may_discover"]),
+        "",
+        "### Excluded",
+        _bullets(context["excluded"]),
+        "",
+        "### Relevant prior failures",
+        _bullets(context["relevant_failures"]),
+        "",
+        "## Candidate Lessons",
+        "",
+        _bullets([canonical_json(lesson) for lesson in packet.get("candidate_lessons", [])]),
+        "",
+        "## Task-specific tail",
+        "",
+        f"Packet: {packet['packet_id']}",
+        f"Task family: {packet['task_family']}",
+        f"Outcome: {packet['outcome']}",
+        "",
+        "### Deliverables",
+        _bullets(packet["deliverables"]),
+        "",
+        "### Non-goals",
+        _bullets(packet["non_goals"]),
+        "",
+        "### Constraints",
+        _bullets(packet["constraints"]),
+        "",
+        "### Acceptance oracles",
+        _bullets(packet["acceptance_oracles"]),
+        "",
+        "### Authority (immutable)",
+        f"Acceptance owner: {packet['authority']['acceptance_owner']}",
+        "Worker may decide:",
+        _bullets(packet["authority"]["worker_may_decide"]),
+        "",
+        "### Stop conditions (immutable)",
+        _bullets(packet["stop_conditions"]),
+    ]
+    markdown = "\n".join(lines) + "\n"
+    return {
+        "schema_version": 1,
+        "brief_version": BRIEF_VERSION,
+        "packet_id": packet["packet_id"],
+        "route_id": route_id,
+        "stable_prefix": stable_text,
+        "stable_prefix_digest": hashlib.sha256(stable_text.encode()).hexdigest(),
+        "context_digest": context_digest,
+        "skill_digest": skill_digest,
+        "understanding_policy": policy,
+        "invocation_plan": stable["route"],
+        "markdown": markdown,
+    }
+
+
+def read_json(path):
+    return json.loads(Path(path).read_text(encoding="utf-8"))
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(description=__doc__)
+    sub = parser.add_subparsers(dest="command", required=True)
+    compile_cmd = sub.add_parser("compile")
+    compile_cmd.add_argument("packet")
+    compile_cmd.add_argument("--manifest", default=str(DEFAULT_MANIFEST))
+    compile_cmd.add_argument("--route", required=True)
+    compile_cmd.add_argument("--skill", action="append", default=[])
+    compile_cmd.add_argument("--signals", help="JSON file of understanding signals")
+    receipt_cmd = sub.add_parser("validate-understanding")
+    receipt_cmd.add_argument("receipt")
+    receipt_cmd.add_argument("--prior-conflicts", type=int, default=0)
+    attempt_cmd = sub.add_parser("validate-attempt")
+    attempt_cmd.add_argument("receipt")
+    policy_cmd = sub.add_parser("policy")
+    policy_cmd.add_argument("signals")
+    args = parser.parse_args(argv)
+    try:
+        if args.command == "compile":
+            signals = read_json(args.signals) if args.signals else {}
+            result = compile_brief(
+                read_json(args.packet), read_json(args.manifest), args.route,
+                args.skill, signals,
+            )
+        elif args.command == "validate-understanding":
+            result = validate_understanding(read_json(args.receipt), args.prior_conflicts)
+        elif args.command == "validate-attempt":
+            result = validate_attempt(read_json(args.receipt))
+        else:
+            result = understanding_policy(read_json(args.signals))
+    except (OSError, ValueError, json.JSONDecodeError) as exc:
+        print(f"brief-compiler: {exc}", file=sys.stderr)
+        return 1
+    print(json.dumps(result, ensure_ascii=False, indent=2, sort_keys=True))
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

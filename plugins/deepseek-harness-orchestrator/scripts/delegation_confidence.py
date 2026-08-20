@@ -1,0 +1,404 @@
+#!/usr/bin/env python3
+"""Orch delegation-learning mechanism: JSONL event-log validator + scorer.
+
+Pure python3 standard library. No third-party dependencies, no network.
+
+The event log is JSONL runtime state (default:
+``~/.codex/state/orch/delegation-events.jsonl``), never repository content.
+Schema versions 1 and 2, one JSON object per line. Version 1 remains a
+read-only legacy cohort. Version 2 adds exact route/Brief evidence:
+
+{
+  "schema_version": 2,                    # required, 1 or 2
+  "ts": "2026-08-16T10:00:00Z",           # required, ISO-8601 with UTC offset
+  "task_family": "rust-preview-packet",   # required, non-empty string
+  "model": "deepseek-v4-pro",             # required, non-empty string
+  "harness": "deepseek-harness",          # required, non-empty string
+  "profile": "orchestration-full",        # required, non-empty string
+  "reasoning": "max",                    # v2 required
+  "harness_release": "dsh-v0.1.0-rc.7", # v2 required
+  "agent_mode": "dsh-headless-native",   # v2 required
+  "brief_version": "orch-brief-v1",      # v2 required
+  "context_digest": "...sha256...",      # v2 required
+  "skill_digest": "...sha256...",        # v2 required
+  "understanding_policy": "required",    # v2: required | skip
+  "toolchain_epoch": "2026-08-16",        # required, non-empty string
+  "outcome": "accepted_first_pass",       # accepted_first_pass |
+                                          # accepted_after_rework | rejected
+  "gate_covered": true,                   # deterministic gate ran (bool)
+  "gate_name": "cargo test",              # required when gate_covered
+  "critic_covered": true,                 # independent Critic ran (bool)
+  "critic_name": "fresh critic",          # required when critic_covered
+  "critic_findings_accepted": 2,          # required int >= 0
+  "critic_findings_rejected": 1,          # required int >= 0
+  "escaped_defects": 0,                   # required int >= 0
+  "clean_observation": "no observed defect under these gates/critic",
+                                          # optional; if present it MUST be
+                                          # exactly this phrase. The mechanism
+                                          # never says "model makes no errors".
+    "cost": {                               # optional; recorded when present
+    "wall_s": 1620.0, "input_tokens": 100, "output_tokens": 50,
+    "cache_read_tokens": 9500000, "sol_review_s": 300.0,
+    "critic_s": 120.0, "waiting_s": 20.0, "integration_s": 60.0,
+    "rework_s": 0.0, "provider_cost_usd": 0.0
+  },
+  "lesson": {                             # optional Candidate Lesson
+    "version": "v1", "cause": "...", "falsifier": "...", "holdout": "...",
+    "expiry": "...", "rollback": "..."
+  },
+  "security_lesson": {                    # optional; may be applied immediately
+    "invariant": "...",                   # but must NOT by itself change
+    "counter_probe": "..."                # routing state
+  }
+}
+
+Bucketing: v1 stays in a separate ``legacy-v1`` cohort. Version 2 uses exact
+task/model/Harness/profile/reasoning/release/mode/Brief/context/skills/
+understanding-policy/toolchain identity. Versions never mix and there is never
+one global score.
+
+Confidence states per family: ``unproven | emerging | reliable | stale``.
+
+- unproven: default; also while a family has fewer than 3 full-coverage
+  (gate_covered AND critic_covered) attempts, while it lacks an accepted
+  majority, or while the most recent evidence is a rejection or shows an
+  escaped defect.
+- emerging: at least 3 full-coverage attempts, a majority of those accepted,
+  and the most recent record is accepted with no escaped defect.
+- reliable: every attempt in the family has full coverage, at least 5
+  comparable attempts, >= 80% accepted (first pass or after rework), no
+  escaped defect anywhere in the family, and the most recent evidence is an
+  accepted record with no escaped defect.
+- stale: the most recent evidence is older than STALE_DAYS days against
+  ``--now``, or the family toolchain epoch no longer matches the current
+  epoch. (Interpretation: the "drops to at most emerging" rule caps the
+  recomputed ladder after an escaped defect; a changed epoch makes the family
+  stale per the explicit stale rule, which the self-check asserts.)
+
+An escaped defect anywhere in a family removes ``reliable`` eligibility (the
+ladder is recomputed, never remembered). One anecdote can never change
+routing: with fewer than 2 comparable records the routing recommendation is
+always ``no_change``. Every recommendation is ``prospective``, ``sol_owned``
+and ``versioned``; this mechanism never mutates policy, routes or prompts
+itself.
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import sys
+from datetime import datetime, timedelta, timezone
+
+STALE_DAYS = 21
+REPORT_SCHEMA_VERSION = 2
+SCHEMA_VERSIONS = (1, 2)
+CLEAN_WORDING = "no observed defect under these gates/critic"
+OUTCOMES = ("accepted_first_pass", "accepted_after_rework", "rejected")
+STR_FIELDS = ("task_family", "model", "harness", "profile", "toolchain_epoch")
+INT_FIELDS = ("critic_findings_accepted", "critic_findings_rejected", "escaped_defects")
+COST_INT_FIELDS = ("input_tokens", "output_tokens", "cache_read_tokens")
+COST_NUM_FIELDS = (
+    "wall_s",
+    "sol_review_s",
+    "critic_s",
+    "waiting_s",
+    "integration_s",
+    "rework_s",
+    "provider_cost_usd",
+)
+LESSON_FIELDS = ("version", "cause", "falsifier", "holdout", "expiry", "rollback")
+V2_STR_FIELDS = (
+    "reasoning", "harness_release", "agent_mode", "brief_version",
+    "context_digest", "skill_digest", "understanding_policy",
+)
+
+
+def parse_ts(value):
+    """Parse an ISO-8601 timestamp carrying a UTC offset into aware UTC."""
+    if not isinstance(value, str) or not value:
+        raise ValueError("ts must be a non-empty ISO-8601 string")
+    text = value[:-1] + "+00:00" if value.endswith("Z") else value
+    try:
+        dt = datetime.fromisoformat(text)
+    except ValueError:
+        raise ValueError("ts is not parseable ISO-8601: %r" % value)
+    if dt.tzinfo is None:
+        raise ValueError("ts must carry a UTC offset: %r" % value)
+    return dt.astimezone(timezone.utc)
+
+
+def _nonempty_str(obj, field):
+    value = obj.get(field)
+    if not isinstance(value, str) or not value.strip():
+        raise ValueError("%s must be a non-empty string" % field)
+    return value
+
+
+def _nonneg_int(obj, field):
+    value = obj.get(field)
+    if isinstance(value, bool) or not isinstance(value, int) or value < 0:
+        raise ValueError("%s must be a non-negative integer" % field)
+    return value
+
+
+def _nonneg_num(obj, field):
+    value = obj.get(field)
+    if isinstance(value, bool) or not isinstance(value, (int, float)) or value < 0:
+        raise ValueError("%s must be a non-negative number" % field)
+    return value
+
+
+def validate_record(obj):
+    """Validate one event record; return a normalized dict or raise ValueError."""
+    if not isinstance(obj, dict):
+        raise ValueError("record must be a JSON object")
+    schema_version = obj.get("schema_version")
+    if schema_version not in SCHEMA_VERSIONS:
+        raise ValueError("schema_version must be 1 or 2")
+    rec = {
+        "schema_version": schema_version,
+        "cohort": "legacy-v1" if schema_version == 1 else "v2",
+        "ts": parse_ts(_nonempty_str(obj, "ts")),
+    }
+    for field in STR_FIELDS:
+        rec[field] = _nonempty_str(obj, field)
+    if schema_version == 2:
+        for field in V2_STR_FIELDS:
+            rec[field] = _nonempty_str(obj, field)
+        if rec["understanding_policy"] not in ("required", "skip"):
+            raise ValueError("understanding_policy must be required or skip")
+    outcome = _nonempty_str(obj, "outcome")
+    if outcome not in OUTCOMES:
+        raise ValueError("outcome must be one of %s" % (OUTCOMES,))
+    rec["outcome"] = outcome
+    for field in ("gate_covered", "critic_covered"):
+        value = obj.get(field)
+        if not isinstance(value, bool):
+            raise ValueError("%s must be a boolean" % field)
+        rec[field] = value
+    for field in INT_FIELDS:
+        rec[field] = _nonneg_int(obj, field)
+    if rec["gate_covered"]:
+        rec["gate_name"] = _nonempty_str(obj, "gate_name")
+    if rec["critic_covered"]:
+        rec["critic_name"] = _nonempty_str(obj, "critic_name")
+    if "clean_observation" in obj:
+        if obj["clean_observation"] != CLEAN_WORDING:
+            raise ValueError(
+                "clean_observation must be exactly %r; the mechanism never "
+                "claims a model makes no errors" % CLEAN_WORDING)
+        rec["clean_observation"] = CLEAN_WORDING
+    cost = obj.get("cost")
+    if cost is not None:
+        if not isinstance(cost, dict):
+            raise ValueError("cost must be an object")
+        rec["cost"] = {}
+        for field in COST_INT_FIELDS:
+            if field in cost:
+                rec["cost"][field] = _nonneg_int(cost, field)
+        for field in COST_NUM_FIELDS:
+            if field in cost:
+                rec["cost"][field] = _nonneg_num(cost, field)
+    lesson = obj.get("lesson")
+    if lesson is not None:
+        if not isinstance(lesson, dict):
+            raise ValueError("lesson must be an object")
+        rec["lesson"] = {field: _nonempty_str(lesson, field) for field in LESSON_FIELDS}
+    security = obj.get("security_lesson")
+    if security is not None:
+        if not isinstance(security, dict):
+            raise ValueError("security_lesson must be an object")
+        rec["security_lesson"] = {
+            field: _nonempty_str(security, field)
+            for field in ("invariant", "counter_probe")
+        }
+    return rec
+
+
+def family_key(rec):
+    """Comparable bucket key; legacy v1 can never mix with exact-route v2."""
+    base = (
+        rec["cohort"], rec["task_family"], rec["model"], rec["harness"],
+        rec["profile"], rec["toolchain_epoch"],
+    )
+    if rec["schema_version"] == 1:
+        return base
+    return base + tuple(rec[field] for field in V2_STR_FIELDS)
+
+
+def family_state(records, now, current_epoch, stale_days):
+    """Derive (state, basis) for one comparable family (records share a key)."""
+    records = sorted(records, key=lambda r: r["ts"])
+    newest = records[-1]
+    if newest["toolchain_epoch"] != current_epoch:
+        return "stale", "toolchain epoch no longer matches the current epoch"
+    if (now - newest["ts"]) > timedelta(days=stale_days):
+        return "stale", "most recent evidence is older than %d days" % stale_days
+    full = [r for r in records if r["gate_covered"] and r["critic_covered"]]
+    n_full = len(full)
+    accepted_all = sum(1 for r in records if r["outcome"] != "rejected")
+    ratio = accepted_all / len(records)
+    accepted_full = sum(1 for r in full if r["outcome"] != "rejected")
+    any_escaped = any(r["escaped_defects"] > 0 for r in records)
+    newest_clean = (newest["escaped_defects"] == 0
+                    and newest["outcome"] != "rejected")
+    if (not any_escaped and n_full >= 5 and n_full == len(records)
+            and ratio >= 0.8 and newest_clean):
+        return (
+            "reliable",
+            ">=5 comparable attempts with full gate+critic coverage, "
+            ">=80%% accepted, no escaped defect, most recent evidence: %s"
+            % CLEAN_WORDING,
+        )
+    if newest_clean and n_full >= 3 and accepted_full * 2 > n_full:
+        return (
+            "emerging",
+            "%d full-coverage attempts, majority accepted, most recent evidence: %s"
+            % (n_full, CLEAN_WORDING),
+        )
+    return (
+        "unproven",
+        "fewer than 3 full-coverage attempts, no majority, or a recent escaped defect",
+    )
+
+
+def routing_recommendation(state, attempts):
+    """Return a prospective, Sol-owned, versioned recommendation. Never mutates."""
+    if attempts < 2:
+        action, reason = "no_change", (
+            "fewer than 2 comparable records: one anecdote never changes routing")
+    elif state == "reliable":
+        action, reason = "consider_reuse", (
+            "comparable full-coverage evidence is reliable; Sol decides whether to reuse")
+    elif state == "emerging":
+        action, reason = "consider_promotion", (
+            "comparable evidence is emerging; Sol decides whether a bounded promotion earns value")
+    else:
+        action, reason = "no_change", "family is %s; no routing change is suggested" % state
+    return {
+        "action": action,
+        "prospective": True,
+        "sol_owned": True,
+        "versioned": True,
+        "reason": reason,
+    }
+
+
+def score_records(records, now, current_epoch, stale_days):
+    """Bucket validated records and derive per-family confidence + routing."""
+    buckets = {}
+    for rec in records:
+        buckets.setdefault(family_key(rec), []).append(rec)
+    families = []
+    for key in sorted(buckets):
+        family = buckets[key]
+        state, basis = family_state(family, now, current_epoch, stale_days)
+        accepted = sum(1 for r in family if r["outcome"] != "rejected")
+        families.append({
+            "cohort": key[0],
+            "task_family": key[1],
+            "model": key[2],
+            "harness": key[3],
+            "profile": key[4],
+            "toolchain_epoch": key[5],
+            **({field: key[6 + index] for index, field in enumerate(V2_STR_FIELDS)}
+               if key[0] == "v2" else {}),
+            "attempts": len(family),
+            "full_coverage_attempts": sum(
+                1 for r in family if r["gate_covered"] and r["critic_covered"]),
+            "accepted": accepted,
+            "accepted_first_pass": sum(
+                1 for r in family if r["outcome"] == "accepted_first_pass"),
+            "accepted_after_rework": sum(
+                1 for r in family if r["outcome"] == "accepted_after_rework"),
+            "rejected": len(family) - accepted,
+            "accepted_ratio": accepted / len(family),
+            "escaped_defects": sum(r["escaped_defects"] for r in family),
+            "most_recent_ts": max(r["ts"] for r in family).strftime("%Y-%m-%dT%H:%M:%SZ"),
+            "state": state,
+            "basis": basis,
+            "routing_recommendation": routing_recommendation(state, len(family)),
+        })
+    return {
+        "schema_version": REPORT_SCHEMA_VERSION,
+        "generated_at": now.strftime("%Y-%m-%dT%H:%M:%SZ"),
+        "now": now.strftime("%Y-%m-%dT%H:%M:%SZ"),
+        "current_toolchain_epoch": current_epoch,
+        "stale_days": stale_days,
+        "mechanism": {
+            "mutates_policy": False,
+            "mutates_routes": False,
+            "mutates_prompts": False,
+            "routing_owner": "sol",
+            "security_lessons_do_not_change_routing": True,
+        },
+        "families": families,
+        "records": len(records),
+    }
+
+
+def main(argv):
+    parser = argparse.ArgumentParser(
+        prog="delegation_confidence.py",
+        description="Validate and score the Orch delegation-learning event log.")
+    parser.add_argument("--now", help="scoring instant, ISO-8601 (default: real now)")
+    parser.add_argument("--epoch", help="current toolchain epoch (default: newest epoch in the log)")
+    parser.add_argument("--stale-days", type=int, default=STALE_DAYS,
+                        help="staleness window in days (default: %d)" % STALE_DAYS)
+    parser.add_argument(
+        "path",
+        nargs="?",
+        help="JSONL event log path (default: ~/.codex/state/orch/delegation-events.jsonl)",
+    )
+    args = parser.parse_args(argv)
+
+    if args.stale_days < 1:
+        parser.error("--stale-days must be positive")
+    if args.now is not None:
+        now = parse_ts(args.now)
+    else:
+        now = datetime.now(timezone.utc)
+    log_path = args.path or os.path.expanduser(
+        "~/.codex/state/orch/delegation-events.jsonl"
+    )
+
+    records = []
+    errors = []
+    try:
+        with open(log_path, encoding="utf-8") as handle:
+            for lineno, line in enumerate(handle, 1):
+                if not line.strip():
+                    continue
+                try:
+                    obj = json.loads(line)
+                except json.JSONDecodeError as exc:
+                    errors.append("%s:%d: invalid JSON: %s" % (log_path, lineno, exc))
+                    continue
+                try:
+                    records.append(validate_record(obj))
+                except ValueError as exc:
+                    errors.append("%s:%d: %s" % (log_path, lineno, exc))
+    except OSError as exc:
+        print("delegation-confidence: cannot read event log: %s" % exc, file=sys.stderr)
+        return 1
+
+    if errors:
+        for error in errors:
+            print("delegation-confidence: %s" % error, file=sys.stderr)
+        print(
+            "delegation-confidence: %d invalid record(s); nothing scored" % len(errors),
+            file=sys.stderr,
+        )
+        return 1
+
+    epochs = [rec["toolchain_epoch"] for rec in records]
+    current_epoch = args.epoch or (max(epochs) if epochs else None)
+    report = score_records(records, now, current_epoch, args.stale_days)
+    print(json.dumps(report, indent=2, sort_keys=True))
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

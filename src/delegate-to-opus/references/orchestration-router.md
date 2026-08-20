@@ -54,8 +54,8 @@ recipe automatically.
 |---|---|---|
 | `OPUS PRODUCE → SOL VERIFY/INTEGRATE` | Default specialist authorship | Opus creates; Sol validates and owns the final artifact. |
 | `SOL CANDIDATE → OPUS CHALLENGE → SOL REVISE` | Existing artifact needs defect discovery | The candidate is the object; Opus contributes evidence-backed findings rather than a duplicate answer. |
-| `SOL CANDIDATE || OPUS INDEPENDENT → SOL INTEGRATE` | Anchoring risk exists, but one primary answer should remain | Opus tests the frame; Sol accepts only verified deltas. |
-| `SOL CANDIDATE || OPUS INDEPENDENT → SOL FUSE` | Reconciliation itself creates value | Two candidate-level views remain independent until Sol resolves consensus and divergence. |
+| `SOL CANDIDATE \|\| OPUS INDEPENDENT → SOL INTEGRATE` | Anchoring risk exists, but one primary answer should remain | Opus tests the frame; Sol accepts only verified deltas. |
+| `SOL CANDIDATE \|\| OPUS INDEPENDENT → SOL FUSE` | Reconciliation itself creates value | Two candidate-level views remain independent until Sol resolves consensus and divergence. |
 | `OPUS PRODUCE → SOL INTEGRATE/FREEZE → fresh OPUS CHALLENGE → SOL REVISE` | Long, high-impact authored artifact has residual subjective or reasoning risk | The second pass evaluates a changed, integrated object in a fresh session and has a different information role. |
 
 The `||` symbol means epistemic independence, not necessarily simultaneous

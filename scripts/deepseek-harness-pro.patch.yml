@@ -1,0 +1,86 @@
+- id: agent-default-model
+  config:
+    provider: deepseek-official
+    model: deepseek-v4-pro
+
+# Pin the provider default too: root and in-process child Agents inherit the
+# same maximum reasoning effort unless an immutable Work Packet narrows it.
+- id: llm-deepseek
+  config:
+    thinking: enabled
+    reasoningEffort: max
+
+# Headless coordinators must receive each Pro result before they can exit.
+# Two comparable waves showed that continuable/background children were killed
+# when the root headless turn returned while list_agents still said running.
+# Keep ordinary children on exact Pro and foreground/one-shot; code-mode may
+# still issue independent calls together. Flash remains a distinct measured
+# depth-two branch with no delegation tools.
+- id: tool-subagent
+  config:
+    provider: spawn
+    toolName: subagent
+    backgroundMode: one-shot
+    enableRunInBackground: false
+    maxDepth: 2
+    agentOptions:
+      provider: deepseek-official
+      model: deepseek-v4-pro
+
+- insert:
+    - id: tool-subagent-flash
+      name: '@deepseek-ai/dsh-tool-subagent'
+      config:
+        provider: spawn
+        toolName: subagent_flash
+        backgroundMode: one-shot
+        enableRunInBackground: false
+        maxDepth: 2
+        agentOptions:
+          provider: deepseek-official
+          model: deepseek-v4-flash
+        toolFilter:
+          deny:
+            - subagent
+            - subagent_fork
+            - subagent_flash
+            - workflow
+            - ralph
+            - send_message
+            - list_agents
+
+# A headless Worker already has a packet identity; do not spend a second model
+# request inventing a chat title that no user sees.
+- id: session-title-llm
+  disabled: true
+
+# A Worker receives only the skills staged for its Execution Cell. Do not let
+# fresh workers silently inherit a user's global Harness/Agents skill corpus.
+- id: skill-filesystem
+  config:
+    includeDefaultRoots: false
+    customSkillDirs:
+      - !!js "process.env.DSH_WORKER_SKILL_DIR"
+    watch: false
+
+- id: approval
+  config:
+    policy: !!js "process.env.DSH_PERMISSION_MODE === 'workspace-write' ? 'never' : 'ask'"
+
+- id: permission
+  config:
+    defaultPreset: !!js "process.env.DSH_PERMISSION_MODE === 'workspace-write' ? 'worker-write' : 'read-only'"
+    presets:
+      read-only:
+        # The outer nono route grants the project read-only while keeping only
+        # DSH session/tmp directories writable. Avoid a nested Seatbelt, which
+        # cannot start reliably under nono on macOS.
+        sandbox: !!js "process.env.DSH_OUTER_SANDBOX === 'nono' ? 'danger-full-access' : 'read-only'"
+        approval: ask
+      worker-write:
+        # nono is the authoritative OS sandbox for production Worker Cells.
+        # Avoid nesting Harness Seatbelt inside it: nested sandbox-exec cannot
+        # start reliably on macOS and adds no boundary that nono has not
+        # already enforced around the whole Harness process tree.
+        sandbox: !!js "process.env.DSH_OUTER_SANDBOX === 'nono' ? 'danger-full-access' : 'workspace-write'"
+        approval: never

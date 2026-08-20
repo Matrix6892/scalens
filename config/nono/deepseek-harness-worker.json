@@ -1,0 +1,47 @@
+{
+  "meta": {
+    "name": "deepseek-harness-worker",
+    "description": "Strict staged DeepSeek Harness Worker cell"
+  },
+  "groups": {
+    "include": ["node_runtime", "homebrew_macos"],
+    "exclude": ["system_write_macos"]
+  },
+  "workdir": {
+    "access": "read"
+  },
+  "filesystem": {
+    "deny": ["/Users/mshkurat/repos/deepseek-harness/.env"],
+    "allow_file": ["/dev/null"],
+    "read_file": ["/dev/urandom"]
+  },
+  "network": {
+    "credentials": ["deepseek_worker"],
+    "custom_credentials": {
+      "deepseek_worker": {
+        "upstream": "https://api.deepseek.com",
+        "credential_key": "cmd://deepseek_worker",
+        "env_var": "DEEPSEEK_API_KEY",
+        "inject_header": "Authorization",
+        "credential_format": "Bearer {}",
+        "endpoint_rules": [
+          { "method": "GET", "path": "/models" },
+          { "method": "POST", "path": "/chat/completions" }
+        ]
+      }
+    }
+  },
+  "credential_capture": {
+    "deepseek_worker": {
+      "command": [
+        "/Users/mshkurat/.hermes/node/bin/node",
+        "--env-file=/Users/mshkurat/repos/deepseek-harness/.env",
+        "-e",
+        "process.stdout.write(process.env.DEEPSEEK_API_KEY ?? '')"
+      ],
+      "timeout_secs": 5,
+      "cache_ttl_secs": 3600,
+      "output": "text"
+    }
+  }
+}

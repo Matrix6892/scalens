@@ -1,0 +1,181 @@
+#!/usr/bin/env python3
+"""Deterministic self-check for adaptive briefing contracts."""
+
+import copy
+import json
+import os
+import sys
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import brief_compiler as brief
+
+
+MANIFEST = json.loads(brief.DEFAULT_MANIFEST.read_text())
+PACKET = {
+    "schema_version": 1,
+    "packet_id": "pilot-1",
+    "task_family": "website-reversible-ui",
+    "outcome": "Improve one observable visitor interaction",
+    "deliverables": ["one reversible patch", "verification evidence"],
+    "non_goals": ["medical claims", "form data behavior", "deploy"],
+    "constraints": ["disposable worktree only"],
+    "acceptance_oracles": ["node check.mjs", "responsive screenshots"],
+    "context_plan": {
+        "must_know": ["design contract"],
+        "may_discover": ["current HTML/CSS"],
+        "excluded": ["credentials"],
+        "relevant_failures": ["do not infer publishable approval"],
+    },
+    "authority": {
+        "acceptance_owner": "GPT-5.6 Sol",
+        "worker_may_decide": ["implementation details inside the accepted patch"],
+    },
+    "stop_conditions": ["new product decision", "medical meaning changes"],
+    "candidate_lessons": [],
+}
+SKILLS = ["ponytail", "orch-worker"]
+SIGNALS = {"medical_or_business": True}
+checks = []
+
+
+def check(name, condition):
+    checks.append((name, bool(condition)))
+
+
+def rejects(action):
+    try:
+        action()
+    except ValueError:
+        return True
+    return False
+
+
+first = brief.compile_brief(PACKET, MANIFEST, "dsh-pro-native", SKILLS, SIGNALS)
+second = brief.compile_brief(copy.deepcopy(PACKET), MANIFEST, "dsh-pro-native", SKILLS, SIGNALS)
+check("compile is deterministic", first == second)
+check("stable cache prefix has a digest", len(first["stable_prefix_digest"]) == 64)
+check("task data follows stable cache prefix", first["markdown"].index("Stable cache prefix") < first["markdown"].index("Task-specific tail"))
+check("dynamic packet id is absent from stable prefix", PACKET["packet_id"] not in first["stable_prefix"])
+check("mode/model live in invocation plan", first["invocation_plan"]["model"] == "deepseek-v4-pro" and first["invocation_plan"]["agent_mode"] == "dsh-headless-native")
+check("medical/business signal requires understanding", first["understanding_policy"]["policy"] == "required")
+
+changed = copy.deepcopy(PACKET)
+changed["packet_id"] = "pilot-2"
+changed["outcome"] = "Another task"
+changed_brief = brief.compile_brief(changed, MANIFEST, "dsh-pro-native", SKILLS, SIGNALS)
+check("task change preserves cache prefix", changed_brief["stable_prefix_digest"] == first["stable_prefix_digest"])
+
+code_brief = brief.compile_brief(PACKET, MANIFEST, "dsh-pro-code", SKILLS, {})
+check("mode change changes cache prefix", code_brief["stable_prefix_digest"] != first["stable_prefix_digest"])
+
+provider_packet = copy.deepcopy(PACKET)
+provider_packet["provider"] = "deepseek-official"
+check("common packet rejects provider fields", rejects(lambda: brief.validate_packet(provider_packet)))
+
+four_lessons = copy.deepcopy(PACKET)
+four_lessons["candidate_lessons"] = [{
+    "version": "v1", "cause": "c", "falsifier": "f", "holdout": "h",
+    "expiry": "e", "rollback": "r",
+}] * 4
+check("more than three lessons rejected", rejects(lambda: brief.validate_packet(four_lessons)))
+check("missing required skill rejected", rejects(lambda: brief.compile_brief(PACKET, MANIFEST, "dsh-pro-native", ["ponytail"], SIGNALS)))
+check("unknown route rejected", rejects(lambda: brief.load_route(MANIFEST, "unknown")))
+check("unproven minimal mode is not selectable", rejects(lambda: brief.load_route({**MANIFEST, "routes": {"x": {"harnessId": "dsh-rc7-headless", "agentModeId": "dsh-web-minimal", "modelTargetId": "deepseek-pro-max", "capabilityProfileId": "cell-worker"}}}, "x")))
+
+check("mechanical task skips gate", brief.understanding_policy({"mechanical_change": True})["policy"] == "skip")
+check("material trigger overrides skip", brief.understanding_policy({"mechanical_change": True, "external_effect": True})["policy"] == "required")
+check("unknown signal rejected", rejects(lambda: brief.understanding_policy({"magic": True})))
+
+aligned = {
+    "status": "aligned",
+    "restated_outcome": "Improve one visitor interaction",
+    "deliverables": ["patch"],
+    "non_goals": ["claims"],
+    "constraints": ["worktree"],
+    "assumptions": [],
+    "conflicts": [],
+    "verification_plan": ["run check"],
+    "first_action": "inspect the design contract",
+}
+aligned_result = brief.validate_understanding(aligned)
+check("aligned receipt permits execution", aligned_result["execute"] and not aligned_result["stop_branch"])
+check("receipt has deterministic digest", aligned_result["receipt_digest"] == brief.validate_understanding(copy.deepcopy(aligned))["receipt_digest"])
+
+conflict = copy.deepcopy(aligned)
+conflict["status"] = "conflict"
+conflict["conflicts"] = ["medical meaning is ambiguous"]
+check("first conflict blocks execution but allows rebrief", not brief.validate_understanding(conflict, 0)["execute"] and not brief.validate_understanding(conflict, 0)["stop_branch"])
+check("second conflict stops branch", brief.validate_understanding(conflict, 1)["stop_branch"])
+
+bad_aligned = copy.deepcopy(aligned)
+bad_aligned["conflicts"] = ["hidden mismatch"]
+check("aligned receipt cannot hide conflict", rejects(lambda: brief.validate_understanding(bad_aligned)))
+
+scored = copy.deepcopy(aligned)
+scored["score"] = 0.99
+check("numeric understanding score rejected", rejects(lambda: brief.validate_understanding(scored)))
+
+attempt = {
+    "schema_version": 1,
+    "packet_id": "pilot-1",
+    "status": "accepted_after_rework",
+    "invocation_plan": {
+        "route_id": "dsh-pro-native",
+        "harness": "deepseek-harness",
+        "harness_release": "dsh-v0.1.0-rc.7",
+        "model": "deepseek-v4-pro",
+        "reasoning": "max",
+        "agent_mode": "dsh-headless-native",
+        "brief_version": brief.BRIEF_VERSION,
+        "context_digest": "a" * 64,
+        "skill_digest": "b" * 64,
+        "understanding_policy": "required",
+        "understanding_receipt_digest": "c" * 64,
+    },
+    "actors": [{
+        "actor_id": "coordinator",
+        "session_id": "session-1",
+        "role": "coordinator",
+        "model": "deepseek-v4-pro",
+        "agent_mode": "dsh-headless-native",
+        "required_skills": ["ponytail", "orch-worker"],
+        "skills_invoked": ["ponytail", "orch-worker"],
+        "skill_evidence": "durable_session_log",
+    }, {
+        "actor_id": "critic",
+        "session_id": "session-2",
+        "role": "independent-critic",
+        "model": "deepseek-v4-flash",
+        "agent_mode": "dsh-headless-native",
+        "required_skills": ["ponytail", "orch-worker", "code-review"],
+        "skills_invoked": ["ponytail", "orch-worker", "code-review"],
+        "skill_evidence": "durable_session_log",
+    }],
+    "checks": [{"name": "node check.mjs", "status": "pass", "evidence": "exit 0"}],
+    "usage": {"input_tokens": 10, "output_tokens": 5, "cache_read_tokens": 100, "wall_s": 2.5},
+    "result": "one reversible CSS line accepted by Sol",
+}
+check("attempt receipt binds durable per-actor skill evidence", brief.validate_attempt(attempt)["valid"])
+
+missing_child_skill = copy.deepcopy(attempt)
+missing_child_skill["actors"][1]["skills_invoked"] = ["ponytail", "orch-worker"]
+check("attempt rejects a dropped child skill", rejects(lambda: brief.validate_attempt(missing_child_skill)))
+
+self_reported_skill = copy.deepcopy(attempt)
+self_reported_skill["actors"][1]["skill_evidence"] = "worker_claim"
+check("attempt rejects self-reported skill evidence", rejects(lambda: brief.validate_attempt(self_reported_skill)))
+
+failed_check = copy.deepcopy(attempt)
+failed_check["checks"][0]["status"] = "fail"
+check("accepted attempt rejects a failed gate", rejects(lambda: brief.validate_attempt(failed_check)))
+
+invented_understanding = copy.deepcopy(attempt)
+invented_understanding["invocation_plan"]["understanding_policy"] = "skip"
+check("skipped understanding rejects an invented digest", rejects(lambda: brief.validate_attempt(invented_understanding)))
+
+for name, ok in checks:
+    print(("PASS: " if ok else "FAIL: ") + name)
+if any(not ok for _, ok in checks):
+    print("ORCH-BRIEF SELFCHECK: FAILED", file=sys.stderr)
+    sys.exit(1)
+print("ORCH-BRIEF SELFCHECK: OK (%d checks)" % len(checks))

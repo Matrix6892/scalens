@@ -1,31 +1,66 @@
-# Delegate to Opus — development entry point
+# Orch — development entry point
 
-This repository is the canonical development source for the local
-`delegate-to-opus` skill and its subscription-only MCP bridge.
+This repository is the staged development source of **Orch**. GPT-5.6 Sol
+(ChatGPT) is the sole orchestrator and acceptance authority, and DeepSeek
+Harness is the current default Worker substrate. The legacy `delegate-to-opus`
+skill and its subscription-only MCP bridge remain here as a
+disabled/optional compatibility adapter (Claude access is currently
+unavailable), and the future Worker Orchestration product stays planning-only
+beyond the separately authorized Preview.
+
+## Orch
+
+- GPT-5.6 Sol (ChatGPT) is the sole orchestrator, planner, verifier,
+  integrator and acceptance authority.
+- DeepSeek Harness is the current default Worker substrate: DeepSeek Pro
+  coordinates substantial delegated work by default, with no user prefix. An
+  explicit user request may override routing within safety limits. Models and
+  harnesses are adapters behind replaceable seams, not hardcoded semantic
+  roles.
+- Delegation learning is recorded in local runtime state and validated through
+  `plugins/deepseek-harness-orchestrator/scripts/delegation_confidence.py`
+  plus its deterministic pure-stdlib self-check. One anecdote
+  never changes routing; recommendations are prospective, Sol-owned and
+  versioned.
+- H00/Claude and the Delegate Opus legacy adapter are currently unavailable;
+  never claim the Delegate Opus runtime currently runs. No overnight
+  automation is enabled (the heartbeat automation is paused).
 
 ## Start here
 
-1. Read `continue.md` for the current handoff.
-2. Read `src/delegate-to-opus/SKILL.md` for the runtime contract.
-3. Read only the directly relevant file under
-   `src/delegate-to-opus/references/`; start with
-   `orchestration-router.md` for collaboration changes and
+1. On a cold start, read `README.md` for the product promise and the strict
+   current implemented versus future Worker Orchestration boundary.
+2. Read `LLM-INDEX.md` and choose one task-specific route. Do not load the full
+   documentation corpus by default.
+3. Read `continue.md` for current state and the next safe action.
+4. For legacy adapter work, read `src/delegate-to-opus/SKILL.md`,
+   `docs/DEVELOPMENT.md`, and only the directly relevant reference. Start with
+   `orchestration-router.md` for collaboration changes or
    `claude-code-playbook.md` for Claude Code execution changes.
-4. Read `docs/DEVELOPMENT.md` before changing architecture, billing guards,
-   adaptive learning, deployment, or the MCP surface.
-5. Run `git status --short` and `./scripts/check.sh` before editing.
+5. For future Worker Orchestration work, follow the product or implementation
+   route in `LLM-INDEX.md`; never infer current behavior from planned docs.
+6. Run `git status --short` and `./scripts/check.sh` before editing.
 
 ## Source and activation
 
-- Canonical source: `src/delegate-to-opus/`
-- Active skill link: `/Users/mshkurat/.codex/skills/delegate-to-opus` ->
+- Canonical Orch skill:
+  `plugins/deepseek-harness-orchestrator/skills/orchestrate-deepseek-harness/`
+- Active Orch skill link:
+  `/Users/mshkurat/.codex/skills/orchestrate-deepseek-harness` -> the canonical
+  Orch skill above.
+- Canonical repository alias: `/Users/mshkurat/repos/orch` ->
+  `/Users/mshkurat/repos/delegate-to-opus`. The old physical path remains the
+  compatibility target until a separately verified cutover.
+- Compatibility adapter source: `src/delegate-to-opus/`
+- Compatibility skill link: `/Users/mshkurat/.codex/skills/delegate-to-opus` ->
   `/Users/mshkurat/repos/delegate-to-opus/src/delegate-to-opus`
-- Runtime state: `/Users/mshkurat/.codex/state/delegate-to-opus/`
+- Orch learning state: `/Users/mshkurat/.codex/state/orch/`
+- Delegate Opus state: `/Users/mshkurat/.codex/state/delegate-to-opus/`
 - MCP configuration: `/Users/mshkurat/.codex/config.toml`, server name
   `opus_subscription`
 
-Edit only the canonical source. The active skill path is deliberately a direct
-symlink, not a copied deployment. Run `./scripts/check.sh`, confirm activation
+Edit only the appropriate canonical source. Active skill paths are deliberately
+direct symlinks, not copied deployments. Run `./scripts/check.sh`, confirm legacy activation
 with `./scripts/activate-local.sh --check`, then restart the canonical
 `/Applications/ChatGPT.app` so its persistent MCP process reloads the generated
 `dist` build. Use `./scripts/activate-local.sh --apply` only if the link is
@@ -50,6 +85,11 @@ OAuth material, worktrees, `node_modules`, or generated `dist` files.
 
 ## Change discipline
 
+Future Worker Orchestration bullets in this section are a derived safety and
+editing summary. Accepted Product Alignment and ADRs own product intent; the
+technical specification owns exact planned contracts. This entry file never
+overrides them.
+
 - Preserve backward compatibility unless a concrete enforcement gap requires
   an interface change.
 - Keep collaboration semantics separate from validation and Claude execution.
@@ -57,6 +97,54 @@ OAuth material, worktrees, `node_modules`, or generated `dist` files.
   when behavior changes.
 - Add deterministic tests for every enforceable invariant. Do not substitute
   model self-review for tests, hashes, lint, type checks, or source checks.
+- For future Worker Orchestration material behavior, translate accepted
+  requirements into the cheapest sufficient executable contracts before
+  implementation. No technical plan may precede accepted Product Alignment;
+  its first acceptance surface is a plain-language Decision Card, every
+  decision-bearing unfamiliar term must be translated into an observable
+  consequence or remain Terminology Debt, and the evidence rung must be the
+  cheapest sufficient for the consequence. Jargon-only prose, generic assent,
+  emoji, silence or a closed pseudoquestion cannot produce its external
+  recognition receipt, and the Alignment artifact cannot accept itself. Do not
+  test Product Owner vocabulary or impose a fixed confirmation ritual. A Work
+  Packet must be verifiable without its Brief author inside the bounded Attempt
+  and bind an acceptance oracle, finite budget, maximum blast radius, rollback
+  or compensation, exact Worker/model/harness identity, declared authority and
+  evidence provenance. The current implementation Worker may not author its own
+  GateBundle; freeze its transitive inputs and run final validation from a
+  Sol-owned workspace outside the Worker Workspace.
+- Build material behavior through one executable walking skeleton with visible
+  boundary fakes and consumer contracts before parallel real modules. Fakes
+  never satisfy final eligibility for a Product-Owner-accepted `real_required`
+  adapter, effect or product promise.
+- Treat Clean Architecture, DDD, SOLID, TDD, and property testing as means of
+  reducing sufficient agent context and increasing observable reliability, not
+  as folder, trait, layer, test-count, or crate quotas. Default to a modular
+  monolith and justify every boundary with a current contract consumer or
+  measured context/safety value.
+- Record Context Requests and boundary friction as evidence. Do not refactor a
+  domain boundary from one anecdote; use the Sol-owned evolution and marginal-
+  value process in the agent-native foundation.
+- Apply the foundation to both the Worker Orchestration control plane and each
+  target project. Reference a scoped source-epoch Agent-Native Project Baseline
+  plus an incremental validity receipt, but never emit a scalar readiness
+  score, copy our architecture into the target, trigger a second full scan when
+  existing planning evidence suffices, or block an ordinary slice on an
+  unrelated improvement. A Leverage Candidate must link observed evidence, a
+  separate upstream mechanism strategy, unchanged Quality Contract,
+  counterfactual, full cost, finite lifecycle decision boundary and removal;
+  evidence-backed portfolio `no_change` is valid.
+- Keep ADR/foundation, accepted Domain Context Map/Manifests, active policy and
+  GateBundles outside every Worker writable surface. Context addenda share one
+  finite cumulative budget and may not reconstruct the repository piecemeal.
+- Future Session Manager work must keep
+  `Project → Workstream/Intent → Run → Session → Job/Artifact`, execution state
+  and preservation state separate. Raw transcripts are immutable,
+  searchable-on-demand evidence rather than automatic context. Archive is the
+  default; `forget_from_registry`, `move_to_system_trash` and `provider_delete`
+  remain distinct, and no native recursive delete may bypass the Rust-owned
+  descendant/job/worktree/effect/recorded-knowledge/unknown-content cascade
+  plan.
 - Use a frozen Sol-owned rubric for prose/design changes and a gate outside the
   Opus worktree for objective code changes.
 - Record live Opus feedback only after Sol independently reviews the result.

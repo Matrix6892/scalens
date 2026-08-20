@@ -1,0 +1,137 @@
+{
+  "schemaVersion": 2,
+  "manifestRelease": "2026-08-20",
+  "defaultRoute": "dsh-pro-native",
+  "harnesses": {
+    "dsh-rc7-headless": {
+      "harness": "deepseek-harness",
+      "release": "dsh-v0.1.0-rc.7",
+      "commit": "99f6f02fecdb7dff40c3fbc9470f5907c29f74ca",
+      "connector": "scripts/run-deepseek-harness-worker.sh",
+      "capabilities": {
+        "freshPersistedSession": "proven",
+        "continuableHeadlessSession": "unsupported",
+        "foregroundSubagents": "proven",
+        "cellLocalSkills": "proven",
+        "cacheReadUsage": "proven",
+        "cacheWriteUsage": "unsupported",
+        "credentialProxyIsolation": "proven"
+      }
+    }
+  },
+  "agentModes": {
+    "dsh-headless-native": {
+      "harnessId": "dsh-rc7-headless",
+      "nativePreset": "standard-equivalent",
+      "toolsMode": "native",
+      "status": "proven",
+      "trust": "worker-cell",
+      "compaction": "available",
+      "cacheFootprint": "stable-system-and-tool-prefix"
+    },
+    "dsh-headless-code": {
+      "harnessId": "dsh-rc7-headless",
+      "nativePreset": "PTC-equivalent",
+      "toolsMode": "code",
+      "status": "proven",
+      "trust": "worker-cell",
+      "compaction": "available",
+      "cacheFootprint": "larger-code-runtime-prefix"
+    },
+    "dsh-web-minimal": {
+      "harnessId": "dsh-rc7-headless",
+      "nativePreset": "minimal",
+      "status": "declared_unproven",
+      "trust": "diagnostic-only",
+      "compaction": "absent",
+      "cacheFootprint": "small"
+    },
+    "dsh-web-cordis": {
+      "harnessId": "dsh-rc7-headless",
+      "nativePreset": "cordis/creation",
+      "status": "declared_unproven",
+      "trust": "shell-level-disposable-cell-only",
+      "compaction": "unknown",
+      "cacheFootprint": "unknown"
+    }
+  },
+  "modelTargets": {
+    "deepseek-pro-max": {
+      "provider": "deepseek-official",
+      "model": "deepseek-v4-pro",
+      "reasoning": "max",
+      "contextCapacity": 1000000,
+      "usageEvidence": "durable-session",
+      "cacheEvidence": "cacheReadTokens"
+    },
+    "deepseek-flash-max": {
+      "provider": "deepseek-official",
+      "model": "deepseek-v4-flash",
+      "reasoning": "max",
+      "contextCapacity": 1000000,
+      "usageEvidence": "durable-session",
+      "cacheEvidence": "cacheReadTokens"
+    }
+  },
+  "capabilityProfiles": {
+    "orchestration-full": {
+      "purpose": "Plan, decompose, coordinate and synthesize substantial work.",
+      "requiredTools": ["native", "subagent"],
+      "requiredSkills": ["ponytail", "orch-worker"],
+      "permissions": "read-only-by-default",
+      "maximumParallelism": 5,
+      "maximumDepth": 2
+    },
+    "tool-batched": {
+      "purpose": "Use PTC for tool-heavy work when measured full cost improves.",
+      "requiredTools": ["code-runtime"],
+      "requiredSkills": ["ponytail", "orch-worker"],
+      "permissions": "packet-bounded",
+      "maximumParallelism": 1,
+      "maximumDepth": 0
+    },
+    "cell-worker": {
+      "purpose": "Execute one bounded packet in a disposable secret-free cell.",
+      "requiredTools": ["native-or-code"],
+      "requiredSkills": ["ponytail", "orch-worker"],
+      "permissions": "packet-bounded",
+      "maximumParallelism": 1,
+      "maximumDepth": 0
+    },
+    "runtime-authoring": {
+      "purpose": "Author or repair Harness composition in a trusted disposable cell.",
+      "requiredTools": ["cordis"],
+      "requiredSkills": ["ponytail", "orch-worker"],
+      "permissions": "trusted-cell-only",
+      "maximumParallelism": 1,
+      "maximumDepth": 0,
+      "primaryCheckoutWrites": false
+    }
+  },
+  "routes": {
+    "dsh-pro-native": {
+      "harnessId": "dsh-rc7-headless",
+      "agentModeId": "dsh-headless-native",
+      "modelTargetId": "deepseek-pro-max",
+      "capabilityProfileId": "orchestration-full"
+    },
+    "dsh-pro-code": {
+      "harnessId": "dsh-rc7-headless",
+      "agentModeId": "dsh-headless-code",
+      "modelTargetId": "deepseek-pro-max",
+      "capabilityProfileId": "tool-batched"
+    },
+    "dsh-flash-native": {
+      "harnessId": "dsh-rc7-headless",
+      "agentModeId": "dsh-headless-native",
+      "modelTargetId": "deepseek-flash-max",
+      "capabilityProfileId": "cell-worker"
+    }
+  },
+  "curatedMattSkills": {
+    "codebase-design": "benchmark",
+    "code-review": "adapt",
+    "diagnosing-bugs": "benchmark",
+    "wayfinder": "no_change"
+  }
+}
