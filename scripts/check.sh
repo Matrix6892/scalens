@@ -5,6 +5,7 @@ script_dir="${0:A:h}"
 repo_root="${script_dir:h}"
 skill_root="$repo_root/src/delegate-to-opus"
 server_root="$skill_root/scripts/mcp-server"
+preview_root="$repo_root/apps/session-command-center-preview"
 codex_root="${CODEX_HOME:-$HOME/.codex}"
 validator="$codex_root/skills/.system/skill-creator/scripts/quick_validate.py"
 
@@ -30,6 +31,23 @@ python3 -m json.tool \
   "$repo_root/plugins/deepseek-harness-orchestrator/.codex-plugin/plugin.json" \
   >/dev/null
 
+for script in \
+  "$repo_root/scripts/check-orch-identity.sh" \
+  "$repo_root/scripts/receipt-write.sh" \
+  "$repo_root/scripts/run-deepseek-harness-worker.sh" \
+  "$repo_root/scripts/test-receipt.sh"
+do
+  sh -n "$script"
+done
+"$repo_root/scripts/test-receipt.sh"
+
+(
+  cd "$preview_root"
+  cargo fmt --check
+  cargo test
+  cargo clippy --all-targets -- -D warnings
+)
+
 (
   cd "$server_root"
   npm test
@@ -47,4 +65,6 @@ if [[ -n "$duplicate_ids" ]]; then
   exit 1
 fi
 
-print "GREEN: Orch confidence/identity/profile/plugin gates, TypeScript tests, npm audit, skill validation, XML, and $eval_count unique evals"
+git -C "$repo_root" diff --check
+
+print "GREEN: Orch confidence/identity/profile/plugin gates, shell and receipt checks, Rust fmt/test/clippy, TypeScript tests, npm audit, skill validation, XML, and $eval_count unique evals"
