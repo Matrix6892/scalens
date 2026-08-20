@@ -1,6 +1,6 @@
 # Current handoff — Orch
 
-**Updated:** 2026-08-20
+**Updated:** 2026-08-21
 **Purpose:** current implemented truth, active scope and the single ordered
 backlog. Product intent belongs in `README.md`; task-specific reading starts at
 `LLM-INDEX.md`. The preceding chronological handoff is preserved in Git commit
@@ -12,9 +12,11 @@ backlog. Product intent belongs in `README.md`; task-specific reading starts at
   and acceptance authority.
 - Orch's canonical plugin is
   `plugins/deepseek-harness-orchestrator/`. Its versioned route manifest,
-  standard-library Brief compiler, adaptive UnderstandingReceipt,
+  standard-library `orch-brief-v2` compiler, adaptive UnderstandingReceipt,
   per-actor AttemptReceipt and local confidence mechanism are implemented.
-  One adjudicated attempt cannot mutate routing, prompts or policy.
+  Required understanding now covers observable effect/use, every deliverable
+  and every frozen acceptance oracle before execution. Completion without a
+  fresh external GateBundle remains `unverified`.
 - The current Worker substrate is exact DeepSeek Harness `dsh-v0.1.0-rc.7` at
   commit `99f6f02fecdb7dff40c3fbc9470f5907c29f74ca`. Pro/max orchestration,
   Flash/max foreground subworkers, headless native standard-equivalent and
@@ -23,14 +25,24 @@ backlog. Product intent belongs in `README.md`; task-specific reading starts at
   secret-free staged cells. It pins Harness, nono, RTK, Node and profile
   identities, keeps provider credentials behind the proxy and refuses primary
   checkout writes.
+- `scripts/run-codex-luna-worker.py` is the only admitted Luna route: exact
+  Codex CLI `0.148.0`, `gpt-5.6-luna`, ChatGPT auth, read-only sandbox,
+  approvals `never`, frozen input digests, durable rollout attestation and a
+  no-write proof. Luna is a Sol-dispatched shadow Critic only; it has no
+  orchestration, integration or acceptance authority. The direct DeepSeek
+  Harness Codex provider remains rejected before spend.
+- Two fixture-only Pro → Flash holdouts found all four seeded defects each,
+  after one Understanding rebrief per holdout. The original Luna shadows were
+  void; a runner-v2 counter-probe fixed frozen-packet delivery but missed one
+  seeded defect and added one false finding. All routing remains `no_change`.
 - `apps/session-command-center-preview/` is an implemented local Rust Preview.
   It discovers project-scoped Codex and DeepSeek sessions, stores normalized
   records and reviewed Closure memory in SQLite/FTS5, and owns immutable
   SHA-256 transcript snapshots. Provider files remain read-only; only local
   registry archive/unarchive is enabled.
-- Delegate Opus remains an implemented but unavailable legacy compatibility
-  adapter. Claude/Opus live dispatch is disabled while exact subscription
-  access is unavailable.
+- Delegate Opus remains an optional legacy compatibility adapter. Its exact
+  `claude-opus-5`/Claude.ai Max preflight and bounded challenge path currently
+  work; H00 durable disconnect/reconnect transport remains unproven.
 - Worker Orchestration beyond the named Preview remains planning-only. The
   executable plan describes conditional slices, not an active feature backlog.
 - No overnight automation is enabled; the heartbeat remains paused.
@@ -38,11 +50,11 @@ backlog. Product intent belongs in `README.md`; task-specific reading starts at
 ## Active scope
 
 - The next product action is real Product Owner UAT of the existing Preview,
-  not more UI construction.
-- `ponytail` and `orch-worker` remain required per actor until the comparable
-  cohort reaches three attempts, but no later than 2026-09-20. At that boundary
-  Sol records an explicit keep or remove decision; this handoff does not change
-  the receipt schema.
+  not more UI construction or fixture generation.
+- `ponytail` and `orch-worker` remain required per actor until a real comparable
+  cohort reaches three attempts, but no later than 2026-09-20. Fixture-only
+  attempts do not retire the ritual. At the boundary Sol records an explicit
+  keep or remove decision.
 - `job_seam.rs` and lifecycle preview contracts are frozen walking-skeleton
   seams. Do not expand them or connect a fake to production UI without the real
   H00 consumer.
@@ -58,22 +70,24 @@ backlog. Product intent belongs in `README.md`; task-specific reading starts at
    one DeepSeek workstream, reveal both exact sources, write one reviewed
    Closure, restart, and find its decision without terminal navigation. Record
    observed friction before proposing code.
-2. **Two comparable Pro → Flash holdouts.** Reuse the same Quality Contract and
-   `validate-attempt`; measure complete cost including rework, waiting, Critic
-   and Sol time. Do not promote routing from a single pilot.
+2. **Real UAT-derived Pro → Flash holdouts plus Luna-v2 shadows.** Reuse one
+   frozen Quality Contract and `validate-attempt`; measure complete cost,
+   rework and accepted/rejected Critic findings. Fixture evidence cannot
+   promote routing, and a void shadow is not a model failure.
 3. **Closure recovery/export UX only if UAT reproduces the need.** The accepted
    result must expose diagnostic evidence and an explicit recovery path without
    provider-byte mutation or silent overwrite. Otherwise remove this item.
-4. **H00 durable-job adapter — blocked.** Resume only after real Claude access
-   and E3 transport evidence can prove disconnect/reconnect returns the same
-   job and result without duplicate launch or billing.
+4. **H00 durable-job adapter — blocked.** Resume only after E3 transport
+   evidence can prove disconnect/reconnect returns the same job and result
+   without duplicate launch or billing. Current synchronous access is not E3.
 
 ## Validation snapshot
 
-As of 2026-08-20 the authoritative repository gate is green:
+As of 2026-08-21 the authoritative repository gate covers:
 
-- Orch learning self-check: 27 checks;
-- Brief/Understanding/Attempt self-check: 27 checks;
+- Orch learning self-check: 32 checks;
+- Brief/Understanding/Attempt self-check: 28 checks;
+- native Luna runner identity, prompt-binding, schema and no-write self-check;
 - Session Command Center Preview: Rust fmt, 47 integration tests and clippy;
 - Delegate Opus compatibility bridge: 27 TypeScript tests;
 - dependency audit: zero findings (`hono 4.13.3`, `fast-uri 3.1.5`);
@@ -96,6 +110,10 @@ The activation check must resolve both
 - Web `minimal`, `cordis/creation` and same-Worker continuation across an
   understanding gate remain unproven or unsupported. Admit them only for a
   concrete consumer with a new counter-probe.
+- `unlazy` is not installed. Orch adopted only its useful external-evidence
+  invariant inside the existing Understanding/Attempt/GateBundle chain; do not
+  add Worker-owned `GATES.md`, shell `CHECK`, a Claude-only Stop hook or a
+  second acceptance ledger.
 - S01–S10, additional provider adapters, Execution Cells, Git Autopilot,
   deploy/publish effects and GEPA promotion remain conditional roadmap items.
   They are not authorized by this handoff.

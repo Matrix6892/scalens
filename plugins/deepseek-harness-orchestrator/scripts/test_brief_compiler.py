@@ -88,32 +88,40 @@ check("unknown signal rejected", rejects(lambda: brief.understanding_policy({"ma
 
 aligned = {
     "status": "aligned",
-    "restated_outcome": "Improve one visitor interaction",
-    "deliverables": ["patch"],
-    "non_goals": ["claims"],
-    "constraints": ["worktree"],
+    "restated_outcome": "Visitors get one improved interaction; Sol will use the patch and evidence for acceptance",
+    "deliverables": ["one reversible patch", "verification evidence"],
+    "non_goals": ["medical claims", "form data behavior", "deploy"],
+    "constraints": ["disposable worktree only"],
     "assumptions": [],
     "conflicts": [],
-    "verification_plan": ["run check"],
+    "verification_plan": [
+        "deliverables[0] -> acceptance_oracles[0]: exit status is 0 and the patch remains reversible",
+        "deliverables[0] -> acceptance_oracles[1]: screenshots show the interaction at frozen viewports",
+        "deliverables[1] -> acceptance_oracles[0]: output records a successful exit status",
+    ],
     "first_action": "inspect the design contract",
 }
-aligned_result = brief.validate_understanding(aligned)
+missing_mapping = copy.deepcopy(aligned)
+missing_mapping["verification_plan"] = ["run check"]
+check("aligned receipt without deliverable-to-oracle mapping is rejected",
+      rejects(lambda: brief.validate_understanding(missing_mapping, PACKET)))
+aligned_result = brief.validate_understanding(aligned, PACKET)
 check("aligned receipt permits execution", aligned_result["execute"] and not aligned_result["stop_branch"])
-check("receipt has deterministic digest", aligned_result["receipt_digest"] == brief.validate_understanding(copy.deepcopy(aligned))["receipt_digest"])
+check("receipt has deterministic digest", aligned_result["receipt_digest"] == brief.validate_understanding(copy.deepcopy(aligned), PACKET)["receipt_digest"])
 
 conflict = copy.deepcopy(aligned)
 conflict["status"] = "conflict"
 conflict["conflicts"] = ["medical meaning is ambiguous"]
-check("first conflict blocks execution but allows rebrief", not brief.validate_understanding(conflict, 0)["execute"] and not brief.validate_understanding(conflict, 0)["stop_branch"])
-check("second conflict stops branch", brief.validate_understanding(conflict, 1)["stop_branch"])
+check("first conflict blocks execution but allows rebrief", not brief.validate_understanding(conflict, PACKET, 0)["execute"] and not brief.validate_understanding(conflict, PACKET, 0)["stop_branch"])
+check("second conflict stops branch", brief.validate_understanding(conflict, PACKET, 1)["stop_branch"])
 
 bad_aligned = copy.deepcopy(aligned)
 bad_aligned["conflicts"] = ["hidden mismatch"]
-check("aligned receipt cannot hide conflict", rejects(lambda: brief.validate_understanding(bad_aligned)))
+check("aligned receipt cannot hide conflict", rejects(lambda: brief.validate_understanding(bad_aligned, PACKET)))
 
 scored = copy.deepcopy(aligned)
 scored["score"] = 0.99
-check("numeric understanding score rejected", rejects(lambda: brief.validate_understanding(scored)))
+check("numeric understanding score rejected", rejects(lambda: brief.validate_understanding(scored, PACKET)))
 
 attempt = {
     "schema_version": 1,

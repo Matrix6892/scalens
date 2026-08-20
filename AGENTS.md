@@ -4,8 +4,8 @@ This repository is the staged development source of **Orch**. GPT-5.6 Sol
 (ChatGPT) is the sole orchestrator and acceptance authority, and DeepSeek
 Harness is the current default Worker substrate. The legacy `delegate-to-opus`
 skill and its subscription-only MCP bridge remain here as a
-disabled/optional compatibility adapter (Claude access is currently
-unavailable), and the future Worker Orchestration product stays planning-only
+bounded optional compatibility adapter, and the future Worker Orchestration
+product stays planning-only
 beyond the separately authorized Preview.
 
 ## Orch
@@ -22,9 +22,11 @@ beyond the separately authorized Preview.
   plus its deterministic pure-stdlib self-check. One anecdote
   never changes routing; recommendations are prospective, Sol-owned and
   versioned.
-- H00/Claude and the Delegate Opus legacy adapter are currently unavailable;
-  never claim the Delegate Opus runtime currently runs. No overnight
-  automation is enabled (the heartbeat automation is paused).
+- The Delegate Opus bridge currently passes exact `claude-opus-5`, Claude.ai
+  Max and disabled-extra-usage preflight for bounded planning/challenge calls.
+  H00 durable jobs remain blocked: a successful synchronous call does not
+  prove disconnect/reconnect transport. No overnight automation is enabled
+  (the heartbeat automation is paused).
 
 ## Start here
 

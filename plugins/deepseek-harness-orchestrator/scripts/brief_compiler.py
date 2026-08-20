@@ -10,13 +10,14 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
+import re
 import sys
 from pathlib import Path
 
 
 ROOT = Path(__file__).resolve().parents[1]
 DEFAULT_MANIFEST = ROOT / "assets" / "capability-profiles.json"
-BRIEF_VERSION = "orch-brief-v1"
+BRIEF_VERSION = "orch-brief-v2"
 PACKET_VERSION = 1
 UNDERSTANDING_STATUSES = {"aligned", "needs_context", "conflict"}
 ATTEMPT_STATUSES = {"accepted_first_pass", "accepted_after_rework", "rejected"}
@@ -50,6 +51,12 @@ REQUIRED_GATE_SIGNALS = {
     "medical_or_business", "external_effect",
 }
 SKIP_GATE_SIGNALS = {"exact_verification", "mechanical_change", "proven_repeat"}
+DELIVERABLE_ORACLE = re.compile(
+    r"^deliverables\[(\d+)\]\s*->\s*acceptance_oracles\[(\d+)\]\s*:\s*(.+)$"
+)
+IRRELEVANT_ORACLE = re.compile(
+    r"^acceptance_oracles\[(\d+)\]\s*->\s*irrelevant\s*:\s*(.+)$"
+)
 
 
 def canonical_json(value) -> str:
@@ -154,7 +161,8 @@ def understanding_policy(signals):
     }
 
 
-def validate_understanding(receipt, conflict_count=0):
+def validate_understanding(receipt, packet, conflict_count=0):
+    validate_packet(packet)
     if not isinstance(receipt, dict) or set(receipt) != set(UNDERSTANDING_FIELDS):
         raise ValueError("UnderstandingReceipt has unknown or missing fields")
     if "score" in receipt:
@@ -170,6 +178,39 @@ def validate_understanding(receipt, conflict_count=0):
         raise ValueError("aligned receipt cannot contain conflicts")
     if status != "aligned" and not receipt["conflicts"]:
         raise ValueError(f"{status} receipt must explain the mismatch")
+
+    covered_deliverables = set()
+    covered_oracles = set()
+    for index, item in enumerate(receipt["verification_plan"]):
+        mapping = DELIVERABLE_ORACLE.fullmatch(item)
+        irrelevant = IRRELEVANT_ORACLE.fullmatch(item)
+        if mapping:
+            deliverable_index, oracle_index = map(int, mapping.group(1, 2))
+            observation = mapping.group(3).strip()
+            if deliverable_index >= len(packet["deliverables"]):
+                raise ValueError(f"verification_plan[{index}] references an unknown deliverable")
+            if oracle_index >= len(packet["acceptance_oracles"]):
+                raise ValueError(f"verification_plan[{index}] references an unknown acceptance oracle")
+            if (observation == packet["acceptance_oracles"][oracle_index]
+                    or any(token in observation for token in ("&&", "||", ";", "`", "$("))):
+                raise ValueError(f"verification_plan[{index}] must state an observation, not a shell command")
+            covered_deliverables.add(deliverable_index)
+            covered_oracles.add(oracle_index)
+        elif irrelevant:
+            oracle_index = int(irrelevant.group(1))
+            if oracle_index >= len(packet["acceptance_oracles"]):
+                raise ValueError(f"verification_plan[{index}] references an unknown acceptance oracle")
+            covered_oracles.add(oracle_index)
+        else:
+            raise ValueError(
+                f"verification_plan[{index}] must map a deliverable to an acceptance oracle "
+                "or mark an oracle irrelevant"
+            )
+    if status == "aligned":
+        missing_deliverables = set(range(len(packet["deliverables"]))) - covered_deliverables
+        missing_oracles = set(range(len(packet["acceptance_oracles"]))) - covered_oracles
+        if missing_deliverables or missing_oracles:
+            raise ValueError("aligned receipt must cover every deliverable and acceptance oracle")
     return {
         "valid": True,
         "execute": status == "aligned",
@@ -329,6 +370,16 @@ def compile_brief(packet, manifest, route_id, skills, understanding_signals):
         "### Relevant prior failures",
         _bullets(context["relevant_failures"]),
         "",
+        "## Understanding gate",
+        "",
+        ("Before execution, return only an orch-brief-v2 UnderstandingReceipt."
+         if policy["policy"] == "required"
+         else "UnderstandingReceipt is skipped for this proven mechanical task."),
+        ("Restate the observable effect and intended use. Map every deliverables[i] "
+         "to acceptance_oracles[n] with the expected observation; cover every oracle "
+         "or mark it irrelevant with a Brief-backed reason."
+         if policy["policy"] == "required" else "Proceed under the frozen oracles."),
+        "",
         "## Candidate Lessons",
         "",
         _bullets([canonical_json(lesson) for lesson in packet.get("candidate_lessons", [])]),
@@ -390,6 +441,7 @@ def main(argv=None):
     compile_cmd.add_argument("--signals", help="JSON file of understanding signals")
     receipt_cmd = sub.add_parser("validate-understanding")
     receipt_cmd.add_argument("receipt")
+    receipt_cmd.add_argument("--packet", required=True)
     receipt_cmd.add_argument("--prior-conflicts", type=int, default=0)
     attempt_cmd = sub.add_parser("validate-attempt")
     attempt_cmd.add_argument("receipt")
@@ -404,7 +456,8 @@ def main(argv=None):
                 args.skill, signals,
             )
         elif args.command == "validate-understanding":
-            result = validate_understanding(read_json(args.receipt), args.prior_conflicts)
+            result = validate_understanding(
+                read_json(args.receipt), read_json(args.packet), args.prior_conflicts)
         elif args.command == "validate-attempt":
             result = validate_attempt(read_json(args.receipt))
         else:

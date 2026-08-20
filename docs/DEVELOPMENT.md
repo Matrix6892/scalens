@@ -3,9 +3,10 @@
 ## Scope
 
 The repository and product name is now **Orch**; this guide covers the Delegate
-Opus legacy compatibility adapter (Claude access is currently unavailable and
-the runtime is not currently running), while Orch's canonical orchestration
-skill lives at `plugins/deepseek-harness-orchestrator/`.
+Opus legacy compatibility adapter (currently available for bounded exact-Opus
+planning/challenge calls; H00 durable jobs remain blocked), while Orch's
+canonical orchestration skill lives at
+`plugins/deepseek-harness-orchestrator/`.
 
 This guide governs the **implemented Delegate Opus skill and MCP bridge**. The
 future Worker Orchestration product is still planning-only; its accepted

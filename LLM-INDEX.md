@@ -1,6 +1,6 @@
 # LLM reading router
 
-**Snapshot:** 2026-08-16
+**Snapshot:** 2026-08-21
 **Audience:** a model entering without conversation history
 **Goal:** load the smallest authoritative context needed for the current task.
 
@@ -22,7 +22,7 @@ demand, not a default prompt. After the three files above, choose one route.
 | --- | --- | --- |
 | Orchestrate work through Orch's current default substrate (DeepSeek Harness) | [Canonical orchestration skill](plugins/deepseek-harness-orchestrator/skills/orchestrate-deepseek-harness/SKILL.md), then the pinned plugin profiles | ADR-0039, the linked learning mechanism and exact Worker-cell receipts only when the packet needs them |
 | Record, validate or evaluate delegation learning evidence | [Learning mechanism](plugins/deepseek-harness-orchestrator/scripts/delegation_confidence.py) and its self-check | The local runtime-state event log and task-family evidence its records cite; never commit the log or load the whole corpus |
-| Maintain the legacy Delegate Opus bridge or skill (disabled compatibility adapter; Claude currently unavailable) | [Runtime skill contract](src/delegate-to-opus/SKILL.md), [development guide](docs/DEVELOPMENT.md), then the directly relevant runtime reference | Existing FUSE audit or source files named by the contract |
+| Maintain or use the optional Delegate Opus bridge or skill (bounded exact-Opus planning/challenge; H00 durability still blocked) | [Runtime skill contract](src/delegate-to-opus/SKILL.md), [development guide](docs/DEVELOPMENT.md), then the directly relevant runtime reference | Existing FUSE audit or source files named by the contract |
 | Discuss what Worker Orchestration should be | [Product Alignment](docs/product/worker-orchestration-product-alignment.md), accepted [Intent Amendment 0001](docs/product/worker-orchestration-intent-amendment-0001-plain-language-decisions.md), candidate [Intent Amendment 0002](docs/product/worker-orchestration-intent-amendment-0002-session-aware-local-product.md) | [PRD](docs/product/worker-orchestration-product-spec.md), relevant ADR and research |
 | Plan Worker Orchestration implementation | Complete the product route, then [agent-native foundation](docs/architecture/agent-native-engineering-foundation.md), [technical specification](docs/architecture/worker-orchestration-technical-spec.md), [executable plan](docs/architecture/worker-orchestration-executable-plan.md) | [Glossary](CONTEXT.md), relevant ADR and source-backed research |
 | Review a decision or understand its motivation | [ADR index](docs/adr/README.md), then the named ADR | The research or challenge/adjudication linked by that ADR |

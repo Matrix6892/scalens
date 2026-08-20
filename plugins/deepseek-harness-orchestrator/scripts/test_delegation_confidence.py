@@ -73,6 +73,26 @@ def v2(record):
     return upgraded
 
 
+def understood(record, status="aligned", verdict="accept", categories=None,
+               route="dsh-pro-native"):
+    upgraded = v2(record)
+    upgraded["brief_version"] = "orch-brief-v2"
+    upgraded["understanding"] = {
+        "initial_status": status,
+        "sol_verdict": verdict,
+        "rebrief_count": 1 if verdict == "rebrief" else 0,
+        "mismatch_categories": categories or [],
+        "repair_kind": "brief_clarified" if verdict == "rebrief" else "none",
+        "initial_receipt_digest": "c" * 64,
+        "final_receipt_digest": "d" * 64,
+        "packet_digest": "e" * 64,
+        "task_role": "critic",
+        "logical_parent_packet_id": "holdout-2",
+        "runtime_host_route_id": route,
+    }
+    return upgraded
+
+
 checks = []
 
 
@@ -180,6 +200,37 @@ else:
     bad_v2_rejected = False
 check("v2 missing route evidence is rejected", bad_v2_rejected)
 
+missing_understanding = v2(rec(13, 13))
+missing_understanding["brief_version"] = "orch-brief-v2"
+try:
+    score.validate_record(missing_understanding)
+except ValueError:
+    missing_understanding_rejected = True
+else:
+    missing_understanding_rejected = False
+check("brief v2 without understanding evidence is rejected",
+      missing_understanding_rejected)
+
+false_alignment = score.score_records(
+    [score.validate_record(understood(
+        rec(13, 14), verdict="rebrief", categories=["acceptance"]))],
+    score.parse_ts(NOW), EPOCH, score.STALE_DAYS).get("understanding_evidence", {})
+check("report crosses Worker status with Sol verdict and exposes false alignment",
+      false_alignment.get("initial_status_by_sol_verdict", {})
+      .get("aligned", {}).get("rebrief") == 1
+      and false_alignment.get("false_alignment") == 1)
+
+intent_rework = understood(
+    rec(13, 15, outcome="accepted_after_rework", escaped=1),
+    verdict="rebrief", categories=["intended_use"])
+intent_report = score.score_records(
+    [score.validate_record(intent_rework)], score.parse_ts(NOW), EPOCH,
+    score.STALE_DAYS)["understanding_evidence"].get("intent_mismatch_downstream", {})
+check("report links intent mismatch to rework and escaped defects",
+      intent_report.get("records") == 1
+      and intent_report.get("accepted_after_rework") == 1
+      and intent_report.get("escaped_defects") == 1)
+
 # Candidate Lessons are versioned and full-cost evidence can retain review,
 # waiting and provider cost without making any field mandatory when unknown.
 lesson_record = rec(16, 10)
@@ -204,6 +255,25 @@ check("full-cost evidence retains critic/wait/provider cost",
       normalized["cost"]["critic_s"] == 10.0
       and normalized["cost"]["waiting_s"] == 5.0
       and normalized["cost"]["provider_cost_usd"] == 0.0)
+
+understanding_cost = understood(rec(16, 11))
+understanding_cost["cost"] = {
+    "understanding_s": 2.5,
+    "understanding_input_tokens": 20,
+    "understanding_output_tokens": 10,
+}
+normalized_understanding_cost = score.validate_record(understanding_cost)["cost"]
+check("understanding latency and token cost remain observable",
+      normalized_understanding_cost.get("understanding_s") == 2.5
+      and normalized_understanding_cost.get("understanding_input_tokens") == 20
+      and normalized_understanding_cost.get("understanding_output_tokens") == 10)
+understanding_cost_report = score.score_records(
+    [score.validate_record(understanding_cost)], score.parse_ts(NOW), EPOCH,
+    score.STALE_DAYS)["understanding_evidence"].get("cost", {})
+check("understanding report aggregates latency and token cost",
+      understanding_cost_report.get("understanding_s") == 2.5
+      and understanding_cost_report.get("input_tokens") == 20
+      and understanding_cost_report.get("output_tokens") == 10)
 missing_version = rec(16, 11)
 missing_version["lesson"] = {
     "cause": "x", "falsifier": "x", "holdout": "x",

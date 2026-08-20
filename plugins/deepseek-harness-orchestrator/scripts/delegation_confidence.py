@@ -22,6 +22,19 @@ read-only legacy cohort. Version 2 adds exact route/Brief evidence:
   "context_digest": "...sha256...",      # v2 required
   "skill_digest": "...sha256...",        # v2 required
   "understanding_policy": "required",    # v2: required | skip
+  "understanding": {                     # required for orch-brief-v2
+    "initial_status": "aligned",         # aligned | needs_context | conflict
+    "sol_verdict": "accept",             # accept | rebrief | stop
+    "rebrief_count": 0,                  # 0 or 1
+    "mismatch_categories": [],           # fixed decision-bearing vocabulary
+    "repair_kind": "none",
+    "initial_receipt_digest": "...sha256...",
+    "final_receipt_digest": "...sha256...",
+    "packet_digest": "...sha256...",
+    "task_role": "critic",
+    "logical_parent_packet_id": "holdout-2",
+    "runtime_host_route_id": "native-codex-luna"
+  },
   "toolchain_epoch": "2026-08-16",        # required, non-empty string
   "outcome": "accepted_first_pass",       # accepted_first_pass |
                                           # accepted_after_rework | rejected
@@ -40,7 +53,9 @@ read-only legacy cohort. Version 2 adds exact route/Brief evidence:
     "wall_s": 1620.0, "input_tokens": 100, "output_tokens": 50,
     "cache_read_tokens": 9500000, "sol_review_s": 300.0,
     "critic_s": 120.0, "waiting_s": 20.0, "integration_s": 60.0,
-    "rework_s": 0.0, "provider_cost_usd": 0.0
+    "rework_s": 0.0, "provider_cost_usd": 0.0,
+    "understanding_s": 5.0, "understanding_input_tokens": 20,
+    "understanding_output_tokens": 10
   },
   "lesson": {                             # optional Candidate Lesson
     "version": "v1", "cause": "...", "falsifier": "...", "holdout": "...",
@@ -98,7 +113,10 @@ CLEAN_WORDING = "no observed defect under these gates/critic"
 OUTCOMES = ("accepted_first_pass", "accepted_after_rework", "rejected")
 STR_FIELDS = ("task_family", "model", "harness", "profile", "toolchain_epoch")
 INT_FIELDS = ("critic_findings_accepted", "critic_findings_rejected", "escaped_defects")
-COST_INT_FIELDS = ("input_tokens", "output_tokens", "cache_read_tokens")
+COST_INT_FIELDS = (
+    "input_tokens", "output_tokens", "cache_read_tokens",
+    "understanding_input_tokens", "understanding_output_tokens",
+)
 COST_NUM_FIELDS = (
     "wall_s",
     "sol_review_s",
@@ -107,12 +125,29 @@ COST_NUM_FIELDS = (
     "integration_s",
     "rework_s",
     "provider_cost_usd",
+    "understanding_s",
 )
 LESSON_FIELDS = ("version", "cause", "falsifier", "holdout", "expiry", "rollback")
 V2_STR_FIELDS = (
     "reasoning", "harness_release", "agent_mode", "brief_version",
     "context_digest", "skill_digest", "understanding_policy",
 )
+UNDERSTANDING_FIELDS = {
+    "initial_status", "sol_verdict", "rebrief_count", "mismatch_categories",
+    "repair_kind", "initial_receipt_digest", "final_receipt_digest",
+    "packet_digest", "task_role", "logical_parent_packet_id",
+    "runtime_host_route_id",
+}
+UNDERSTANDING_STATUSES = {"aligned", "needs_context", "conflict"}
+SOL_VERDICTS = {"accept", "rebrief", "stop"}
+MISMATCH_CATEGORIES = {
+    "goal", "outcome_vs_artifact", "intended_use", "scope", "context",
+    "constraints", "acceptance", "evidence", "authority",
+}
+REPAIR_KINDS = {
+    "none", "context_added", "brief_clarified", "scope_narrowed",
+    "oracle_fixed", "authority_escalated", "stopped",
+}
 
 
 def parse_ts(value):
@@ -150,6 +185,48 @@ def _nonneg_num(obj, field):
     return value
 
 
+def _sha256(obj, field):
+    value = _nonempty_str(obj, field)
+    if len(value) != 64 or any(char not in "0123456789abcdef" for char in value):
+        raise ValueError("%s must be a lowercase SHA-256 digest" % field)
+    return value
+
+
+def validate_understanding(obj):
+    if not isinstance(obj, dict) or set(obj) != UNDERSTANDING_FIELDS:
+        raise ValueError("understanding has unknown or missing fields")
+    initial_status = _nonempty_str(obj, "initial_status")
+    if initial_status not in UNDERSTANDING_STATUSES:
+        raise ValueError("understanding.initial_status is invalid")
+    sol_verdict = _nonempty_str(obj, "sol_verdict")
+    if sol_verdict not in SOL_VERDICTS:
+        raise ValueError("understanding.sol_verdict is invalid")
+    rebrief_count = obj.get("rebrief_count")
+    if isinstance(rebrief_count, bool) or rebrief_count not in (0, 1):
+        raise ValueError("understanding.rebrief_count must be 0 or 1")
+    categories = obj.get("mismatch_categories")
+    if (not isinstance(categories, list)
+            or any(not isinstance(item, str) or item not in MISMATCH_CATEGORIES
+                   for item in categories)
+            or len(categories) != len(set(categories))):
+        raise ValueError("understanding.mismatch_categories is invalid")
+    repair_kind = _nonempty_str(obj, "repair_kind")
+    if repair_kind not in REPAIR_KINDS:
+        raise ValueError("understanding.repair_kind is invalid")
+    normalized = {
+        "initial_status": initial_status,
+        "sol_verdict": sol_verdict,
+        "rebrief_count": rebrief_count,
+        "mismatch_categories": list(categories),
+        "repair_kind": repair_kind,
+    }
+    for field in ("initial_receipt_digest", "final_receipt_digest", "packet_digest"):
+        normalized[field] = _sha256(obj, field)
+    for field in ("task_role", "logical_parent_packet_id", "runtime_host_route_id"):
+        normalized[field] = _nonempty_str(obj, field)
+    return normalized
+
+
 def validate_record(obj):
     """Validate one event record; return a normalized dict or raise ValueError."""
     if not isinstance(obj, dict):
@@ -169,6 +246,10 @@ def validate_record(obj):
             rec[field] = _nonempty_str(obj, field)
         if rec["understanding_policy"] not in ("required", "skip"):
             raise ValueError("understanding_policy must be required or skip")
+        if rec["brief_version"] == "orch-brief-v2" and "understanding" not in obj:
+            raise ValueError("orch-brief-v2 requires understanding evidence")
+        if "understanding" in obj:
+            rec["understanding"] = validate_understanding(obj["understanding"])
     outcome = _nonempty_str(obj, "outcome")
     if outcome not in OUTCOMES:
         raise ValueError("outcome must be one of %s" % (OUTCOMES,))
@@ -286,6 +367,91 @@ def routing_recommendation(state, attempts):
     }
 
 
+def understanding_evidence(records):
+    matrix = {
+        status: {verdict: 0 for verdict in sorted(SOL_VERDICTS)}
+        for status in sorted(UNDERSTANDING_STATUSES)
+    }
+    route_mismatches = {}
+    cross_route = {}
+    evidence_records = []
+    for rec in records:
+        understanding = rec.get("understanding")
+        if not understanding:
+            continue
+        evidence_records.append(rec)
+        status = understanding["initial_status"]
+        verdict = understanding["sol_verdict"]
+        matrix[status][verdict] += 1
+        for category in understanding["mismatch_categories"]:
+            route_key = (
+                rec["model"], rec["harness"], rec["profile"],
+                understanding["runtime_host_route_id"],
+                understanding["task_role"], category,
+            )
+            route_mismatches[route_key] = route_mismatches.get(route_key, 0) + 1
+            pattern_key = (
+                understanding["task_role"], understanding["packet_digest"], category)
+            cross_route.setdefault(pattern_key, set()).add(
+                understanding["runtime_host_route_id"])
+    intent_records = [
+        rec for rec in evidence_records
+        if set(rec["understanding"]["mismatch_categories"])
+        & {"goal", "outcome_vs_artifact", "intended_use"}
+    ]
+    return {
+        "records": len(evidence_records),
+        "initial_status_by_sol_verdict": matrix,
+        "false_alignment": sum(
+            1 for rec in evidence_records
+            if rec["understanding"]["initial_status"] == "aligned"
+            and rec["understanding"]["sol_verdict"] in {"rebrief", "stop"}
+        ),
+        "pre_execution_oracle_mismatches": sum(
+            1 for rec in evidence_records
+            if set(rec["understanding"]["mismatch_categories"])
+            & {"acceptance", "evidence"}
+            and rec["understanding"]["sol_verdict"] in {"rebrief", "stop"}
+        ),
+        "intent_mismatch_downstream": {
+            "records": len(intent_records),
+            "accepted_after_rework": sum(
+                1 for rec in intent_records
+                if rec["outcome"] == "accepted_after_rework"),
+            "escaped_defects": sum(rec["escaped_defects"] for rec in intent_records),
+        },
+        "per_route_model_mismatches": [
+            {
+                "model": key[0], "harness": key[1], "profile": key[2],
+                "runtime_host_route_id": key[3], "task_role": key[4],
+                "mismatch_category": key[5], "count": count,
+            }
+            for key, count in sorted(route_mismatches.items())
+        ],
+        "cross_route_candidate_patterns": [
+            {
+                "task_role": key[0], "packet_digest": key[1],
+                "mismatch_category": key[2], "runtime_host_route_ids": sorted(routes),
+            }
+            for key, routes in sorted(cross_route.items()) if len(routes) > 1
+        ],
+        "cost": {
+            "records_with_cost": sum(1 for rec in evidence_records if "cost" in rec),
+            "understanding_s": sum(
+                rec.get("cost", {}).get("understanding_s", 0)
+                for rec in evidence_records),
+            "input_tokens": sum(
+                rec.get("cost", {}).get("understanding_input_tokens", 0)
+                for rec in evidence_records),
+            "output_tokens": sum(
+                rec.get("cost", {}).get("understanding_output_tokens", 0)
+                for rec in evidence_records),
+        },
+        "mutates_policy": False,
+        "promotion_owner": "sol",
+    }
+
+
 def score_records(records, now, current_epoch, stale_days):
     """Bucket validated records and derive per-family confidence + routing."""
     buckets = {}
@@ -334,6 +500,7 @@ def score_records(records, now, current_epoch, stale_days):
             "routing_owner": "sol",
             "security_lessons_do_not_change_routing": True,
         },
+        "understanding_evidence": understanding_evidence(records),
         "families": families,
         "records": len(records),
     }

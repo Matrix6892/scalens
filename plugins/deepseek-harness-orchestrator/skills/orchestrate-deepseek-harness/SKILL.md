@@ -11,7 +11,8 @@ DeepSeek Pro coordinates substantial delegated work by default — no user prefi
 is required; an explicit user request may override routing within safety
 limits. Models and harnesses are adapters behind replaceable seams, not
 hardcoded semantic roles. H00/Claude and the Delegate Opus legacy adapter are
-currently unavailable and are not part of the active runtime.
+not Worker routes: the optional exact-Opus bridge may provide bounded
+planning/challenge, while H00 durable jobs remain blocked.
 
 Use this skill when the user asks for DeepSeek, Harness, a Pro coordinator,
 overnight waves, or worker orchestration. No prefix is required: Pro
@@ -65,10 +66,15 @@ Use an `UnderstandingReceipt` before execution for a new task family, prior
 understanding failure, interdisciplinary work, medical/business meaning or an
 external effect. A precise verification, mechanical edit or proven repeat may
 skip it when no material trigger applies. Validate the shape with
-`brief_compiler.py validate-understanding`; Pro judges semantic alignment, and
-Sol retains acceptance. After one rebrief, a second conflict stops the branch.
-Never show routine paraphrases to the user; a genuinely new product decision
-still returns to the owner.
+`brief_compiler.py validate-understanding --packet <work-packet>`.
+`orch-brief-v2` requires the Worker to restate the observable effect and
+intended use, map every deliverable to a frozen acceptance oracle, and cover or
+Brief-justify the irrelevance of every oracle. Pro judges semantic alignment,
+and Sol returns `accept | rebrief | stop`; after one rebrief, a second mismatch
+stops the branch. Execution is a separate attempt bound to the accepted receipt
+digest. Never show routine paraphrases to the user; a genuinely new product
+decision still returns to the owner. Completion without fresh Sol-owned gate
+evidence remains `unverified`.
 
 For the pinned Harness, foreground subagent `output` is an array of typed
 objects. Persist only `type === "text"` entries before judging settlement; do
@@ -82,7 +88,13 @@ response contract changes.
 After Sol adjudicates a material delegation, record its outcome in Orch's local
 runtime-state JSONL ledger and validate it with
 `scripts/delegation_confidence.py`; `scripts/test_delegation_confidence.py`
-provides the deterministic host self-check. Never commit the ledger. One
+provides the deterministic host self-check. For `orch-brief-v2`, include the
+compact `understanding` block: initial Worker status, Sol verdict, rebrief
+count, fixed mismatch categories, repair kind, receipt/packet digests, task
+role, logical parent and runtime route. Use the report to compare false
+alignment, pre-execution oracle mismatches, added cost and repeated patterns by
+model/harness/task role. These are evidence for prospective Brief lessons, not
+an automatic score or promotion mechanism. Never commit the ledger. One
 anecdote never changes routing: with fewer than two
 comparable records the recommendation is always `no_change`, and every
 recommendation is prospective, Sol-owned and versioned — the mechanism never
