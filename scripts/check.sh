@@ -27,6 +27,7 @@ PYTHONDONTWRITEBYTECODE=1 python3 \
   "$repo_root/plugins/deepseek-harness-orchestrator/scripts/test_p00_checkpoint.py"
 PYTHONDONTWRITEBYTECODE=1 python3 "$repo_root/scripts/test-luna-runner.py"
 PYTHONDONTWRITEBYTECODE=1 python3 "$repo_root/scripts/test-opencode-durable.py"
+node --check "$repo_root/scripts/p00-source-epoch.mjs"
 "$repo_root/scripts/check-orch-identity.sh"
 python3 "$repo_root/plugins/deepseek-harness-orchestrator/scripts/validate_profiles.py"
 uv run --with pyyaml python "$validator" \
@@ -59,6 +60,8 @@ done
   npm test
   npm audit --audit-level=low
 )
+PYTHONDONTWRITEBYTECODE=1 python3 \
+  "$repo_root/plugins/deepseek-harness-orchestrator/scripts/test_p00_git_stage.py"
 
 uv run --with pyyaml python "$validator" "$skill_root"
 xmllint --noout "$skill_root/references/evals.xml"
@@ -73,4 +76,4 @@ fi
 
 git -C "$repo_root" diff --check
 
-print "GREEN: Orch confidence/understanding/P00 checkpoint/Luna/OpenCode-durable/identity/profile/plugin gates, shell and receipt checks, Rust fmt/test/clippy, TypeScript tests, npm audit, skill validation, XML, and $eval_count unique evals"
+print "GREEN: Orch confidence/understanding/P00 checkpoint+Git stage/Luna/OpenCode-durable/identity/profile/plugin gates, shell and receipt checks, Rust fmt/test/clippy, TypeScript tests, npm audit, skill validation, XML, and $eval_count unique evals"
