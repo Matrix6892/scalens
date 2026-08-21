@@ -1,10 +1,12 @@
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
 import {
+  chmod,
   lstat,
   mkdir,
   mkdtemp,
   readFile,
+  realpath,
   rm,
   stat,
   symlink,
@@ -56,6 +58,7 @@ import {
 } from "./policy.js";
 import { ProfileStore, type StoredEvent } from "./profile.js";
 import {
+  captureGitSourceEpoch,
   createIsolatedWorktree,
   inspectIsolatedWorktree,
   removeIsolatedWorktree,
@@ -1715,4 +1718,149 @@ test("refuses isolated write access for a non-Git directory", async (t) => {
       ),
     bridgeError("git_repository_required"),
   );
+});
+
+test("source epoch detects same-status content and HEAD changes", async (t) => {
+  const temporaryRoot = await mkdtemp(
+    path.join(os.tmpdir(), "orch-source-epoch-test-"),
+  );
+  t.after(async () => rm(temporaryRoot, { recursive: true, force: true }));
+  const sourceRoot = path.join(temporaryRoot, "source");
+  await mkdir(sourceRoot, { recursive: true });
+  await git(["init", "--quiet"], sourceRoot);
+  await writeFile(path.join(sourceRoot, "tracked.txt"), "committed\n");
+  await git(["add", "tracked.txt"], sourceRoot);
+  await git(
+    [
+      "-c",
+      "user.name=Bridge Test",
+      "-c",
+      "user.email=bridge-test@invalid",
+      "commit",
+      "--quiet",
+      "-m",
+      "initial",
+    ],
+    sourceRoot,
+  );
+
+  await writeFile(path.join(sourceRoot, "tracked.txt"), "dirty one\n");
+  await writeFile(path.join(sourceRoot, "notes.txt"), "untracked one\n");
+  const statusShape = await git(
+    ["status", "--porcelain=v1", "-z"],
+    sourceRoot,
+  );
+  const first = await captureGitSourceEpoch(sourceRoot);
+
+  await writeFile(path.join(sourceRoot, "tracked.txt"), "dirty two\n");
+  assert.equal(
+    await git(["status", "--porcelain=v1", "-z"], sourceRoot),
+    statusShape,
+  );
+  const trackedChanged = await captureGitSourceEpoch(sourceRoot);
+  assert.notEqual(trackedChanged, first);
+
+  await writeFile(path.join(sourceRoot, "notes.txt"), "untracked two\n");
+  assert.equal(
+    await git(["status", "--porcelain=v1", "-z"], sourceRoot),
+    statusShape,
+  );
+  const untrackedChanged = await captureGitSourceEpoch(sourceRoot);
+  assert.notEqual(untrackedChanged, trackedChanged);
+
+  await writeFile(path.join(sourceRoot, "head.txt"), "next commit\n");
+  await git(["add", "head.txt"], sourceRoot);
+  await git(
+    [
+      "-c",
+      "user.name=Bridge Test",
+      "-c",
+      "user.email=bridge-test@invalid",
+      "commit",
+      "--quiet",
+      "-m",
+      "advance head",
+      "--",
+      "head.txt",
+    ],
+    sourceRoot,
+  );
+  const headChanged = await captureGitSourceEpoch(sourceRoot);
+  assert.notEqual(headChanged, untrackedChanged);
+});
+
+test("isolated snapshot rejects a reverted source mutation", async (t) => {
+  const temporaryRoot = await mkdtemp(
+    path.join(os.tmpdir(), "orch-source-revert-test-"),
+  );
+  t.after(async () => rm(temporaryRoot, { recursive: true, force: true }));
+  const sourceRoot = path.join(temporaryRoot, "source");
+  const stateDir = path.join(temporaryRoot, "state");
+  const wrapperDir = path.join(temporaryRoot, "bin");
+  const workspaceId = "60000000-0000-4000-8000-000000000001";
+  const snapshotRoot = path.join(stateDir, "worktrees", workspaceId);
+  const sourceFile = path.join(sourceRoot, "notes.txt");
+  const counterFile = path.join(temporaryRoot, "source-ls-files-count");
+  await mkdir(sourceRoot, { recursive: true });
+  await mkdir(stateDir, { recursive: true });
+  await mkdir(wrapperDir, { recursive: true });
+  await git(["init", "--quiet"], sourceRoot);
+  const canonicalSourceRoot = await realpath(sourceRoot);
+  await writeFile(path.join(sourceRoot, "tracked.txt"), "committed\n");
+  await git(["add", "tracked.txt"], sourceRoot);
+  await git(
+    [
+      "-c",
+      "user.name=Bridge Test",
+      "-c",
+      "user.email=bridge-test@invalid",
+      "commit",
+      "--quiet",
+      "-m",
+      "initial",
+    ],
+    sourceRoot,
+  );
+  await writeFile(sourceFile, "stable source\n");
+
+  const wrapper = path.join(wrapperDir, "git");
+  await writeFile(
+    wrapper,
+    [
+      "#!/usr/bin/env node",
+      'const { spawnSync } = require("node:child_process");',
+      'const { existsSync, readFileSync, writeFileSync } = require("node:fs");',
+      `const sourceRoot = ${JSON.stringify(canonicalSourceRoot)};`,
+      `const snapshotRoot = ${JSON.stringify(snapshotRoot)};`,
+      `const sourceFile = ${JSON.stringify(sourceFile)};`,
+      `const counterFile = ${JSON.stringify(counterFile)};`,
+      "const args = process.argv.slice(2);",
+      'const result = spawnSync("/usr/bin/git", args, { stdio: "inherit" });',
+      'const at = args.indexOf("-C");',
+      "const target = at >= 0 ? args[at + 1] : null;",
+      'if (target === sourceRoot && args.includes("ls-files") && args.includes("--others")) {',
+      '  const count = existsSync(counterFile) ? Number(readFileSync(counterFile, "utf8")) + 1 : 1;',
+      '  writeFileSync(counterFile, String(count));',
+      '  if (count === 2) writeFileSync(sourceFile, "transient snapshot\\n");',
+      "}",
+      'if (target === snapshotRoot && args.includes("ls-files") && args.includes("--cached")) {',
+      '  writeFileSync(sourceFile, "stable source\\n");',
+      "}",
+      "process.exit(result.status ?? 1);",
+      "",
+    ].join("\n"),
+  );
+  await chmod(wrapper, 0o755);
+
+  const previousPath = process.env.PATH;
+  process.env.PATH = `${wrapperDir}:${previousPath ?? ""}`;
+  try {
+    await assert.rejects(
+      () => createIsolatedWorktree(sourceRoot, stateDir, workspaceId),
+      bridgeError("source_changed_during_snapshot"),
+    );
+  } finally {
+    if (previousPath === undefined) delete process.env.PATH;
+    else process.env.PATH = previousPath;
+  }
 });
