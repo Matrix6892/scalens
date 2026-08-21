@@ -2,10 +2,12 @@
 set -eu
 
 usage() {
-  echo "usage: $0 --workspace DIR [--write] [--code] [--skill NAME] [--brief FILE] [--local-unsafe] [--check] [--project-root DIR] [--] TASK" >&2
+  echo "usage: $0 --workspace DIR [--control-dir DIR] [--write] [--code] [--skill NAME] [--brief FILE] [--local-unsafe] [--check] [--project-root DIR] [--] TASK" >&2
 }
 
 workspace=
+control_dir=
+control_dir_explicit=0
 project_root=
 permission=read-only
 tools_mode=native
@@ -20,6 +22,12 @@ while [ "$#" -gt 0 ]; do
     --workspace)
       [ "$#" -ge 2 ] || { usage; exit 2; }
       workspace=$2
+      shift 2
+      ;;
+    --control-dir)
+      [ "$#" -ge 2 ] || { usage; exit 2; }
+      control_dir=$2
+      control_dir_explicit=1
       shift 2
       ;;
     --write)
@@ -78,6 +86,15 @@ done
 [ -n "$workspace" ] || { usage; exit 2; }
 [ -d "$workspace" ] || { echo "deepseek-worker: workspace does not exist: $workspace" >&2; exit 2; }
 workspace=$(CDPATH= cd -- "$workspace" && pwd -P)
+if [ "$control_dir_explicit" -eq 1 ]; then
+  [ -d "$control_dir" ] && [ ! -L "$control_dir" ] || {
+    echo "deepseek-worker: control directory must be a real non-symlink directory: $control_dir" >&2
+    exit 2
+  }
+  control_dir=$(CDPATH= cd -- "$control_dir" && pwd -P)
+else
+  control_dir=$workspace
+fi
 if [ -n "$brief_file" ]; then
   case "$brief_file" in
     /*) ;;
@@ -189,6 +206,36 @@ if [ "$local_unsafe" -eq 0 ]; then
       exit 2
       ;;
   esac
+  if [ "$control_dir_explicit" -eq 1 ]; then
+    case "$control_dir" in
+      "$cell_root"/*) ;;
+      *)
+        echo "deepseek-worker: control directory must stay under $cell_root" >&2
+        exit 2
+        ;;
+    esac
+    workspace_cell=${workspace#"$cell_root"/}
+    workspace_cell=${workspace_cell%%/*}
+    control_cell=${control_dir#"$cell_root"/}
+    control_cell=${control_cell%%/*}
+    [ "$workspace_cell" = "$control_cell" ] || {
+      echo "deepseek-worker: workspace and control directory must belong to the same managed cell" >&2
+      exit 2
+    }
+    protected_root=$(git -C "$workspace" rev-parse --show-toplevel 2>/dev/null || printf '%s' "$workspace")
+    case "$control_dir" in
+      "$protected_root"|"$protected_root"/*)
+        echo "deepseek-worker: control directory must be outside the Git task root" >&2
+        exit 2
+        ;;
+    esac
+    case "$protected_root" in
+      "$control_dir"|"$control_dir"/*)
+        echo "deepseek-worker: control directory must not contain the Git task root" >&2
+        exit 2
+        ;;
+    esac
+  fi
 fi
 
 if [ "$local_unsafe" -eq 1 ] && [ "${DEEPSEEK_HARNESS_ALLOW_LOCAL_UNSAFE:-}" != 1 ]; then
@@ -219,9 +266,9 @@ fi
 
 if [ "$local_unsafe" -eq 0 ]; then
   for trusted_dir in \
-    "$workspace/.tmp" \
-    "$workspace/.dsh-home" \
-    "$workspace/.rtk-raw"
+    "$control_dir/.tmp" \
+    "$control_dir/.dsh-home" \
+    "$control_dir/.rtk-raw"
   do
     [ ! -L "$trusted_dir" ] || {
       echo "deepseek-worker: refusing symlinked cell control path: $trusted_dir" >&2
@@ -235,7 +282,7 @@ if [ "$local_unsafe" -eq 0 ]; then
     }
   done
   [ ! -d "$worker_skill_dir" ] || chmod -R u+w "$worker_skill_dir"
-  mkdir -p "$workspace/.tmp" "$workspace/.dsh-home" "$skill_capsule_root" \
+  mkdir -p "$control_dir/.tmp" "$control_dir/.dsh-home" "$skill_capsule_root" \
     "$worker_skill_dir/ponytail" "$worker_skill_dir/rtk-evidence" \
     "$worker_skill_dir/orch-worker"
   cp "$ponytail_source" "$worker_skill_dir/ponytail/SKILL.md"
@@ -258,9 +305,9 @@ if [ "$local_unsafe" -eq 0 ]; then
     exit 2
   }
   "$nono_bin" profile validate --strict "$nono_profile" >/dev/null
-  probe_link=$workspace/.tmp/.deepseek-worker-secret-probe
-  probe_hardlink=$workspace/.tmp/.deepseek-worker-secret-hardlink-probe
-  probe_write=$workspace/.tmp/.deepseek-worker-write-probe
+  probe_link=$control_dir/.tmp/.deepseek-worker-secret-probe
+  probe_hardlink=$control_dir/.tmp/.deepseek-worker-secret-hardlink-probe
+  probe_write=$control_dir/.tmp/.deepseek-worker-write-probe
   trap 'rm -f "$probe_link" "$probe_hardlink" "$probe_write"' EXIT
   rm -f "$probe_link" "$probe_hardlink" "$probe_write"
   ln -sfn "$credential_env" "$probe_link"
@@ -269,7 +316,7 @@ if [ "$local_unsafe" -eq 0 ]; then
     --profile "$nono_profile" \
     --workdir "$workspace" \
     --allow-cwd \
-    --allow "$workspace/.tmp" \
+    --allow "$control_dir/.tmp" \
     --read "$harness_root" \
     --read "$node_runtime_root" \
     --read "$worker_skill_dir" \
@@ -312,7 +359,8 @@ fi
 if [ -n "$project_root" ]; then
   # Trusted-parent attribution receipt, written after workspace validation and
   # the security preflight but before any model could run.
-  "$script_dir/receipt-write.sh" --workspace "$workspace" --project-root "$project_root"
+  "$script_dir/receipt-write.sh" --workspace "$workspace" \
+    --receipt-dir "$control_dir" --project-root "$project_root"
 fi
 
 if [ "$check_only" -eq 1 ]; then
@@ -327,6 +375,7 @@ if [ "$check_only" -eq 1 ]; then
   echo "model=deepseek-v4-pro"
   echo "reasoning=max"
   echo "workspace=$workspace"
+  echo "control_dir=$control_dir"
   echo "permission=$permission"
   echo "tools_mode=$tools_mode"
   if [ "$local_unsafe" -eq 0 ]; then
@@ -350,23 +399,27 @@ else
 fi
 
 if [ "$local_unsafe" -eq 0 ]; then
-  export DSH_HOME="$workspace/.dsh-home"
-  export TMPDIR="$workspace/.tmp"
+  export DSH_HOME="$control_dir/.dsh-home"
+  export TMPDIR="$control_dir/.tmp"
   export RTK_TELEMETRY_DISABLED=1
-  export RTK_TEE_DIR="$workspace/.rtk-raw"
+  export RTK_TEE_DIR="$control_dir/.rtk-raw"
   mkdir -p "$RTK_TEE_DIR"
 
   tools_env=native
   [ "$tools_mode" = code ] && tools_env=code
 
   if [ "$permission" = workspace-write ]; then
-    set -- --allow "$workspace"
+    set -- \
+      --allow "$workspace" \
+      --allow "$control_dir/.dsh-home" \
+      --allow "$control_dir/.tmp" \
+      --allow "$control_dir/.rtk-raw"
   else
     set -- \
       --read "$workspace" \
-      --allow "$workspace/.dsh-home" \
-      --allow "$workspace/.tmp" \
-      --allow "$workspace/.rtk-raw"
+      --allow "$control_dir/.dsh-home" \
+      --allow "$control_dir/.tmp" \
+      --allow "$control_dir/.rtk-raw"
   fi
 
   # nono captures the real credential outside the sandbox and injects a

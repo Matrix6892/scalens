@@ -3,16 +3,22 @@
 set -eu
 
 usage() {
-  echo "usage: $0 --workspace DIR [--project-root DIR]" >&2
+  echo "usage: $0 --workspace DIR [--receipt-dir DIR] [--project-root DIR]" >&2
 }
 
 workspace=
+receipt_dir=
 project_root=
 while [ "$#" -gt 0 ]; do
   case "$1" in
     --workspace)
       [ "$#" -ge 2 ] || { usage; exit 2; }
       workspace=$2
+      shift 2
+      ;;
+    --receipt-dir)
+      [ "$#" -ge 2 ] || { usage; exit 2; }
+      receipt_dir=$2
       shift 2
       ;;
     --project-root)
@@ -39,6 +45,12 @@ done
 }
 
 workspace=$(CDPATH= cd -- "$workspace" && pwd -P)
+[ -n "$receipt_dir" ] || receipt_dir=$workspace
+[ -d "$receipt_dir" ] && [ ! -L "$receipt_dir" ] || {
+  echo "receipt-write: receipt directory must be a real non-symlink directory: $receipt_dir" >&2
+  exit 2
+}
+receipt_dir=$(CDPATH= cd -- "$receipt_dir" && pwd -P)
 project_root=$(CDPATH= cd -- "$project_root" && pwd -P)
 workstream=$(basename "$workspace")
 
@@ -53,7 +65,7 @@ for value in "$project_root" "$workstream"; do
 done
 escape() { printf '%s' "$1" | sed 's/\\/\\\\/g; s/"/\\"/g'; }
 
-receipt="$workspace/.session-command-center-project.json"
+receipt="$receipt_dir/.session-command-center-project.json"
 temporary="$receipt.tmp.$$"
 trap 'rm -f "$temporary"' EXIT
 printf '{"schema_version":1,"project_root":"%s","workstream":"%s"}\n' \
