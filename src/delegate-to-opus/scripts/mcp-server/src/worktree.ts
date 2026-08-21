@@ -340,13 +340,30 @@ export async function createIsolatedWorktree(
     ]);
     created = true;
 
-    const trackedPatch = (
-      await runGit(["-C", sourceRoot, "diff", "--binary", "HEAD", "--"])
+    const stagedPatch = (
+      await runGit(["-C", sourceRoot, "diff", "--binary", "--cached", "HEAD", "--"])
     ).stdout;
-    if (trackedPatch.length) {
+    if (stagedPatch.length) {
+      await runGit(
+        [
+          "-C",
+          worktreePath,
+          "apply",
+          "--index",
+          "--whitespace=nowarn",
+          "--binary",
+          "-",
+        ],
+        { stdin: stagedPatch },
+      );
+    }
+    const unstagedPatch = (
+      await runGit(["-C", sourceRoot, "diff", "--binary", "--"])
+    ).stdout;
+    if (unstagedPatch.length) {
       await runGit(
         ["-C", worktreePath, "apply", "--whitespace=nowarn", "--binary", "-"],
-        { stdin: trackedPatch },
+        { stdin: unstagedPatch },
       );
     }
     await copyUntrackedFiles(sourceRoot, worktreePath);
