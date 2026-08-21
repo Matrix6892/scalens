@@ -1598,7 +1598,9 @@ test("copies a dirty repository into an isolated baseline and finalizes by finge
 
   await writeFile(path.join(sourceRoot, "tracked.txt"), "dirty unstaged\n");
   await writeFile(path.join(sourceRoot, "staged.txt"), "dirty staged\n");
+  await writeFile(path.join(sourceRoot, "staged-new.txt"), "new staged context\n");
   await git(["add", "staged.txt"], sourceRoot);
+  await git(["add", "staged-new.txt"], sourceRoot);
   await writeFile(path.join(sourceRoot, "notes.txt"), "untracked context\n");
   const sourceStatusBefore = await git(
     ["status", "--porcelain=v1", "-z"],
@@ -1617,6 +1619,10 @@ test("copies a dirty repository into an isolated baseline and finalizes by finge
   assert.equal(
     await readFile(path.join(isolated.path, "staged.txt"), "utf8"),
     "dirty staged\n",
+  );
+  assert.equal(
+    await readFile(path.join(isolated.path, "staged-new.txt"), "utf8"),
+    "new staged context\n",
   );
   assert.equal(
     await readFile(path.join(isolated.path, "notes.txt"), "utf8"),
