@@ -37,11 +37,13 @@ for script in \
   "$repo_root/scripts/check-orch-identity.sh" \
   "$repo_root/scripts/receipt-write.sh" \
   "$repo_root/scripts/run-deepseek-harness-worker.sh" \
-  "$repo_root/scripts/test-receipt.sh"
+  "$repo_root/scripts/test-receipt.sh" \
+  "$repo_root/scripts/test-worker-control-dir.sh"
 do
   sh -n "$script"
 done
 "$repo_root/scripts/test-receipt.sh"
+"$repo_root/scripts/test-worker-control-dir.sh"
 
 (
   cd "$preview_root"
