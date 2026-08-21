@@ -23,6 +23,8 @@ PYTHONDONTWRITEBYTECODE=1 python3 \
   "$repo_root/plugins/deepseek-harness-orchestrator/scripts/test_delegation_confidence.py"
 PYTHONDONTWRITEBYTECODE=1 python3 \
   "$repo_root/plugins/deepseek-harness-orchestrator/scripts/test_brief_compiler.py"
+PYTHONDONTWRITEBYTECODE=1 python3 \
+  "$repo_root/plugins/deepseek-harness-orchestrator/scripts/test_p00_checkpoint.py"
 PYTHONDONTWRITEBYTECODE=1 python3 "$repo_root/scripts/test-luna-runner.py"
 PYTHONDONTWRITEBYTECODE=1 python3 "$repo_root/scripts/test-opencode-durable.py"
 "$repo_root/scripts/check-orch-identity.sh"
@@ -71,4 +73,4 @@ fi
 
 git -C "$repo_root" diff --check
 
-print "GREEN: Orch confidence/understanding/Luna/OpenCode-durable/identity/profile/plugin gates, shell and receipt checks, Rust fmt/test/clippy, TypeScript tests, npm audit, skill validation, XML, and $eval_count unique evals"
+print "GREEN: Orch confidence/understanding/P00 checkpoint/Luna/OpenCode-durable/identity/profile/plugin gates, shell and receipt checks, Rust fmt/test/clippy, TypeScript tests, npm audit, skill validation, XML, and $eval_count unique evals"
