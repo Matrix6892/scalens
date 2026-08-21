@@ -4,9 +4,9 @@
 > реализацию самым экономичным агентам, которые способны пройти неизменённую
 > планку качества.
 
-**Orch** — оркестрация и приёмка работы агентов: единственный оркестратор и
-владелец приёмки — **Sol (ChatGPT/GPT-5.6)**; текущий рабочий субстрат по
-умолчанию — **DeepSeek Harness** (Pro координирует существенную
+**Orch** — оркестрация и приёмка работы агентов: единственный корневой
+оркестратор и владелец финальной приёмки — **Sol (ChatGPT/GPT-5.6)**; текущий
+рабочий субстрат по умолчанию — **DeepSeek Harness** (Pro координирует существенную
 делегированную работу без специального префикса); модели и harness'ы —
 сменяемые адаптеры, а не навсегда закреплённые семантические роли.
 
@@ -16,6 +16,11 @@
 Claude.ai Max. Его synchronous bridge работает, но H00 durable-job transport
 ещё не доказан. Рядом лежит проектирование следующего продукта —
 **Worker Orchestration**. Это связанные, но разные вещи.
+
+Отдельного «обычного нового Delegate Opus» нет: имя относится к legacy
+compatibility adapter. Основной текущий продуктовый маршрут — Orch с Sol и
+DeepSeek Harness; будущая Worker Orchestration platform описана ниже и не
+получает authority legacy bridge автоматически.
 
 После чтения этой страницы новый участник должен уметь отличить уже работающий
 модуль от будущего продукта и выбрать правильный маршрут по документации.
@@ -38,6 +43,14 @@ Worker Orchestration помогает человеку и сильной мод�
 Маршрут выбирается
 не по минимальной цене вызова, а по минимальной полной стоимости результата,
 который прошёл заранее зафиксированную планку качества.
+
+Перед широким H1 сначала должен пройти **P00 Proof Slice**: одна реальная задача
+идёт от Product Alignment и безопасной отдельной копии source до Worker
+Understanding, проверок, дешёвой независимой критики, Sol acceptance,
+проверенного локального commit и Closure. P00 не выполняет push/PR/merge/deploy
+и не сокращает H1. Внутри route может быть N временных coordinator/Worker
+уровней, но Sol остаётся root/final authority, а каждый уровень должен окупать
+полную coordination cost и получать minimum-sufficient context.
 
 MVP является полноценным локальным приложением, а не только командой в одном
 чате. Один project может содержать 50–60 Codex/OpenCode/Hermes/Pi/Claude sessions:
@@ -97,6 +110,10 @@ flowchart LR
 Все части движутся в одну сторону: увеличить полезный результат на единицу
 полной стоимости, не снижая принятую планку качества и безопасности.
 
+P00 доказывает эту цепочку только до локального commit. Полный H1 сохраняет всю
+диаграмму, включая Session Manager, remote Git/PR/merge, disposable preview,
+skills, learning, GEPA и measured scaling.
+
 ## Как не потерять проект между десятками сессий
 
 Папка и название чата не являются памятью проекта. Приложение различает
@@ -109,10 +126,10 @@ parent/fork/dependency связи и отдельно хранит состоя�
 автоматически в новый context и не переписывается задним числом.
 
 Archive — обычное завершение, которое убирает шум и сохраняет registry,
-принятые решения и незакрытые обязательства. Чтобы честно назвать его полностью
-обратимым, осталось выбрать продуктовую политику: копировать исходную переписку
-в локальный неизменяемый архив или хранить ссылку на данные провайдера с риском
-их потери. Delete — отдельное трудное действие: приложение показывает только
+принятые решения и незакрытые обязательства. Для текущего Preview принята
+immutable локальная raw-transcript snapshot с digest, видимым размером, export
+и cleanup; provider transcript никогда не редактируется. Delete — отдельное
+трудное действие: приложение показывает только
 записанные children, jobs, worktrees, effects, решения и обязательства, а
 неразобранную переписку помечает как неизвестный риск. Пока этот риск не снят,
 provider delete блокируется. Ни одна native recursive delete не проходит
@@ -140,9 +157,10 @@ provider delete блокируется. Ни одна native recursive delete н
   плана, приёмки, интеграции и изменения живой политики.
 - Дополнительные сильные модели, включая **Opus**, подключаются там, где
   гетерогенный взгляд окупает стоимость: архитектура, challenge плана,
-  независимая проверка или редкий сложный разбор. Доступ к Claude сейчас
-  отсутствует, поэтому Delegate Opus остаётся отключённым/опциональным
-  адаптером совместимости и не запускается.
+  независимая проверка или редкий сложный разбор. Bounded exact
+  `claude-opus-5` planning/challenge через Claude.ai Max сейчас работает;
+  Delegate Opus остаётся опциональным legacy adapter, а H00 durable
+  disconnect/reconnect transport всё ещё не доказан.
 - Недорогие модели разных производителей получают роли Builder, Critic,
   исследователя фактов или ремонтника по фактической эффективности, а не
   навсегда. Сегодня текущий субстрат по умолчанию — DeepSeek Harness: Pro
@@ -153,6 +171,10 @@ provider delete блокируется. Ни одна native recursive delete н
 - Каждый Worker получает один разрешённый Brief, свежий ограниченный контекст,
   изолированное рабочее место и проверку, которую можно выполнить без автора
   задания. Воркер не угадывает приоритет между противоречивыми указаниями.
+- Подчинённый actor может временно координировать children только внутри frozen
+  parent scope, routes, authority и cumulative budget. Родитель передаёт
+  Context Capsule, relevant failures и exact evidence handles; важный raw log
+  остаётся recoverable, но не загружается целиком на каждый уровень.
 - Работа одного дешёвого провайдера проходит реальную критику другого. Sol
   проверяет и код, и критику, а затем решает, чему действительно стоит учиться.
 - Повторяющиеся доказанные ошибки превращаются не в вечные запреты, а в
@@ -212,19 +234,15 @@ Modernized PDL Approach for Ada Software Development
 
 | Часть | Статус сегодня | Граница |
 | --- | --- | --- |
-| Orch | Sol (ChatGPT/GPT-5.6) — единственный оркестратор и владелец приёмки; pinned DeepSeek Harness RC7 — текущий субстрат. Работают versioned manifests, cache-friendly Brief compiler, adaptive UnderstandingReceipt, per-actor AttemptReceipt и локальный confidence ledger | Ночная автоматизация не включена. Один пилот не меняет routing: рекомендации только prospective/Sol-owned/versioned; H00/Claude недоступен |
-| Delegate Opus | Реализованный TypeScript/MCP skill — отключённый/опциональный адаптер совместимости | Доступ к Claude (exact Opus 5 через Claude.ai Max) сейчас недоступен; live-запуски не выполняются. Нельзя заявлять, что runtime Delegate Opus сейчас запускается |
+| Orch | Sol (ChatGPT/GPT-5.6) — единственный root orchestrator и владелец финальной приёмки; pinned DeepSeek Harness RC7 — текущий субстрат. Работают versioned manifests, cache-friendly Brief compiler, adaptive UnderstandingReceipt, per-actor AttemptReceipt и локальный confidence ledger | Ночная автоматизация не включена. Один пилот не меняет routing: рекомендации только prospective/Sol-owned/versioned; H00 durable transport не доказан |
+| Delegate Opus | Реализованный TypeScript/MCP legacy compatibility adapter; bounded exact `claude-opus-5` planning/challenge через Claude.ai Max работает | H00 durable disconnect/reconnect transport не доказан; bridge не является Worker route и не получает auto-merge/push/PR/deploy authority |
 | DeepSeek Harness connector | Квалифицирован exact `dsh-v0.1.0-rc.7`: Pro/max, Flash/max subagents, native standard-equivalent и code PTC-equivalent, cell-local skills, durable usage/cache evidence и hostile credential probes. Пилот «Наука» прошёл понимание → четыре Flash-аудита → one-line patch → независимую Flash-критику → Sol-приёмку | Web `minimal` и `cordis/creation` пока `declared_unproven`; headless continuation того же Worker не доказан. Запись только в disposable cell, credentials остаются за proxy; это не reconnectable Job API, deploy-контур или полный Worker runtime |
-| Worker Orchestration | Candidate v3 Product Understanding, ADR, source-backed session/pilot research и agent-grabbable technical plan; реализован только read-only Session Command Center Preview | Delivery-границы закрыты; holistic recognition ждёт выбора raw-history ownership и lifecycle scope для Hermes/Pi/Claude, а implementation — отдельного окончания planning-only. Local app, Rust runtime, Workers, Execution Cells, Git Autopilot и GEPA promotion не реализованы |
+| Worker Orchestration | Accepted v4 Product Alignment/IA-0001–0003, ADR и agent-grabbable plan; реализован только ограниченный Session Command Center Preview поверх Codex + DeepSeek sources | P00 и H1 остаются planning-only. Full Rust runtime, H00, Execution Cells, Git Autopilot, deploy и GEPA promotion не реализованы; P00 после отдельного разрешения должен первым доказать путь до локального commit |
 
 Нельзя выдавать будущую спецификацию за текущее поведение Orch или Delegate
-Opus. Доступ к Claude недоступен — не заявляйте, что runtime Delegate Opus
-сейчас запускается. Ночная автоматизация выключена. Нельзя
-начинать реализацию Worker Orchestration, пока Product Owner содержательно не
-распознает целостную candidate-v3 сдачу понимания и отдельно не завершит
-planning-only режим для конкретного объёма работ. Ранний durable-job hardening
-Delegate Opus уже выбран первым implementation slice, но он также требует
-явного разрешения на этот scope.
+Opus. Bounded synchronous Opus call не доказывает H00 reconnect. Ночная
+автоматизация выключена. Product intent принят в v4, но P00/H1 implementation
+по-прежнему требует отдельного явного разрешения на конкретный scope.
 
 ## Куда идти дальше
 
@@ -242,7 +260,8 @@ Delegate Opus уже выбран первым implementation slice, но он �
   contract](src/delegate-to-opus/SKILL.md).
 - Продуктовый смысл Worker Orchestration: [Product
   Alignment](docs/product/worker-orchestration-product-alignment.md), затем
-  [candidate Intent Amendment 0002](docs/product/worker-orchestration-intent-amendment-0002-session-aware-local-product.md)
+  [accepted Intent Amendment 0002](docs/product/worker-orchestration-intent-amendment-0002-session-aware-local-product.md),
+  [accepted Intent Amendment 0003](docs/product/worker-orchestration-intent-amendment-0003-proof-slice-and-economic-delegation.md)
   и [PRD](docs/product/worker-orchestration-product-spec.md).
 - Архитектура и план реализации: [agent-native
   foundation](docs/architecture/agent-native-engineering-foundation.md),

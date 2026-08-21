@@ -1,9 +1,9 @@
 # Worker Orchestration — техническая архитектура, спецификация и evidence-based MVP roadmap
 
-**Статус:** согласованная архитектурная основа candidate v3; delivery-границы
-закрыты, raw-history ownership и Hermes/Pi/Claude lifecycle scope остаются Product
-Owner choices, production implementation ещё не начат
-**Дата среза:** 2026-08-09
+**Статус:** согласованная архитектурная основа accepted v4; Session Command
+Center Preview реализован, P00 и H1 production implementation остаются
+planning-only
+**Дата среза:** 2026-08-21
 **Область:** будущий отдельный продукт Worker Orchestration. Текущий Delegate Opus остаётся самостоятельным TypeScript/MCP-модулем и не получает описанную здесь Git- или Worker-authority автоматически.
 
 **Основной читатель:** Sol и implementation-агенты, которым нужно построить
@@ -12,9 +12,9 @@ Owner choices, production implementation ещё не начат
 [Product Alignment](../product/worker-orchestration-product-alignment.md) и
 [agent-native engineering foundation](agent-native-engineering-foundation.md),
 который определяет смысл boundaries, Context Capsules и executable contracts.
-**Действие после чтения:** до целостного candidate-v3 recognition и отдельного
-окончания planning-only phase только проверять и уточнять спецификацию. Затем выбрать один
-незаблокированный vertical slice из
+**Действие после чтения:** до отдельного окончания planning-only phase только
+проверять и уточнять спецификацию. После разрешения сначала выбрать P00 либо
+один незаблокированный vertical slice из
 [исполняемого плана](worker-orchestration-executable-plan.md), получить его
 точные inputs/outputs/gates и реализовать, не расширяя authority или scope.
 
@@ -75,6 +75,14 @@ tenant/project/policy namespace и уже имеет export/delete/storage seams
 полный lifecycle cost сравнивается с downstream accepted outcome после
 неизменяемого Quality Contract, поэтому экономия не может купить худшее
 качество, а лишнее «качество ради качества» не становится вечной ceremony.
+
+До широкого H1 отдельный P00 использует текущий Orch substrate, чтобы доказать
+один real path от Git/source snapshot и двух reverse brief до checked local
+commit и Closure. Он не засчитывает H00/S00–S10. Внутри любого route роли
+относительны: Sol остаётся единственным root/final authority, а bounded
+coordinator может создавать children только внутри frozen parent packet.
+Глубина и progressive context relay являются измеряемыми полями существующих
+Route/Packet/Capsule/Request/Attempt/Value records, а не новым сервисом.
 
 ## 2. Обоснование архитектуры
 
@@ -181,10 +189,10 @@ tenant/project/policy namespace и уже имеет export/delete/storage seams
 | Actor или subsystem | Владеет | Никогда не владеет |
 | --- | --- | --- |
 | **Product Owner** | Принятием Product Alignment через recognizable scenario/consequence, consequential boundary, `real_required` product promises, material Intent Amendment и допустимого residual product effect | Доказательством runtime identity/sandbox/test result, терминологическим экзаменом, автоматическим принятием Sol interpretation |
-| **Sol** | Формулировкой plain-language Decision Card/Product Intent Snapshot, переводом decision-bearing terms, Product Quality Baseline, Plan/Context Map, Delivery Route Portfolio, planner topology, Worker/harness selection, GateBundle acceptance, semantic conflicts, acceptance, integration meaning, policy/boundary promotion and effect intent | Принятием собственного Product Alignment, трактовкой jargon-only prose/generic assent как authority, закрытием `real_required` promise на fake, исполнением непроверенного shell как доказательством, выбором unproven backend, делегированием final authority, двумя concurrent authority holders |
+| **Sol** | Единственной root/final authority: plain-language Decision Card/Product Intent Snapshot, Product Quality Baseline, Plan/Context Map, Delivery Route Portfolio, Worker/harness/topology selection, GateBundle acceptance, semantic conflicts, final acceptance/integration, policy/boundary promotion and effect intent | Принятием собственного Product Alignment, трактовкой jargon-only prose/generic assent как authority, закрытием `real_required` promise на fake, исполнением непроверенного shell как доказательством, выбором unproven backend, делегированием final authority, двумя concurrent authority holders |
 | **Rust kernel** | Identity, state transitions, hashes, leases, capability intersection, Capsule/gate closure/evidence, deterministic gates, Integration Queue, effect preconditions и receipts | Product judgment, prose self-review, самостоятельным ослаблением policy |
 | **Planner/Opus** | Candidate architecture, independent view или challenge | Принятием плана, live routing, code acceptance, Git effects |
-| **Worker** | Реализацией одного brief и worker-claimed evidence | Общим Git, remote credentials, принятием своей работы, policy mutation |
+| **Coordinator / Worker** | Bounded child coordination либо реализацией одного brief и actor-claimed evidence в frozen parent envelope | Расширением parent scope/budget/routes/authority, общим Git, remote credentials, принятием своей ветки, GateBundle или policy mutation |
 | **Peer Critic** | Дешёвой evidence-backed критикой immutable Change Artifact | Acceptance, самостоятельным обучением Builder или active Critic Policy |
 | **GEPA sidecar** | Offline proposal/search над frozen dataset | Live calls без Rust mediation, safety changes, routing live work, promotion |
 | **Host Adapter** | Переводом typed invocation в конкретный harness и доказательствами capability/effective execution | Provider fallback, скрытой оплатой, расширением authority, canonical state или business policy |
@@ -342,18 +350,18 @@ published mechanical contracts. Эта таблица является вычи�
 | **Invariant Catalog + Contract/Test Portfolio** | Requirement-linked behavioral/state invariants and their cheapest sufficient example, consumer-contract, property/model, architecture, effect or frozen-rubric gates, including authoritative owner and traceability |
 | **Context Capsule** | Immutable minimum-sufficient contracts, invariants, explicit excluded-surface claims, coverage digest, test handles, allowed source, dependency views, repository facts, Skill Capsules, calibrated budget and request policy for one Work Packet |
 | **Context Request + Policy** | Missing artifact/surface, blocked acceptance ID and smallest scope; finite request/surface/cumulative-addendum budgets, exact deterministic-supply allowlist, repeat/overlap rule, demand estimate and terminal Sol rebrief/replan action |
-| **Delivery Route Candidate** | Full topology/harness/context/cell/validation/integration/effect path for one accepted Plan/Slice DAG, recomputed resource, quota и Sol-adjudication demand, latency/failure assumptions, decisive dimension, feasibility result и comparison evidence |
+| **Delivery Route Candidate** | Full topology/harness/context/cell/validation/integration/effect path for one accepted Plan/Slice DAG; topology nodes/edges, logical parent and actual runtime host, relative actor role, exact model/harness/reasoning/skills, finite depth/descendant budget and subdelegation envelope; simplest admissible baseline, expected value, uncertainty/expiry, recomputed resource/quota/Sol-adjudication demand, latency/failure assumptions, decisive dimension, feasibility result and comparison evidence |
 | **Open Product Decision** | Unresolved product alternatives, affected artifacts/effects, provenance, blocking scope и resolution authority |
 | **Execution Slice** | Vertical outcome, dependencies, source epoch, write/output ownership, constraints, worker route, skills, tests, evidence output, replan triggers |
 | **Worker Brief** | Один resolved objective с boundaries, exact inputs, done criteria, stop conditions и no competing policy fragments |
-| **Work Packet** | Immutable Slice/Brief plus author-independent acceptance oracle, Context Capsule, finite Attempt budget, maximum blast radius, rollback/compensation plan, exact Worker/model/harness identity, declared Attempt authority, evidence-provenance policy, no-human-dependency proof and typed unexpected-dependency stop |
+| **Work Packet** | Immutable Slice/Brief plus root/parent packet and attempt lineage, relative role, bounded subdelegation scope/routes/depth/descendant budget, unchanged root intent/Quality Contract/GateBundle digests, author-independent acceptance oracle, Context Capsule, finite Attempt budget, maximum blast radius, rollback/compensation plan, exact Worker/model/harness identity, declared Attempt authority, evidence-provenance policy, no-human-dependency proof and typed unexpected-dependency stop |
 | **Skill Capsule** | Exact approved bytes, source/materialized digests, compatibility, effect report, read-only run view и activation evidence |
 | **Harness Capability Manifest** | Exact provider/model/harness/adapter/safety identities, demand-driven capability states, probe receipts, manifest digest и invalidation boundary |
 | **Harness Invocation Plan** | Sol-selected typed native operation, reasoning, tools, skills, session/context/compaction, subagent, liveness, safety и required-receipt settings |
 | **Safety Envelope** | Пересечение requested и permitted capabilities, backend identity, resource/time budget, denied capabilities и conformance result |
 | **Shell Containment Profile** | Exact harness/provider endpoint, no-repository mount proof, credential/Keychain broker boundary, tool-broker coverage, redaction, process/resource limits и hostile receipts |
 | **Orchestrator Handoff Capsule** | From/to Sol Epoch, authority lease state, objective, accepted artifact/policy identities, unresolved decisions, evidence links, rejected constraints, next safe action и source-verification result |
-| **Worker Attempt** | Worker/harness/release/policy/manifest/Invocation Plan identities, requested и effective invocation, degradation events, lease, heartbeat, terminal state и evidence links |
+| **Worker Attempt** | Logical parent packet/attempt and actual runtime host; actor role, exact model/harness/reasoning/skills/policy/manifest/Invocation Plan identities; context supplied/requested, requested/effective invocation, degradation, checks, Critic/repair, complete cost, lease, heartbeat, terminal state and durable evidence links |
 | **Change Artifact** | Kernel-captured tree/patch identity, baseline, changed outputs, raw validator evidence и Worker claims отдельно |
 | **Critique Artifact** | Immutable target digest, finding IDs, evidence/location, severity, proposed check/fix и uncertainty |
 | **Adjudication Record** | Sol verdict по работе и каждому finding: accepted, false, missed, unresolved; causes и Candidate Lessons |
@@ -366,7 +374,7 @@ published mechanical contracts. Эта таблица является вычи�
 | **Product Quality Baseline + Quality Contract** | Versioned Sol-owned product guarantees; any weakening produces explicit ProductBaselineRelaxation/new cohort. Contract freezes outcome, criteria, GateBundles, heterogeneous criticism, Sol adjudication, severity and invariant floors; all comparison arms share one digest, while any hidden/typed relaxation cannot support promotion |
 | **Cost Ledger** | Planning, Worker, Critic, Sol review as both cost and capacity demand, Verification Debt wait/expiry, quota opportunity, latency, machine/cell, retry/rework, integration, effects/failure/rollback и amortized maintenance cost с provenance |
 | **Outcome Record** | Accepted scope, first-pass acceptance, defects/rework/rollback, late intent/terminology correction, comprehension evidence rung and user intervention, completed-but-unvalidated Verification Debt, time-to-usable result, observation window, provisional/closed state, later defect links и blinded/randomized/unblinded adjudication mode; proxy activity хранится отдельно |
-| **Mechanism Value Record** | Optional mechanism, scope, shared Product Baseline/Quality Contract, comparable cohort, causal hypothesis, complete marginal cost, outcome delta, uncertainty/counterevidence, ledger comparison, decision, stale behavior, release expiry and rollback |
+| **Mechanism Value Record** | Optional mechanism including topology/delegation depth, scope, shared Product Baseline/Quality Contract, simplest admissible baseline, comparable cohort, causal hypothesis, complete marginal cost, outcome delta, uncertainty/counterevidence, ledger comparison, `keep | narrow | remove | bounded_experiment`, stale behavior, release expiry and rollback |
 | **Adjudication Capacity Record** | Current Sol Epoch budget for plan/rubric/context-request decisions and per-artifact/per-finding verdicts, wait/backpressure, batch identity and handoff pressure; batching never removes individual verdicts |
 | **Architecture Fitness Record** | Source/Change-bound dependency, contract compatibility, ownership, traceability, adapter conformance, Capsule integrity and authoritative-gate results; size/churn remain diagnostics |
 | **Context Friction Record** | Provenance-bound required Context Request/out-of-bound read, unclear contract, cross-context edit, missing invariant, unused context or abstraction cost observation |
@@ -595,6 +603,25 @@ Cross-provider diversity используется намеренно, но counc
 ритуалом. Sol принимает или отклоняет каждый contribution и замораживает один
 Plan Artifact.
 
+После принятия плана topology может иметь N bounded уровней. Actor получает
+роль coordinator/executor/Critic/repair относительно packet; модель и harness
+не кодируют роль. Coordinator создаёт child packet только через parent
+subdelegation envelope и не может менять root intent, Quality Contract,
+GateBundle, writable/output surface, cumulative budget или final authority.
+Каждый исполняющий actor проходит adaptive Understanding Gate отдельно.
+
+Новый уровень выбирается через existing Delivery Route + Mechanism Value
+contracts: expected reduction of source search, context, rework or Sol review
+либо accepted-quality gain должен превышать coordination, latency, integration
+and failure cost. Sparse evidence даёт bounded fixture/shadow experiment, not
+productive-route degradation. Release change делает affected depth claim stale.
+
+`ContextRelay` как отдельный artifact отсутствует. Parent Work Packet и Context
+Capsule передают frozen oracles, exact handles, relevant failures, skills и
+explicit exclusions; typed Context Request использует один cumulative addendum
+budget; Attempt Receipt возвращает structured result/cost/findings и durable
+raw-evidence handles. Завершение actor освобождает live context, но не evidence.
+
 ### 8.3 Plan Gate и slicing
 
 Gate детерминированно проверяет:
@@ -773,6 +800,10 @@ Luna и Flash не имеют постоянных Builder/Critic ролей. So
 - complementary slices с cross-review;
 - cheap fact gathering перед planning;
 - bounded repair после найденного defect.
+
+Любая из этих форм может быть вложена через bounded coordinators, но minimum
+material loop и final Sol authority не меняются. Дополнительная глубина не
+является способом обойти independent Critic или скрыть self-review за parent.
 
 Минимальный material loop:
 
@@ -1356,8 +1387,8 @@ Hard safety, authority, durability и baseline quality mechanisms не удал�
 по этому gate. В частности, authoritative tests, heterogeneous cheap Critic и
 Sol adjudication обязательны для каждой material работы. Gate управляет
 добавочным planner/challenge, числом Workers, extra Critic pass, native harness
-feature, Graphify activation, RTK filter, GEPA candidate и более тяжёлым, чем
-требует Envelope, backend.
+feature, delegation depth, Graphify activation, RTK filter, GEPA candidate и
+более тяжёлым, чем требует Envelope, backend.
 
 ### 18.6 Quality saturation, а не maximum-quality ritual
 
@@ -1385,6 +1416,7 @@ Critic + Sol остаются всегда. Risk/impact влияет тольк�
 | GEPA | Better planning/brief/critic policy | Dataset, proposal calls, holdout, Sol promotion, drift maintenance | Frozen component-level experiment ending `PROMOTED` or `REJECTED` |
 | Native harness feature | Better structured outcome or lower lifecycle cost | Sparse cohorts, adapter/probe/upgrade maintenance | Same exact model/Brief with paired Invocation Plans |
 | Extra Worker / route portfolio | Accepted speed/quality or lower failure cost | Quota, Cell, integration, Critic/Sol review | Stepped topology; stop at non-positive marginal accepted value |
+| Delegation level / coordinator | Меньше source search/context/rework либо больше accepted quality | Coordination calls, relay assembly, waiting, descendant integration and Sol review | Same Quality Contract against the simplest admissible shallower topology; keep, narrow, remove or bounded experiment |
 | Context boundary / contract / property suite | Меньше context search, blast radius, defects и Sol rework | Manifest/trait/API/compile/migration, generator/triage и maintenance | Same Quality Contract: Context Capsule + fitness path против simpler concrete/source baseline; keep, merge or remove by Architecture Return |
 
 ### 18.8 Economics Review
@@ -1410,7 +1442,7 @@ distribution и затем неизменяемы внутри experiment versio
 
 | Horizon | Что реально работает | Что остаётся выключено | Exit evidence |
 | --- | --- | --- | --- |
-| **H0 — Planning baseline (сейчас)** | Candidate-v3 Product Understanding, ADR, session/pilot source research, agent-native foundation, artifacts, authority boundaries, evidence gates и executable plan согласованы | Runtime, durable Delegate Opus jobs, local app, effects и learning не реализованы | Contentful candidate-v3 recognition; implementation начинается только после отдельного явного завершения planning-only phase |
+| **H0 — Accepted spine + current Preview (сейчас)** | Accepted v4/IA-0001–0003, ADR, current Orch substrate, read-only Session Command Center Preview, authority/context/economic gates and executable plan | P00, durable H00 transport, full H1 runtime/effects/learning promotion | Separate explicit implementation permission; P00 first proves one local-commit closed loop without claiming H1 |
 | **H1 — Session-aware local closed-loop MVP** | Ранний Delegate Opus hardening; один local user/project with Workstream/Session command center; exact Luna + Flash routes; accepted plan; Context Capsule; Shell + Cell; tests + heterogeneous Critic + Sol; journal; integration; Git/PR + disposable preview; closure/project memory; namespaced Archive; terminal GEPA decision | Cloud/team/mobile sync, cross-project learning, production deploy, automatic Sol rotation, universal harness, automatic framework ports | E3 + H00, E10 + S00, S01–S10 and required E0–E2/E4–E9; Battleship external pilot; Quality/fitness/session lifecycle contracts pass; no zero-tolerance event; one complete Economics/Architecture Return Review |
 | **H2 — Reliable local product** | Installer/upgrades/migrations; several project namespaces without shared learning; richer search/activity/economics UI; proven additional adapters/task families; adaptive but bounded policies and recovery | Organization tenancy and implicit cross-project learning; unproven production effects | Repeated real-user cohorts, archive/delete/recovery drills, release revalidation, positive mechanism records and support burden within budget |
 | **H3 — Team product** | Authenticated multi-user deployment adapter, tenant-isolated storage/keys, roles/audit/export/deletion, policy namespaces, optional explicit cross-project cohorts, multi-host scheduling and separately approved production effect adapters | Default sharing of private evidence, optimizer authority, automatic unsafe convergence | Threat model, tenant isolation and deletion proofs, migration rehearsal, admin/user product decisions and per-adapter compensation gates |
@@ -1493,6 +1525,41 @@ retain full semantic force; missing runtime enforcement is recorded as
 `not_applicable`. Another provider challenges material work and Sol manually
 adjudicates it. These runs are not retroactively represented as kernel-enforced
 after S01/S02 migrate the artifacts.
+
+### P00 — One real Proof Slice to a checked local commit
+
+`risk: high` · `depends: [accepted v4, current qualified Orch substrate]` ·
+`does_not_satisfy: [H00, S00–S10]`
+
+Before model spend a trusted host captures Git/source status and creates an
+immutable isolated baseline of HEAD plus admissible tracked, staged and
+nonignored untracked state. It proves the primary checkout remains unchanged.
+The initial implementation reuses the already tested legacy isolated-worktree
+snapshot semantics and dirty-tree cases as evidence for one thin provider-
+neutral seam; it does not import Delegate Opus authority or create a second
+workspace framework.
+
+Sol completes a proportional Product Alignment and accepted plan, then chooses
+the smallest economically justified finite topology. Each coordinator,
+executor and Critic receives the current required `ponytail` and `orch-worker`,
+minimum-sufficient Context Capsule, relevant failure/lesson handles, exact
+identity and bounded authority. Triggered actors produce Understanding
+Receipts before execution. One real repository task produces a Change
+Artifact, external deterministic checks and a cheap independent Critique.
+One confirmed defect may enter one bounded repair; all affected checks rerun
+before Sol adjudication.
+
+After Sol acceptance the trusted Git stage creates a collision-safe local
+`codex/...` ref and one checked commit above the immutable snapshot baseline.
+It never pushes, opens/merges a PR, deploys, edits the primary checkout or asks
+the user to choose Git mechanics. Closure records result, commit, checks,
+Critic findings, repair, unresolved work, complete cost and one learning
+Observation. A typed terminal failure with durable evidence is honest failure,
+not successful proof.
+
+**После этого:** one current Orch path has delivered accepted useful work to a
+local commit without user Git babysitting. No H1 runtime or depth policy is
+promoted from this single observation.
 
 ### H00 — Delegate Opus durable-job hardening
 
@@ -1866,10 +1933,10 @@ parallelism headroom не является release requirement. Дополнит
 
 ## 23. Открытые и отложенные решения
 
-До holistic candidate-v3 recognition Product Owner должен выбрать два
-observable product consequences: local immutable copy против provider reference
-для raw transcripts и обязательную mutation-depth Hermes/Pi/Claude в MVP. S00 не
-может silently выбрать эти promises через toolkit или adapter.
+Product intent принят в v4. Raw-history ownership и Preview lifecycle depth
+закрыты решениями 2026-08-16; P00/H1 implementation остаётся запрещена без
+отдельной Product Owner authority. Ни toolkit, ни adapter не могут переоткрыть
+или молча расширить эти promises.
 
 До evidence gates намеренно не фиксируются:
 
@@ -1923,10 +1990,12 @@ observable product consequences: local immutable copy против provider refe
 - [ADR-0036: session-aware local application](../adr/0036-make-the-mvp-a-session-aware-local-application.md)
 - [ADR-0037: staged Rust-project pilots](../adr/0037-prove-portability-through-staged-rust-project-pilots.md)
 - [ADR-0038: early Delegate Opus hardening](../adr/0038-harden-delegate-opus-before-worker-runtime.md)
+- [ADR-0040: economic delegation depth and context relay](../adr/0040-govern-delegation-depth-by-economic-value.md)
 - [Agent-native engineering foundation](agent-native-engineering-foundation.md)
 - [Accepted Product Alignment](../product/worker-orchestration-product-alignment.md)
 - [Intent Amendment 0001: plain-language decisions](../product/worker-orchestration-intent-amendment-0001-plain-language-decisions.md)
 - [Intent Amendment 0002: session-aware local product](../product/worker-orchestration-intent-amendment-0002-session-aware-local-product.md)
+- [Intent Amendment 0003: Proof Slice and economically adaptive delegation](../product/worker-orchestration-intent-amendment-0003-proof-slice-and-economic-delegation.md)
 - [Product Alignment and autonomous execution source synthesis](../research/product-alignment-and-autonomous-execution-synthesis-2026-08-08.md)
 - [Product Alignment Opus challenge and Sol adjudication](../research/product-alignment-opus-challenge-2026-08-08.md)
 - [Agent-native leverage audit](../research/agent-native-leverage-audit-2026-08-08.md)
