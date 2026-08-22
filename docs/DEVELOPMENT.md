@@ -9,15 +9,15 @@ canonical orchestration skill lives at
 `plugins/deepseek-harness-orchestrator/`.
 
 This guide governs the **implemented Delegate Opus skill and MCP bridge**. The
-future Worker Orchestration product is still planning-only; its accepted
-semantic/architectural foundation and current delivery candidates live in
+future Worker Orchestration product is still planning-only beyond the
+implemented Preview; its accepted v4 semantic/architectural foundation lives in
 Product Alignment, ADRs, the agent-native foundation, technical specification
-and executable plan. The three delivery choices are closed in candidate v3:
-session-aware local application, staged external Rust pilots and early Delegate
-Opus durable-job hardening. Candidate v3 still needs Product Owner choices for
-raw-history ownership and Hermes/Pi/Claude lifecycle depth, then a contentful
-recognition receipt; planning-only still blocks implementation. Do not turn planned
-Worker behavior into current bridge behavior by implication.
+and executable plan. IA-0002 accepted the session-aware local application,
+staged external Rust pilots and early Delegate Opus hardening; the Preview
+closed raw-history/lifecycle scope. IA-0003 adds P00 and economically adaptive
+N-level delegation without reducing H1. P00/H1 implementation still requires
+separate Product Owner permission. Do not turn planned Worker behavior into
+current bridge behavior by implication.
 
 Delegate Opus lets GPT-5.6 Sol obtain one bounded pass from exact Claude Opus 5
 through the user's Claude.ai Max subscription. Sol retains planning,
@@ -152,13 +152,12 @@ For a normal change:
 6. run `./scripts/activate-local.sh --check`;
 7. restart ChatGPT before a live MCP smoke test if MCP source changed.
 
-`check.sh` builds and tests TypeScript, audits dependencies, validates the skill
-and parses eval XML. The observed documentation baseline is 27 passing
-TypeScript tests and 42 unique evals.
-
-As of 2026-08-09 the full gate stops at the pre-existing dependency advisories
-for `fast-uri 3.1.4` and `hono <=4.12.33`. Do not describe the full gate as
-green merely because the TypeScript tests and later direct validators pass.
+`check.sh` validates Orch learning/Brief/Luna/identity/profile contracts, runs
+Rust fmt/test/clippy for the Preview, builds and tests TypeScript, audits
+dependencies, validates both skills and parses eval XML. The current baseline
+is 47 Rust integration tests, 27 TypeScript tests, zero dependency findings and
+42 unique evals. Always use fresh gate output rather than copying these counts
+into a completion claim.
 
 ## Live testing
 

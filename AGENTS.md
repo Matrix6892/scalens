@@ -1,17 +1,19 @@
 # Orch — development entry point
 
 This repository is the staged development source of **Orch**. GPT-5.6 Sol
-(ChatGPT) is the sole orchestrator and acceptance authority, and DeepSeek
+(ChatGPT) is the sole root orchestrator and final acceptance authority, and DeepSeek
 Harness is the current default Worker substrate. The legacy `delegate-to-opus`
 skill and its subscription-only MCP bridge remain here as a
 bounded optional compatibility adapter, and the future Worker Orchestration
-product stays planning-only
-beyond the separately authorized Preview.
+product stays planning-only beyond the separately authorized Preview. Accepted
+P00 is the next proof contract, not implementation authority.
 
 ## Orch
 
-- GPT-5.6 Sol (ChatGPT) is the sole orchestrator, planner, verifier,
-  integrator and acceptance authority.
+- GPT-5.6 Sol (ChatGPT) is the sole root orchestrator, final planner, verifier,
+  integrator, policy promoter and acceptance authority. A bounded delegated
+  actor may coordinate children only inside its frozen parent packet; it never
+  becomes a second final authority.
 - DeepSeek Harness is the current default Worker substrate: DeepSeek Pro
   coordinates substantial delegated work by default, with no user prefix. An
   explicit user request may override routing within safety limits. Models and
@@ -73,8 +75,10 @@ OAuth material, worktrees, `node_modules`, or generated `dist` files.
 
 ## Non-negotiable invariants
 
-- GPT-5.6 Sol remains the sole orchestrator, verifier, integrator, FUSE
-  reducer, and final authority.
+- GPT-5.6 Sol remains the sole root orchestrator, verifier, integrator, FUSE
+  reducer, policy promoter and final authority. Nested coordinators may narrow
+  work but never widen parent intent, Quality Contract, GateBundle, routes,
+  surfaces, cumulative budget or authority.
 - Claude access is Claude.ai Max subscription only, exact
   `claude-opus-5`, with no API billing, fallback provider, or usage credits.
 - Unknown billing, model, quota, credential, or sandbox state fails closed.
@@ -119,6 +123,12 @@ overrides them.
   boundary fakes and consumer contracts before parallel real modules. Fakes
   never satisfy final eligibility for a Product-Owner-accepted `real_required`
   adapter, effect or product promise.
+- Before further H1 implementation, P00 must prove one real current-Orch path
+  from immutable Git/source snapshot through both reverse briefs, isolated
+  work, deterministic gates, independent cheap criticism, bounded repair, Sol
+  acceptance and Closure to a checked local `codex/...` commit. It never
+  touches the primary checkout or remote state, does not push/PR/merge/deploy,
+  and satisfies none of H00/S00–S10.
 - Treat Clean Architecture, DDD, SOLID, TDD, and property testing as means of
   reducing sufficient agent context and increasing observable reliability, not
   as folder, trait, layer, test-count, or crate quotas. Default to a modular
@@ -127,6 +137,12 @@ overrides them.
 - Record Context Requests and boundary friction as evidence. Do not refactor a
   domain boundary from one anecdote; use the Sol-owned evolution and marginal-
   value process in the agent-native foundation.
+- Delegation depth is an economic route dimension, not a target. Use existing
+  Work Packet, Context Capsule, Context Request, Attempt Receipt and Evidence
+  handles for progressive relay; do not add a ContextRelay service/store/score.
+  Each actor receives exact model/harness/reasoning/skill identity and one
+  finite descendant/context budget. Release changes expire affected depth
+  evidence.
 - Apply the foundation to both the Worker Orchestration control plane and each
   target project. Reference a scoped source-epoch Agent-Native Project Baseline
   plus an incremental validity receipt, but never emit a scalar readiness

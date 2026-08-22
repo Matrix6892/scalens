@@ -1,12 +1,10 @@
 # Worker Orchestration — Product Alignment
 
-**Статус:** accepted v2 и Intent Amendment 0001 сохранены; три delivery-границы
-закрыты содержательными решениями Product Owner и сведены в candidate v3.
-Два последствия candidate v3 — владение raw history и глубина lifecycle для
-Hermes/Pi/Claude — закрыты accepted Preview-решениями 2026-08-16 (см.
-addendum в разделе 14). Техническая
-реализация остаётся запрещена до отдельного окончания planning-only phase
-**Дата среза:** 2026-08-09
+**Статус:** accepted v4 через Intent Amendments 0001–0003. Session-aware v3,
+Preview-границы, P00 Proof Slice и экономически адаптивная глубина делегирования
+получили содержательные внешние Product Owner receipts. P00 и H1 остаются
+planning-only до отдельного разрешения реализации
+**Дата среза:** 2026-08-21
 **Читатель:** product owner, Sol и любой новый planner, которому нужно сначала
 понять, какой продукт строится, а уже затем проектировать его реализацию.
 **Действие после чтения:** новый planner проверяет, что предлагаемая работа
@@ -14,8 +12,10 @@ addendum в разделе 14). Техническая
 изменение проходит Intent Amendment, а не молча редактирует этот artifact.
 Текущий переход v1 → v2 записан в
 [Intent Amendment 0001](worker-orchestration-intent-amendment-0001-plain-language-decisions.md).
-Переход к candidate v3 и его ещё не выданный holistic receipt записаны в
-[Intent Amendment 0002](worker-orchestration-intent-amendment-0002-session-aware-local-product.md).
+Переход к accepted v3 записан в
+[Intent Amendment 0002](worker-orchestration-intent-amendment-0002-session-aware-local-product.md),
+а Proof Slice и адаптивная N-уровневая оркестрация — в accepted
+[Intent Amendment 0003](worker-orchestration-intent-amendment-0003-proof-slice-and-economic-delegation.md).
 
 Product Owner в первую очередь читает разделы 1–6 и короткие правила Handshake
 в разделе 8. Разделы 7 и 9–14 сохраняют точные полномочия, состояния и
@@ -40,6 +40,14 @@ Product Owner в первую очередь читает разделы 1–6 �
 Продукт превращает неясное намерение в согласованный продуктовый контракт,
 контракт — в выполнимые slices, а slices — в доказанный usable result. Если
 первое превращение ошибочно, скорость следующих только увеличивает потери.
+
+Перед широким H1 продукт сначала обязан доказать P00: один реальный outcome
+проходит от Product Alignment и безопасного Git/source snapshot до Worker
+Understanding, проверки, дешёвой независимой критики, Sol acceptance,
+локального commit и Closure. Это раннее evidence, а не сокращение H1. Количество
+делегирующих уровней не фиксируется: Sol остаётся root/final authority, а
+временные coordinators появляются только когда подготовленный ими context даёт
+больше принятой пользы на полную стоимость.
 
 ## 2. Какую проблему мы решаем
 
@@ -175,6 +183,9 @@ jobs, worktrees, effects и полезную информацию, а нераз
 
 ### MVP обязан дать
 
+До инвестиций в полный список один P00 Proof Slice доказывает замкнутый путь до
+проверенного локального commit. Он не является MVP и не закрывает пункты ниже.
+
 - принятую Product Alignment до технического planning;
 - полноценное single-user local application с project/workstream/session
   navigation, attention view и cross-harness discovery/search; resume/fork/
@@ -242,10 +253,10 @@ MVP и его исключения находятся в разделах 11–1
 | Участник | Имеет право | Не имеет права |
 | --- | --- | --- |
 | **Пользователь / Product Owner** | Принять product intent, consequential boundary, material amendment, допустимый residual effect и какие product promises финально требуют real boundary (`real_required`) | Доказывать model identity, sandbox или тестовый результат |
-| **Sol** | Сдать понимание понятным языком, перевести decision-bearing terms в последствия, выявить конфликт, принять plan, adjudicate работу/критику и promote policy | Подменить неизвестный product choice «лучшей практикой», считать jargon-heavy текст или собственную формулировку принятой, экзаменовать пользователя на термины или закрывать `real_required` promise на fake |
+| **Sol** | Быть единственным root orchestrator и final authority: сдать понимание понятным языком, перевести decision-bearing terms в последствия, выявить конфликт, принять plan, adjudicate работу/критику, интегрировать и promote policy | Подменить неизвестный product choice «лучшей практикой», считать jargon-heavy текст или собственную формулировку принятой, экзаменовать пользователя на термины, закрывать `real_required` promise на fake или передавать финальную authority координатору |
 | **Rust control plane** | Проверять identity, digest, state, authority, capability, gate и effect receipt | Решать, какой продукт нужен человеку |
 | **Local application / Session Manager** | Показывать project/workstream/session state, искать, запускать approved actions и собирать attention/closure/deletion receipts | Сливать intents, принимать работу, автоматически грузить raw history или становиться вторым оркестратором |
-| **Worker / Critic** | Реализовать или проверить один bounded contract и вернуть evidence | Принимать собственную работу, менять intent или active policy |
+| **Coordinator / Worker / Critic** | В рамках одного bounded packet координировать разрешённых children, реализовать или проверить contract и вернуть evidence | Расширять parent scope/budget/authority, принимать собственную ветку, менять intent, GateBundle или active policy |
 | **GEPA / optimizer** | Предлагать policy candidate в bounded laboratory | Продвигать себя, менять safety/intent или управлять live run |
 
 ## 8. Comprehension Handshake: защита от поддакивания
@@ -312,6 +323,12 @@ Product Owner выбрать, исправить или осознанно ос�
 труднообратимым effect. Это не пять обязательных кругов и не буквальное
 «семикратное» подтверждение; глубина растёт только вместе с ценой ошибки и
 необратимостью.
+
+Это первый из двух reverse brief. Второй происходит после planning: каждый
+исполняющий actor через Understanding Gate своими словами возвращает
+родительскому orchestrator observable effect/use, границы и coverage frozen
+oracles. Product Alignment защищает смысл пользователя; Understanding Gate —
+качество постановки Work Packet. Ни один не заменяет другой.
 
 ## 9. Долг понимания и условие старта
 
@@ -449,7 +466,7 @@ Receipt также фиксирует, что generic approval, emoji и мол�
 случайного принятия. На момент v1 не осталось material fork внутри тогда
 предъявленной смысловой границы. Поздний аудит поставки выявил отдельные вопросы
 о поверхности MVP, его эксплуатации и первом внешнем доказательстве. Product
-Owner позднее закрыл их в decision receipt candidate v3, но это не переписывает
+Owner позднее закрыл их в acceptance receipt v3, но это не переписывает
 receipt v1 задним числом. В будущем статус `accepted` возникает только когда внешний
 receipt связывает содержательное действие Product Owner с immutable digest; в
 текущем planning-only состоянии эту роль выполняет указанное task provenance.
@@ -477,7 +494,7 @@ ladder. Он не вводит буквальные семь проверок, �
 сохранены в
 [Intent Amendment 0001](worker-orchestration-intent-amendment-0001-plain-language-decisions.md).
 
-## 13. Product Owner decision receipt для candidate v3
+## 13. Product Owner acceptance receipt версии v3
 
 В текущей задаче Codex от 2026-08-09 Product Owner содержательно закрыл три
 delivery fork, ранее найденные аудитом:
@@ -498,11 +515,10 @@ delivery fork, ранее найденные аудитом:
 
 Это не generic assent: ответы выбрали варианты, добавили failure mode и
 делегировали bounded выбор пилотов. Receipt закрывает три прежних Open Product
-Decisions и разрешает собрать одну candidate v3 Product Understanding. Он не
-является самоприёмкой объединённого текста и не завершает planning-only mode.
-Для candidate v3 остаётся один digest-bound receipt, но не одно случайное
-узнавание, которое молча связывает весь пакет. Product Owner содержательно
-реагирует на три различимые проекции:
+Decisions и разрешил собрать v3 Product Understanding. Документ не принимал
+себя и не завершал planning-only mode. Поздний holistic external receipt,
+записанный в IA-0002, связал пакет только после содержательной реакции Product
+Owner на три различимые проекции:
 
 1. первый запуск на десятках разобранных и неразобранных sessions и selective
    project memory;
@@ -517,10 +533,10 @@ Correction или осознанное consequence recognition в одной п�
 содержательной реакции на все применимые проекции; одиночное «да» всё ещё
 недостаточно.
 
-## 14. Что ещё требуется решить или доказать
+## 14. Закрытые долги v3 и оставшееся evidence
 
-Два последствия меняли пользовательское обещание и блокировали holistic
-candidate-v3 recognition; оба закрыты accepted Preview-решениями 2026-08-16
+Два последствия меняли пользовательское обещание и ранее блокировали holistic
+v3 recognition; оба закрыты accepted Preview-решениями 2026-08-16
 (см. addendum в конце этого раздела):
 
 1. **Raw history после archive — закрыто:** принята локальная immutable copy
@@ -558,8 +574,9 @@ Contract. Если experiment обнаружит новый продуктовы
   harnesses остаются replaceable adapters.
 - Archive создаёт immutable local raw-transcript snapshot с digest, видимым
   размером, export и cleanup; provider transcript никогда не редактируется.
-- H00/Claude отложен, пока Claude недоступен: блокирует claim полного S00 или
-  MVP, но не блокирует read-only E10/S00 Preview walking skeleton.
+- Решение Preview 2026-08-16 отложило H00, пока Claude был недоступен. Сейчас
+  bounded exact-Opus calls работают, но durable transport не доказан: это
+  блокирует claim полного S00/MVP, не read-only Preview или P00.
 - Preview поддерживает discover/read/search/lineage/state/open-source.
   Resume/fork/provider archive/delete и все provider mutation отключены, пока
   не доказаны отдельно.
@@ -568,16 +585,28 @@ Contract. Если experiment обнаружит новый продуктовы
 - Overnight DeepSeek automation приостановлена; отдельная ручная bounded
   Harness-работа может приниматься.
 
+### Accepted v4 receipt (2026-08-21)
+
+Product Owner содержательно выбрал P00 как раннее доказательство, отдельно
+потребовал не сокращать широкий H1, поставил Git/source safety до model spend и
+определил N уровней через полную экономическую эффективность, bounded
+experiments и повторную калибровку после release changes. Он также зафиксировал
+два reverse brief, обучение постановке по атрибутированным ошибкам и будущий
+privacy-preserving перенос validated lessons. Полный receipt и consequence
+boundaries находятся в IA-0003; эта секция только связывает его с v4 digest.
+
 ## 15. Связанные документы и решения
 
 - [Canonical PRD](worker-orchestration-product-spec.md)
 - [Intent Amendment 0001: понятный выбор до согласия](worker-orchestration-intent-amendment-0001-plain-language-decisions.md)
 - [Intent Amendment 0002: session-aware local product](worker-orchestration-intent-amendment-0002-session-aware-local-product.md)
+- [Intent Amendment 0003: Proof Slice and economically adaptive delegation](worker-orchestration-intent-amendment-0003-proof-slice-and-economic-delegation.md)
 - [Каноническое нетехническое описание продукта](../../README.md)
 - [Technical specification](../architecture/worker-orchestration-technical-spec.md)
 - [Agent-executable build plan](../architecture/worker-orchestration-executable-plan.md)
 - [Agent-native engineering foundation](../architecture/agent-native-engineering-foundation.md)
 - [ADR-0033: deliberate Product Alignment](../adr/0033-require-deliberate-product-alignment.md)
+- [ADR-0040: economic delegation depth and context relay](../adr/0040-govern-delegation-depth-by-economic-value.md)
 - [ADR-0034: contract-first walking skeleton](../adr/0034-build-through-a-contract-first-walking-skeleton.md)
 - [ADR-0035: version intent changes](../adr/0035-version-material-goal-changes.md)
 - [ADR-0036: session-aware local application](../adr/0036-make-the-mvp-a-session-aware-local-application.md)

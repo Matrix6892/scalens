@@ -45,9 +45,11 @@ or abandoned material session produces a Sol-reviewed Session Closure Receipt
 containing decisions, unresolved work, artifacts and next action. Accepted
 artifacts and closure summaries enter new contexts selectively; raw transcripts
 remain immutable and are loaded only by explicit provenance-bound retrieval.
-Whether archive copies their bytes into the local Evidence Store or retains a
-provider reference is an Open Product Decision; until it is closed, the product
-must not claim provider-independent recovery.
+At the time of this ADR, whether archive copied their bytes into the local
+Evidence Store or retained a provider reference remained an Open Product
+Decision. The accepted Preview decision later selected an immutable local
+raw-transcript snapshot with digest, visible size, export and cleanup; the
+provider transcript is never edited.
 
 Archive is the recoverable default for registry state and accepted project
 memory. It never hides a live job: the job is stopped through a proven action
@@ -92,5 +94,6 @@ The product pays for schema migration, transcript indexing, parser drift,
 attention UX and storage. Semantic vector search, cloud sync, team roles and a
 universal raw-transcript editor are not implied. Code reuse is pinned,
 licensed, tested and kept behind Rust-owned contracts.
-Raw-history ownership and required Hermes/Pi/Claude mutation depth remain explicit
-Product Owner choices; no implementation adapter may decide them silently.
+Raw-history ownership and required Hermes/Pi/Claude mutation depth were
+subsequently closed by the accepted Preview decisions. No implementation
+adapter may silently reopen or expand them.
