@@ -10,7 +10,7 @@ read-only legacy cohort. Version 2 adds exact route/Brief evidence:
 
 {
   "schema_version": 2,                    # required, 1 or 2
-  "ts": "2026-08-16T10:00:00Z",           # required, ISO-8601 with UTC offset
+  "ts": "2026-08-16T10:00:00Z",           # required, RFC3339 with Z/offset
   "task_family": "rust-preview-packet",   # required, non-empty string
   "model": "deepseek-v4-pro",             # required, non-empty string
   "harness": "deepseek-harness",          # required, non-empty string
@@ -96,13 +96,23 @@ routing: with fewer than 2 comparable records the routing recommendation is
 always ``no_change``. Every recommendation is ``prospective``, ``sol_owned``
 and ``versioned``; this mechanism never mutates policy, routes or prompts
 itself.
+
+Per-family diagnostics include ``cost_totals``: the deterministic sum of
+every cost field actually present across the family's records. Absent fields
+stay absent (unknown evidence is never treated as zero), event records
+without any cost object remain fully valid, and no scalar score is derived.
+Totals are order-independent: integer fields sum exactly and float fields use
+``math.fsum``, so input permutation (including tied timestamps) cannot change
+a total.
 """
 
 from __future__ import annotations
 
 import argparse
 import json
+import math
 import os
+import re
 import sys
 from datetime import datetime, timedelta, timezone
 
@@ -150,18 +160,31 @@ REPAIR_KINDS = {
 }
 
 
+RFC3339_TS = re.compile(
+    r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})",
+    re.ASCII)
+
+
 def parse_ts(value):
-    """Parse an ISO-8601 timestamp carrying a UTC offset into aware UTC."""
-    if not isinstance(value, str) or not value:
-        raise ValueError("ts must be a non-empty ISO-8601 string")
+    """Parse a narrow RFC3339 timestamp into aware UTC.
+
+    Accepted form: ``YYYY-MM-DDTHH:MM:SS[.frac]`` plus exactly ``Z`` or an
+    explicit ``±HH:MM`` offset. Spaces, other separators, missing offsets and
+    non-ASCII digits are rejected. Anything unrepresentable in UTC (including
+    extreme offsets overflowing year 1 or 9999) fails closed as ValueError.
+    """
+    if not isinstance(value, str) or not value or not RFC3339_TS.fullmatch(value):
+        raise ValueError(
+            "ts must be RFC3339 like 2026-08-21T09:00:00Z or +05:30: %r" % (value,))
     text = value[:-1] + "+00:00" if value.endswith("Z") else value
     try:
         dt = datetime.fromisoformat(text)
     except ValueError:
-        raise ValueError("ts is not parseable ISO-8601: %r" % value)
-    if dt.tzinfo is None:
-        raise ValueError("ts must carry a UTC offset: %r" % value)
-    return dt.astimezone(timezone.utc)
+        raise ValueError("ts is not parseable RFC3339: %r" % (value,))
+    try:
+        return dt.astimezone(timezone.utc)
+    except OverflowError:
+        raise ValueError("ts is outside the representable UTC range: %r" % (value,))
 
 
 def _nonempty_str(obj, field):
@@ -180,8 +203,9 @@ def _nonneg_int(obj, field):
 
 def _nonneg_num(obj, field):
     value = obj.get(field)
-    if isinstance(value, bool) or not isinstance(value, (int, float)) or value < 0:
-        raise ValueError("%s must be a non-negative number" % field)
+    if (isinstance(value, bool) or not isinstance(value, (int, float))
+            or not math.isfinite(value) or value < 0):
+        raise ValueError("%s must be a finite non-negative number" % field)
     return value
 
 
@@ -452,6 +476,25 @@ def understanding_evidence(records):
     }
 
 
+def family_cost(records):
+    """Order-independent totals of every cost field present in a family.
+
+    All-int fields (token counts) sum exactly as ints; any field touching a
+    float uses ``math.fsum``, which is correctly rounded and therefore
+    invariant under input permutation, including records tied on ``ts``.
+    No scalar score is derived from the totals.
+    """
+    fields = sorted({field for rec in records for field in rec.get("cost", {})})
+    totals = {}
+    for field in fields:
+        values = [rec["cost"][field] for rec in records if field in rec["cost"]]
+        if all(isinstance(value, int) for value in values):
+            totals[field] = sum(values)
+        else:
+            totals[field] = math.fsum(values)
+    return totals
+
+
 def score_records(records, now, current_epoch, stale_days):
     """Bucket validated records and derive per-family confidence + routing."""
     buckets = {}
@@ -482,6 +525,7 @@ def score_records(records, now, current_epoch, stale_days):
             "rejected": len(family) - accepted,
             "accepted_ratio": accepted / len(family),
             "escaped_defects": sum(r["escaped_defects"] for r in family),
+            "cost_totals": family_cost(family),
             "most_recent_ts": max(r["ts"] for r in family).strftime("%Y-%m-%dT%H:%M:%SZ"),
             "state": state,
             "basis": basis,
@@ -563,7 +607,7 @@ def main(argv):
     epochs = [rec["toolchain_epoch"] for rec in records]
     current_epoch = args.epoch or (max(epochs) if epochs else None)
     report = score_records(records, now, current_epoch, args.stale_days)
-    print(json.dumps(report, indent=2, sort_keys=True))
+    print(json.dumps(report, indent=2, sort_keys=True, allow_nan=False))
     return 0
 
 
