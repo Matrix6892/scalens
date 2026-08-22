@@ -409,6 +409,72 @@ fn finalize_args<'a>(
 }
 
 #[test]
+fn help_exact_arity_shows_runnable_plan_and_stays_effect_free() {
+    let fixture = Fixture::dirty();
+    let before = primary_fingerprint(&fixture.project);
+    let shown_state_root = fixture._temp.path().join(".orch-p00");
+    assert!(!fixture.state_root.exists());
+    assert!(!shown_state_root.exists());
+
+    let help = command_ok(&mut orch_command(&["p00", "--help"]));
+    assert!(help.stderr.is_empty(), "help wrote stderr");
+    let stdout = String::from_utf8(help.stdout).unwrap();
+    for needle in [
+        "Purpose",
+        "Start with",
+        "p00 prepare",
+        "p00 status",
+        "p00 finalize",
+        "checked local commit",
+        "No push, PR, merge, or deploy",
+    ] {
+        assert!(stdout.contains(needle), "help lacks {needle:?}:\n{stdout}");
+    }
+
+    let plan_line = stdout
+        .lines()
+        .find(|line| line.trim_start().starts_with("orch p00 plan"))
+        .expect("help shows a plan command");
+    let shown: Vec<&str> = plan_line.split_whitespace().collect();
+    assert_eq!(
+        shown.as_slice(),
+        [
+            "orch",
+            "p00",
+            "plan",
+            "--project",
+            ".",
+            "--state-root",
+            "../.orch-p00"
+        ]
+    );
+
+    let mut shown_command = Command::new(ORCH);
+    shown_command
+        .args(&shown[1..])
+        .current_dir(&fixture.project);
+    let planned = command_ok(&mut shown_command);
+    assert!(planned.stderr.is_empty(), "plan wrote stderr");
+    let plan: Value = serde_json::from_slice(&planned.stdout).unwrap();
+    assert_eq!(plan["command"], "p00.plan");
+    assert_eq!(plan["status"], "planned");
+
+    let trailing = orch_fails(&["p00", "--help", "unexpected-extra"]);
+    assert_eq!(trailing.status.code(), Some(2));
+    assert!(trailing.stdout.is_empty());
+    assert!(!trailing.stderr.is_empty());
+
+    let unknown = orch_fails(&["p00", "bogus"]);
+    assert_eq!(unknown.status.code(), Some(2));
+    assert!(unknown.stdout.is_empty());
+    assert!(!unknown.stderr.is_empty());
+
+    assert!(!fixture.state_root.exists());
+    assert!(!shown_state_root.exists());
+    assert_eq!(primary_fingerprint(&fixture.project), before);
+}
+
+#[test]
 fn plan_is_byte_deterministic_and_effect_free() {
     let fixture = Fixture::dirty();
     assert!(!fixture.state_root.exists());

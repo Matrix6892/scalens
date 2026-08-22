@@ -208,6 +208,10 @@ fn run() -> Result<()> {
     let args = env::args().skip(1).collect::<Vec<_>>();
     ensure!(args.first().map(String::as_str) == Some("p00"), usage());
     match args.get(1).map(String::as_str) {
+        Some("--help") if args.len() == 2 => {
+            print!("{HELP}");
+            Ok(())
+        }
         Some("plan") => command_plan(parse_flags(&args[2..])?),
         Some("prepare") => command_prepare(parse_flags(&args[2..])?),
         Some("status") => command_status(parse_flags(&args[2..])?),
@@ -219,6 +223,24 @@ fn run() -> Result<()> {
 fn usage() -> &'static str {
     "usage: orch p00 <plan|prepare|status|finalize> [options]"
 }
+
+const HELP: &str = "\
+orch p00 - one bounded P00 proof path with durable receipts
+
+Purpose: compose plan, two-phase prepare, read-only status and finalize around
+the current Orch understanding/skill contracts. Product Alignment, model
+dispatch, Worker/Critic execution and Sol adjudication stay external to this
+command; it never widens their authority.
+
+Start with:
+  orch p00 plan --project . --state-root ../.orch-p00
+      print the stage sequence and delivery boundary (read-only)
+  orch p00 prepare   snapshot the dirty source, then initialize the checkpoint
+  orch p00 status    report the verified checkpoint state without side effects
+  orch p00 finalize  perform the checked local commit and emit Closure evidence
+
+Delivery is exactly one checked local commit. No push, PR, merge, or deploy.
+";
 
 fn parse_flags(args: &[String]) -> Result<BTreeMap<String, String>> {
     ensure!(
