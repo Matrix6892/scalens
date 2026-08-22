@@ -23,6 +23,8 @@ RECEIPT_KEYS = {
     "primary_repo",
     "checkpoint",
     "artifact_manifest",
+    "artifact_manifest_sha256",
+    "checkpoint_sha256",
     "baseline_commit",
     "branch",
     "commit",
@@ -227,6 +229,7 @@ print(digest)
         receipt,
         slug="proof",
         primary=None,
+        epoch_cli=None,
     ):
         return [
             "python3",
@@ -245,7 +248,7 @@ print(digest)
             "--message-file",
             self.message,
             "--source-epoch-cli",
-            self.source_epoch_cli,
+            epoch_cli or self.source_epoch_cli,
             "--receipt",
             receipt,
         ]
@@ -328,6 +331,14 @@ print(digest)
         self.assertEqual(receipt["primary_repo"], str(self.primary.resolve()))
         self.assertEqual(receipt["checkpoint"], str(checkpoint.resolve()))
         self.assertEqual(receipt["artifact_manifest"], str(manifest.resolve()))
+        self.assertEqual(
+            receipt["artifact_manifest_sha256"],
+            sha256_bytes(manifest.read_bytes()),
+        )
+        self.assertEqual(
+            receipt["checkpoint_sha256"],
+            sha256_bytes(checkpoint.read_bytes()),
+        )
         self.assertEqual(receipt["baseline_commit"], self.baseline)
         self.assertEqual(receipt["branch"], "codex/proof")
         self.assertEqual(receipt["entries"], self.entries)
@@ -500,6 +511,47 @@ print(digest)
             checkpoint,
             self.root / "receipt-ref-race.json",
         )
+
+    def test_mid_delivery_provenance_tamper_rejects_and_compensates(self):
+        for label in ("manifest-tamper", "checkpoint-tamper"):
+            with self.subTest(label=label):
+                manifest = self.write_manifest(label)
+                checkpoint, _ = self.make_checkpoint(manifest, label)
+                target = manifest if label == "manifest-tamper" else checkpoint
+                tamper_cli = self.root / ("tamper_epoch_%s.py" % label)
+                tamper_cli.write_text(
+                    """#!/usr/bin/env python3
+import subprocess
+import sys
+from pathlib import Path
+
+repo = Path(sys.argv[1]).resolve(strict=True)
+source_cli = Path(%r)
+target = Path(%r)
+digest = subprocess.run(
+    [str(source_cli), str(repo)], check=True, capture_output=True, text=True,
+).stdout.strip()
+marker = Path(__file__).with_suffix(".mutate-once")
+if marker.exists():
+    marker.unlink()
+    target.write_bytes(b"tampered during delivery\\n")
+else:
+    marker.write_bytes(b"armed\\n")
+print(digest)
+""" % (str(REAL_SOURCE_EPOCH), str(target.resolve()))
+                )
+                tamper_cli.chmod(0o755)
+                receipt_path = self.root / ("receipt-%s.json" % label)
+                before = self.repo_snapshot()
+                result = self.run_cmd(
+                    self.stage_args(
+                        manifest, checkpoint, receipt_path, epoch_cli=tamper_cli
+                    ),
+                    ok=False,
+                )
+                self.assertIn(b"control evidence changed", result.stderr)
+                self.assert_repo_unchanged(before)
+                self.assertFalse(receipt_path.exists())
 
     def test_transient_ref_lock_retries_same_branch_before_suffixing(self):
         update_attempts = []
