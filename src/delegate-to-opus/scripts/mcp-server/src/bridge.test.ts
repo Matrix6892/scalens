@@ -1,11 +1,13 @@
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
+import { createHash } from "node:crypto";
 import {
   chmod,
   lstat,
   mkdir,
   mkdtemp,
   readFile,
+  readdir,
   realpath,
   rm,
   stat,
@@ -159,6 +161,14 @@ function nestedRecord(
   assert.notEqual(value, null, `${name} must not be null`);
   assert.equal(Array.isArray(value), false, `${name} must not be an array`);
   return value as Record<string, unknown>;
+}
+
+function toolJson(result: unknown): Record<string, unknown> {
+  const record = nestedRecord(result, "tool result");
+  assert.ok(Array.isArray(record.content));
+  const item = nestedRecord(record.content[0], "tool content");
+  assert.equal(item.type, "text");
+  return nestedRecord(JSON.parse(String(item.text)), "tool JSON");
 }
 
 async function git(args: string[], cwd?: string): Promise<string> {
@@ -1567,6 +1577,267 @@ test("publishes the extended MCP interface including approval-target cleanup", a
   );
   assert.equal(firstContent.type, "text");
   assert.match(String(firstContent.text), /collaboration_tag_conflict/);
+});
+
+test("keeps E3 tools gated and retrieves one fixture job across fresh server processes", async (t) => {
+  const stateDir = await mkdtemp(path.join(os.tmpdir(), "opus-e3-fixture-test-"));
+  t.after(async () => rm(stateDir, { recursive: true, force: true }));
+  const serverPath = path.join(path.dirname(fileURLToPath(import.meta.url)), "index.js");
+  const fixtureModuleUrl = new URL("./e3-fixture.js", import.meta.url).href;
+  const connect = async (
+    fixture: string | undefined,
+    name: string,
+    stopAfterRecord = false,
+  ) => {
+    const transport = new StdioClientTransport({
+      command: process.execPath,
+      args: [serverPath],
+      env: {
+        PATH: process.env.PATH ?? "",
+        HOME: process.env.HOME ?? "",
+        NODE_ENV: "test",
+        OPUS_BRIDGE_STATE_DIR: stateDir,
+        ...(fixture ? { OPUS_BRIDGE_E3_FIXTURE: fixture } : {}),
+        ...(stopAfterRecord
+          ? { OPUS_BRIDGE_E3_FIXTURE_STOP_AFTER_RECORD: "1" }
+          : {}),
+      },
+      stderr: "pipe",
+    });
+    const client = new Client({ name, version: "1.0.0" });
+    await client.connect(transport);
+    return client;
+  };
+
+  const productionTools = [
+      "delegate_to_opus",
+      "finalize_opus_worktree",
+      "get_opus_profile",
+      "opus_status",
+      "record_opus_feedback",
+  ];
+  for (const [fixture, name] of [
+    [undefined, "e3-unset-client"],
+    ["true", "e3-near-miss-client"],
+  ] as const) {
+    const ordinary = await connect(fixture, name);
+    assert.deepEqual(
+      (await ordinary.listTools()).tools.map((tool) => tool.name).sort(),
+      productionTools,
+    );
+    await ordinary.close();
+  }
+
+  const clientA = await connect("1", "e3-client-a");
+  const fixtureTools = (await clientA.listTools()).tools.map((tool) => tool.name);
+  assert.ok(fixtureTools.includes("start_opus_job"));
+  assert.ok(fixtureTools.includes("get_opus_job"));
+  const start = toolJson(
+    await clientA.callTool({
+      name: "start_opus_job",
+      arguments: { request_key: "e3-request-key", case_label: "two-client-proof" },
+    }),
+  );
+  assert.equal(start.status, "running");
+  assert.equal(start.result_bytes, null);
+  assert.deepEqual(
+    (start.events as Array<Record<string, unknown>>).map((event) => event.type),
+    ["queued", "fake_spawn"],
+  );
+  await assert.rejects(
+    execFileAsync(process.execPath, [
+      "--input-type=module",
+      "--eval",
+      `import { completeE3FixtureJob } from ${JSON.stringify(fixtureModuleUrl)}; await completeE3FixtureJob(${JSON.stringify(stateDir)}, ${JSON.stringify(start.job_id)}, "e3-early-worker");`,
+    ]),
+    /has not observed its starting client disconnect/,
+  );
+  await clientA.close();
+
+  for (const workerId of ["", start.start_connection_id]) {
+    await assert.rejects(
+      execFileAsync(process.execPath, [
+        "--input-type=module",
+        "--eval",
+        `import { completeE3FixtureJob } from ${JSON.stringify(fixtureModuleUrl)}; await completeE3FixtureJob(${JSON.stringify(stateDir)}, ${JSON.stringify(start.job_id)}, ${JSON.stringify(workerId)});`,
+      ]),
+      /distinct non-empty worker identity/,
+    );
+  }
+
+  await execFileAsync(process.execPath, [
+    "--input-type=module",
+    "--eval",
+    `import { completeE3FixtureJob } from ${JSON.stringify(fixtureModuleUrl)}; const outcomes = await Promise.allSettled([completeE3FixtureJob(${JSON.stringify(stateDir)}, ${JSON.stringify(start.job_id)}, "e3-worker-a"), completeE3FixtureJob(${JSON.stringify(stateDir)}, ${JSON.stringify(start.job_id)}, "e3-worker-b")]); if (outcomes.every((outcome) => outcome.status === "rejected")) throw new Error("both completion workers failed");`,
+  ]);
+
+  const clientB = await connect("1", "e3-client-b");
+  const retrieved = toolJson(
+    await clientB.callTool({
+      name: "get_opus_job",
+      arguments: { job_id: start.job_id },
+    }),
+  );
+  assert.equal(retrieved.job_id, start.job_id);
+  assert.equal(retrieved.request_digest, start.request_digest);
+  assert.equal(retrieved.result_bytes, '{"status":"completed","value":"e3-fixture"}');
+  assert.match(String(retrieved.result_digest), /^[a-f0-9]{64}$/);
+  assert.equal(retrieved.spawn_count, 1);
+  assert.notEqual(retrieved.start_connection_id, retrieved.retrieval_connection_id);
+  assert.deepEqual(
+    (retrieved.events as Array<Record<string, unknown>>).map((event) => event.type),
+    ["queued", "fake_spawn", "client_disconnected", "fake_complete"],
+  );
+  assert.match(
+    String((retrieved.events as Array<Record<string, unknown>>)[3]?.connection_id),
+    /^e3-worker-[ab]$/,
+  );
+  assert.equal(retrieved.network_used, false);
+  assert.equal(retrieved.credentials_used, false);
+  assert.equal(retrieved.provider_cost_usd, 0);
+  const fixtureDirectory = path.join(stateDir, "e3-fixture");
+  assert.equal((await stat(fixtureDirectory)).mode & 0o777, 0o700);
+  for (const name of await readdir(fixtureDirectory)) {
+    assert.equal((await stat(path.join(fixtureDirectory, name))).mode & 0o777, 0o600);
+  }
+
+  const unknown = await clientB.callTool({
+    name: "get_opus_job",
+    arguments: { job_id: "11111111-1111-4111-8111-111111111111" },
+  });
+  assert.equal(unknown.isError, true);
+  assert.equal(nestedRecord(toolJson(unknown).error, "unknown error").code, "job_not_found");
+  const afterUnknown = toolJson(
+    await clientB.callTool({ name: "get_opus_job", arguments: { job_id: start.job_id } }),
+  );
+  assert.deepEqual(afterUnknown.events, retrieved.events);
+  assert.equal(afterUnknown.spawn_count, 1);
+  await clientB.close();
+
+  const jobFile = path.join(fixtureDirectory, `job-${start.job_id}.json`);
+  const originalJob = await readFile(jobFile, "utf8");
+  const corruptedJob = JSON.parse(originalJob) as Record<string, unknown>;
+  corruptedJob.result_digest = "0".repeat(64);
+  await writeFile(jobFile, `${JSON.stringify(corruptedJob)}\n`, { mode: 0o600 });
+  const integrityClient = await connect("1", "e3-integrity-client");
+  const mismatch = await integrityClient.callTool({
+    name: "get_opus_job",
+    arguments: { job_id: start.job_id },
+  });
+  assert.equal(mismatch.isError, true);
+  assert.equal(
+    nestedRecord(toolJson(mismatch).error, "integrity error").code,
+    "job_identity_mismatch",
+  );
+  await integrityClient.close();
+  await writeFile(jobFile, originalJob, { mode: 0o600 });
+  const restoredClient = await connect("1", "e3-restored-client");
+  assert.deepEqual(
+    toolJson(
+      await restoredClient.callTool({
+        name: "get_opus_job",
+        arguments: { job_id: start.job_id },
+      }),
+    ).events,
+    retrieved.events,
+  );
+  await restoredClient.close();
+
+  const otherClient = await connect("1", "e3-other-job-client");
+  const other = toolJson(
+    await otherClient.callTool({
+      name: "start_opus_job",
+      arguments: { request_key: "e3-other-key", case_label: "other-job" },
+    }),
+  );
+  await otherClient.close();
+  const requestPath = path.join(
+    fixtureDirectory,
+    `request-${createHash("sha256").update("e3-request-key").digest("hex")}.json`,
+  );
+  const originalIndex = await readFile(requestPath, "utf8");
+  const corruptedIndex = JSON.parse(originalIndex) as Record<string, unknown>;
+  corruptedIndex.job_id = other.job_id;
+  await writeFile(requestPath, `${JSON.stringify(corruptedIndex)}\n`, { mode: 0o600 });
+  const swappedClient = await connect("1", "e3-swapped-index-client");
+  const swappedIndex = await swappedClient.callTool({
+    name: "start_opus_job",
+    arguments: { request_key: "e3-request-key", case_label: "two-client-proof" },
+  });
+  assert.equal(swappedIndex.isError, true);
+  assert.equal(
+    nestedRecord(toolJson(swappedIndex).error, "swapped index error").code,
+    "job_identity_mismatch",
+  );
+  await swappedClient.close();
+  await writeFile(requestPath, originalIndex, { mode: 0o600 });
+  const traversalIndex = JSON.parse(originalIndex) as Record<string, unknown>;
+  traversalIndex.job_id = "../../outside";
+  await writeFile(requestPath, `${JSON.stringify(traversalIndex)}\n`, { mode: 0o600 });
+  const indexClient = await connect("1", "e3-index-integrity-client");
+  const invalidIndex = await indexClient.callTool({
+    name: "start_opus_job",
+    arguments: { request_key: "e3-request-key", case_label: "two-client-proof" },
+  });
+  assert.equal(invalidIndex.isError, true);
+  assert.equal(
+    nestedRecord(toolJson(invalidIndex).error, "index error").code,
+    "fixture_state_invalid",
+  );
+  await indexClient.close();
+  await writeFile(requestPath, originalIndex, { mode: 0o600 });
+  await assert.rejects(
+    execFileAsync(process.execPath, [
+      "--input-type=module",
+      "--eval",
+      `import { completeE3FixtureJob } from ${JSON.stringify(fixtureModuleUrl)}; await completeE3FixtureJob(${JSON.stringify(stateDir)}, "../../outside", "e3-traversal-worker");`,
+    ]),
+    /job ID must be a UUID/,
+  );
+
+  const clientC = await connect("1", "e3-client-c");
+  const duplicate = toolJson(
+    await clientC.callTool({
+      name: "start_opus_job",
+      arguments: { request_key: "e3-request-key", case_label: "two-client-proof" },
+    }),
+  );
+  assert.equal(duplicate.job_id, start.job_id);
+  assert.equal(duplicate.spawn_count, 1);
+  assert.deepEqual(duplicate.events, retrieved.events);
+  const conflict = await clientC.callTool({
+    name: "start_opus_job",
+    arguments: { request_key: "e3-request-key", case_label: "different" },
+  });
+  assert.equal(conflict.isError, true);
+  assert.equal(nestedRecord(toolJson(conflict).error, "conflict error").code, "request_key_conflict");
+  await clientC.close();
+
+  const stoppedClient = await connect("1", "e3-stop-after-record", true);
+  const stopped = await stoppedClient.callTool({
+    name: "start_opus_job",
+    arguments: { request_key: "e3-pre-spawn-key", case_label: "pre-spawn-proof" },
+  });
+  assert.equal(stopped.isError, true);
+  const stoppedError = nestedRecord(toolJson(stopped).error, "stopped error");
+  assert.equal(stoppedError.code, "fixture_stopped_after_record");
+  const stoppedJobId = nestedRecord(stoppedError.details, "stopped details").job_id;
+  await stoppedClient.close();
+
+  const recoveryClient = await connect("1", "e3-pre-spawn-recovery");
+  const queued = toolJson(
+    await recoveryClient.callTool({
+      name: "get_opus_job",
+      arguments: { job_id: stoppedJobId },
+    }),
+  );
+  assert.equal(queued.status, "queued");
+  assert.equal(queued.spawn_count, 0);
+  assert.deepEqual(
+    (queued.events as Array<Record<string, unknown>>).map((event) => event.type),
+    ["queued"],
+  );
+  await recoveryClient.close();
 });
 
 test("copies a dirty repository into an isolated baseline and finalizes by fingerprint", async (t) => {

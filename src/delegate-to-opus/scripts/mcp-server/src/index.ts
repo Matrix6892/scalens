@@ -17,6 +17,7 @@ import {
   type SubscriptionUsageSnapshot,
 } from "./claude.js";
 import { actionableError, BridgeError } from "./errors.js";
+import { registerE3FixtureTools } from "./e3-fixture.js";
 import {
   CLAUDE_WORKFLOWS,
   EFFORT_INPUTS,
@@ -75,6 +76,16 @@ function toolError(error: unknown) {
       },
     ],
   };
+}
+
+let recordE3ConnectionClosed: (() => Promise<void>) | undefined;
+if (process.env.OPUS_BRIDGE_E3_FIXTURE === "1") {
+  recordE3ConnectionClosed = registerE3FixtureTools(
+    server,
+    profileStore.stateDir,
+    randomUUID(),
+    process.env.OPUS_BRIDGE_E3_FIXTURE_STOP_AFTER_RECORD === "1",
+  );
 }
 
 function usageOutput(usage: SubscriptionUsageSnapshot) {
@@ -1005,6 +1016,19 @@ server.registerTool(
 async function main(): Promise<void> {
   await profileStore.initialize();
   const transport = new StdioServerTransport();
+  if (recordE3ConnectionClosed) {
+    let closeEvidence: Promise<void> | undefined;
+    const persistCloseEvidence = () =>
+      (closeEvidence ??= recordE3ConnectionClosed?.() ?? Promise.resolve());
+    process.stdin.once("end", () => {
+      void persistCloseEvidence().catch((error) => {
+        process.stderr.write(`E3 fixture close evidence failed: ${String(error)}\n`);
+      });
+    });
+    process.once("SIGTERM", () => {
+      void persistCloseEvidence().finally(() => process.exit(0));
+    });
+  }
   await server.connect(transport);
 }
 
