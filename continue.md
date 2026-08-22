@@ -56,8 +56,9 @@ backlog. Product intent belongs in `README.md`; task-specific reading starts at
   IA-0003 adds P00 Proof Slice and economically adaptive N-level delegation;
   ADR-0040 composes progressive relay from existing Packet/Capsule/Request/
   Attempt/Evidence contracts instead of a new ContextRelay subsystem.
-- All eight Ox8 bundles are accepted and merged in the isolated integration
-  branch: B1 synchronized canonical documentation, B2 added the bounded
+- All eight Ox8 bundles and the bounded P00 foundation are accepted and merged
+  in the current canonical checkout: B1 synchronized canonical documentation,
+  B2 added the bounded
   repeatable Rust `orch p00` command, B3 added Understanding/skill preflight,
   B4 the novice journey story test, B5 durable OpenCode receipt conformance,
   B6 Rust review/adjudication/Closure contracts, B7 trusted local Git-stage
@@ -71,10 +72,11 @@ backlog. Product intent belongs in `README.md`; task-specific reading starts at
 
 ## Active scope
 
-- Ox8 is complete only in the isolated local integration worktree. It is not
-  activated, the primary checkout is unchanged, and no push/PR/remote
-  merge/deploy is authorized. The next proof is one real repeat through the
-  accepted `orch p00` surface, not more command/framework construction.
+- Ox8 and the bounded P00 foundation are merged and active through the canonical
+  Orch skill link. No push, PR, remote merge or deploy occurred. One clean
+  accepted repeat through `orch p00` remains required: direct-write v3 was
+  rejected for unauthorized external writes and a false handoff; write-less v4
+  and split v5 correctly stopped on truncated or malformed Change Artifacts.
 - Product Owner UAT of the existing Preview remains the next evidence action
   that does not require P00 runtime construction; do not build more Preview UI
   before observed friction.
@@ -93,16 +95,18 @@ backlog. Product intent belongs in `README.md`; task-specific reading starts at
 
 ## Ordered backlog
 
-1. **Repeat one real task through the resulting P00 surface.** Prove that the
-   productized path reproduces the managed proof without primary-checkout or
-   remote changes.
+1. **Complete one clean accepted repeat through `orch p00`.** Use a fresh actor
+   and trusted-host Change Artifact application; prove no Worker writes outside
+   the authorized surface, then complete Critic, Sol acceptance, local commit
+   and Closure.
 2. **Product Owner UAT on 50–60 sessions.** Find one known Codex decision and
    one DeepSeek workstream, reveal both exact sources, write one reviewed
    Closure, restart, and find its decision without terminal navigation. Record
    observed friction before proposing code.
-3. **H00 durable-job adapter.** Resume only after E3 transport
-   evidence can prove disconnect/reconnect returns the same job and result
-   without duplicate launch or billing. Current synchronous access is not E3.
+3. **Finish E3 with a real Codex Desktop disconnect/reconnect observation.**
+   The credential-free MCP fixture now proves durable record, one spawn,
+   server-observed disconnect, out-of-client completion and fresh-process get.
+   It does not prove the real Desktop transport, so E3 and H00 remain blocked.
 4. **H1 Rust journal/runtime, then full Git Autopilot and deploy.** Delivery
    follows truthful reconnectable runtime state, but must not be deferred past
    the point where accepted work leaves the user with Git mechanics.
@@ -127,10 +131,9 @@ Run:
 ./scripts/check.sh
 ```
 
-`./scripts/activate-local.sh --check` is not a B1 completion gate: from this
-deliberately inactive integration worktree it is expected to reject until a
-separately accepted canonical integration/activation step. Never run `--apply`
-from the isolated branch.
+`./scripts/activate-local.sh --check` passes because the canonical skill link
+already resolves into this checkout. `--apply` is unnecessary while that link
+exists.
 
 ## Parked, blocked and safety prohibitions
 

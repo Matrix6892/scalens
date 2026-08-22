@@ -1,7 +1,7 @@
 # Worker Orchestration — исполняемый агентами build plan
 
 **Статус:** agent-grabbable accepted-v4 plan; bounded P00 proof components
-отдельно разрешены и реализуются, H1 остаётся planning-only; bounded exact-Opus
+отдельно разрешены и реализованы, H1 остаётся planning-only; bounded exact-Opus
 planning/challenge работает, H00 durable transport не доказан
 **Дата среза:** 2026-08-22
 **Source of truth:** [accepted Product Alignment](../product/worker-orchestration-product-alignment.md),
@@ -338,8 +338,9 @@ engineering operation. Bounded Rust `orch p00` теперь связывает `
 review/adjudication, guarded learning и trusted local Git contracts. Node
 snapshot/source epoch и Python checkpoint/Git stage остаются fixed digest-bound
 `bootstrap_external` adapters; Product Alignment, model work, Critic/repair и
-Sol adjudication остаются внешними этапами текущего Orch. Один real повтор через
-эту command surface ещё не выполнен. Это не H00/S00–S10.
+Sol adjudication остаются внешними этапами текущего Orch. Один accepted real
+повтор через эту command surface ещё не завершён; текущая attempt/failure
+evidence принадлежит `continue.md`. Это не H00/S00–S10.
 
 **User-visible outcome:** one real repository task ends in a checked local
 `codex/...` branch/commit and a plain Closure without Git questions. No push,
