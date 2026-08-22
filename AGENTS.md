@@ -4,9 +4,9 @@ This repository is the staged development source of **Orch**. GPT-5.6 Sol
 (ChatGPT) is the sole root orchestrator and final acceptance authority, and DeepSeek
 Harness is the current default Worker substrate. The legacy `delegate-to-opus`
 skill and its subscription-only MCP bridge remain here as a
-bounded optional compatibility adapter, and the future Worker Orchestration
-product stays planning-only beyond the separately authorized Preview. Accepted
-P00 is the next proof contract, not implementation authority.
+bounded optional compatibility adapter. H1 Worker Orchestration stays
+planning-only beyond the separately authorized Preview and bounded P00 proof
+components; those P00 components grant no H1 authority.
 
 ## Orch
 
@@ -123,12 +123,14 @@ overrides them.
   boundary fakes and consumer contracts before parallel real modules. Fakes
   never satisfy final eligibility for a Product-Owner-accepted `real_required`
   adapter, effect or product promise.
-- Before further H1 implementation, P00 must prove one real current-Orch path
-  from immutable Git/source snapshot through both reverse briefs, isolated
-  work, deterministic gates, independent cheap criticism, bounded repair, Sol
-  acceptance and Closure to a checked local `codex/...` commit. It never
-  touches the primary checkout or remote state, does not push/PR/merge/deploy,
-  and satisfies none of H00/S00–S10.
+- One real P00 current-Orch path has already been completed as a managed
+  engineering operation. The implemented proof components currently cover
+  Understanding/skill preflight, durable OpenCode receipt conformance, Rust structural
+  review/adjudication/Closure-candidate validation, guarded learning evidence
+  and Python trusted local Git-stage provenance. Node snapshot/source epoch and
+  Python checkpoint/Git stage remain fixed digest-bound `bootstrap_external`
+  adapters. P00 never touches the primary checkout or remote state, does not
+  push/PR/merge/deploy, and satisfies none of H00/S00–S10.
 - Treat Clean Architecture, DDD, SOLID, TDD, and property testing as means of
   reducing sufficient agent context and increasing observable reliability, not
   as folder, trait, layer, test-count, or crate quotas. Default to a modular

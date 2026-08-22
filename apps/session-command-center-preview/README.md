@@ -54,6 +54,16 @@ cell then appear under the source project with the cell name as their
 workstream. Missing, malformed, foreign or path-escaping receipts fail closed;
 the Preview never guesses project membership from a cell name or copied files.
 
-This is not complete S00 or an orchestration MVP. H00/Claude remains deferred;
-there is no Worker runtime, provider mutation, network service, vector database
-or transcript editing.
+## Bounded P00 structural review
+
+The same Rust crate now validates typed projections of externally verified
+`bootstrap_external` checkpoint/Git receipts, structural actor/finding/
+adjudication fields, complete-cost handles and deterministic Closure-candidate
+composition. It does not authenticate actors or provider independence, invoke
+a model Critic, perform repair, call the fixed Node/Python adapters, persist
+Closure or write Git.
+
+This is not complete S00, H00 or an orchestration MVP. The bounded Rust P00
+review/Closure surface exists, while model dispatch, durable reconnectable jobs,
+provider mutation, remote Git effects, network service, vector database and
+transcript editing remain absent.

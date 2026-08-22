@@ -1,6 +1,6 @@
 # LLM reading router
 
-**Snapshot:** 2026-08-21
+**Snapshot:** 2026-08-22
 **Audience:** a model entering without conversation history
 **Goal:** load the smallest authoritative context needed for the current task.
 
@@ -29,7 +29,7 @@ demand, not a default prompt. After the three files above, choose one route.
 | Compare a harness, model, sandbox, skill, router or optimizer | Relevant document under `docs/research/` | Technical contract and ADR governing the experiment; do not infer capability from research alone |
 | Continue a bounded manual DeepSeek evidence wave (heartbeat automation paused) | [Overnight wave plan](docs/research/deepseek-harness-overnight-wave-plan-2026-08-15.md), then the `deepseek-harness-orchestrator` plugin profile | Full Matt audit, ADR-0039 and exact Worker-cell receipts only when the packet needs them |
 | Work on the local application, session lifecycle or external pilot | [Session-management and pilot research](docs/research/session-management-and-pilot-selection-2026-08-09.md), [ADR-0036](docs/adr/0036-make-the-mvp-a-session-aware-local-application.md), then S00/S03 in the executable plan | Exact ACP/native adapter source and target-project files named by the Work Packet |
-| Implement P00 after its planning-only scope is explicitly lifted | P00 in the [executable plan](docs/architecture/worker-orchestration-executable-plan.md), IA-0003, ADR-0040 and current handoff | Existing isolated-worktree snapshot semantics/tests and exact current Orch route evidence named by the Work Packet; do not load full H1 |
+| Maintain or rerun the separately authorized bounded P00 proof | [Current handoff](continue.md), P00 in the [executable plan](docs/architecture/worker-orchestration-executable-plan.md), the Preview app and its existing Rust P00 review module | Load fixed Node/Python snapshot, checkpoint and Git-stage adapters only for the exact boundary under change; do not infer H1 authority or load full H1 |
 | Continue H1 implementation after planning-only mode is explicitly lifted | Executable plan slice, all its declared dependencies, current handoff | Only the contracts and source surfaces in that Work Packet; P00 evidence never substitutes H00/S00–S10 |
 
 ## Runtime references are progressive disclosure
