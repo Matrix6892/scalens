@@ -50,14 +50,13 @@ Do not invent motivation or expected outcomes. When either is inferred rather th
 37. [Prove portability through staged Rust-project pilots](0037-prove-portability-through-staged-rust-project-pilots.md)
 38. [Harden Delegate Opus before Worker Orchestration runtime](0038-harden-delegate-opus-before-worker-runtime.md)
 39. [Run DeepSeek Workers in nono cells with bounded RTK](0039-run-deepseek-workers-in-nono-cells-with-bounded-rtk.md)
+40. [Govern delegation depth by economic value and relay context progressively](0040-govern-delegation-depth-by-economic-value.md)
 
 ## Accepted intent amendments
 
 - [IA-0001: Make consequential decisions plain-language and recognition-based](../product/worker-orchestration-intent-amendment-0001-plain-language-decisions.md)
-
-## Candidate intent amendments
-
-- [IA-0002: Session-aware local product and delivery sequence](../product/worker-orchestration-intent-amendment-0002-session-aware-local-product.md) — individual choices are closed; raw-history ownership and Hermes/Pi/Claude lifecycle depth remain Understanding Debt before integrated recognition
+- [IA-0002: Session-aware local product and delivery sequence](../product/worker-orchestration-intent-amendment-0002-session-aware-local-product.md)
+- [IA-0003: Proof Slice and economically adaptive delegation](../product/worker-orchestration-intent-amendment-0003-proof-slice-and-economic-delegation.md)
 
 ## Decision quality audits
 

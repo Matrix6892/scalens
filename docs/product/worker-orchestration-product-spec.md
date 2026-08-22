@@ -1,10 +1,8 @@
 # Worker Orchestration — Product Requirements Document (PRD)
 
-**Статус:** канонический PRD candidate v3; delivery-границы закрыты, raw-history
-ownership и Hermes/Pi/Claude lifecycle scope закрыты accepted Preview-решениями
-2026-08-16 (см. addendum в разделе 16), реализация ещё
-не начата
-**Дата среза:** 2026-08-09
+**Статус:** канонический PRD accepted v4 через Intent Amendments 0001–0003;
+Preview реализован, а P00 и H1 остаются planning-only
+**Дата среза:** 2026-08-21
 
 **Для кого этот документ:** product owner и любой новый участник, которому
 нужно проверить, что мы одинаково понимаем пользу, MVP и направление роста.
@@ -26,6 +24,12 @@ Worker Orchestration — это система, в которой Sol как с�
 владеет смыслом, планом, постановкой задач и приёмкой; другие сильные модели
 помогают предложениями и критикой, а дешёвые модели делают большую часть
 кодинга и недорого проверяют друг друга.
+
+Перед широким H1 система сначала доказывает P00: одна реальная задача проходит
+от понятого результата и безопасного Git/source snapshot до Worker
+Understanding, проверок, независимой дешёвой критики, Sol acceptance,
+проверенного локального commit и Closure. P00 не является уменьшенным MVP и не
+заменяет ни один H1 promise.
 
 Для пользователя MVP является полноценным single-user local application. В
 нём один project не превращается в один бесконечный chat: мысли организованы
@@ -202,6 +206,11 @@ appendix доступны для проверки, но не являются п
 не выполнима, Sol меняет разбиение, выбирает другую комбинацию или оставляет
 сложный фрагмент сильной модели.
 
+После принятого плана каждый исполняющий actor проходит второй reverse brief —
+Understanding Gate. Он своими словами связывает observable effect/use и все
+deliverables с уже frozen oracles. Product Alignment проверяет, что Sol понял
+пользователя; Understanding Gate — что coordinator/Worker понял Work Packet.
+
 ### 4.3 Worker никогда не угадывает приоритеты
 
 Worker получает одно ясное задание. Если общие правила, особенности модели,
@@ -277,6 +286,14 @@ native command/workflow, reasoning, tools, нужные skills, fresh/resume/for
 context/compaction и допустимый subagent budget. Пользователь не должен знать
 команды Hermes, Pi, OpenCode или Codex. Проверяемый итог этого выбора называется
 **Harness Invocation Plan** и существует до запуска.
+
+Уровни делегирования тоже являются частью route, а не фиксированной схемой.
+Sol остаётся единственным root/final authority; подчинённый actor может временно
+координировать children только внутри frozen parent scope, routes, cumulative
+budget, authority и acceptance. Новый уровень добавляется лишь когда
+ожидаемая экономия context/search/rework или рост accepted quality оправдывают
+coordination, latency, integration и Sol review. При недостатке данных система
+делает конечный fixture/shadow experiment, а не ухудшает productive run.
 
 Система заранее проверяет, что выбранная оболочка действительно умеет нужное,
 и после run показывает, что реально было исполнено. Если harness проигнорировал
@@ -499,6 +516,11 @@ adapter повторно доказывается до включения опе
 
 ## 5. Как выглядит обычный пользовательский путь
 
+P00 сначала доказывает сокращённую по delivery effects, но не по quality
+цепочку: source snapshot → шаги 2–12 ниже → локальный commit → Closure. Полный
+H1 затем добавляет local application, PR/merge и compensable preview из шагов
+1, 13–14. P00 не засчитывается как выполнение этих H1 promises.
+
 1. Пользователь открывает локальный project view. Он видит активные
    Workstreams, sessions, attention и незавершённые решения; перед новой
    materially похожей сессией система предлагает продолжить, fork или начать
@@ -571,6 +593,12 @@ adapter повторно доказывается до включения опе
 - какой Context Capsule был выдан, что реально понадобилось запросить, какие
   границы пришлось пересечь и какая часть context осталась неиспользованной.
 
+Путь знания явный: `Raw Evidence → Observation → Candidate Lesson → Validated
+Lesson → Active Policy/Solution`. Ни Worker, ни Critic, ни optimizer не могут
+перепрыгнуть ступень или активировать собственный вывод. Менее доказанные
+routes/topologies исследуются отдельно; основную пользовательскую работу нельзя
+ухудшать ради получения удобной ошибки.
+
 Похожие задачи считаются сопоставимыми не потому, что у них похожие слова или
 один repository, а потому что у них похожи критерии успеха и поверхности
 ошибок. Повторяющиеся outcomes могут породить Candidate Lesson. Для него нужны
@@ -582,6 +610,12 @@ adapter повторно доказывается до включения опе
 - маленький Working Set для текущей работы;
 - компактные Digests со ссылками на доказательства;
 - полный локальный Archive, из которого всё можно восстановить.
+
+Родительскому actor передаётся structured high-signal result и exact evidence
+handles, а не весь raw transcript. Важное raw evidence остаётся immutable и
+recoverable. H1 держит его project-scoped; post-H1 переносить между проектами
+или пользователями можно только очищенные validated lessons с authority,
+provenance, deduplication, counterevidence и staleness policy.
 
 Периодическая «уборка» запускается по реальному накопленному сигналу, но имеет
 обязательный предел по relevant runs и времени, чтобы временное откладывание не
@@ -654,6 +688,7 @@ reject. Нельзя бесконечно говорить «ещё собира
 | --- | --- | --- |
 | **Product Alignment** | Sol сначала показывает plain-language Карточку решения, переводит важные термины в сценарии/последствия, спрашивает, что забыл, и получает recognition-based response на cheapest-sufficient evidence | Не начинаем с technical appendix, не принимаем generic «да», не экзаменуем пользователя, не считаем буквальные семь проверок обязательными и не превращаем простую правку в интервью |
 | **Ponytail** | Планировщик и coding Worker по умолчанию ищут минимальное решение без speculative architecture; Critic умеет отдельно замечать overengineering | Не упрощаем обязательные тесты, безопасность, защиту данных и явно заказанные возможности |
+| **orch-worker** | Каждый подчинённый coordinator/Worker/Critic использует один host-neutral Understanding, authority, execution и handoff protocol | Не закрепляем роль за моделью, не добавляем filesystem/network/product/acceptance authority и не создаём второй receipt store |
 | **Graphify** | После отдельного evidence-gate доступен планирующим/support-агентам и включается условно для сложной архитектуры, зависимостей, состояний или множества документов | Не активируем до promotion, не строим дорогой semantic graph для опечатки и не даём обычному Worker неограниченный agent fan-out |
 | **RTK** | После доказательства качества прозрачно сокращает повторяющийся shell output | Не считаем его sandbox, Git manager или источником истины; raw result всегда доступен |
 | **Усилитель planning intent** | Всегда проверяет цель, результат, границы, формат, критерии успеха и stop conditions | Не придумывает новые product requirements |
@@ -688,6 +723,7 @@ revision, предварительная проверка, read-only activation 
 | **Сменные Host Adapters** | Можно заменить Luna/Flash и не попасть в API billing/fallback | Каждый новый release требует compatibility proof; иногда pool временно станет меньше |
 | **Harness-aware launch и обучение** | Sol использует structured output, skills, sessions, commands или subagents только там, где они окупаются | Больше manifest/probe/telemetry и более разреженные cohorts; один harness не будет объявлен победителем без paired evidence |
 | **Полные resource-aware Delivery Routes** | Избегаем дешёвого вызова, который создаёт дорогую переделку, quota stall или невозможный sandbox, не создавая конкурирующих product plans | Иногда Sol тратит больше времени на сравнение вариантов; route count ограничивается ожидаемой пользой |
+| **Адаптивная глубина делегирования** | Дополнительный coordinator заранее готовит узкий context и уменьшает поиск/rework там, где это окупается | Каждый уровень добавляет coordination, latency и review; глубина удаляется или сужается без marginal accepted value |
 | **Split-plane Execution Cells** | Worker получает чистое место без host secrets; VM используется там, где окупается | Нужны broker, images, cache и conformance; часть удобных built-in harness tools будет запрещена |
 | **Проверяемые Sol Epoch handoffs** | Сильный orchestrator остаётся свежим без потери решений и split brain | Rotation требует capsule, source verification и иногда дополнительного retrieval |
 | **Local-first namespaced Evidence Archive** | Приватный MVP без cloud/cross-project leakage и без будущего storage ceiling | Уже в MVP нужны namespace, export/delete receipts и migration contract; team security остаётся отдельной работой |
@@ -757,6 +793,9 @@ truth; route portfolio предотвращает дешёвый, но заве�
 
 MVP — не «два агента, которые умеют написать код». Он должен доказать полный
 замкнутый цикл:
+
+P00 до него доказывает один реальный путь только до локального commit. Он не
+сокращает и не закрывает следующий список.
 
 - полноценное single-user local application с Project/Workstream/Run/Session
   view, attention queue и cross-harness discovery/search; resume/fork/close/
@@ -843,6 +882,29 @@ MVP — не «два агента, которые умеют написать �
   выполняется раньше Worker runtime, а полный rewrite остаётся value-gated.
 
 ## 13. Evidence-based MVP roadmap продуктовым языком
+
+### P00 — сначала доказать один полезный замкнутый путь
+
+На текущем Orch substrate trusted host до model spend снимает Git/source
+preflight и создаёт isolated immutable baseline, включая допустимое dirty и
+untracked состояние без изменения primary checkout. Короткие Product
+Alignment и plan выбирают минимальную экономически оправданную topology.
+Каждый actor получает curated context, обязательные `ponytail` и `orch-worker`,
+relevant past failures и проходит Understanding Gate. Одна реальная задача
+проходит deterministic checks, дешёвого independent Critic, не более одного
+bounded repair с повторными checks и Sol acceptance. Trusted Git stage создаёт
+именованную локальную `codex/...` ветку и проверенный commit; Closure сохраняет
+result, checks, Critic/repair, costs и learning observation.
+
+P00 не выполняет push, PR, merge или deploy, не ждёт H00/Claude и не закрывает
+H00/S00–S10. Его задача — до строительства всей платформы доказать полезный
+outcome без Git-вопросов пользователю. Existing legacy isolated-worktree
+snapshot semantics и dirty-tree tests являются prior evidence для будущего
+thin neutral seam, но Opus-specific authority в P00 не переносится.
+
+**Результат для пользователя:** одна настоящая задача заканчивается проверенным
+локальным commit и понятной Closure либо typed terminal failure с сохранённым
+evidence, а не только потраченными токенами.
 
 ### Этап 0A — сначала перестать терять Delegate Opus
 
@@ -1029,7 +1091,7 @@ abstraction или property suite и может удалить ceremony. Для 
 
 | Состояние | Что уже получает пользователь | Что сознательно ещё не обещаем | Почему архитектура не упирается в потолок |
 | --- | --- | --- | --- |
-| **Сейчас: candidate v3, planning-only** | Accepted v2/IA-0001, закрытые delivery choices, session/pilot open-source evidence, канонический PRD, ADR и исполняемый кандидат плана | Целостный recognition receipt, работающий runtime и разрешение implementation; planning artifacts сами по себе ничего из этого не дают | Intent, session, authority, context и adapter contracts уже разделены; новые harness/UI adapters не становятся product authority |
+| **Сейчас: accepted v4, planning-only для P00/H1** | Accepted IA-0001–0003, реализованный Session Command Center Preview, текущий Orch substrate, канонический PRD/ADR и исполняемый план | P00 ещё не реализован; H1 runtime, полный Git Autopilot, deploy и learning promotion не разрешены | Intent, session, authority, context и adapter contracts разделены; N-level topology использует существующие route/packet/capsule/receipt contracts |
 | **MVP: session-aware local closed loop** | Один local user/project получает session/workstream command center → deliberate alignment → plan → walking skeleton/contracts → project baseline/Context Capsule → Workers → critique/Sol → Git/preview/undo → closure/learning evidence | Cloud/team/mobile sync, production deploy, cross-project learning, автоматический rewrite frameworks | Project, Session, Intent, Context, model, harness, Cell, Skill, EvidenceStore, Effect и Policy Laboratory seams сменны; session registry не зависит от одного provider |
 | **Надёжный self-service local product** | Самостоятельные установка/обновление/recovery, несколько изолированных проектов, incremental audits, richer activity/economics/search UI, больше доказанных routes | Общая память команды и скрытая отправка evidence в cloud | Project/tenant/policy namespaces уже существуют; новые adapters/candidates не меняют Plan/Brief/Acceptance |
 | **Team product** | Авторизованная общая работа, tenant isolation, encryption/keys, роли, audit, retention/delete/export, optional явное cross-project learning | Автоматический обмен приватными уроками и authority у optimizer | Local backend заменяется deployment/storage adapter; старые artifacts мигрируются versioned, а local mode остаётся поддержан |
@@ -1158,12 +1220,13 @@ durable result и self-acceptance недопустимы.
 
 Три delivery-границы закрыты: MVP является полноценным session-aware local
 application; внешний pilot ladder начинается с Battleship; Delegate Opus
-durable-job hardening идёт до Worker runtime. Эти решения входят в candidate v3
-Product Understanding, но не разрешают implementation до отдельного окончания
-planning-only mode.
+durable-job hardening идёт до полного Worker Orchestration runtime. Эти решения
+входят в accepted v3 и сохранены accepted v4, но не разрешают implementation до
+отдельного окончания planning-only mode. P00 может использовать текущий Orch
+substrate до H00, однако не засчитывает H00 или H1 contracts.
 
-Integrated challenge выявил два Product Decisions, которые блокировали holistic
-candidate-v3 recognition; оба закрыты accepted Preview-решениями 2026-08-16
+Integrated challenge выявил два Product Decisions, которые раньше блокировали
+holistic v3 recognition; оба закрыты accepted Preview-решениями 2026-08-16
 (см. addendum в конце этого раздела):
 
 1. **Закрыто:** при archive создаётся immutable local raw-transcript snapshot
@@ -1201,8 +1264,9 @@ candidate-v3 recognition; оба закрыты accepted Preview-решения�
   harnesses остаются replaceable adapters.
 - Archive создаёт immutable local raw-transcript snapshot с digest, видимым
   размером, export и cleanup; provider transcript никогда не редактируется.
-- H00/Claude отложен, пока Claude недоступен: блокирует claim полного S00 или
-  MVP, но не блокирует read-only E10/S00 Preview walking skeleton.
+- Решение Preview 2026-08-16 отложило H00, пока Claude был недоступен. Сейчас
+  bounded exact-Opus calls работают, но durable transport не доказан: это
+  блокирует claim полного S00/MVP, не read-only Preview или P00.
 - Preview поддерживает discover/read/search/lineage/state/open-source.
   Resume/fork/provider archive/delete и все provider mutation отключены, пока
   не доказаны отдельно.
@@ -1254,6 +1318,7 @@ candidate-v3 recognition; оба закрыты accepted Preview-решения�
 - [Product Alignment](worker-orchestration-product-alignment.md)
 - [Intent Amendment 0001: понятный выбор до согласия](worker-orchestration-intent-amendment-0001-plain-language-decisions.md)
 - [Intent Amendment 0002: session-aware local product](worker-orchestration-intent-amendment-0002-session-aware-local-product.md)
+- [Intent Amendment 0003: Proof Slice and economically adaptive delegation](worker-orchestration-intent-amendment-0003-proof-slice-and-economic-delegation.md)
 - [Source synthesis: Product Alignment and autonomous execution](../research/product-alignment-and-autonomous-execution-synthesis-2026-08-08.md)
 - [Opus challenge and Sol adjudication](../research/product-alignment-opus-challenge-2026-08-08.md)
 - [Техническая архитектура и MVP roadmap](../architecture/worker-orchestration-technical-spec.md)
@@ -1274,6 +1339,7 @@ candidate-v3 recognition; оба закрыты accepted Preview-решения�
 - [ADR-0036: session-aware local application](../adr/0036-make-the-mvp-a-session-aware-local-application.md)
 - [ADR-0037: staged Rust-project pilots](../adr/0037-prove-portability-through-staged-rust-project-pilots.md)
 - [ADR-0038: early Delegate Opus hardening](../adr/0038-harden-delegate-opus-before-worker-runtime.md)
+- [ADR-0040: economic delegation depth and context relay](../adr/0040-govern-delegation-depth-by-economic-value.md)
 - [Agent-native engineering foundation](../architecture/agent-native-engineering-foundation.md)
 - [Agent-native leverage audit](../research/agent-native-leverage-audit-2026-08-08.md)
 - [Opus challenge: agent-native foundation corrections](../research/agent-native-foundation-opus-challenge-2026-08-08.md)

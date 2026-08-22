@@ -1,12 +1,12 @@
 # Intent Amendment 0002 — Session-aware local product and delivery sequence
 
-**Status:** candidate; the three decisions are contentfully chosen. The two
-integrated consequences that remained Understanding Debt are accepted by the
-2026-08-16 Preview decisions (see addendum below); external recognition
-remains the unchanged external step
+**Status:** accepted; переводит Product Alignment v2 в v3. The three delivery
+decisions were contentfully chosen, the two integrated consequences were
+closed by the 2026-08-16 Preview decisions, and the holistic external receipt
+was completed by the 2026-08-21 Product Owner decisions recorded below
 **Date:** 2026-08-09
 **From:** accepted Product Alignment v2 plus Intent Amendment 0001
-**To:** Product Alignment candidate v3
+**To:** accepted Product Alignment v3
 **Implementation authority:** none; planning-only remains active
 
 ## Motivation and preconditions
@@ -29,7 +29,7 @@ is also required so the system does not learn only from its own architecture.
 
 ## Changed product behavior
 
-Candidate v3 adds these promises:
+Accepted v3 adds these promises:
 
 1. **Full single-user local application in MVP.** It organizes
    `Project → Workstream/Intent → Run → Session → Job/Artifact`, attention,
@@ -113,14 +113,12 @@ plumbing before the Worker loop proves value. The counter-risk of the rejected
 option is a cheaper demo that still loses thoughts, sessions and long planner
 results and forces the user to supervise tools manually.
 
-**Cheapest sufficient next evidence:** Product Owner separately reacts to
+**Cheapest sufficient evidence used:** Product Owner separately reacted to the
 three plain-language lenses: first import/project memory, archive/delete plus
-raw-history ownership (closed by the accepted Preview decision), and the
-price/scope of `H00 → S00 → Worker runtime`.
-Recognition of one lens does not bind the others; one final digest receipt is
-created only after all applicable lenses receive a contentful correction,
-scenario/consequence choice or deliberate accepted unknown. A generic “yes”
-does not bind the new alignment digest.
+raw-history ownership, and the price/scope of `H00 → S00 → Worker runtime`.
+The Preview decisions closed the two remaining consequences; the 2026-08-21
+receipt below binds the integrated result. A generic “yes” would not have
+bound the new alignment digest.
 
 ## Understanding Debt exposed by the integrated challenge
 
@@ -135,7 +133,7 @@ decisions below:
    release may discover/search them while proving native resume/fork/archive/
    delete only for Codex/OpenCode and exposing every unsupported operation.
 
-Before the accepted Preview decisions, candidate v3 could not promise full
+Before the accepted Preview decisions, the v3 draft could not promise full
 raw-history preservation or universal cross-harness mutation. This did not
 reopen the session-aware local application itself.
 
@@ -150,8 +148,9 @@ OpenCode/Hermes/Pi/Claude adapter with a read-only surface.
   harnesses remain replaceable adapters.
 - Archive creates an immutable local raw-transcript snapshot with digest,
   visible size, export and cleanup; the provider transcript is never edited.
-- H00/Claude is deferred while unavailable: it blocks claiming complete S00 or
-  MVP, but not the read-only E10/S00 Preview walking skeleton.
+- The 2026-08-16 Preview deferred H00 while Claude was unavailable. Bounded
+  exact-Opus calls now work, but durable transport remains unproven; this
+  blocks complete S00/MVP, not the read-only Preview or P00.
 - Preview supports discover/read/search/lineage/state/open-source. Resume,
   fork, provider archive/delete and all provider mutations stay disabled unless
   independently proven later.
@@ -170,10 +169,24 @@ In the current Codex task, the Product Owner answered:
 - `3. A`, selecting early Delegate Opus hardening.
 
 These are contentful choices, not assent: they select observable product and
-delivery consequences and add a failure mode. They authorize this candidate
-amendment and close the three individual Open Product Decisions. Because the
-product's own handshake requires a holistic disconfirmation, the document does
-not self-issue final candidate-v3 acceptance. That receipt remains external.
+delivery consequences and add a failure mode. They authorized the v3 draft and
+closed the three individual Open Product Decisions. The document did not
+accept itself; the later external receipt below completes the transition
+without rewriting this earlier provenance.
+
+## Holistic external acceptance receipt (2026-08-21)
+
+Product Owner later preserved the broad H1 explicitly, including session
+management, Product Alignment, Workers, Git Autopilot, deploy, learning, GEPA
+and scaling, while choosing a narrower Proof Slice only as earlier evidence.
+They also accepted the Preview logging/closure boundary: important hidden work
+remains durably recoverable, while routine noise is not copied into every
+context. Together with the contentful 2026-08-09 delivery choices and the
+accepted 2026-08-16 raw-history/lifecycle decisions, this recognizes the
+integrated session-aware v3 consequences rather than one isolated lens.
+
+The receipt is external Product Owner action in the Codex task, not prose
+self-acceptance. IA-0003 records the subsequent v3 → v4 change separately.
 
 ## Expected result
 
@@ -186,7 +199,7 @@ project to dirty and privileged cases.
 
 ## Linked evidence and decisions
 
-- [Product Alignment candidate v3](worker-orchestration-product-alignment.md)
+- [Accepted Product Alignment](worker-orchestration-product-alignment.md)
 - [ADR-0036: session-aware local application](../adr/0036-make-the-mvp-a-session-aware-local-application.md)
 - [ADR-0037: staged Rust-project pilots](../adr/0037-prove-portability-through-staged-rust-project-pilots.md)
 - [ADR-0038: early Delegate Opus hardening](../adr/0038-harden-delegate-opus-before-worker-runtime.md)

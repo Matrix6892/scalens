@@ -1,11 +1,9 @@
 # Worker Orchestration — исполняемый агентами build plan
 
-**Статус:** agent-grabbable planning candidate v3; delivery-границы закрыты,
-raw-history ownership и Hermes/Pi/Claude lifecycle scope закрыты accepted
-Preview-решениями 2026-08-16 (см. addendum в §10); H00/Claude отложен;
-holistic recognition и
-planning-only mode всё ещё блокируют implementation
-**Дата среза:** 2026-08-09
+**Статус:** agent-grabbable accepted-v4 plan; P00 и H1 implementation остаются
+planning-only; bounded exact-Opus planning/challenge работает, H00 durable
+transport не доказан
+**Дата среза:** 2026-08-21
 **Source of truth:** [accepted Product Alignment](../product/worker-orchestration-product-alignment.md),
 принятые ADR и [technical specification](worker-orchestration-technical-spec.md). При
 противоречии этот план останавливается и исправляется; он не переопределяет
@@ -56,12 +54,13 @@ project/session view → user intent → plain-language recognized Product Align
    собственный digest; jargon-only prose, generic assent, emoji, silence или
    закрытый псевдовопрос не дают accepted digest. Evidence идёт по cheapest-
    sufficient ladder, а не по фиксированному числу подтверждений.
-2. Sol — единственный planner, semantic adjudicator, integrator, policy
-   promoter и authority для external-effect intent.
+2. Sol — единственный root planner, semantic adjudicator, integrator, policy
+   promoter, final acceptance authority и authority для external-effect intent.
 3. Rust проверяет identities, state transitions, capabilities, hashes,
    resources, receipts и deterministic gates; он не придумывает product
    meaning.
-4. Worker получает ровно один resolved Work Packet. Он dispatchable только
+4. Каждый coordinator/Worker получает ровно один resolved Work Packet. Он
+   dispatchable только
    когда result проверяется без автора Brief внутри bounded Attempt и пакет
    связывает acceptance oracle, Context Capsule, finite budget, maximum blast radius,
    rollback/compensation, exact Worker/model/harness identity, declared Attempt
@@ -107,6 +106,10 @@ project/session view → user intent → plain-language recognized Product Align
     `provider_delete` не смешиваются. Delete dispatchable только после
     stopped-job, recorded-knowledge и unknown-content complete
     descendant/worktree/effect cascade receipt.
+18. Подчинённый coordinator создаёт child packets только внутри frozen parent
+    scope/routes/authority/acceptance и finite cumulative descendant budget.
+    Model/harness не задаёт роль. Новый уровень проходит тот же Marginal Value
+    Gate; отдельного ContextRelay service/store/artifact нет.
 
 ## 3. Контракт Work Packet
 
@@ -118,6 +121,9 @@ project/session view → user intent → plain-language recognized Product Align
 WorkPacket {
   schema_version
   project_id, workstream_id, run_id, session_id, slice_id, attempt_id
+  root_packet_digest, parent_packet_digest?, parent_attempt_id?
+  relative_actor_role = coordinator | executor | critic | repair
+  actual_runtime_host_route_id
   session_closure_context_digest?
   product_alignment_digest, product_alignment_receipt_digest
   decision_card_digest, terminology_debt_digest
@@ -138,6 +144,11 @@ WorkPacket {
   contract_test_portfolio_digest, architecture_fitness_policy_digest
   context_capsule_digest, context_budget
   context_request_policy_digest, context_request_budget
+  subdelegation {
+    allowed, allowed_roles[], allowed_route_ids[]
+    remaining_depth, cumulative_descendant_budget
+    child_write_and_output_surfaces[], child_acceptance_ids[]
+  }
   input_artifact_digests[], required_output_artifacts[]
   dependency_slice_ids[]
   module_write_ownership[], forbidden_surfaces[]
@@ -179,6 +190,9 @@ Dispatch gate rejects a packet when:
 - exact Worker/model/harness identity is unresolved, requested authority is
   absent or wider than Slice, Profile or product invariants, or evidence cannot
   be attributed under the frozen provenance policy;
+- child packet lacks exact root/parent lineage, widens parent intent, Quality
+  Contract, GateBundle, routes, write/output surface, authority, depth or
+  cumulative descendant budget, or hides its actual runtime host;
 - Product Quality Baseline, Quality Contract, GateBundle/input closure or
   experiment boundary is not frozen;
 - acceptance cannot be evaluated without the Brief author, Attempt budget or
@@ -235,6 +249,7 @@ Worker self-report, commit hash или model score не заменяет ни о
 
 ```mermaid
 flowchart LR
+  P00["P00 Real task → local commit"] --> H00
   E3["E3 Delegate Opus transport"] --> H00["H00 Durable Opus jobs"]
   E10["E10 Session adapters"] --> S00["S00 Local app + sessions"]
   H00 --> S00
@@ -311,6 +326,63 @@ Source inspection позволяет начать подготовку пара�
 Each slice below is independently demoable. A slice may touch several logical
 modules because horizontal «all schemas first / all adapters later» work is not
 accepted. Module ownership is exclusive within an active wave.
+
+### P00 — One real Proof Slice to a checked local commit
+
+`risk: high` · `depends: [accepted v4, current qualified Orch substrate]` ·
+`does_not_satisfy: [H00, S00–S10]`
+
+**User-visible outcome:** one real repository task ends in a checked local
+`codex/...` branch/commit and a plain Closure without Git questions. No push,
+PR, merge or deploy occurs; primary checkout and remote state remain unchanged.
+
+**Inputs:** accepted Product Alignment v4/IA-0003; one bounded real task and
+Quality Contract; current proven route/profile/skill identities; host
+deterministic gate; current local learning evidence; legacy isolated-worktree
+snapshot semantics and dirty-tree tests as prior evidence only.
+
+**Ordered proof path:**
+
+1. Before model spend the trusted host captures source status and creates an
+   immutable isolated baseline of HEAD plus admissible tracked, staged and
+   nonignored untracked state. Concurrent source change, unsafe symlink,
+   unknown Git identity or size/capability boundary fails typed.
+2. Sol performs proportional Product Alignment and accepts one short plan.
+3. Route selection chooses the smallest finite economically justified topology;
+   sparse evidence is recorded as hypothesis, not promotion.
+4. Every coordinator/executor/Critic receives one frozen packet, curated
+   context/MD/source handles, relevant prior failures, exact tools and the
+   currently required `ponytail` + `orch-worker` Skill Capsules.
+5. Each executing actor returns a valid Understanding Receipt before execution.
+6. One Worker produces a real Change Artifact only in the managed copy.
+7. The trusted host runs the frozen deterministic gate and preserves raw
+   evidence; a cheap independent Critic reviews the immutable artifact.
+8. Sol labels each finding. At most one confirmed-defect repair is allowed;
+   every affected gate reruns and the Critic/repair cost remains visible.
+9. Sol accepts or emits typed terminal failure. Acceptance is impossible on
+   Worker/Critic self-review or stale gate evidence.
+10. After acceptance only, the trusted Git stage creates a collision-safe local
+    `codex/...` ref and one commit above the snapshot baseline, then verifies
+    commit tree, checks and unchanged primary/remote state.
+11. Closure records outcome, branch/commit, checks, Critic/adjudication, repair,
+    unresolved work, exact actor identities, complete cost and one learning
+    Observation with raw evidence handles.
+
+**Implementation boundary:** reuse or extract only the already-tested
+snapshot behavior needed by Orch. Do not copy Opus-specific model, subscription,
+cleanup or no-integration authority and do not create a generic workspace
+framework. P00 needs one thin provider-neutral seam and one runnable closed-loop
+check.
+
+**Acceptance evidence:** accepted task delta; branch/commit resolves to the
+verified tree; all frozen checks green after the last change; independent
+Critic and Sol verdicts linked; primary checkout/source status and configured
+remote refs unchanged; no external effect; Closure and learning Observation
+recoverable. A typed failure is useful diagnostic evidence but does not pass
+P00.
+
+**After P00:** H00 and S00–S10 remain required exactly as written. One run
+cannot promote a route, skill ritual, delegation depth or lesson.
 
 ### Bootstrap control plane for H00–S02
 
@@ -922,6 +994,7 @@ are both satisfied.
 
 | Wave | Parallel work allowed | Integration checkpoint |
 | --- | --- | --- |
+| **WP — Proof Slice** | P00 only; no H1 module build or remote effect | One accepted real task reaches a checked local commit and Closure without primary-checkout mutation; no route/depth/lesson promotion |
 | **W0 — source/probe preparation** | E0 route configs, E1 hostile corpus, E2/E7a state fixtures, E3 transport fixtures, E4 raw corpus, E5 targets, E8/E9 schemas, E10 ACP/native/parser source and license review | No product dependency promoted; Sol reviews exact source/licenses and gate definitions |
 | **W1 — executable evidence** | E0–E5, E7a, E8–E10 where local resources do not collide | Gate receipts frozen; unknown/unsupported remains typed |
 | **W2 — reliable planner then session shell** | H00 first, then S00; E6 paired-harness preparation may continue on disjoint fixtures | Durable Opus jobs; Rust local app/registry/adapters/search/archive/delete safety |
@@ -964,11 +1037,18 @@ For every slice Sol performs:
 3. **Assign:** assemble immutable Context Capsule with mapped-surface coverage,
    explicit exclusions and finite cumulative ContextRequestPolicy; select
    exact Worker × harness from proven routes; choose a different provider
-   Critic; grant exclusive logical write ownership.
+   Critic; grant exclusive logical write ownership. If the selected finite
+   topology has child coordinators, freeze root/parent lineage, actual runtime
+   hosts, allowed roles/routes/surfaces, remaining depth and one cumulative
+   descendant budget. Every actor receives `orch-worker` and the current
+   required Ponytail Capsule.
 4. **Execute:** Rust creates run/attempt/workspace/cell identities before model
    spend; all requested/effective behavior/addenda are journaled; preauthorized
    public contracts may be supplied only within union budget, while other or
-   exhausted requests consume planned Sol capacity and rebrief/replan.
+   exhausted requests consume planned Sol capacity and rebrief/replan. Each
+   executing actor returns its own Understanding Receipt before execution;
+   parent context relay uses Packet/Capsule/Request and evidence handles, never
+   a second store or irreversible summary.
 5. **Validate:** in the Sol-owned workspace run GateBundle plus deterministic,
    contract/property and fitness gates; capture raw evidence and replayable
    counterexamples. A rerun diagnoses but never erases a failing gate.
@@ -980,10 +1060,13 @@ For every slice Sol performs:
 9. **Account:** complete Cost Ledger, provisional/closed Outcome, Context
    Request/rubric/Sol capacity, Friction/Architecture Fitness and Mechanism
    Value records, including unknown dimensions, adjudication capacity and
-   predeclared stale behavior.
+   predeclared stale behavior. Topology/depth records include coordination,
+   relay, waiting, descendant integration and release-expiry cost against the
+   simplest admissible shallower baseline.
 10. **Close:** emit completion/next-safe-action; update candidate lessons and
     boundary candidates only, never live policy or Domain Context Map
-    implicitly.
+    implicitly. Transient child context may end, but raw evidence and exact
+    provenance handles remain durable and searchable under policy.
 
 Repair cap is set per Work Packet from baseline variance and task boundary. A
 repeated or non-improving failure that crosses the packet's frozen triage
@@ -999,9 +1082,15 @@ currently dominant. In both cases the product promise must hold end to end.
 E3 is required before H00/S00 and E10 before S00. Early Delegate Opus hardening
 is an accepted sequencing rule, not an optional H1 branch.
 
-H00/Claude is deferred while Claude is unavailable (accepted 2026-08-16 Preview
-decision, see addendum below): complete S00 and MVP cannot be claimed before
-H00, but the read-only E10/S00 Preview walking skeleton is not blocked.
+P00 must run before new H1 implementation investment, but it satisfies none of
+these release requirements. Its local commit is proof of the current Orch
+closed-loop hypothesis, not a substitute for H00, S00–S10, PR/merge, preview,
+learning promotion or measured scaling.
+
+Bounded exact-Opus planning/challenge is currently available, but H00 durable
+disconnect/reconnect transport remains unproven: complete S00 and MVP cannot be
+claimed before H00, while the existing read-only E10/S00 Preview and P00 on the
+current Orch substrate are not blocked.
 
 ### 2026-08-16 — accepted Session Command Center Preview decisions
 
@@ -1010,8 +1099,9 @@ H00, but the read-only E10/S00 Preview walking skeleton is not blocked.
   harnesses remain replaceable adapters.
 - Archive creates an immutable local raw-transcript snapshot with digest,
   visible size, export and cleanup; the provider transcript is never edited.
-- H00/Claude is deferred while unavailable: it blocks claiming complete S00 or
-  MVP, but not the read-only E10/S00 Preview walking skeleton.
+- The 2026-08-16 Preview deferred H00 while Claude was unavailable. Bounded
+  exact-Opus calls now work, but durable transport remains unproven; H00 still
+  blocks complete S00/MVP, not the read-only Preview or P00.
 - Preview supports discover/read/search/lineage/state/open-source. Resume,
   fork, provider archive/delete and all provider mutations stay disabled unless
   independently proven later.
@@ -1284,10 +1374,12 @@ slice—not an agent improvisation.
 - [ADR-0036: session-aware local application](../adr/0036-make-the-mvp-a-session-aware-local-application.md)
 - [ADR-0037: staged Rust-project pilots](../adr/0037-prove-portability-through-staged-rust-project-pilots.md)
 - [ADR-0038: early Delegate Opus hardening](../adr/0038-harden-delegate-opus-before-worker-runtime.md)
+- [ADR-0040: economic delegation depth and context relay](../adr/0040-govern-delegation-depth-by-economic-value.md)
 - [Agent-native engineering foundation](agent-native-engineering-foundation.md)
 - [Accepted Product Alignment](../product/worker-orchestration-product-alignment.md)
 - [Intent Amendment 0001: plain-language decisions](../product/worker-orchestration-intent-amendment-0001-plain-language-decisions.md)
 - [Intent Amendment 0002: session-aware local product](../product/worker-orchestration-intent-amendment-0002-session-aware-local-product.md)
+- [Intent Amendment 0003: Proof Slice and economically adaptive delegation](../product/worker-orchestration-intent-amendment-0003-proof-slice-and-economic-delegation.md)
 - [Product Alignment and autonomous execution source synthesis](../research/product-alignment-and-autonomous-execution-synthesis-2026-08-08.md)
 - [Product Alignment Opus challenge and Sol adjudication](../research/product-alignment-opus-challenge-2026-08-08.md)
 - [Agent-native leverage audit](../research/agent-native-leverage-audit-2026-08-08.md)

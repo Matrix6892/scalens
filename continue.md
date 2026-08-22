@@ -8,8 +8,9 @@ backlog. Product intent belongs in `README.md`; task-specific reading starts at
 
 ## Current implemented truth
 
-- GPT-5.6 Sol (ChatGPT) is the sole orchestrator, planner, verifier, integrator
-  and acceptance authority.
+- GPT-5.6 Sol (ChatGPT) is the sole root orchestrator, final planner, verifier,
+  integrator, policy promoter and acceptance authority. Bounded delegated
+  actors may coordinate children only inside a frozen parent packet.
 - Orch's canonical plugin is
   `plugins/deepseek-harness-orchestrator/`. Its versioned route manifest,
   standard-library `orch-brief-v2` compiler, adaptive UnderstandingReceipt,
@@ -31,6 +32,15 @@ backlog. Product intent belongs in `README.md`; task-specific reading starts at
   no-write proof. Luna is a Sol-dispatched shadow Critic only; it has no
   orchestration, integration or acceptance authority. The direct DeepSeek
   Harness Codex provider remains rejected before spend.
+- OpenRouter `stealth/ox-alpha` has bounded OpenCode evidence at explicit
+  `max`: seven of eight frozen Critic findings, coherent long-form P00/H1
+  planning, five sequential zero-cost calls and no observed `429`. Exact
+  Ox-specific minute/hour/day quotas remain unpublished. The anonymous preview
+  retains prompts/completions, and one continued OpenCode call failed to exit
+  after the provider response was durably complete. Ox is therefore admitted
+  only as a secret-free, no-tool, read-only planning challenger with finite
+  timeout and Sol review; it has no Critic, write, coordinator or acceptance
+  authority.
 - Two fixture-only Pro → Flash holdouts found all four seeded defects each,
   after one Understanding rebrief per holdout. The original Luna shadows were
   void; a runner-v2 counter-probe fixed frozen-packet delivery but missed one
@@ -43,14 +53,26 @@ backlog. Product intent belongs in `README.md`; task-specific reading starts at
 - Delegate Opus remains an optional legacy compatibility adapter. Its exact
   `claude-opus-5`/Claude.ai Max preflight and bounded challenge path currently
   work; H00 durable disconnect/reconnect transport remains unproven.
-- Worker Orchestration beyond the named Preview remains planning-only. The
-  executable plan describes conditional slices, not an active feature backlog.
+- Worker Orchestration Product Alignment v4 is accepted through IA-0001–0003.
+  IA-0003 adds P00 Proof Slice and economically adaptive N-level delegation;
+  ADR-0040 composes progressive relay from existing Packet/Capsule/Request/
+  Attempt/Evidence contracts instead of a new ContextRelay subsystem.
+- Worker Orchestration beyond the named Preview remains planning-only. P00 is
+  the next proof contract but has no implementation authority yet; it does not
+  satisfy H00/S00–S10 or reduce the broad H1.
 - No overnight automation is enabled; the heartbeat remains paused.
 
 ## Active scope
 
-- The next product action is real Product Owner UAT of the existing Preview,
-  not more UI construction or fixture generation.
+- Bundle A changed accepted planning/documentation only. The next separately
+  authorized build bundle is P00: one real task from safe source snapshot
+  through both reverse briefs, current Orch execution, deterministic checks,
+  independent cheap Critic, bounded repair and Sol acceptance to a checked
+  local `codex/...` commit plus Closure. No push/PR/merge/deploy or primary-
+  checkout mutation is included.
+- Product Owner UAT of the existing Preview remains the next evidence action
+  that does not require P00 runtime construction; do not build more Preview UI
+  before observed friction.
 - `ponytail` and `orch-worker` remain required per actor until a real comparable
   cohort reaches three attempts, but no later than 2026-09-20. Fixture-only
   attempts do not retire the ritual. At the boundary Sol records an explicit
@@ -66,18 +88,23 @@ backlog. Product intent belongs in `README.md`; task-specific reading starts at
 
 ## Ordered backlog
 
-1. **Product Owner UAT on 50–60 sessions.** Find one known Codex decision and
+1. **P00 implementation — awaiting separate explicit permission.** Reuse the
+   proven legacy dirty-source snapshot semantics behind one thin neutral Orch
+   seam; do not import Opus authority or create another workspace framework.
+   A single observation cannot promote route, delegation depth, lesson or the
+   `ponytail`/`orch-worker` ritual.
+2. **Product Owner UAT on 50–60 sessions.** Find one known Codex decision and
    one DeepSeek workstream, reveal both exact sources, write one reviewed
    Closure, restart, and find its decision without terminal navigation. Record
    observed friction before proposing code.
-2. **Real UAT-derived Pro → Flash holdouts plus Luna-v2 shadows.** Reuse one
+3. **Real UAT-derived Pro → Flash holdouts plus Luna-v2 shadows.** Reuse one
    frozen Quality Contract and `validate-attempt`; measure complete cost,
    rework and accepted/rejected Critic findings. Fixture evidence cannot
    promote routing, and a void shadow is not a model failure.
-3. **Closure recovery/export UX only if UAT reproduces the need.** The accepted
+4. **Closure recovery/export UX only if UAT reproduces the need.** The accepted
    result must expose diagnostic evidence and an explicit recovery path without
    provider-byte mutation or silent overwrite. Otherwise remove this item.
-4. **H00 durable-job adapter — blocked.** Resume only after E3 transport
+5. **H00 durable-job adapter — blocked.** Resume only after E3 transport
    evidence can prove disconnect/reconnect returns the same job and result
    without duplicate launch or billing. Current synchronous access is not E3.
 
@@ -114,7 +141,7 @@ The activation check must resolve both
   invariant inside the existing Understanding/Attempt/GateBundle chain; do not
   add Worker-owned `GATES.md`, shell `CHECK`, a Claude-only Stop hook or a
   second acceptance ledger.
-- S01–S10, additional provider adapters, Execution Cells, Git Autopilot,
+- P00, S01–S10, additional provider adapters, Execution Cells, Git Autopilot,
   deploy/publish effects and GEPA promotion remain conditional roadmap items.
   They are not authorized by this handoff.
 - Unknown billing, model, quota, credential, sandbox, source attribution or
