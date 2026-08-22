@@ -20,6 +20,7 @@ Deterministic: every record carries an explicit timestamp and every score is
 computed against the fixed --now below. Exit 0 green, nonzero otherwise.
 """
 
+import json
 import os
 import sys
 
@@ -286,6 +287,49 @@ except ValueError:
 else:
     missing_version_rejected = False
 check("unversioned Candidate Lesson is rejected", missing_version_rejected)
+
+# Per-family diagnostics: deterministic totals over every available cost field,
+# no scalar score, backward compatibility for records without cost.
+cost_a = rec(13, 10)
+cost_a["cost"] = {
+    "wall_s": 1620.0, "input_tokens": 100, "output_tokens": 50,
+    "cache_read_tokens": 9000000, "sol_review_s": 300.0, "critic_s": 120.0,
+    "waiting_s": 20.0, "integration_s": 60.0, "rework_s": 0.0,
+    "provider_cost_usd": 0.25,
+}
+cost_b = rec(13, 11, outcome="accepted_after_rework")
+cost_b["cost"] = {"wall_s": 380.0, "rework_s": 45.0, "provider_cost_usd": 0.5}
+cost_family = score.score_records(
+    [score.validate_record(r) for r in (cost_a, cost_b)],
+    score.parse_ts(NOW), EPOCH, score.STALE_DAYS)["families"][0]
+totals = cost_family["cost_totals"]
+check("family cost totals sum every available field deterministically",
+      totals == {
+          "cache_read_tokens": 9000000, "critic_s": 120.0, "input_tokens": 100,
+          "integration_s": 60.0, "output_tokens": 50, "provider_cost_usd": 0.75,
+          "rework_s": 45.0, "sol_review_s": 300.0, "waiting_s": 20.0,
+          "wall_s": 2000.0,
+      })
+rerun = score.score_records(
+    [score.validate_record(r) for r in (cost_b, cost_a)],
+    score.parse_ts(NOW), EPOCH, score.STALE_DAYS)["families"][0]["cost_totals"]
+check("family cost totals are stable under row reordering",
+      json.dumps(totals, sort_keys=True) == json.dumps(rerun, sort_keys=True))
+check("family cost totals derive no scalar score",
+      not ({"score", "confidence_score"} & set(cost_family))
+      and not ({"score", "confidence_score"} & set(totals)))
+uncosted = score.score_records(
+    [score.validate_record(rec(13, 12))],
+    score.parse_ts(NOW), EPOCH, score.STALE_DAYS)["families"][0]
+check("records without cost stay valid with empty family totals",
+      uncosted["cost_totals"] == {})
+partial = rec(13, 13)
+partial["cost"] = {"wall_s": 90}
+check("partially recorded cost sums only the fields actually present",
+      score.score_records([score.validate_record(partial)],
+                          score.parse_ts(NOW), EPOCH,
+                          score.STALE_DAYS)["families"][0]["cost_totals"]
+      == {"wall_s": 90})
 
 for name, ok in checks:
     print(("PASS: " if ok else "FAIL: ") + name)

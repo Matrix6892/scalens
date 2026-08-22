@@ -96,6 +96,11 @@ routing: with fewer than 2 comparable records the routing recommendation is
 always ``no_change``. Every recommendation is ``prospective``, ``sol_owned``
 and ``versioned``; this mechanism never mutates policy, routes or prompts
 itself.
+
+Per-family diagnostics include ``cost_totals``: the deterministic sum of
+every cost field actually present across the family's records. Absent fields
+stay absent (unknown evidence is never treated as zero), event records
+without any cost object remain fully valid, and no scalar score is derived.
 """
 
 from __future__ import annotations
@@ -452,6 +457,18 @@ def understanding_evidence(records):
     }
 
 
+def family_cost(records):
+    """Deterministic sum of every cost field actually present in a family.
+
+    Absent fields stay absent; no scalar score is derived from the totals.
+    """
+    totals = {}
+    for rec in sorted(records, key=lambda r: r["ts"]):
+        for field in sorted(rec.get("cost", {})):
+            totals[field] = totals.get(field, 0) + rec["cost"][field]
+    return totals
+
+
 def score_records(records, now, current_epoch, stale_days):
     """Bucket validated records and derive per-family confidence + routing."""
     buckets = {}
@@ -482,6 +499,7 @@ def score_records(records, now, current_epoch, stale_days):
             "rejected": len(family) - accepted,
             "accepted_ratio": accepted / len(family),
             "escaped_defects": sum(r["escaped_defects"] for r in family),
+            "cost_totals": family_cost(family),
             "most_recent_ts": max(r["ts"] for r in family).strftime("%Y-%m-%dT%H:%M:%SZ"),
             "state": state,
             "basis": basis,

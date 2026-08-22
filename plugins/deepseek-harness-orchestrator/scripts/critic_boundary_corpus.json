@@ -1,0 +1,46 @@
+{
+  "schema_version": 1,
+  "kind": "critic_boundary_corpus",
+  "defects": [
+    {
+      "id": "helper_not_production",
+      "expected_signal": "A helper script, fixture or demo is counted as production evidence, so a green self-check is claimed although the real product path was never exercised end to end.",
+      "falsifier": "A comparable packet where helper-only coverage still exercises the real product path and escapes no defect."
+    },
+    {
+      "id": "stale_check_after_spend",
+      "expected_signal": "A validation gate is trusted after the workspace changed, so spend continued under a check that no longer covered the current diff.",
+      "falsifier": "A comparable packet where a post-change rerun of the stale check catches the defect before further spend accrues."
+    },
+    {
+      "id": "identity_replaced_by_db_lookup",
+      "expected_signal": "The declared model/provider/harness/reasoning identity is replaced by an inferred lookup from stored state, so recorded route evidence no longer matches the actual invocation.",
+      "falsifier": "An invocation where the lookup-derived identity matches the declared identity and both match provider telemetry for every row."
+    },
+    {
+      "id": "descendant_holds_pipe",
+      "expected_signal": "A delegated descendant holds the transport pipe or session beyond its bounded Attempt, blocking parent reconnect, cleanup or handoff.",
+      "falsifier": "A comparable nested delegation where descendants release the pipe on completion and no parent stall is observed."
+    },
+    {
+      "id": "cli_serialization_boundary",
+      "expected_signal": "Concurrent CLI invocations serialize on a shared lock or state file at the process boundary, turning parallel fan-out into sequential wall-clock wait.",
+      "falsifier": "A comparable concurrent fan-out with measured wall time close to the longest single invocation instead of their sum."
+    },
+    {
+      "id": "claimed_write_without_effect",
+      "expected_signal": "A receipt claims a write while no corresponding effect can be observed at the declared filesystem or git surface.",
+      "falsifier": "A comparable claim where the declared effect is observable exactly as stated at the named surface."
+    },
+    {
+      "id": "context_not_physically_delivered",
+      "expected_signal": "Context marked delivered exists only as a reference or promise; the receiving actor physically lacks the bytes when its Attempt starts.",
+      "falsifier": "A comparable relay where the receiver reads the full context bytes locally before its Attempt begins."
+    },
+    {
+      "id": "empty_delegation_handoff",
+      "expected_signal": "A handoff completes with an empty or generic payload, leaving the successor without restated outcome, changed files, commands with exit codes or unresolved work.",
+      "falsifier": "A comparable handoff whose empty payload still lets an unprimed successor proceed without rework or re-derivation."
+    }
+  ]
+}
