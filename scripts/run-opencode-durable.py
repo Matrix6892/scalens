@@ -6,6 +6,7 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
+import math
 import os
 import signal
 import sqlite3
@@ -15,7 +16,7 @@ import tempfile
 from pathlib import Path
 
 
-RUNNER_VERSION = "orch-opencode-durable-v1"
+RUNNER_VERSION = "orch-opencode-durable-v2"
 ROUTE_FLAGS = {
     "model": "--model",
     "variant": "--variant",
@@ -199,6 +200,45 @@ def run_recovery(args):
         text = _part_text(conn, args.session_id, message_id)
         if not text.strip():
             raise RunnerError(f"new message {message_id} has empty text")
+        provider_id = payload.get("providerID")
+        model_id = payload.get("modelID")
+        if not isinstance(provider_id, str) or not provider_id.strip():
+            raise RunnerError(
+                f"new message {message_id} lacks provider identity")
+        if not isinstance(model_id, str) or not model_id.strip():
+            raise RunnerError(f"new message {message_id} lacks model identity")
+        variant = payload.get("variant")
+        if variant is not None and not isinstance(variant, str):
+            raise RunnerError(
+                f"new message {message_id} has non-string variant")
+        pinned = dict(args.arg)
+        pinned_model = pinned.get("model")
+        if pinned_model is not None and pinned_model != (
+                f"{provider_id}/{model_id}"):
+            raise RunnerError(
+                f"new message {message_id} identity"
+                f" {provider_id}/{model_id} does not match pinned model"
+                f" {pinned_model!r}")
+        pinned_variant = pinned.get("variant")
+        if pinned_variant is not None and variant != pinned_variant:
+            raise RunnerError(
+                f"new message {message_id} variant {variant!r} does not match"
+                f" pinned variant {pinned_variant!r}")
+        tokens = payload.get("tokens")
+        if isinstance(tokens, dict):
+            normalized = {}
+            for key in ("input", "output"):
+                value = tokens.get(key)
+                if (isinstance(value, int) and not isinstance(value, bool)
+                        and value >= 0):
+                    normalized[key] = value
+            tokens = normalized or None
+        else:
+            tokens = None
+        cost = payload.get("cost")
+        if (isinstance(cost, bool) or not isinstance(cost, (int, float))
+                or not math.isfinite(cost)):
+            cost = None
         after = _db_evidence(db_path)
     finally:
         conn.close()
@@ -217,6 +257,11 @@ def run_recovery(args):
             "message_id": message_id,
             "finish": "stop",
             "completed_at": completed,
+            "provider_id": provider_id,
+            "model_id": model_id,
+            "variant": variant,
+            "tokens": tokens,
+            "cost": cost,
             "pre_existing_assistant_messages": len(baseline),
             "database_evidence_before": before,
             "database_evidence_after": after,

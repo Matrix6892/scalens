@@ -100,6 +100,43 @@ elif mode == "no_completion":
     emit("m_new", session, answer(completed=None), ["text"])
 elif mode == "wrong_session":
     emit("m_new", "ses_other", answer(), ["WRONG SESSION TEXT"])
+elif mode == "wrong_model":
+    data = answer()
+    data["modelID"] = "stealth/other-model"
+    emit("m_new", session, data, ["text"])
+elif mode == "wrong_variant":
+    data = answer()
+    data["variant"] = "high"
+    emit("m_new", session, data, ["text"])
+elif mode == "missing_identity" or mode == "missing_identity_unpinned":
+    data = answer()
+    del data["providerID"]
+    del data["modelID"]
+    emit("m_new", session, data, ["text"])
+elif mode == "partial_tokens":
+    data = answer()
+    data["tokens"] = {"input": 11}
+    emit("m_new", session, data, ["text"])
+elif mode == "empty_tokens":
+    data = answer()
+    data["tokens"] = {}
+    emit("m_new", session, data, ["text"])
+elif mode == "bool_tokens":
+    data = answer()
+    data["tokens"] = {"output": True}
+    emit("m_new", session, data, ["text"])
+elif mode == "negative_tokens":
+    data = answer()
+    data["tokens"] = {"input": -3, "output": 22}
+    emit("m_new", session, data, ["text"])
+elif mode == "nan_cost":
+    data = answer()
+    data["cost"] = float("nan")
+    emit("m_new", session, data, ["text"])
+elif mode == "inf_cost":
+    data = answer()
+    data["cost"] = float("inf")
+    emit("m_new", session, data, ["text"])
 elif mode != "no_result":
     emit("m_new", session, answer(), ["__TEXT__"])
 conn.commit()
@@ -208,6 +245,11 @@ with tempfile.TemporaryDirectory(prefix="orch-opencode-durable-") as tmp:
     assert len(attested["launch"]["argv_sha256"]) == 64
     assert attested["recovery"]["message_id"] == "m_new"
     assert attested["recovery"]["finish"] == "stop"
+    assert attested["recovery"]["provider_id"] == "openrouter"
+    assert attested["recovery"]["model_id"] == "stealth/ox-alpha"
+    assert attested["recovery"]["variant"] == "max"
+    assert attested["recovery"]["tokens"] == {"input": 11, "output": 22}
+    assert attested["recovery"]["cost"] == 0.0123
     assert attested["recovery"]["pre_existing_assistant_messages"] == 1
     evidence = attested["recovery"]["database_evidence_before"]
     assert evidence == attested["recovery"]["database_evidence_after"]
@@ -226,6 +268,11 @@ with tempfile.TemporaryDirectory(prefix="orch-opencode-durable-") as tmp:
     assert launches == 1, launches
     normal_receipt = json.loads(receipt.read_text())
     assert normal_receipt["text"] == TEXT
+    assert normal_receipt["recovery"]["provider_id"] == "openrouter"
+    assert normal_receipt["recovery"]["model_id"] == "stealth/ox-alpha"
+    assert normal_receipt["recovery"]["variant"] == "max"
+    assert normal_receipt["recovery"]["tokens"] == {"input": 11, "output": 22}
+    assert normal_receipt["recovery"]["cost"] == 0.0123
     assert normal_receipt["launch"]["outcome"] == "exited"
     assert normal_receipt["launch"]["return_code"] == 0
     assert set(normal_receipt) == set(timeout_receipt)
@@ -258,6 +305,31 @@ with tempfile.TemporaryDirectory(prefix="orch-opencode-durable-") as tmp:
                  "no_completion", "two_new", "malformed_payload",
                  "broken_schema", "replace_db"):
         expect_rejection(mode)
+
+    pinned_identity = ["--arg", "model", "openrouter/stealth/ox-alpha",
+                       "--arg", "variant", "max"]
+    for mode in ("wrong_model", "wrong_variant", "missing_identity"):
+        expect_rejection(mode, extra=pinned_identity)
+    expect_rejection("missing_identity_unpinned")
+
+    def expect_sanitized(mode, tokens, cost):
+        case, db, fake = make_fixture(root, mode)
+        completed, receipt, launches = run_runner(
+            case, db, fake, mode, 30)
+        assert completed.returncode == 0, (mode, completed.stderr)
+        assert launches == 1, (mode, launches)
+        raw = receipt.read_text()
+        payload = json.loads(raw)
+        assert payload["recovery"]["tokens"] == tokens, mode
+        assert payload["recovery"]["cost"] == cost, mode
+        assert "NaN" not in raw and "Infinity" not in raw, mode
+
+    expect_sanitized("partial_tokens", {"input": 11}, 0.0123)
+    expect_sanitized("empty_tokens", None, 0.0123)
+    expect_sanitized("bool_tokens", None, 0.0123)
+    expect_sanitized("negative_tokens", {"output": 22}, 0.0123)
+    expect_sanitized("nan_cost", {"input": 11, "output": 22}, None)
+    expect_sanitized("inf_cost", {"input": 11, "output": 22}, None)
 
     case, db, fake = make_fixture(root, "stale_receipt")
     stale = case / "receipt.json"
@@ -334,5 +406,7 @@ with tempfile.TemporaryDirectory(prefix="orch-opencode-durable-") as tmp:
 
 print("OPENCODE DURABLE SELFCHECK: OK "
       "(1 timeout recovery, 1 normal-exit parity, 1 descendant-hold termination, "
-      "9 fail-closed, window+identity guard drives, route passthrough, "
+      "13 fail-closed incl. pinned route identity/variant conformance, "
+      "6 usage/cost sanitization recoveries, "
+      "window+identity guard drives, route passthrough, "
       "pre-launch fresh receipt, argv/evidence units)")
