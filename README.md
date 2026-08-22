@@ -52,6 +52,12 @@ Understanding, проверок, дешёвой независимой крит�
 и не сокращает H1. Внутри route может быть N временных coordinator/Worker
 уровней, но Sol остаётся root/final authority, а каждый уровень должен окупать
 полную coordination cost и получать minimum-sufficient context.
+Тонкая Rust-команда `orch p00` теперь делает этот путь повторяемым на уровне
+доверенного контура: планирует этапы, создаёт изолированный snapshot, ведёт
+checkpoint/status, проверяет финальные evidence и после Sol acceptance создаёт
+только локальный commit и Closure. Product Alignment, model dispatch, работа
+Worker/Critic и Sol adjudication остаются внешними этапами текущего Orch; один
+реальный повтор через новую команду ещё нужен.
 
 MVP является полноценным локальным приложением, а не только командой в одном
 чате. Один project может содержать 50–60 Codex/OpenCode/Hermes/Pi/Claude sessions:
@@ -238,7 +244,7 @@ Modernized PDL Approach for Ada Software Development
 | Orch | Sol (ChatGPT/GPT-5.6) — единственный root orchestrator и владелец финальной приёмки; pinned DeepSeek Harness RC7 — текущий субстрат. Работают versioned manifests, cache-friendly Brief compiler, adaptive UnderstandingReceipt, per-actor AttemptReceipt и локальный confidence ledger | Ночная автоматизация не включена. Один пилот не меняет routing: рекомендации только prospective/Sol-owned/versioned; H00 durable transport не доказан |
 | Delegate Opus | Реализованный TypeScript/MCP legacy compatibility adapter; bounded exact `claude-opus-5` planning/challenge через Claude.ai Max работает | H00 durable disconnect/reconnect transport не доказан; bridge не является Worker route и не получает auto-merge/push/PR/deploy authority |
 | DeepSeek Harness connector | Квалифицирован exact `dsh-v0.1.0-rc.7`: Pro/max, Flash/max subagents, native standard-equivalent и code PTC-equivalent, cell-local skills, durable usage/cache evidence и hostile credential probes. Пилот «Наука» прошёл понимание → четыре Flash-аудита → one-line patch → независимую Flash-критику → Sol-приёмку | Web `minimal` и `cordis/creation` пока `declared_unproven`; headless continuation того же Worker не доказан. Запись только в disposable cell, credentials остаются за proxy; это не reconnectable Job API, deploy-контур или полный Worker runtime |
-| Worker Orchestration | Accepted v4 Product Alignment/IA-0001–0003; Session Command Center Preview; один real P00 как managed engineering operation; Understanding/skill preflight, durable OpenCode receipt conformance, Rust structural review/Closure candidate, trusted local Git-stage provenance и guarded offline Critic corpus | Разрешены только bounded P00 proof components. Rust пока не запускает весь путь: Node snapshot/source epoch и Python checkpoint/Git stage остаются digest-bound `bootstrap_external` adapters. H00/H1, полный Git Autopilot, deploy и GEPA promotion не реализованы; P00 не удовлетворяет H00/S00–S10 |
+| Worker Orchestration | Accepted v4 Product Alignment/IA-0001–0003; Session Command Center Preview; один real P00 как managed engineering operation; повторяемая Rust-команда `orch p00`; Understanding/skill preflight, durable OpenCode receipt conformance, trusted local Git-stage provenance и guarded offline Critic corpus | Разрешены только bounded P00 proof components. `orch p00` связывает `plan → prepare → status → finalize`, но не выполняет Product Alignment, model dispatch, Worker/Critic work или Sol adjudication. Node snapshot/source epoch и Python checkpoint/Git stage остаются digest-bound `bootstrap_external` adapters. H00/H1, полный Git Autopilot, deploy и GEPA promotion не реализованы; P00 не удовлетворяет H00/S00–S10 |
 
 Нельзя выдавать будущую спецификацию за текущее поведение Orch или Delegate
 Opus. Bounded synchronous Opus call не доказывает H00 reconnect. Ночная

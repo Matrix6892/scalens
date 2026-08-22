@@ -43,7 +43,7 @@ does not reload generated JavaScript merely because source files changed.
 README.md                           canonical product explanation
 LLM-INDEX.md                        task-specific reading router
 continue.md                         current handoff only
-apps/session-command-center-preview/ Rust Preview plus bounded P00 structural review/Closure candidate
+apps/session-command-center-preview/ Rust Preview plus bounded `orch p00` local proof command
 src/delegate-to-opus/
   SKILL.md                          compact runtime contract and router
   agents/openai.yaml                Codex UI metadata
@@ -77,11 +77,13 @@ plugins/deepseek-harness-orchestrator/  Orch's canonical orchestration plugin, c
 6. One adjudicated outcome may enter the local confidence ledger, but cannot
    mutate prompts, routes or policy.
 
-For bounded P00 components, Rust owns typed evidence validation, structural
-review/adjudication and Closure-candidate composition. Fixed Node source-epoch/
-snapshot and Python checkpoint/trusted-local-Git processes remain digest-bound
+For bounded P00 components, Rust owns the `plan → prepare → status → finalize`
+state/effect boundary, typed evidence validation, structural review/adjudication
+and deterministic Closure persistence. Fixed Node source-epoch/snapshot and
+Python checkpoint/trusted-local-Git processes remain digest-bound
 `bootstrap_external` adapters; they receive no live policy or acceptance
-authority.
+authority. Product Alignment, model dispatch, Worker/Critic execution, repair
+and Sol adjudication remain current-Orch responsibilities outside the command.
 
 Use `brief_compiler.py validate-attempt RECEIPT.json` before accepting a
 multi-actor result. Every actor must have actual `ponytail` and `orch-worker`

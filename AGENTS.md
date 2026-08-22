@@ -124,13 +124,15 @@ overrides them.
   never satisfy final eligibility for a Product-Owner-accepted `real_required`
   adapter, effect or product promise.
 - One real P00 current-Orch path has already been completed as a managed
-  engineering operation. The implemented proof components currently cover
-  Understanding/skill preflight, durable OpenCode receipt conformance, Rust structural
-  review/adjudication/Closure-candidate validation, guarded learning evidence
-  and Python trusted local Git-stage provenance. Node snapshot/source epoch and
-  Python checkpoint/Git stage remain fixed digest-bound `bootstrap_external`
-  adapters. P00 never touches the primary checkout or remote state, does not
-  push/PR/merge/deploy, and satisfies none of H00/S00–S10.
+  engineering operation. The bounded Rust `orch p00` command now composes
+  `plan`, two-phase `prepare`, read-only `status` and `finalize` around the
+  implemented Understanding/skill, durable receipt, review/adjudication,
+  guarded learning and trusted local-Git contracts. Product Alignment, model
+  dispatch, Worker/Critic execution and Sol adjudication remain external.
+  Node snapshot/source epoch and Python checkpoint/Git stage remain fixed
+  digest-bound `bootstrap_external` adapters. P00 never touches the primary
+  checkout or remote state, does not push/PR/merge/deploy, and satisfies none
+  of H00/S00–S10.
 - Treat Clean Architecture, DDD, SOLID, TDD, and property testing as means of
   reducing sufficient agent context and increasing observable reliability, not
   as folder, trait, layer, test-count, or crate quotas. Default to a modular

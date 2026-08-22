@@ -56,13 +56,14 @@ backlog. Product intent belongs in `README.md`; task-specific reading starts at
   IA-0003 adds P00 Proof Slice and economically adaptive N-level delegation;
   ADR-0040 composes progressive relay from existing Packet/Capsule/Request/
   Attempt/Evidence contracts instead of a new ContextRelay subsystem.
-- Six functional Ox8 bundles are accepted and merged in the isolated
-  integration branch at `340d95c`: B3 Understanding/skill preflight, B4 novice
-  journey story test, B5 durable OpenCode receipt conformance, B6 Rust
-  structural review/Closure candidate, B7 trusted local Git-stage provenance
-  and B8 guarded offline Critic corpus. B4 is not new UI or human UAT; B5 is not
-  reconnectable H00; B8 forces `routing_action=no_change` and
-  `gepa=shadow_only`.
+- All eight Ox8 bundles are accepted and merged in the isolated integration
+  branch: B1 synchronized canonical documentation, B2 added the bounded
+  repeatable Rust `orch p00` command, B3 added Understanding/skill preflight,
+  B4 the novice journey story test, B5 durable OpenCode receipt conformance,
+  B6 Rust review/adjudication/Closure contracts, B7 trusted local Git-stage
+  provenance and B8 the guarded offline Critic corpus. B4 is not new UI or
+  human UAT; B5 is not reconnectable H00; B8 forces
+  `routing_action=no_change` and `gepa=shadow_only`.
 - One real P00 has completed as a managed engineering operation. Bounded P00
   proof authority was exercised, but P00 satisfies none of H00/S00–S10 and
   does not reduce or authorize broad H1.
@@ -70,10 +71,10 @@ backlog. Product intent belongs in `README.md`; task-specific reading starts at
 
 ## Active scope
 
-- Ox8 is active only in isolated local worktrees. B2 is implementing the thin
-  repeatable Rust P00 command surface; B1 is synchronizing documentation and
-  the full gate. Neither branch is activated, the primary checkout is
-  unchanged, and no push/PR/remote merge/deploy is authorized.
+- Ox8 is complete only in the isolated local integration worktree. It is not
+  activated, the primary checkout is unchanged, and no push/PR/remote
+  merge/deploy is authorized. The next proof is one real repeat through the
+  accepted `orch p00` surface, not more command/framework construction.
 - Product Owner UAT of the existing Preview remains the next evidence action
   that does not require P00 runtime construction; do not build more Preview UI
   before observed friction.
@@ -92,22 +93,20 @@ backlog. Product intent belongs in `README.md`; task-specific reading starts at
 
 ## Ordered backlog
 
-1. **Accept and merge B2, then finish B1/full local gate.** Keep the Rust P00
-   surface thin around fixed Node/Python adapters; no H1 or remote effects.
-2. **Repeat one real task through the resulting P00 surface.** Prove that the
+1. **Repeat one real task through the resulting P00 surface.** Prove that the
    productized path reproduces the managed proof without primary-checkout or
    remote changes.
-3. **Product Owner UAT on 50–60 sessions.** Find one known Codex decision and
+2. **Product Owner UAT on 50–60 sessions.** Find one known Codex decision and
    one DeepSeek workstream, reveal both exact sources, write one reviewed
    Closure, restart, and find its decision without terminal navigation. Record
    observed friction before proposing code.
-4. **H00 durable-job adapter.** Resume only after E3 transport
+3. **H00 durable-job adapter.** Resume only after E3 transport
    evidence can prove disconnect/reconnect returns the same job and result
    without duplicate launch or billing. Current synchronous access is not E3.
-5. **H1 Rust journal/runtime, then full Git Autopilot and deploy.** Delivery
+4. **H1 Rust journal/runtime, then full Git Autopilot and deploy.** Delivery
    follows truthful reconnectable runtime state, but must not be deferred past
    the point where accepted work leaves the user with Git mechanics.
-6. **GEPA and measured scaling last.** Promote only after comparable real
+5. **GEPA and measured scaling last.** Promote only after comparable real
    evidence exists; B8 remains offline `no_change`/`shadow_only` until then.
 
 ## Validation snapshot

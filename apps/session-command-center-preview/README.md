@@ -54,16 +54,33 @@ cell then appear under the source project with the cell name as their
 workstream. Missing, malformed, foreign or path-escaping receipts fail closed;
 the Preview never guesses project membership from a cell name or copied files.
 
-## Bounded P00 structural review
+## Bounded P00 command surface
 
-The same Rust crate now validates typed projections of externally verified
-`bootstrap_external` checkpoint/Git receipts, structural actor/finding/
-adjudication fields, complete-cost handles and deterministic Closure-candidate
-composition. It does not authenticate actors or provider independence, invoke
-a model Critic, perform repair, call the fixed Node/Python adapters, persist
-Closure or write Git.
+The same Rust crate ships an `orch` binary for the local P00 trust boundary:
 
-This is not complete S00, H00 or an orchestration MVP. The bounded Rust P00
-review/Closure surface exists, while model dispatch, durable reconnectable jobs,
-provider mutation, remote Git effects, network service, vector database and
-transcript editing remain absent.
+```sh
+cargo run --bin orch -- p00 plan --project /absolute/project/path --state-root /absolute/state/path
+cargo run --bin orch -- p00 prepare --project /absolute/project/path --state-root /absolute/state/path
+cargo run --bin orch -- p00 prepare --run-dir /absolute/run/path --route-manifest /absolute/route.json
+cargo run --bin orch -- p00 status --run-dir /absolute/run/path
+cargo run --bin orch -- p00 finalize --run-dir /absolute/run/path --request /absolute/finalize.json --artifact-manifest /absolute/artifacts.json --message-file /absolute/message.txt --branch-slug task-name
+```
+
+Every successful command returns JSON with the next safe action. `prepare`
+first captures source epoch and an isolated dirty/staged/untracked snapshot,
+then binds the accepted route to a checkpoint. `status` is read-only.
+`finalize` requires terminal Sol acceptance and complete evidence before it
+calls the trusted local Git adapter, creates one collision-safe `codex/...`
+commit and persists a byte-stable Closure. Interrupted Git intent fails closed
+for Sol reconciliation instead of guessing whether to retry.
+
+Rust rechecks the exact path, arguments and input/output digests of the fixed
+Node snapshot/source-epoch and Python checkpoint/Git adapters. Product
+Alignment, model dispatch, Worker/Critic execution, bounded repair and Sol
+adjudication still happen through current Orch outside this command. The
+current `node` and `python3` executables are resolved from `PATH` and then
+frozen by canonical path and digest; a host allowlist is not yet implemented.
+
+This is not complete S00, H00 or an orchestration MVP. Durable reconnectable
+jobs, provider mutation, remote Git effects, network service, vector database
+and transcript editing remain absent.

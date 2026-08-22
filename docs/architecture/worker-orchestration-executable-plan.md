@@ -333,10 +333,13 @@ accepted. Module ownership is exclusive within an active wave.
 `does_not_satisfy: [H00, S00–S10]`
 
 **Implementation status (2026-08-22):** один real P00 уже прошёл как managed
-engineering operation. Bounded Rust structural review/Closure-candidate,
-Understanding/receipt, guarded learning and trusted local Git provenance
-components существуют; Node snapshot/source epoch и Python checkpoint/Git stage
-остаются fixed digest-bound `bootstrap_external` adapters. Это не H00/S00–S10.
+engineering operation. Bounded Rust `orch p00` теперь связывает `plan`,
+двухфазный `prepare`, read-only `status` и `finalize` с Understanding/receipt,
+review/adjudication, guarded learning и trusted local Git contracts. Node
+snapshot/source epoch и Python checkpoint/Git stage остаются fixed digest-bound
+`bootstrap_external` adapters; Product Alignment, model work, Critic/repair и
+Sol adjudication остаются внешними этапами текущего Orch. Один real повтор через
+эту command surface ещё не выполнен. Это не H00/S00–S10.
 
 **User-visible outcome:** one real repository task ends in a checked local
 `codex/...` branch/commit and a plain Closure without Git questions. No push,
