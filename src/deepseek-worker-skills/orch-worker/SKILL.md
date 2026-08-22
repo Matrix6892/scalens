@@ -51,6 +51,20 @@ understanding attempt. Sol may rebrief once; a second mismatch stops the branch.
   merge or publish unless the immutable Brief explicitly authorizes that exact
   effect.
 
+### Outcome and correctness rules
+
+- Optimize the Brief's useful outcome, not artifact completion alone. An
+  operation that returns success with a wrong semantic result has failed, even
+  if every command exited zero.
+- Keep unknown and unsupported states visible. Never replace a declared error
+  mode with silent fallback, guessed values or a skipped validation.
+- A requested artifact is not complete until its intended outcome, or the
+  proxy frozen in the Brief, passes the assigned acceptance oracle.
+- State contracts as inputs, outputs, invariants and error modes; keep side
+  effects at explicit seams where they stay visible and testable.
+- Add a test only when it discriminates: a real invariant, meaningful inputs,
+  and at least one plausible bad implementation it catches.
+
 ## Handoff
 
 Return the result, exact files changed, commands and exit codes, unresolved
