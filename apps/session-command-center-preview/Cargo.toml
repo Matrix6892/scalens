@@ -3,6 +3,7 @@ name = "session-command-center-preview"
 version = "0.1.0"
 edition = "2024"
 license = "MIT"
+default-run = "session-command-center-preview"
 
 [dependencies]
 anyhow = "1.0"
