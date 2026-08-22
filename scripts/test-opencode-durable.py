@@ -100,6 +100,19 @@ elif mode == "no_completion":
     emit("m_new", session, answer(completed=None), ["text"])
 elif mode == "wrong_session":
     emit("m_new", "ses_other", answer(), ["WRONG SESSION TEXT"])
+elif mode == "wrong_model":
+    data = answer()
+    data["modelID"] = "stealth/other-model"
+    emit("m_new", session, data, ["text"])
+elif mode == "wrong_variant":
+    data = answer()
+    data["variant"] = "high"
+    emit("m_new", session, data, ["text"])
+elif mode == "missing_identity" or mode == "missing_identity_unpinned":
+    data = answer()
+    del data["providerID"]
+    del data["modelID"]
+    emit("m_new", session, data, ["text"])
 elif mode != "no_result":
     emit("m_new", session, answer(), ["__TEXT__"])
 conn.commit()
@@ -208,6 +221,11 @@ with tempfile.TemporaryDirectory(prefix="orch-opencode-durable-") as tmp:
     assert len(attested["launch"]["argv_sha256"]) == 64
     assert attested["recovery"]["message_id"] == "m_new"
     assert attested["recovery"]["finish"] == "stop"
+    assert attested["recovery"]["provider_id"] == "openrouter"
+    assert attested["recovery"]["model_id"] == "stealth/ox-alpha"
+    assert attested["recovery"]["variant"] == "max"
+    assert attested["recovery"]["tokens"] == {"input": 11, "output": 22}
+    assert attested["recovery"]["cost"] == 0.0123
     assert attested["recovery"]["pre_existing_assistant_messages"] == 1
     evidence = attested["recovery"]["database_evidence_before"]
     assert evidence == attested["recovery"]["database_evidence_after"]
@@ -226,6 +244,11 @@ with tempfile.TemporaryDirectory(prefix="orch-opencode-durable-") as tmp:
     assert launches == 1, launches
     normal_receipt = json.loads(receipt.read_text())
     assert normal_receipt["text"] == TEXT
+    assert normal_receipt["recovery"]["provider_id"] == "openrouter"
+    assert normal_receipt["recovery"]["model_id"] == "stealth/ox-alpha"
+    assert normal_receipt["recovery"]["variant"] == "max"
+    assert normal_receipt["recovery"]["tokens"] == {"input": 11, "output": 22}
+    assert normal_receipt["recovery"]["cost"] == 0.0123
     assert normal_receipt["launch"]["outcome"] == "exited"
     assert normal_receipt["launch"]["return_code"] == 0
     assert set(normal_receipt) == set(timeout_receipt)
@@ -258,6 +281,12 @@ with tempfile.TemporaryDirectory(prefix="orch-opencode-durable-") as tmp:
                  "no_completion", "two_new", "malformed_payload",
                  "broken_schema", "replace_db"):
         expect_rejection(mode)
+
+    pinned_identity = ["--arg", "model", "openrouter/stealth/ox-alpha",
+                       "--arg", "variant", "max"]
+    for mode in ("wrong_model", "wrong_variant", "missing_identity"):
+        expect_rejection(mode, extra=pinned_identity)
+    expect_rejection("missing_identity_unpinned")
 
     case, db, fake = make_fixture(root, "stale_receipt")
     stale = case / "receipt.json"
@@ -334,5 +363,6 @@ with tempfile.TemporaryDirectory(prefix="orch-opencode-durable-") as tmp:
 
 print("OPENCODE DURABLE SELFCHECK: OK "
       "(1 timeout recovery, 1 normal-exit parity, 1 descendant-hold termination, "
-      "9 fail-closed, window+identity guard drives, route passthrough, "
+      "13 fail-closed incl. pinned route identity/variant conformance, "
+      "window+identity guard drives, route passthrough, "
       "pre-launch fresh receipt, argv/evidence units)")
