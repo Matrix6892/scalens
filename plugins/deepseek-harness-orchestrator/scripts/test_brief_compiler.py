@@ -5,6 +5,8 @@ import copy
 import json
 import os
 import sys
+import tempfile
+from pathlib import Path
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import brief_compiler as brief
@@ -48,6 +50,14 @@ def rejects(action):
     except ValueError:
         return True
     return False
+
+
+def error_of(action):
+    try:
+        action()
+    except ValueError as exc:
+        return exc
+    return None
 
 
 first = brief.compile_brief(PACKET, MANIFEST, "dsh-pro-native", SKILLS, SIGNALS)
@@ -180,6 +190,80 @@ check("accepted attempt rejects a failed gate", rejects(lambda: brief.validate_a
 invented_understanding = copy.deepcopy(attempt)
 invented_understanding["invocation_plan"]["understanding_policy"] = "skip"
 check("skipped understanding rejects an invented digest", rejects(lambda: brief.validate_attempt(invented_understanding)))
+
+skeleton = brief.understanding_skeleton(PACKET)
+check("skeleton has the exact UNDERSTANDING_FIELDS shape",
+      skeleton == {
+          "status": "", "restated_outcome": "",
+          "deliverables": [], "non_goals": [], "constraints": [],
+          "assumptions": [], "conflicts": [],
+          "verification_plan": [], "first_action": "",
+      } and list(skeleton) == list(brief.UNDERSTANDING_FIELDS))
+check("skeleton is deterministic",
+      skeleton == brief.understanding_skeleton(copy.deepcopy(PACKET)))
+
+filled = copy.deepcopy(skeleton)
+filled.update({
+    "status": "aligned",
+    "restated_outcome": "Visitors get one improved interaction; Sol will use the patch and evidence for acceptance",
+    "assumptions": [],
+    "conflicts": [],
+    "verification_plan": [
+        "deliverables[0] -> acceptance_oracles[0]: exit status is 0 and the patch remains reversible",
+        "deliverables[0] -> acceptance_oracles[1]: screenshots show the interaction at frozen viewports",
+        "deliverables[1] -> acceptance_oracles[0]: output records a successful exit status",
+    ],
+    "first_action": "inspect the design contract",
+})
+check("a filled skeleton validates without shape changes",
+      brief.validate_understanding(filled, PACKET)["execute"])
+
+with tempfile.TemporaryDirectory() as tmp_name:
+    base = Path(tmp_name)
+    root = base / "skills-root"
+    root.mkdir()
+    for skill in SKILLS:
+        (root / skill).mkdir()
+        (root / skill / "SKILL.md").write_text("skill", encoding="utf-8")
+
+    check("valid skills root passes preflight",
+          brief.preflight_skills(SKILLS, root)["skills"] == SKILLS)
+
+    rooted = brief.compile_brief(
+        PACKET, MANIFEST, "dsh-pro-native", SKILLS, SIGNALS, skills_root=root)
+    check("explicit skills root leaves compiled brief unchanged", rooted == first)
+
+    hollow = root / "hollow"
+    hollow.mkdir()
+    err = error_of(lambda: brief.preflight_skills(["hollow"], root))
+    check("skill without a SKILL.md file is rejected as non-file",
+          isinstance(err, brief.SkillPreflightError))
+
+    err = error_of(lambda: brief.preflight_skills(["ghost"], root))
+    check("missing required skill is rejected before invocation",
+          isinstance(err, brief.SkillPreflightError) and "ghost" in str(err))
+
+    outside = base / "outside-target"
+    outside.mkdir()
+    (outside / "SKILL.md").write_text("skill", encoding="utf-8")
+    os.symlink(outside.resolve(), root / "linked")
+    err = error_of(lambda: brief.preflight_skills(["linked"], root))
+    check("symlink escape is rejected", isinstance(err, brief.SkillPreflightError))
+    err = error_of(lambda: brief.preflight_skills(SKILLS + ["linked"], root))
+    check("compile rejects a symlink-escaped route skill",
+          isinstance(err, brief.SkillPreflightError))
+
+    err = error_of(lambda: brief.compile_brief(
+        PACKET, MANIFEST, "dsh-pro-native", SKILLS, SIGNALS,
+        skills_root=str(root / "nowhere")))
+    check("unresolvable required skills block compilation before invocation output",
+          isinstance(err, brief.SkillPreflightError))
+
+    err = error_of(lambda: brief.compile_brief(
+        PACKET, MANIFEST, "dsh-pro-code", SKILLS, {},
+        skills_root=str(root / "nowhere")))
+    check("preflight precedes model spend even when the gate skips",
+          isinstance(err, brief.SkillPreflightError))
 
 for name, ok in checks:
     print(("PASS: " if ok else "FAIL: ") + name)
