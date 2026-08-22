@@ -1,33 +1,43 @@
 use session_command_center_preview::p00::*;
-use sha2::Digest;
+use sha2::{Digest, Sha256};
 
-const EPOCH: &str = "ep-1";
+const EPOCH: &str = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855";
 const WORKER: &str = "worker-b6";
 const CRITIC: &str = "critic-c2";
 const SOL: &str = "sol-root";
 
 fn hex_digest(seed: u8) -> String {
-    hex::encode(sha2::Sha256::digest([seed]))
+    hex::encode(Sha256::digest([seed]))
 }
 
-fn step(seed: u8) -> AdapterStep {
+fn hex40(seed: u8) -> String {
+    hex_digest(seed)[..40].to_owned()
+}
+
+fn verifier_step(checkpoint_sha256: &str) -> AdapterStep {
     AdapterStep {
-        label: format!("adapter-step-{seed}"),
+        label: "p00-checkpoint-verify".to_owned(),
         origin: EvidenceOrigin::BootstrapExternal,
-        executable_sha256: hex_digest(seed),
-        script_sha256: hex_digest(seed + 16),
-        argv_sha256: hex_digest(seed + 32),
-        input_sha256: hex_digest(seed + 48),
-        output_sha256: hex_digest(seed + 64),
+        executable_sha256: hex_digest(1),
+        script_sha256: hex_digest(2),
+        argv_sha256: hex_digest(3),
+        input_sha256: checkpoint_sha256.to_owned(),
+        output_sha256: hex_digest(4),
         exit_code: 0,
     }
 }
 
-fn checkpoint(epoch: &str) -> CheckpointEvidence {
+fn checkpoint(artifact_epoch: &str) -> CheckpointEvidence {
+    let checkpoint_sha256 = hex_digest(9);
     CheckpointEvidence {
         origin: EvidenceOrigin::BootstrapExternal,
-        epoch: epoch.to_owned(),
-        steps: vec![step(1), step(2)],
+        valid: true,
+        state: "accepted".to_owned(),
+        repair_count: 0,
+        active_artifact_epoch: artifact_epoch.to_owned(),
+        last_entry_digest: hex_digest(10),
+        checkpoint_sha256: checkpoint_sha256.clone(),
+        verifier: verifier_step(&checkpoint_sha256),
     }
 }
 
@@ -36,6 +46,7 @@ fn passed_gate(name: &str) -> FrozenGate {
         name: name.to_owned(),
         epoch: EPOCH.to_owned(),
         passed: true,
+        evidence_sha256: hex_digest(11),
     }
 }
 
@@ -64,16 +75,45 @@ fn base_request() -> ReviewRequest {
     }
 }
 
-fn git_receipt(digest: &str) -> GitReceipt {
+fn git_receipt(checkpoint_sha256: &str, artifact_epoch: &str) -> GitReceipt {
     GitReceipt {
-        status_committed: true,
+        schema_version: 1,
+        status: "committed".to_owned(),
+        checkpoint_sha256: checkpoint_sha256.to_owned(),
+        artifact_manifest_sha256: artifact_epoch.to_owned(),
+        baseline_commit: hex40(200),
         branch: "codex/ox8-b6-rust".to_owned(),
-        commit: hex_digest(200)[..40].to_owned(),
-        pushed: false,
-        pr_created: false,
-        merged: false,
-        deployed: false,
-        checkpoint_digest: digest.to_owned(),
+        commit: hex40(201),
+        tree: hex40(202),
+        source_epoch: GitBeforeAfter {
+            before: hex_digest(210),
+            after: hex_digest(210),
+        },
+        remote_refs_sha256: GitBeforeAfter {
+            before: hex_digest(211),
+            after: hex_digest(211),
+        },
+        effects: GitEffectFlags {
+            push: false,
+            pr: false,
+            merge: false,
+            deploy: false,
+        },
+    }
+}
+
+fn complete_cost() -> CompleteCostEvidence {
+    CompleteCostEvidence {
+        first_pass: "orch/evidence/first-pass".to_owned(),
+        rework: "orch/evidence/rework".to_owned(),
+        wall_time: "orch/evidence/wall-time".to_owned(),
+        model_usage: "orch/evidence/model-usage".to_owned(),
+        cache_reads: "orch/evidence/cache-reads".to_owned(),
+        waiting: "orch/evidence/waiting".to_owned(),
+        critic: "orch/evidence/critic".to_owned(),
+        sol_review: "orch/evidence/sol-review".to_owned(),
+        integration: "orch/evidence/integration".to_owned(),
+        escaped_defects: "orch/evidence/escaped-defects-none".to_owned(),
     }
 }
 
@@ -83,13 +123,10 @@ fn closure_input() -> ClosureCandidateInput {
         epoch: EPOCH.to_owned(),
         checkpoint: cp.clone(),
         review: base_request(),
-        cost_vector: vec![CostEntry {
-            item: "model_usage".to_owned(),
-            detail: "observed provider usage evidence".to_owned(),
-        }],
+        cost: complete_cost(),
         learning_observation_handle: "orch/learning/delegation-confidence".to_owned(),
         unresolved_work: vec!["none recorded".to_owned()],
-        git: git_receipt(&checkpoint_digest(&cp)),
+        git: git_receipt(&cp.checkpoint_sha256, EPOCH),
     }
 }
 
@@ -164,7 +201,7 @@ fn failed_or_foreign_epoch_gate_rejects_review() {
 }
 
 #[test]
-fn self_critic_and_blank_actors_are_contract_errors() {
+fn self_critic_blank_and_duplicate_actors_are_contract_errors() {
     let mut self_critic = base_request();
     self_critic.critic = WORKER.to_owned();
     assert_eq!(review(&self_critic), Err(P00Error::SelfCritic));
@@ -173,9 +210,60 @@ fn self_critic_and_blank_actors_are_contract_errors() {
     blank.worker = "  ".to_owned();
     assert_eq!(review(&blank), Err(P00Error::BlankActor));
 
+    let mut sol_as_worker = base_request();
+    sol_as_worker.sol = WORKER.to_owned();
+    assert_eq!(
+        review(&sol_as_worker),
+        Err(P00Error::DuplicateActor {
+            detail: "sol equals worker"
+        })
+    );
+
+    let mut sol_as_critic = base_request();
+    sol_as_critic.sol = CRITIC.to_owned();
+    assert_eq!(
+        review(&sol_as_critic),
+        Err(P00Error::DuplicateActor {
+            detail: "sol equals critic"
+        })
+    );
+
     let mut no_gates = base_request();
     no_gates.gates.clear();
     assert_eq!(review(&no_gates), Err(P00Error::NoFrozenGates));
+}
+
+#[test]
+fn frozen_gates_require_identity_and_evidence_digest() {
+    let mut unnamed = base_request();
+    unnamed.gates[0].name = "  ".to_owned();
+    assert_eq!(
+        review(&unnamed),
+        Err(P00Error::InvalidGate {
+            detail: "gate identity is blank"
+        })
+    );
+
+    let mut undigested = base_request();
+    undigested.gates[0].evidence_sha256 = "not-a-digest".to_owned();
+    assert_eq!(
+        review(&undigested),
+        Err(P00Error::InvalidGate {
+            detail: "gate evidence digest must be exactly 64 lowercase hex characters"
+        })
+    );
+}
+
+#[test]
+fn repair_ceiling_holds_even_without_findings() {
+    let mut over = base_request();
+    over.completed_repairs = 2;
+    assert_eq!(
+        review(&over),
+        Err(P00Error::RepairCeilingExceeded {
+            completed_repairs: 2
+        })
+    );
 }
 
 #[test]
@@ -249,86 +337,232 @@ fn findings_require_exactly_one_sol_adjudication() {
             finding_id: "f1".to_owned()
         })
     );
+
+    let mut duplicate_ids = base_request();
+    duplicate_ids.findings.push(finding("f1", false, true));
+    duplicate_ids.findings.push(finding("f1", false, true));
+    assert_eq!(
+        review(&duplicate_ids),
+        Err(P00Error::DuplicateFindingId {
+            finding_id: "f1".to_owned()
+        })
+    );
+
+    let mut blank_id = base_request();
+    blank_id.findings.push(finding("  ", false, true));
+    assert_eq!(review(&blank_id), Err(P00Error::BlankFindingId));
 }
 
 #[test]
-fn epochs_and_digest_mismatches_fail_closed() {
+fn finding_validation_precedes_failed_gate_decision() {
+    let mut duplicate = base_request();
+    duplicate.gates[0].passed = false;
+    duplicate.findings.push(Finding {
+        sol_adjudications: vec![
+            SolAdjudication {
+                finding_id: "f1".to_owned(),
+                confirmed: true,
+                adjudicated_by: SOL.to_owned(),
+            },
+            SolAdjudication {
+                finding_id: "other".to_owned(),
+                confirmed: false,
+                adjudicated_by: SOL.to_owned(),
+            },
+        ],
+        ..finding("f1", true, true)
+    });
+    assert_eq!(
+        review(&duplicate),
+        Err(P00Error::DuplicateSolAdjudication {
+            finding_id: "f1".to_owned()
+        })
+    );
+
+    let mut foreign = base_request();
+    foreign.gates[0].epoch = "ep-0".to_owned();
+    foreign.findings.push(Finding {
+        sol_adjudications: vec![SolAdjudication {
+            finding_id: "f1".to_owned(),
+            confirmed: true,
+            adjudicated_by: WORKER.to_owned(),
+        }],
+        ..finding("f1", true, true)
+    });
+    assert_eq!(
+        review(&foreign),
+        Err(P00Error::MissingSolAdjudication {
+            finding_id: "f1".to_owned()
+        })
+    );
+}
+
+#[test]
+fn verifier_input_binds_the_real_checkpoint_file_digest() {
+    let cp = checkpoint(EPOCH);
+    assert_eq!(verify_checkpoint(&cp).unwrap(), cp.checkpoint_sha256);
+
+    let mut unbound = cp.clone();
+    unbound.verifier.input_sha256 = hex_digest(12);
+    assert_eq!(
+        verify_checkpoint(&unbound),
+        Err(P00Error::VerifierInputMismatch)
+    );
+}
+
+#[test]
+fn untrusted_or_malformed_checkpoint_evidence_fails_closed() {
+    let mut invalid = checkpoint(EPOCH);
+    invalid.valid = false;
+    assert_eq!(
+        verify_checkpoint(&invalid),
+        Err(P00Error::CheckpointNotValid)
+    );
+
+    let mut staged = checkpoint(EPOCH);
+    staged.state = "critic_1_bound".to_owned();
+    assert_eq!(
+        verify_checkpoint(&staged),
+        Err(P00Error::CheckpointNotAccepted {
+            state: "critic_1_bound".to_owned()
+        })
+    );
+
+    let mut over_repaired = checkpoint(EPOCH);
+    over_repaired.repair_count = 2;
+    assert_eq!(
+        verify_checkpoint(&over_repaired),
+        Err(P00Error::CheckpointRepairCountInvalid { repair_count: 2 })
+    );
+
+    let mut bad_entry = checkpoint(EPOCH);
+    bad_entry.last_entry_digest = "zz".to_owned();
+    assert_eq!(
+        verify_checkpoint(&bad_entry),
+        Err(P00Error::InvalidDigest {
+            field: "last_entry_digest"
+        })
+    );
+
+    let mut padded_identity = checkpoint(EPOCH);
+    padded_identity.verifier.label = " padded ".to_owned();
+    assert_eq!(
+        verify_checkpoint(&padded_identity),
+        Err(P00Error::InvalidAdapterIdentity)
+    );
+
+    let mut exited = checkpoint(EPOCH);
+    exited.verifier.exit_code = 3;
+    assert!(matches!(
+        verify_checkpoint(&exited),
+        Err(P00Error::NonZeroExit { .. })
+    ));
+
+    let mut bad_script = checkpoint(EPOCH);
+    bad_script.verifier.script_sha256 = "zz".to_owned();
+    assert_eq!(
+        verify_checkpoint(&bad_script),
+        Err(P00Error::InvalidDigest {
+            field: "script_sha256"
+        })
+    );
+}
+
+#[test]
+fn epochs_and_git_digest_mismatches_fail_closed() {
     let mut input = closure_input();
-    input.checkpoint.epoch = "ep-9".to_owned();
+    input.checkpoint.active_artifact_epoch = hex_digest(30);
     assert!(matches!(
         emit_closure(&input),
         Err(P00Error::EpochMismatch { .. })
     ));
 
     let mut input = closure_input();
-    input.review.epoch = "ep-9".to_owned();
+    input.review.epoch = hex_digest(31);
     assert!(matches!(
         emit_closure(&input),
         Err(P00Error::EpochMismatch { .. })
     ));
 
     let mut input = closure_input();
-    input.git.checkpoint_digest = hex_digest(255);
+    input.git.checkpoint_sha256 = hex_digest(255);
     assert!(matches!(
         emit_closure(&input),
         Err(P00Error::UntrustedGitReceipt { .. })
     ));
-
-    let mut bad_step = step(3);
-    bad_step.script_sha256 = "zz".to_owned();
-    let cp = CheckpointEvidence {
-        origin: EvidenceOrigin::BootstrapExternal,
-        epoch: EPOCH.to_owned(),
-        steps: vec![bad_step],
-    };
-    assert_eq!(
-        verify_checkpoint(&cp),
-        Err(P00Error::InvalidDigest {
-            step: 0,
-            field: "script"
-        })
-    );
-
-    let mut exited = step(4);
-    exited.exit_code = 3;
-    let cp = CheckpointEvidence {
-        origin: EvidenceOrigin::BootstrapExternal,
-        epoch: EPOCH.to_owned(),
-        steps: vec![exited],
-    };
-    assert!(matches!(
-        verify_checkpoint(&cp),
-        Err(P00Error::NonZeroExit { .. })
-    ));
-
-    assert_eq!(
-        verify_checkpoint(&CheckpointEvidence {
-            origin: EvidenceOrigin::BootstrapExternal,
-            epoch: EPOCH.to_owned(),
-            steps: vec![],
-        }),
-        Err(P00Error::EmptyCheckpoint)
-    );
 }
 
 #[test]
-fn nonlocal_or_remote_git_receipts_are_rejected() {
+fn repair_counts_are_bound_across_review_and_checkpoint() {
+    let mut input = closure_input();
+    input.review.completed_repairs = 1;
+    assert_eq!(
+        emit_closure(&input),
+        Err(P00Error::RepairCountMismatch {
+            review: 1,
+            checkpoint: 0
+        })
+    );
+
+    let mut repaired = closure_input();
+    repaired.checkpoint.repair_count = 1;
+    repaired.review.completed_repairs = 1;
+    assert!(emit_closure(&repaired).is_ok());
+}
+
+#[test]
+fn every_cost_dimension_requires_a_nonblank_handle() {
+    type CostMutation = (&'static str, fn(&mut CompleteCostEvidence));
+    let mutations: [CostMutation; 10] = [
+        ("first_pass", |c| c.first_pass = String::new()),
+        ("rework", |c| c.rework = String::new()),
+        ("wall_time", |c| c.wall_time = String::new()),
+        ("model_usage", |c| c.model_usage = String::new()),
+        ("cache_reads", |c| c.cache_reads = String::new()),
+        ("waiting", |c| c.waiting = String::new()),
+        ("critic", |c| c.critic = String::new()),
+        ("sol_review", |c| c.sol_review = String::new()),
+        ("integration", |c| c.integration = String::new()),
+        ("escaped_defects", |c| c.escaped_defects = String::new()),
+    ];
+    for (dimension, mutate) in mutations {
+        let mut input = closure_input();
+        mutate(&mut input.cost);
+        assert_eq!(
+            emit_closure(&input),
+            Err(P00Error::IncompleteCostVector { dimension }),
+            "expected rejection for {dimension}"
+        );
+    }
+}
+
+#[test]
+fn nonlocal_drifted_or_remote_git_receipts_are_rejected() {
     type GitMutation = (&'static str, fn(&mut GitReceipt));
-    let mutations: [GitMutation; 7] = [
-        ("uncommitted", |r| r.status_committed = false),
+    let mutations: [GitMutation; 13] = [
+        ("wrong_schema", |r| r.schema_version = 2),
+        ("not_committed", |r| r.status = "staged".to_owned()),
         ("wrong_branch", |r| r.branch = "main".to_owned()),
+        ("short_baseline", |r| {
+            r.baseline_commit = "abc123".to_owned()
+        }),
         ("short_commit", |r| r.commit = "abc123".to_owned()),
-        ("pushed", |r| r.pushed = true),
-        ("pr_created", |r| r.pr_created = true),
-        ("merged", |r| r.merged = true),
-        ("deployed", |r| r.deployed = true),
+        ("short_tree", |r| r.tree = hex40(220)[..39].to_owned()),
+        ("source_drift", |r| r.source_epoch.after = hex_digest(221)),
+        ("remote_drift", |r| {
+            r.remote_refs_sha256.after = hex_digest(222)
+        }),
+        ("pushed", |r| r.effects.push = true),
+        ("pr_created", |r| r.effects.pr = true),
+        ("merged", |r| r.effects.merge = true),
+        ("deployed", |r| r.effects.deploy = true),
+        ("wrong_manifest", |r| {
+            r.artifact_manifest_sha256 = hex_digest(223)
+        }),
     ];
     for (name, mutate) in mutations {
-        let input = closure_input();
-        let mut receipt = input.git.clone();
-        mutate(&mut receipt);
         let mut input = closure_input();
-        input.git = receipt;
+        mutate(&mut input.git);
         assert!(
             matches!(
                 emit_closure(&input),
@@ -341,14 +575,14 @@ fn nonlocal_or_remote_git_receipts_are_rejected() {
 
 #[test]
 fn accepted_closure_candidate_is_byte_deterministic_and_serializable() {
-    let mut with_dismissed = closure_input();
-    with_dismissed
+    let mut input = closure_input();
+    input
         .review
         .findings
         .push(finding("f-dismissed", false, true));
 
-    let first = emit_closure(&with_dismissed).unwrap();
-    let second = emit_closure(&with_dismissed).unwrap();
+    let first = emit_closure(&input).unwrap();
+    let second = emit_closure(&input).unwrap();
     assert_eq!(first, second);
     assert_eq!(
         serde_json::to_string(&first).unwrap(),
@@ -358,22 +592,24 @@ fn accepted_closure_candidate_is_byte_deterministic_and_serializable() {
     let json = serde_json::to_string(&first).unwrap();
     assert!(json.contains("\"bootstrap_external\""));
     assert!(json.contains("\"accept\""));
-    assert!(
-        json.contains(format!("\"checkpoint_digest\":\"{}\"", first.checkpoint_digest).as_str())
-    );
     let parsed: P00ClosureCandidate = serde_json::from_str(&json).unwrap();
     assert_eq!(parsed, first);
 
     assert_eq!(first.review_decision, ReviewDecision::Accept);
+    assert_eq!(first.epoch, EPOCH);
     assert_eq!(first.worker, WORKER);
     assert_eq!(first.critic, CRITIC);
     assert_eq!(first.sol, SOL);
-    assert_eq!(
-        first.checkpoint_digest,
-        checkpoint_digest(&checkpoint(EPOCH))
-    );
+    assert_eq!(first.checkpoint, input.checkpoint);
+    assert_eq!(first.checkpoint.checkpoint_sha256, hex_digest(9));
+    assert_eq!(first.checkpoint.verifier.input_sha256, hex_digest(9));
+    assert_eq!(first.git, input.git);
+    assert_eq!(first.cost, input.cost);
+    assert_eq!(first.gates, input.review.gates);
+    assert_eq!(first.findings, input.review.findings);
+    assert_eq!(first.completed_repairs, 0);
     assert_eq!(first.findings.len(), 1);
-    assert!(!first.findings[0].confirmed_by_sol);
+    assert!(!first.findings[0].sol_adjudications[0].confirmed);
 
     assert!(emit_closure(&closure_input()).is_ok());
 }
