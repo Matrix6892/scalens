@@ -1,0 +1,263 @@
+#!/usr/bin/env python3
+"""Launch OpenCode once and recover its already-durable assistant result."""
+
+from __future__ import annotations
+
+import argparse
+import hashlib
+import json
+import os
+import signal
+import sqlite3
+import subprocess
+import sys
+import tempfile
+from pathlib import Path
+
+
+RUNNER_VERSION = "orch-opencode-durable-v1"
+ROUTE_FLAGS = {
+    "model": "--model",
+    "variant": "--variant",
+    "agent": "--agent",
+}
+
+
+class RunnerError(ValueError):
+    pass
+
+
+def _sha256_file(path):
+    return hashlib.sha256(Path(path).read_bytes()).hexdigest()
+
+
+def build_command(opencode_bin, session_id, prompt, route):
+    if not isinstance(session_id, str) or not session_id.strip():
+        raise RunnerError("session id must be non-empty")
+    if session_id.startswith("-"):
+        raise RunnerError("session id may not start with a dash")
+    if not isinstance(prompt, str) or not prompt.strip():
+        raise RunnerError("prompt must be non-empty")
+    if prompt.startswith("-"):
+        raise RunnerError("prompt may not start with a dash")
+    names = [name for name, _ in route]
+    if len(names) != len(set(names)):
+        raise RunnerError("duplicate pinned route argument")
+    command = [
+        str(opencode_bin), "run",
+        "--session", session_id,
+        "--format", "json",
+    ]
+    for name, value in route:
+        flag = ROUTE_FLAGS.get(name)
+        if flag is None:
+            raise RunnerError(f"unsupported pinned route argument: {name}")
+        if not isinstance(value, str) or not value.strip():
+            raise RunnerError(f"pinned route argument {name} must be non-empty")
+        if value.startswith("-"):
+            raise RunnerError(
+                f"pinned route argument {name} may not start with a dash")
+        command += [flag, value]
+    command.append(prompt)
+    return command
+
+
+def _db_evidence(db_path):
+    stat = os.stat(db_path)
+    evidence = {"device": stat.st_dev, "inode": stat.st_ino}
+    evidence["sha256"] = _sha256_file(db_path)
+    for suffix, key in (("-wal", "sha256_wal"), ("-journal", "sha256_journal")):
+        sidecar = Path(str(db_path) + suffix)
+        evidence[key] = _sha256_file(sidecar) if sidecar.exists() else None
+    evidence["shm_exists"] = Path(str(db_path) + "-shm").exists()
+    return evidence
+
+
+def _read_only_connect(db_path):
+    uri = Path(db_path).resolve().as_uri() + "?mode=ro"
+    return sqlite3.connect(uri, uri=True)
+
+
+def _assistant_messages(conn, session_id):
+    rows = conn.execute(
+        "SELECT id, data FROM message WHERE session_id = ?"
+        " ORDER BY time_created, id",
+        (session_id,),
+    ).fetchall()
+    assistants = []
+    for message_id, data in rows:
+        try:
+            payload = json.loads(data)
+        except (TypeError, ValueError) as exc:
+            raise RunnerError(
+                f"message {message_id} payload is not valid JSON") from exc
+        if isinstance(payload, dict) and payload.get("role") == "assistant":
+            assistants.append((message_id, payload))
+    return assistants
+
+
+def _part_text(conn, session_id, message_id):
+    rows = conn.execute(
+        "SELECT data FROM part WHERE session_id = ? AND message_id = ?"
+        " ORDER BY time_created, rowid",
+        (session_id, message_id),
+    ).fetchall()
+    chunks = []
+    for data, in rows:
+        try:
+            part = json.loads(data)
+        except (TypeError, ValueError) as exc:
+            raise RunnerError(
+                f"part of message {message_id} is not valid JSON") from exc
+        if not isinstance(part, dict) or part.get("type") != "text":
+            continue
+        text = part.get("text")
+        if not isinstance(text, str):
+            raise RunnerError(f"text part of {message_id} lacks string text")
+        chunks.append(text)
+    return "".join(chunks)
+
+
+def _launch_once(command, timeout_s):
+    process = subprocess.Popen(
+        command, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+        start_new_session=True)
+    try:
+        stdout, stderr = process.communicate(timeout=timeout_s)
+        outcome, return_code = "exited", process.returncode
+    except subprocess.TimeoutExpired:
+        try:
+            os.killpg(process.pid, signal.SIGKILL)
+        except ProcessLookupError:
+            process.kill()
+        stdout, stderr = process.communicate()
+        outcome, return_code = "timeout_terminated", process.returncode
+    launch = {
+        "count": 1,
+        "argv_sha256": hashlib.sha256(
+            json.dumps(command, ensure_ascii=False).encode()).hexdigest(),
+        "timeout_s": timeout_s,
+        "outcome": outcome,
+        "return_code": return_code,
+        "stdout_sha256": hashlib.sha256(stdout).hexdigest(),
+        "stderr_sha256": hashlib.sha256(stderr).hexdigest(),
+    }
+    return launch
+
+
+def run_recovery(args):
+    binary = Path(args.opencode_bin)
+    if not binary.is_file() or not os.access(binary, os.X_OK):
+        raise RunnerError(f"opencode binary is not executable: {binary}")
+    db_path = Path(args.db)
+    if not db_path.is_file():
+        raise RunnerError(f"database does not exist: {db_path}")
+    if args.timeout_s <= 0:
+        raise RunnerError("timeout must be positive")
+    if Path(args.receipt).exists():
+        raise RunnerError("receipt path already exists; use a fresh receipt path")
+    command = build_command(
+        binary, args.session_id, args.prompt,
+        [tuple(pair) for pair in args.arg])
+
+    baseline_conn = _read_only_connect(db_path)
+    try:
+        baseline = _assistant_messages(baseline_conn, args.session_id)
+    finally:
+        baseline_conn.close()
+    known_ids = {message_id for message_id, _ in baseline}
+    identity_before_launch = os.stat(db_path)
+
+    launch = _launch_once(command, args.timeout_s)
+
+    identity_after_run = os.stat(db_path)
+    if ((identity_after_run.st_dev, identity_after_run.st_ino)
+            != (identity_before_launch.st_dev, identity_before_launch.st_ino)):
+        raise RunnerError("database file was replaced during the client run")
+
+    conn = _read_only_connect(db_path)
+    try:
+        before = _db_evidence(db_path)
+        candidates = _assistant_messages(conn, args.session_id)
+        new = [
+            (message_id, payload)
+            for message_id, payload in candidates
+            if message_id not in known_ids
+        ]
+        if len(new) != 1:
+            raise RunnerError(
+                f"expected exactly one new assistant message, found {len(new)}")
+        message_id, payload = new[0]
+        if payload.get("finish") != "stop":
+            raise RunnerError(
+                f"new message {message_id} has finish "
+                f"{payload.get('finish')!r}, expected 'stop'")
+        times = payload.get("time")
+        completed = times.get("completed") if isinstance(times, dict) else None
+        if completed is None or completed == "":
+            raise RunnerError(f"new message {message_id} lacks completion time")
+        text = _part_text(conn, args.session_id, message_id)
+        if not text.strip():
+            raise RunnerError(f"new message {message_id} has empty text")
+        after = _db_evidence(db_path)
+    finally:
+        conn.close()
+    if before != after:
+        raise RunnerError("database changed during the recovery window")
+
+    return {
+        "schema_version": 1,
+        "runner_version": RUNNER_VERSION,
+        "status": "recovered",
+        "session_id": args.session_id,
+        "launch": launch,
+        "database": {"device": before["device"], "inode": before["inode"]},
+        "recovery": {
+            "outcome": "recovered",
+            "message_id": message_id,
+            "finish": "stop",
+            "completed_at": completed,
+            "pre_existing_assistant_messages": len(baseline),
+            "database_evidence_before": before,
+            "database_evidence_after": after,
+        },
+        "text": text,
+    }
+
+
+def _write_receipt(path, receipt):
+    destination = Path(path)
+    if destination.exists():
+        raise RunnerError("receipt path already exists; use a fresh receipt path")
+    destination.parent.mkdir(parents=True, exist_ok=True)
+    with tempfile.NamedTemporaryFile(
+            "w", encoding="utf-8", dir=destination.parent, delete=False) as handle:
+        json.dump(receipt, handle, ensure_ascii=False, indent=2, sort_keys=True)
+        handle.write("\n")
+        temporary = Path(handle.name)
+    os.replace(temporary, destination)
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--opencode-bin", required=True)
+    parser.add_argument("--db", required=True)
+    parser.add_argument("--session-id", required=True)
+    parser.add_argument("--prompt", required=True)
+    parser.add_argument("--receipt", required=True)
+    parser.add_argument("--timeout-s", type=int, default=900)
+    parser.add_argument("--arg", action="append", nargs=2, default=[],
+                        metavar=("NAME", "VALUE"))
+    args = parser.parse_args(argv)
+    try:
+        receipt = run_recovery(args)
+    except (OSError, RunnerError, sqlite3.Error, json.JSONDecodeError) as exc:
+        print(f"opencode-durable: {exc}", file=sys.stderr)
+        return 1
+    _write_receipt(args.receipt, receipt)
+    print(json.dumps(receipt, ensure_ascii=False, indent=2, sort_keys=True))
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
