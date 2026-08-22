@@ -331,6 +331,86 @@ check("partially recorded cost sums only the fields actually present",
                           score.STALE_DAYS)["families"][0]["cost_totals"]
       == {"wall_s": 90})
 
+# B8 repair regressions: finite costs only, order-independent totals under
+# tied timestamps, narrow RFC3339 ts contract failing closed.
+nan_record = rec(13, 14)
+nan_record["cost"] = {"provider_cost_usd": float("nan")}
+try:
+    score.validate_record(nan_record)
+except ValueError:
+    nan_rejected = True
+else:
+    nan_rejected = False
+check("NaN provider cost is rejected", nan_rejected)
+
+inf_record = rec(13, 15)
+inf_record["cost"] = {"wall_s": float("inf")}
+try:
+    score.validate_record(inf_record)
+except ValueError:
+    inf_rejected = True
+else:
+    inf_rejected = False
+check("infinite wall cost is rejected", inf_rejected)
+
+space_ts = rec(13, 16)
+space_ts["ts"] = "2026-08-13 10:00:00Z"
+try:
+    score.validate_record(space_ts)
+except ValueError:
+    space_rejected = True
+else:
+    space_rejected = False
+check("space-separated ts is rejected", space_rejected)
+
+no_offset_ts = rec(13, 16)
+no_offset_ts["ts"] = "2026-08-13T10:00:00"
+try:
+    score.validate_record(no_offset_ts)
+except ValueError:
+    no_offset_rejected = True
+else:
+    no_offset_rejected = False
+check("ts without offset is rejected", no_offset_rejected)
+
+overflow_ts = rec(13, 17)
+overflow_ts["ts"] = "0001-01-01T00:00:00+23:59"
+try:
+    score.validate_record(overflow_ts)
+except ValueError:
+    overflow_rejected = True
+except OverflowError:
+    overflow_rejected = False
+else:
+    overflow_rejected = False
+check("extreme offset overflow fails closed as ValueError, not OverflowError",
+      overflow_rejected)
+
+check("valid offset form still normalizes to UTC",
+      score.parse_ts("2026-08-13T14:29:00+05:30").strftime("%Y-%m-%dT%H:%M:%SZ")
+      == "2026-08-13T08:59:00Z")
+
+BIG = float(2 ** 53)
+
+
+def tied_cost(wall_s):
+    tied_record = rec(13, 10)
+    tied_record["cost"] = {"wall_s": wall_s}
+    return tied_record
+
+
+tied_totals_a = score.score_records(
+    [score.validate_record(r) for r in
+     (tied_cost(1.0), tied_cost(BIG), tied_cost(1.0))],
+    score.parse_ts(NOW), EPOCH, score.STALE_DAYS)["families"][0]["cost_totals"]
+tied_totals_b = score.score_records(
+    [score.validate_record(r) for r in
+     (tied_cost(1.0), tied_cost(1.0), tied_cost(BIG))],
+    score.parse_ts(NOW), EPOCH, score.STALE_DAYS)["families"][0]["cost_totals"]
+check("tied-timestamp reorder cannot change family totals",
+      tied_totals_a == tied_totals_b
+      and tied_totals_a["wall_s"] == BIG + 2.0)
+
 for name, ok in checks:
     print(("PASS: " if ok else "FAIL: ") + name)
 if any(not ok for _, ok in checks):

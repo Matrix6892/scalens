@@ -17,7 +17,9 @@ from __future__ import annotations
 
 import argparse
 import json
+import math
 import os
+import re
 import sys
 from datetime import datetime, timezone
 
@@ -44,19 +46,31 @@ COST_NUM_FIELDS = ("wall_s", "critic_s", "rework_s", "waiting_s", "provider_cost
 REQUIRED_COST_FIELDS = COST_INT_FIELDS + COST_NUM_FIELDS
 OUTCOMES = ("accepted", "rejected")
 
+RFC3339_TS = re.compile(
+    r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})",
+    re.ASCII)
+
 
 def parse_ts(value):
-    """Parse an ISO-8601 timestamp carrying a UTC offset into aware UTC."""
-    if not isinstance(value, str) or not value:
-        raise ValueError("ts must be a non-empty ISO-8601 string")
+    """Parse a narrow RFC3339 timestamp into aware UTC.
+
+    Accepted form: ``YYYY-MM-DDTHH:MM:SS[.frac]`` plus exactly ``Z`` or an
+    explicit ``±HH:MM`` offset. Spaces, other separators, missing offsets and
+    non-ASCII digits are rejected. Anything unrepresentable in UTC (including
+    extreme offsets overflowing year 1 or 9999) fails closed as ValueError.
+    """
+    if not isinstance(value, str) or not value or not RFC3339_TS.fullmatch(value):
+        raise ValueError(
+            "ts must be RFC3339 like 2026-08-21T09:00:00Z or +05:30: %r" % (value,))
     text = value[:-1] + "+00:00" if value.endswith("Z") else value
     try:
         dt = datetime.fromisoformat(text)
     except ValueError:
-        raise ValueError("ts is not parseable ISO-8601: %r" % value)
-    if dt.tzinfo is None:
-        raise ValueError("ts must carry a UTC offset: %r" % value)
-    return dt.astimezone(timezone.utc)
+        raise ValueError("ts is not parseable RFC3339: %r" % (value,))
+    try:
+        return dt.astimezone(timezone.utc)
+    except OverflowError:
+        raise ValueError("ts is outside the representable UTC range: %r" % (value,))
 
 
 def _nonempty_str(obj, field):
@@ -75,8 +89,9 @@ def _nonneg_int(obj, field):
 
 def _nonneg_num(obj, field):
     value = obj.get(field)
-    if isinstance(value, bool) or not isinstance(value, (int, float)) or value < 0:
-        raise ValueError("%s must be a non-negative number" % field)
+    if (isinstance(value, bool) or not isinstance(value, (int, float))
+            or not math.isfinite(value) or value < 0):
+        raise ValueError("%s must be a finite non-negative number" % field)
     return value
 
 
@@ -86,7 +101,9 @@ def validate_corpus(obj):
         raise ValueError("corpus must be a JSON object")
     if set(obj) != {"schema_version", "kind", "defects"}:
         raise ValueError("corpus has unknown or missing fields")
-    if obj["schema_version"] != CORPUS_SCHEMA_VERSION or obj["kind"] != KIND:
+    corpus_version = obj["schema_version"]
+    if (isinstance(corpus_version, bool)
+            or corpus_version != CORPUS_SCHEMA_VERSION or obj["kind"] != KIND):
         raise ValueError(
             "corpus must be kind %r at schema_version %d" % (KIND, CORPUS_SCHEMA_VERSION))
     defects = obj["defects"]
@@ -136,6 +153,9 @@ def validate_row(obj):
     }
     if set(obj) != required:
         raise ValueError("row has unknown or missing fields")
+    row_version = obj["schema_version"]
+    if isinstance(row_version, bool) or row_version != ROW_SCHEMA_VERSION:
+        raise ValueError("row schema_version must be %d" % ROW_SCHEMA_VERSION)
     rec = {"schema_version": ROW_SCHEMA_VERSION}
     rec["defect_id"] = _nonempty_str(obj, "defect_id")
     if rec["defect_id"] not in FROZEN_IDS:
@@ -165,13 +185,17 @@ def validate_row(obj):
 
 
 def family_cost(rows):
-    """Deterministic totals of the complete required cost vector per family."""
-    totals = {field: 0 for field in COST_INT_FIELDS}
+    """Order-independent totals of the complete required cost vector.
+
+    Integer fields sum exactly; numeric fields use ``math.fsum``, which is
+    correctly rounded and therefore invariant under any input permutation,
+    including rows tied on every sort key.
+    """
+    totals = {}
+    for field in COST_INT_FIELDS:
+        totals[field] = sum(rec["cost"][field] for rec in rows)
     for field in COST_NUM_FIELDS:
-        totals[field] = 0.0
-    for rec in sorted(rows, key=lambda r: (r["ts"], r["model"], r["harness"])):
-        for field in REQUIRED_COST_FIELDS:
-            totals[field] += rec["cost"][field]
+        totals[field] = math.fsum(rec["cost"][field] for rec in rows)
     return totals
 
 
@@ -274,7 +298,7 @@ def main(argv):
     except ValueError as exc:
         print("critic-boundary-corpus: %s" % exc, file=sys.stderr)
         return 1
-    print(json.dumps(report, indent=2, sort_keys=True))
+    print(json.dumps(report, indent=2, sort_keys=True, allow_nan=False))
     return 0
 
 

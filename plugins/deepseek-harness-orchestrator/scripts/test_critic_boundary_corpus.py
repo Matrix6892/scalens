@@ -22,6 +22,7 @@ import copy
 import io
 import contextlib
 import json
+import math
 import os
 import sys
 import tempfile
@@ -164,6 +165,80 @@ bad_ts = row()
 bad_ts["ts"] = "2026-08-21T09:00:00"
 check("timestamp without UTC offset is rejected",
       raises(ValueError, cb.validate_row, bad_ts))
+
+
+# B8 repair regressions: schema_version is enforced, costs are finite,
+# totals are order-independent under tied keys, ts form is narrow RFC3339.
+version_two = row()
+version_two["schema_version"] = 2
+check("row schema_version other than 1 is rejected",
+      raises(ValueError, cb.validate_row, version_two))
+
+boolean_version = row()
+boolean_version["schema_version"] = True
+check("row boolean schema_version is rejected",
+      raises(ValueError, cb.validate_row, boolean_version))
+
+corpus_bool_version = copy.deepcopy(RAW_CORPUS)
+corpus_bool_version["schema_version"] = True
+check("corpus boolean schema_version is rejected",
+      raises(ValueError, cb.validate_corpus, corpus_bool_version))
+
+nan_cost = row()
+nan_cost["cost"]["provider_cost_usd"] = float("nan")
+check("NaN cost is rejected", raises(ValueError, cb.validate_row, nan_cost))
+
+inf_cost = row()
+inf_cost["cost"]["wall_s"] = float("inf")
+check("infinite wall cost is rejected", raises(ValueError, cb.validate_row, inf_cost))
+
+neg_inf_cost = row()
+neg_inf_cost["cost"]["critic_s"] = float("-inf")
+check("negative-infinite critic cost is rejected",
+      raises(ValueError, cb.validate_row, neg_inf_cost))
+
+BIG = float(2 ** 53)
+
+
+def tied(wall_s):
+    tied_row = row(day=21, hour=9)
+    tied_row["cost"]["wall_s"] = wall_s
+    return tied_row
+
+
+tied_a = [tied(1.0), tied(BIG), tied(1.0)]
+tied_b = [tied(1.0), tied(1.0), tied(BIG)]
+rep_tied_a = cb.build_report(RAW_CORPUS, tied_a, cb.parse_ts(NOW))
+rep_tied_b = cb.build_report(RAW_CORPUS, tied_b, cb.parse_ts(NOW))
+fam_tied_a = next(
+    f for f in rep_tied_a["families"] if f["defect_id"] == "helper_not_production")
+fam_tied_b = next(
+    f for f in rep_tied_b["families"] if f["defect_id"] == "helper_not_production")
+check("tied-key reorder cannot change family totals",
+      fam_tied_a["cost_totals"] == fam_tied_b["cost_totals"])
+check("tied-key totals are exactly rounded (2**53 + 2), not sequential drift",
+      fam_tied_a["cost_totals"]["wall_s"] == BIG + 2.0)
+
+for bad_form in (
+        "2026-08-21 09:00:00Z",       # space separator instead of T
+        "2026-08-21T09:00:00",        # missing offset
+        "2026-08-21T09:00:00+0517",   # offset without colon
+        "2026-08-21T09:00:00Z ",      # trailing space
+        "2026-08-21t09:00:00Z",       # lowercase t separator
+        "\u0662\u06600\u0662\u0666-\u0660\u0668-\u0662\u0661T09:00:00Z"):
+    check("ts form %r is rejected" % bad_form[:14],
+          raises(ValueError, cb.parse_ts, bad_form))
+
+check("extreme positive offset overflowing year 1 fails closed as ValueError",
+      raises(ValueError, cb.parse_ts, "0001-01-01T00:00:00+23:59"))
+check("extreme negative offset overflowing year 9999 fails closed as ValueError",
+      raises(ValueError, cb.parse_ts, "9999-12-31T23:00:00-23:59"))
+check("valid RFC3339 forms still parse and normalize to UTC",
+      [ts.strftime("%Y-%m-%dT%H:%M:%SZ") for ts in (
+          cb.parse_ts("2026-08-21T09:00:00Z"),
+          cb.parse_ts("2026-08-21T14:29:00+05:30"),
+          cb.parse_ts("2026-08-21T09:00:00.250-07:15"),
+      )] == ["2026-08-21T09:00:00Z", "2026-08-21T08:59:00Z", "2026-08-21T16:15:00Z"])
 
 
 # 3+4. deterministic totals, forced guards, immutability
