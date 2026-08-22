@@ -4,8 +4,12 @@
 **Дата:** 2026-08-21
 **Предыдущая версия:** `worker-orchestration-product-alignment:v3`
 **Следующая версия:** `worker-orchestration-product-alignment:v4`
-**Implementation authority:** none; P00 и H1 остаются planning-only до
-отдельного разрешения Product Owner
+**Implementation authority at acceptance:** none; P00 и H1 оставались
+planning-only до отдельного разрешения Product Owner
+
+**Operational note (2026-08-22):** последующая отдельная authority покрыла
+только bounded P00 proof components. Она не разрешает H1 и не меняет принятую
+историю этого amendment.
 
 ## Причина
 
@@ -180,7 +184,8 @@ receipt до появления digest-bound Run Journal. Полный transcrip
 - Primary checkout и remote state остаются неизменными.
 - Добавочный уровень не может расширить intent, Quality Contract, authority,
   blast radius или cumulative budget.
-- P00 не удовлетворяет H1 release gate и не снимает planning-only.
+- P00 не удовлетворяет H1 release gate и сам по себе не снимает H1
+  planning-only.
 - H1 остаётся широким closed loop, перечисленным выше.
 
 ## Связанные решения

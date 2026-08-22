@@ -44,7 +44,8 @@ Worker Orchestration помогает человеку и сильной мод�
 не по минимальной цене вызова, а по минимальной полной стоимости результата,
 который прошёл заранее зафиксированную планку качества.
 
-Перед широким H1 сначала должен пройти **P00 Proof Slice**: одна реальная задача
+Перед широким H1 **P00 Proof Slice** уже прошёл как управляемая инженерная
+операция: одна реальная задача
 идёт от Product Alignment и безопасной отдельной копии source до Worker
 Understanding, проверок, дешёвой независимой критики, Sol acceptance,
 проверенного локального commit и Closure. P00 не выполняет push/PR/merge/deploy
@@ -153,7 +154,7 @@ provider delete блокируется. Ни одна native recursive delete н
 
 ## Что происходит после согласования продукта
 
-- **Sol (ChatGPT/GPT-5.6)** остаётся единственным оркестратором, владельцем
+- **Sol (ChatGPT/GPT-5.6)** остаётся единственным root orchestrator и владельцем
   плана, приёмки, интеграции и изменения живой политики.
 - Дополнительные сильные модели, включая **Opus**, подключаются там, где
   гетерогенный взгляд окупает стоимость: архитектура, challenge плана,
@@ -237,11 +238,12 @@ Modernized PDL Approach for Ada Software Development
 | Orch | Sol (ChatGPT/GPT-5.6) — единственный root orchestrator и владелец финальной приёмки; pinned DeepSeek Harness RC7 — текущий субстрат. Работают versioned manifests, cache-friendly Brief compiler, adaptive UnderstandingReceipt, per-actor AttemptReceipt и локальный confidence ledger | Ночная автоматизация не включена. Один пилот не меняет routing: рекомендации только prospective/Sol-owned/versioned; H00 durable transport не доказан |
 | Delegate Opus | Реализованный TypeScript/MCP legacy compatibility adapter; bounded exact `claude-opus-5` planning/challenge через Claude.ai Max работает | H00 durable disconnect/reconnect transport не доказан; bridge не является Worker route и не получает auto-merge/push/PR/deploy authority |
 | DeepSeek Harness connector | Квалифицирован exact `dsh-v0.1.0-rc.7`: Pro/max, Flash/max subagents, native standard-equivalent и code PTC-equivalent, cell-local skills, durable usage/cache evidence и hostile credential probes. Пилот «Наука» прошёл понимание → четыре Flash-аудита → one-line patch → независимую Flash-критику → Sol-приёмку | Web `minimal` и `cordis/creation` пока `declared_unproven`; headless continuation того же Worker не доказан. Запись только в disposable cell, credentials остаются за proxy; это не reconnectable Job API, deploy-контур или полный Worker runtime |
-| Worker Orchestration | Accepted v4 Product Alignment/IA-0001–0003, ADR и agent-grabbable plan; реализован только ограниченный Session Command Center Preview поверх Codex + DeepSeek sources | P00 и H1 остаются planning-only. Full Rust runtime, H00, Execution Cells, Git Autopilot, deploy и GEPA promotion не реализованы; P00 после отдельного разрешения должен первым доказать путь до локального commit |
+| Worker Orchestration | Accepted v4 Product Alignment/IA-0001–0003; Session Command Center Preview; один real P00 как managed engineering operation; Understanding/skill preflight, durable OpenCode receipt conformance, Rust structural review/Closure candidate, trusted local Git-stage provenance и guarded offline Critic corpus | Разрешены только bounded P00 proof components. Rust пока не запускает весь путь: Node snapshot/source epoch и Python checkpoint/Git stage остаются digest-bound `bootstrap_external` adapters. H00/H1, полный Git Autopilot, deploy и GEPA promotion не реализованы; P00 не удовлетворяет H00/S00–S10 |
 
 Нельзя выдавать будущую спецификацию за текущее поведение Orch или Delegate
 Opus. Bounded synchronous Opus call не доказывает H00 reconnect. Ночная
-автоматизация выключена. Product intent принят в v4, но P00/H1 implementation
+автоматизация выключена. Product intent принят в v4; bounded P00 proof
+authority уже была отдельно выдана и использована, но H1 implementation
 по-прежнему требует отдельного явного разрешения на конкретный scope.
 
 ## Куда идти дальше

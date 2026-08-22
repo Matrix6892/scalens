@@ -1,6 +1,6 @@
 # Current handoff — Orch
 
-**Updated:** 2026-08-21
+**Updated:** 2026-08-22
 **Purpose:** current implemented truth, active scope and the single ordered
 backlog. Product intent belongs in `README.md`; task-specific reading starts at
 `LLM-INDEX.md`. The preceding chronological handoff is preserved in Git commit
@@ -32,15 +32,14 @@ backlog. Product intent belongs in `README.md`; task-specific reading starts at
   no-write proof. Luna is a Sol-dispatched shadow Critic only; it has no
   orchestration, integration or acceptance authority. The direct DeepSeek
   Harness Codex provider remains rejected before spend.
-- OpenRouter `stealth/ox-alpha` has bounded OpenCode evidence at explicit
-  `max`: seven of eight frozen Critic findings, coherent long-form P00/H1
-  planning, five sequential zero-cost calls and no observed `429`. Exact
-  Ox-specific minute/hour/day quotas remain unpublished. The anonymous preview
-  retains prompts/completions, and one continued OpenCode call failed to exit
-  after the provider response was durably complete. Ox is therefore admitted
-  only as a secret-free, no-tool, read-only planning challenger with finite
-  timeout and Sol review; it has no Critic, write, coordinator or acceptance
-  authority.
+- OpenRouter `stealth/ox-alpha` and OpenCode Go `ox-alpha-free` were admitted
+  only inside frozen isolated coordinator/Worker/Critic branches with
+  deterministic gates and Sol acceptance. No confirmed `429` or quota failure
+  occurred, so no quota automation was installed. Both routes also produced a
+  repeatable failure mode: after correct long analysis they could finish or
+  loop without the promised write/tool call. Empty delivery is recorded as a
+  failed attempt and rerouted; Ox receives no permanent routing, policy,
+  primary/remote or final-acceptance authority.
 - Two fixture-only Pro → Flash holdouts found all four seeded defects each,
   after one Understanding rebrief per holdout. The original Luna shadows were
   void; a runner-v2 counter-probe fixed frozen-packet delivery but missed one
@@ -57,19 +56,24 @@ backlog. Product intent belongs in `README.md`; task-specific reading starts at
   IA-0003 adds P00 Proof Slice and economically adaptive N-level delegation;
   ADR-0040 composes progressive relay from existing Packet/Capsule/Request/
   Attempt/Evidence contracts instead of a new ContextRelay subsystem.
-- Worker Orchestration beyond the named Preview remains planning-only. P00 is
-  the next proof contract but has no implementation authority yet; it does not
-  satisfy H00/S00–S10 or reduce the broad H1.
+- Six functional Ox8 bundles are accepted and merged in the isolated
+  integration branch at `340d95c`: B3 Understanding/skill preflight, B4 novice
+  journey story test, B5 durable OpenCode receipt conformance, B6 Rust
+  structural review/Closure candidate, B7 trusted local Git-stage provenance
+  and B8 guarded offline Critic corpus. B4 is not new UI or human UAT; B5 is not
+  reconnectable H00; B8 forces `routing_action=no_change` and
+  `gepa=shadow_only`.
+- One real P00 has completed as a managed engineering operation. Bounded P00
+  proof authority was exercised, but P00 satisfies none of H00/S00–S10 and
+  does not reduce or authorize broad H1.
 - No overnight automation is enabled; the heartbeat remains paused.
 
 ## Active scope
 
-- Bundle A changed accepted planning/documentation only. The next separately
-  authorized build bundle is P00: one real task from safe source snapshot
-  through both reverse briefs, current Orch execution, deterministic checks,
-  independent cheap Critic, bounded repair and Sol acceptance to a checked
-  local `codex/...` commit plus Closure. No push/PR/merge/deploy or primary-
-  checkout mutation is included.
+- Ox8 is active only in isolated local worktrees. B2 is implementing the thin
+  repeatable Rust P00 command surface; B1 is synchronizing documentation and
+  the full gate. Neither branch is activated, the primary checkout is
+  unchanged, and no push/PR/remote merge/deploy is authorized.
 - Product Owner UAT of the existing Preview remains the next evidence action
   that does not require P00 runtime construction; do not build more Preview UI
   before observed friction.
@@ -88,49 +92,46 @@ backlog. Product intent belongs in `README.md`; task-specific reading starts at
 
 ## Ordered backlog
 
-1. **P00 implementation — awaiting separate explicit permission.** Reuse the
-   proven legacy dirty-source snapshot semantics behind one thin neutral Orch
-   seam; do not import Opus authority or create another workspace framework.
-   A single observation cannot promote route, delegation depth, lesson or the
-   `ponytail`/`orch-worker` ritual.
-2. **Product Owner UAT on 50–60 sessions.** Find one known Codex decision and
+1. **Accept and merge B2, then finish B1/full local gate.** Keep the Rust P00
+   surface thin around fixed Node/Python adapters; no H1 or remote effects.
+2. **Repeat one real task through the resulting P00 surface.** Prove that the
+   productized path reproduces the managed proof without primary-checkout or
+   remote changes.
+3. **Product Owner UAT on 50–60 sessions.** Find one known Codex decision and
    one DeepSeek workstream, reveal both exact sources, write one reviewed
    Closure, restart, and find its decision without terminal navigation. Record
    observed friction before proposing code.
-3. **Real UAT-derived Pro → Flash holdouts plus Luna-v2 shadows.** Reuse one
-   frozen Quality Contract and `validate-attempt`; measure complete cost,
-   rework and accepted/rejected Critic findings. Fixture evidence cannot
-   promote routing, and a void shadow is not a model failure.
-4. **Closure recovery/export UX only if UAT reproduces the need.** The accepted
-   result must expose diagnostic evidence and an explicit recovery path without
-   provider-byte mutation or silent overwrite. Otherwise remove this item.
-5. **H00 durable-job adapter — blocked.** Resume only after E3 transport
+4. **H00 durable-job adapter.** Resume only after E3 transport
    evidence can prove disconnect/reconnect returns the same job and result
    without duplicate launch or billing. Current synchronous access is not E3.
+5. **H1 Rust journal/runtime, then full Git Autopilot and deploy.** Delivery
+   follows truthful reconnectable runtime state, but must not be deferred past
+   the point where accepted work leaves the user with Git mechanics.
+6. **GEPA and measured scaling last.** Promote only after comparable real
+   evidence exists; B8 remains offline `no_change`/`shadow_only` until then.
 
 ## Validation snapshot
 
-As of 2026-08-21 the authoritative repository gate covers:
+As of 2026-08-22 the authoritative repository gate covers:
 
-- Orch learning self-check: 32 checks;
-- Brief/Understanding/Attempt self-check: 28 checks;
+- Orch learning and guarded Critic-boundary corpus self-checks;
+- Brief/Understanding/Attempt and durable OpenCode receipt conformance;
 - native Luna runner identity, prompt-binding, schema and no-write self-check;
-- Session Command Center Preview: Rust fmt, 47 integration tests and clippy;
-- Delegate Opus compatibility bridge: 27 TypeScript tests;
-- dependency audit: zero findings (`hono 4.13.3`, `fast-uri 3.1.5`);
-- both skill validators and all 42 unique XML evals;
+- P00 checkpoint, trusted Git-stage and Rust Preview/P00 fmt/test/clippy gates;
+- Delegate Opus TypeScript tests and dependency audit;
+- both skill validators and unique XML evals;
 - receipt writer regression, shell syntax, profile/pin checks and diff hygiene.
 
 Run:
 
 ```bash
 ./scripts/check.sh
-./scripts/activate-local.sh --check
 ```
 
-The activation check must resolve both
-`~/.codex/skills/orchestrate-deepseek-harness` and
-`~/.codex/skills/delegate-to-opus` to their canonical repository sources.
+`./scripts/activate-local.sh --check` is not a B1 completion gate: from this
+deliberately inactive integration worktree it is expected to reject until a
+separately accepted canonical integration/activation step. Never run `--apply`
+from the isolated branch.
 
 ## Parked, blocked and safety prohibitions
 
@@ -141,9 +142,9 @@ The activation check must resolve both
   invariant inside the existing Understanding/Attempt/GateBundle chain; do not
   add Worker-owned `GATES.md`, shell `CHECK`, a Claude-only Stop hook or a
   second acceptance ledger.
-- P00, S01–S10, additional provider adapters, Execution Cells, Git Autopilot,
-  deploy/publish effects and GEPA promotion remain conditional roadmap items.
-  They are not authorized by this handoff.
+- H00/S00–S10, additional provider adapters, Execution Cells, full Git
+  Autopilot, deploy/publish effects and GEPA promotion remain conditional
+  roadmap items. Bounded P00 proof authority does not authorize them.
 - Unknown billing, model, quota, credential, sandbox, source attribution or
   difficult-effect state fails closed.
 - Workers never receive real provider credentials, policy authority, shared
