@@ -248,7 +248,7 @@ fn parse_flags(args: &[String]) -> Result<BTreeMap<String, String>> {
         "every option requires one value"
     );
     let mut flags = BTreeMap::new();
-    for pair in args.chunks_exact(2) {
+    for pair in args.as_chunks::<2>().0 {
         ensure!(
             pair[0].starts_with("--"),
             "unknown positional argument: {}",

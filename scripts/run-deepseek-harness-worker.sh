@@ -126,7 +126,7 @@ patch_file=$script_dir/deepseek-harness-pro.patch.yml
 nono_profile=$source_root/config/nono/deepseek-harness-worker.json
 cell_root=/Users/mshkurat/.dsh/worker-cells
 nono_bin=/opt/homebrew/bin/nono
-nono_sha256=5c030901120cc32af047086f8a0fd0ab92af113bb7890327a6bf239de1ba0f3a
+nono_sha256=bfbd42bf6d428a491aa0381fa0f6a06f4c5d62ada9735cb91653855510b6e7e4
 nono_profile_sha256=279fd725972f3d5df4afd9a463dc0f0a4e8054e8324d23873f0eb104babf9f74
 rtk_bin=/Users/mshkurat/.local/bin/rtk
 rtk_version='rtk 0.45.0'
@@ -166,8 +166,8 @@ if [ "$local_unsafe" -eq 0 ]; then
     echo "deepseek-worker: nono profile is pinned to $canonical_harness_root; evaluate another checkout before use" >&2
     exit 2
   }
-  [ -x "$nono_bin" ] || { echo "deepseek-worker: nono 0.73.0 is required" >&2; exit 2; }
-  [ "$($nono_bin --version)" = 'nono 0.73.0' ] || { echo "deepseek-worker: unexpected nono version" >&2; exit 2; }
+  [ -x "$nono_bin" ] || { echo "deepseek-worker: nono 0.74.0 is required" >&2; exit 2; }
+  [ "$($nono_bin --version)" = 'nono 0.74.0' ] || { echo "deepseek-worker: unexpected nono version" >&2; exit 2; }
   [ "$(shasum -a 256 "$nono_bin" | awk '{print $1}')" = "$nono_sha256" ] || {
     echo "deepseek-worker: nono checksum changed; evaluate and repin before use" >&2
     exit 2

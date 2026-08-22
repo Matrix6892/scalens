@@ -30,11 +30,11 @@ away evidence quality.
 The current DeepSeek evidence connector has one promoted write-capable local
 route:
 
-- exact Harness commit `47f943859bef60e4160492346772ded9b24f765a`, exact
+- exact Harness commit `99f6f02fecdb7dff40c3fbc9470f5907c29f74ca`, exact
   `deepseek-v4-pro`, and `reasoningEffort: max` for the coordinator and all
   in-process children;
 - a prepared workspace under `~/.dsh/worker-cells/`, wrapped by pinned
-  `nono 0.73.0`, with writes confined to that cell and egress allowlisted only
+  `nono 0.74.0`, with writes confined to that cell and egress allowlisted only
   to `api.deepseek.com`; the proxy admits only `GET /models` and
   `POST /chat/completions`;
 - the real DeepSeek key captured outside the sandbox by the `nono` supervisor.
@@ -42,8 +42,8 @@ route:
   is denied to the entire sandboxed tree by direct path, symlink and hardlink;
 - a small allowlisted `PATH` plus read-only access to the exact Node runtime,
   rather than the user's ambient executable search path;
-- only the cell-staged `ponytail` and `rtk-evidence` roots in the Harness skill
-  catalog; global Harness and Agents skills are not inherited;
+- only the cell-staged `ponytail`, `rtk-evidence` and `orch-worker` roots in the
+  Harness skill catalog; global Harness and Agents skills are not inherited;
 - Harness' inner file sandbox disabled only when the entire Harness process
   tree is already inside `nono`. Harness reports `danger-full-access` at its
   inner layer, but this does not grant host access: `nono` remains the
