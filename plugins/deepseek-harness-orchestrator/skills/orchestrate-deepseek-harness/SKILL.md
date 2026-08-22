@@ -44,6 +44,32 @@ orchestration is the default for substantial delegated work.
 8. Record complete cost: first-pass result, rework, wall time, model usage,
    cache reads, waiting, Critic and Sol time, integration and escaped defects.
 
+## Portable engineering posture
+
+For work in this repository or any target project, plan from the user's useful
+effect and intended use — the "so what" — not from an artifact shape. Order
+each task:
+
+1. **Useful outcome and intended use**: name the observable effect the
+   requester needs; a requested artifact is only a proposed means until that
+   effect or a Brief-frozen proxy is verified.
+2. **Minimum-sufficient context**: give each actor exactly the contracts,
+   invariants and facts it needs — no more.
+3. **Explicit interface and error contract**: state inputs, outputs, invariants
+   and error modes so unsupported or unknown states stay visible instead of
+   silently succeeding with a wrong result.
+4. **Discriminating oracle**: pick the cheapest test that can fail for the
+   stated reason.
+5. **Contained side effects**: hold effects at explicit seams with visible
+   failure paths.
+6. **Evidence-based simplification**: remove structure only when measured
+   context, coupling or blast radius says so.
+
+Architecture practices are diagnostics for this sequence, never defaults;
+prefer one deep module over pass-through layers. Every technical directive
+carries its observable reason, scope and verification or cites an existing
+repository contract.
+
 ## Harness mode routing
 
 - Headless `native` is proven as `standard-equivalent` for planning, research

@@ -12,6 +12,7 @@ mod codex;
 mod deepseek;
 mod job_seam;
 mod lifecycle;
+pub mod p00;
 mod refresh;
 mod registry;
 mod snapshot;

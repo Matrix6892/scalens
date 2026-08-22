@@ -1,8 +1,8 @@
 # Worker Orchestration — Product Requirements Document (PRD)
 
 **Статус:** канонический PRD accepted v4 через Intent Amendments 0001–0003;
-Preview реализован, а P00 и H1 остаются planning-only
-**Дата среза:** 2026-08-21
+Preview и bounded P00 proof components реализованы, H1 остаётся planning-only
+**Дата среза:** 2026-08-22
 
 **Для кого этот документ:** product owner и любой новый участник, которому
 нужно проверить, что мы одинаково понимаем пользу, MVP и направление роста.
@@ -1091,7 +1091,7 @@ abstraction или property suite и может удалить ceremony. Для 
 
 | Состояние | Что уже получает пользователь | Что сознательно ещё не обещаем | Почему архитектура не упирается в потолок |
 | --- | --- | --- | --- |
-| **Сейчас: accepted v4, planning-only для P00/H1** | Accepted IA-0001–0003, реализованный Session Command Center Preview, текущий Orch substrate, канонический PRD/ADR и исполняемый план | P00 ещё не реализован; H1 runtime, полный Git Autopilot, deploy и learning promotion не разрешены | Intent, session, authority, context и adapter contracts разделены; N-level topology использует существующие route/packet/capsule/receipt contracts |
+| **Сейчас: accepted v4 + bounded P00 proof** | Accepted IA-0001–0003, Session Command Center Preview, один real P00 как managed engineering operation, repeatable bounded `orch p00` command surface, evidence/review/local-Git contracts и текущий Orch substrate | Product Alignment/model/Critic/Sol stages остаются внешними; H00/H1 runtime, полный Git Autopilot, deploy и learning promotion не реализованы; P00 не удовлетворяет ни одному S00–S10 | Intent, session, authority, context и adapter contracts разделены; N-level topology использует существующие route/packet/capsule/receipt contracts |
 | **MVP: session-aware local closed loop** | Один local user/project получает session/workstream command center → deliberate alignment → plan → walking skeleton/contracts → project baseline/Context Capsule → Workers → critique/Sol → Git/preview/undo → closure/learning evidence | Cloud/team/mobile sync, production deploy, cross-project learning, автоматический rewrite frameworks | Project, Session, Intent, Context, model, harness, Cell, Skill, EvidenceStore, Effect и Policy Laboratory seams сменны; session registry не зависит от одного provider |
 | **Надёжный self-service local product** | Самостоятельные установка/обновление/recovery, несколько изолированных проектов, incremental audits, richer activity/economics/search UI, больше доказанных routes | Общая память команды и скрытая отправка evidence в cloud | Project/tenant/policy namespaces уже существуют; новые adapters/candidates не меняют Plan/Brief/Acceptance |
 | **Team product** | Авторизованная общая работа, tenant isolation, encryption/keys, роли, audit, retention/delete/export, optional явное cross-project learning | Автоматический обмен приватными уроками и authority у optimizer | Local backend заменяется deployment/storage adapter; старые artifacts мигрируются versioned, а local mode остаётся поддержан |
@@ -1221,9 +1221,10 @@ durable result и self-acceptance недопустимы.
 Три delivery-границы закрыты: MVP является полноценным session-aware local
 application; внешний pilot ladder начинается с Battleship; Delegate Opus
 durable-job hardening идёт до полного Worker Orchestration runtime. Эти решения
-входят в accepted v3 и сохранены accepted v4, но не разрешают implementation до
-отдельного окончания planning-only mode. P00 может использовать текущий Orch
-substrate до H00, однако не засчитывает H00 или H1 contracts.
+входят в accepted v3 и сохранены accepted v4. Отдельная authority 2026-08-22
+покрыла bounded P00 proof components only; H1 остаётся planning-only. P00 может
+использовать текущий Orch substrate до H00, однако не засчитывает H00 или H1
+contracts.
 
 Integrated challenge выявил два Product Decisions, которые раньше блокировали
 holistic v3 recognition; оба закрыты accepted Preview-решениями 2026-08-16

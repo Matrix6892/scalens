@@ -1,9 +1,9 @@
 # Worker Orchestration — техническая архитектура, спецификация и evidence-based MVP roadmap
 
 **Статус:** согласованная архитектурная основа accepted v4; Session Command
-Center Preview реализован, P00 и H1 production implementation остаются
-planning-only
-**Дата среза:** 2026-08-21
+Center Preview и bounded P00 proof components реализованы, H1 production
+implementation остаётся planning-only
+**Дата среза:** 2026-08-22
 **Область:** будущий отдельный продукт Worker Orchestration. Текущий Delegate Opus остаётся самостоятельным TypeScript/MCP-модулем и не получает описанную здесь Git- или Worker-authority автоматически.
 
 **Основной читатель:** Sol и implementation-агенты, которым нужно построить
@@ -12,9 +12,10 @@ planning-only
 [Product Alignment](../product/worker-orchestration-product-alignment.md) и
 [agent-native engineering foundation](agent-native-engineering-foundation.md),
 который определяет смысл boundaries, Context Capsules и executable contracts.
-**Действие после чтения:** до отдельного окончания planning-only phase только
-проверять и уточнять спецификацию. После разрешения сначала выбрать P00 либо
-один незаблокированный vertical slice из
+**Действие после чтения:** bounded P00 можно поддерживать или повторять только
+по текущему handoff и точному Work Packet. Для H1 до отдельного окончания
+planning-only phase разрешено только проверять и уточнять спецификацию; после
+разрешения выбрать один незаблокированный vertical slice из
 [исполняемого плана](worker-orchestration-executable-plan.md), получить его
 точные inputs/outputs/gates и реализовать, не расширяя authority или scope.
 
@@ -1442,7 +1443,7 @@ distribution и затем неизменяемы внутри experiment versio
 
 | Horizon | Что реально работает | Что остаётся выключено | Exit evidence |
 | --- | --- | --- | --- |
-| **H0 — Accepted spine + current Preview (сейчас)** | Accepted v4/IA-0001–0003, ADR, current Orch substrate, read-only Session Command Center Preview, authority/context/economic gates and executable plan | P00, durable H00 transport, full H1 runtime/effects/learning promotion | Separate explicit implementation permission; P00 first proves one local-commit closed loop without claiming H1 |
+| **H0 — Accepted spine + current Preview/P00 proof (сейчас)** | Accepted v4/IA-0001–0003, ADR, current Orch substrate, Session Command Center Preview, one managed real P00, repeatable bounded `orch p00` command surface and P00 evidence/review/local-Git contracts | Durable H00 transport, autonomous model/Worker execution inside `orch p00`, full H1 runtime/effects/learning promotion, full Git Autopilot and deploy | Repeat one real task through the accepted command surface; keep Product Alignment/model/Critic/Sol stages external; require separate explicit H1 implementation permission; never infer H1 from the local-commit proof |
 | **H1 — Session-aware local closed-loop MVP** | Ранний Delegate Opus hardening; один local user/project with Workstream/Session command center; exact Luna + Flash routes; accepted plan; Context Capsule; Shell + Cell; tests + heterogeneous Critic + Sol; journal; integration; Git/PR + disposable preview; closure/project memory; namespaced Archive; terminal GEPA decision | Cloud/team/mobile sync, cross-project learning, production deploy, automatic Sol rotation, universal harness, automatic framework ports | E3 + H00, E10 + S00, S01–S10 and required E0–E2/E4–E9; Battleship external pilot; Quality/fitness/session lifecycle contracts pass; no zero-tolerance event; one complete Economics/Architecture Return Review |
 | **H2 — Reliable local product** | Installer/upgrades/migrations; several project namespaces without shared learning; richer search/activity/economics UI; proven additional adapters/task families; adaptive but bounded policies and recovery | Organization tenancy and implicit cross-project learning; unproven production effects | Repeated real-user cohorts, archive/delete/recovery drills, release revalidation, positive mechanism records and support burden within budget |
 | **H3 — Team product** | Authenticated multi-user deployment adapter, tenant-isolated storage/keys, roles/audit/export/deletion, policy namespaces, optional explicit cross-project cohorts, multi-host scheduling and separately approved production effect adapters | Default sharing of private evidence, optimizer authority, automatic unsafe convergence | Threat model, tenant isolation and deletion proofs, migration rehearsal, admin/user product decisions and per-adapter compensation gates |
@@ -1934,9 +1935,10 @@ parallelism headroom не является release requirement. Дополнит
 ## 23. Открытые и отложенные решения
 
 Product intent принят в v4. Raw-history ownership и Preview lifecycle depth
-закрыты решениями 2026-08-16; P00/H1 implementation остаётся запрещена без
-отдельной Product Owner authority. Ни toolkit, ни adapter не могут переоткрыть
-или молча расширить эти promises.
+закрыты решениями 2026-08-16. Отдельная authority 2026-08-22 покрыла только
+bounded P00 proof components; H1 остаётся запрещён без отдельной Product Owner
+authority. Ни toolkit, ни adapter не могут переоткрыть или молча расширить эти
+promises.
 
 До evidence gates намеренно не фиксируются:
 

@@ -20,6 +20,7 @@ Deterministic: every record carries an explicit timestamp and every score is
 computed against the fixed --now below. Exit 0 green, nonzero otherwise.
 """
 
+import json
 import os
 import sys
 
@@ -286,6 +287,129 @@ except ValueError:
 else:
     missing_version_rejected = False
 check("unversioned Candidate Lesson is rejected", missing_version_rejected)
+
+# Per-family diagnostics: deterministic totals over every available cost field,
+# no scalar score, backward compatibility for records without cost.
+cost_a = rec(13, 10)
+cost_a["cost"] = {
+    "wall_s": 1620.0, "input_tokens": 100, "output_tokens": 50,
+    "cache_read_tokens": 9000000, "sol_review_s": 300.0, "critic_s": 120.0,
+    "waiting_s": 20.0, "integration_s": 60.0, "rework_s": 0.0,
+    "provider_cost_usd": 0.25,
+}
+cost_b = rec(13, 11, outcome="accepted_after_rework")
+cost_b["cost"] = {"wall_s": 380.0, "rework_s": 45.0, "provider_cost_usd": 0.5}
+cost_family = score.score_records(
+    [score.validate_record(r) for r in (cost_a, cost_b)],
+    score.parse_ts(NOW), EPOCH, score.STALE_DAYS)["families"][0]
+totals = cost_family["cost_totals"]
+check("family cost totals sum every available field deterministically",
+      totals == {
+          "cache_read_tokens": 9000000, "critic_s": 120.0, "input_tokens": 100,
+          "integration_s": 60.0, "output_tokens": 50, "provider_cost_usd": 0.75,
+          "rework_s": 45.0, "sol_review_s": 300.0, "waiting_s": 20.0,
+          "wall_s": 2000.0,
+      })
+rerun = score.score_records(
+    [score.validate_record(r) for r in (cost_b, cost_a)],
+    score.parse_ts(NOW), EPOCH, score.STALE_DAYS)["families"][0]["cost_totals"]
+check("family cost totals are stable under row reordering",
+      json.dumps(totals, sort_keys=True) == json.dumps(rerun, sort_keys=True))
+check("family cost totals derive no scalar score",
+      not ({"score", "confidence_score"} & set(cost_family))
+      and not ({"score", "confidence_score"} & set(totals)))
+uncosted = score.score_records(
+    [score.validate_record(rec(13, 12))],
+    score.parse_ts(NOW), EPOCH, score.STALE_DAYS)["families"][0]
+check("records without cost stay valid with empty family totals",
+      uncosted["cost_totals"] == {})
+partial = rec(13, 13)
+partial["cost"] = {"wall_s": 90}
+check("partially recorded cost sums only the fields actually present",
+      score.score_records([score.validate_record(partial)],
+                          score.parse_ts(NOW), EPOCH,
+                          score.STALE_DAYS)["families"][0]["cost_totals"]
+      == {"wall_s": 90})
+
+# B8 repair regressions: finite costs only, order-independent totals under
+# tied timestamps, narrow RFC3339 ts contract failing closed.
+nan_record = rec(13, 14)
+nan_record["cost"] = {"provider_cost_usd": float("nan")}
+try:
+    score.validate_record(nan_record)
+except ValueError:
+    nan_rejected = True
+else:
+    nan_rejected = False
+check("NaN provider cost is rejected", nan_rejected)
+
+inf_record = rec(13, 15)
+inf_record["cost"] = {"wall_s": float("inf")}
+try:
+    score.validate_record(inf_record)
+except ValueError:
+    inf_rejected = True
+else:
+    inf_rejected = False
+check("infinite wall cost is rejected", inf_rejected)
+
+space_ts = rec(13, 16)
+space_ts["ts"] = "2026-08-13 10:00:00Z"
+try:
+    score.validate_record(space_ts)
+except ValueError:
+    space_rejected = True
+else:
+    space_rejected = False
+check("space-separated ts is rejected", space_rejected)
+
+no_offset_ts = rec(13, 16)
+no_offset_ts["ts"] = "2026-08-13T10:00:00"
+try:
+    score.validate_record(no_offset_ts)
+except ValueError:
+    no_offset_rejected = True
+else:
+    no_offset_rejected = False
+check("ts without offset is rejected", no_offset_rejected)
+
+overflow_ts = rec(13, 17)
+overflow_ts["ts"] = "0001-01-01T00:00:00+23:59"
+try:
+    score.validate_record(overflow_ts)
+except ValueError:
+    overflow_rejected = True
+except OverflowError:
+    overflow_rejected = False
+else:
+    overflow_rejected = False
+check("extreme offset overflow fails closed as ValueError, not OverflowError",
+      overflow_rejected)
+
+check("valid offset form still normalizes to UTC",
+      score.parse_ts("2026-08-13T14:29:00+05:30").strftime("%Y-%m-%dT%H:%M:%SZ")
+      == "2026-08-13T08:59:00Z")
+
+BIG = float(2 ** 53)
+
+
+def tied_cost(wall_s):
+    tied_record = rec(13, 10)
+    tied_record["cost"] = {"wall_s": wall_s}
+    return tied_record
+
+
+tied_totals_a = score.score_records(
+    [score.validate_record(r) for r in
+     (tied_cost(1.0), tied_cost(BIG), tied_cost(1.0))],
+    score.parse_ts(NOW), EPOCH, score.STALE_DAYS)["families"][0]["cost_totals"]
+tied_totals_b = score.score_records(
+    [score.validate_record(r) for r in
+     (tied_cost(1.0), tied_cost(1.0), tied_cost(BIG))],
+    score.parse_ts(NOW), EPOCH, score.STALE_DAYS)["families"][0]["cost_totals"]
+check("tied-timestamp reorder cannot change family totals",
+      tied_totals_a == tied_totals_b
+      and tied_totals_a["wall_s"] == BIG + 2.0)
 
 for name, ok in checks:
     print(("PASS: " if ok else "FAIL: ") + name)

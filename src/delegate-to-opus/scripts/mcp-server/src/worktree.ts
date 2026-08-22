@@ -325,9 +325,7 @@ export async function createIsolatedWorktree(
   const worktreesRoot = path.join(stateDir, "worktrees");
   const worktreePath = path.join(worktreesRoot, workspaceId);
   await mkdir(worktreesRoot, { recursive: true, mode: 0o700 });
-  const sourceStatusBefore = (
-    await runGit(["-C", sourceRoot, "status", "--porcelain=v1", "-z"])
-  ).stdout;
+  const sourceEpochBefore = await captureGitSourceEpoch(sourceRoot);
 
   let created = false;
   try {
@@ -342,22 +340,40 @@ export async function createIsolatedWorktree(
     ]);
     created = true;
 
-    const trackedPatch = (
-      await runGit(["-C", sourceRoot, "diff", "--binary", "HEAD", "--"])
+    const stagedPatch = (
+      await runGit(["-C", sourceRoot, "diff", "--binary", "--cached", "HEAD", "--"])
     ).stdout;
-    if (trackedPatch.length) {
+    if (stagedPatch.length) {
+      await runGit(
+        [
+          "-C",
+          worktreePath,
+          "apply",
+          "--index",
+          "--whitespace=nowarn",
+          "--binary",
+          "-",
+        ],
+        { stdin: stagedPatch },
+      );
+    }
+    const unstagedPatch = (
+      await runGit(["-C", sourceRoot, "diff", "--binary", "--"])
+    ).stdout;
+    if (unstagedPatch.length) {
       await runGit(
         ["-C", worktreePath, "apply", "--whitespace=nowarn", "--binary", "-"],
-        { stdin: trackedPatch },
+        { stdin: unstagedPatch },
       );
     }
     await copyUntrackedFiles(sourceRoot, worktreePath);
     await assertNoExternalSymlinks(worktreePath);
 
-    const sourceStatusAfter = (
-      await runGit(["-C", sourceRoot, "status", "--porcelain=v1", "-z"])
-    ).stdout;
-    if (!sourceStatusBefore.equals(sourceStatusAfter)) {
+    // ponytail: bind the copied snapshot to the final source epoch so an
+    // A->B->A revert mid-copy cannot smuggle B into the accepted snapshot.
+    const snapshotEpoch = await captureGitSourceEpoch(worktreePath);
+    const sourceEpochAfter = await captureGitSourceEpoch(sourceRoot);
+    if (sourceEpochBefore !== sourceEpochAfter || snapshotEpoch !== sourceEpochAfter) {
       throw new BridgeError(
         "source_changed_during_snapshot",
         "The source working tree changed while the isolated snapshot was being created.",
@@ -438,6 +454,38 @@ async function updateHashForUntracked(
     }
     hash.update(await readFile(filePath));
   }
+}
+
+export async function captureGitSourceEpoch(
+  sourceRoot: string,
+): Promise<string> {
+  const head = (
+    await runGit(["-C", sourceRoot, "rev-parse", "HEAD"])
+  ).stdout
+    .toString("utf8")
+    .trim();
+  const trackedDelta = (
+    await runGit(["-C", sourceRoot, "diff", "--binary", "HEAD", "--"])
+  ).stdout;
+  const untrackedFiles = (
+    await runGit(
+      ["-C", sourceRoot, "ls-files", "--others", "--exclude-standard", "-z"],
+      { maxBytes: 16 * 1024 * 1024 },
+    )
+  ).stdout
+    .toString("utf8")
+    .split("\0")
+    .filter(Boolean)
+    // ponytail: sorted so the epoch is independent of filesystem read order
+    .sort();
+
+  const hash = createHash("sha256");
+  hash.update("delegate-to-opus-source-epoch-v1\0", "utf8");
+  hash.update(head, "utf8");
+  hash.update("\0tracked\0", "utf8");
+  hash.update(trackedDelta);
+  await updateHashForUntracked(hash, sourceRoot, untrackedFiles);
+  return hash.digest("hex");
 }
 
 function assertManagedWorktreePath(worktreePath: string, stateDir: string): void {

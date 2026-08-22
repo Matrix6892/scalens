@@ -4,6 +4,55 @@ This context describes how frontier planners and coding workers collaborate with
 
 ## Language
 
+### Codebase design vocabulary
+
+These words describe code shape. They do not rename established Orch product
+artifacts below.
+
+**Module**:
+Anything with one caller-visible Interface and a hidden Implementation, from a
+function or class to a package or tier-spanning slice.
+_Avoid_: Component, service, unit when only code shape is meant
+
+**Interface**:
+Everything a caller must know to use a Module correctly: types, invariants,
+ordering, error modes, required configuration and relevant performance limits.
+_Avoid_: Signature or API when the wider caller contract is meant
+
+**Implementation**:
+The code and internal choices hidden behind a Module's Interface.
+_Avoid_: Adapter when replaceability at a Seam is not the topic
+
+**Seam**:
+The place where behavior can be changed or substituted without editing its
+caller. Say Seam for replaceable behavior, Bounded Context for a domain-language
+and invariant boundary, and trust boundary for a security or validation
+crossing.
+_Avoid_: Boundary without naming which kind
+
+**Adapter**:
+A concrete role that satisfies an Interface at a Seam. One Adapter is only a
+hypothetical Seam; a production plus test Adapter or two real implementations
+make variation observable.
+_Avoid_: Generic synonym for Module or Implementation
+
+**Depth**:
+The useful behavior callers can exercise per unit of Interface they must learn.
+A deep Module hides substantial behavior behind a small Interface.
+_Avoid_: Implementation line count as a depth score
+
+**Leverage**:
+The repeated value callers and tests receive from Module Depth: one learned
+Interface pays back across multiple uses.
+_Avoid_: Capability count without a caller benefit
+
+**Locality**:
+Change, knowledge, defects and verification concentrated in one Module instead
+of repeated across its callers.
+_Avoid_: Physical co-location without concentrated responsibility
+
+### Product and runtime vocabulary
+
 **Delegate Opus**:
 The existing bounded planning, critique, and independent-opinion module for collaboration between Sol and Opus. It is not the worker execution system.
 _Avoid_: Agent Factory, worker runner

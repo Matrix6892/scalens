@@ -22,8 +22,14 @@ fi
 PYTHONDONTWRITEBYTECODE=1 python3 \
   "$repo_root/plugins/deepseek-harness-orchestrator/scripts/test_delegation_confidence.py"
 PYTHONDONTWRITEBYTECODE=1 python3 \
+  "$repo_root/plugins/deepseek-harness-orchestrator/scripts/test_critic_boundary_corpus.py"
+PYTHONDONTWRITEBYTECODE=1 python3 \
   "$repo_root/plugins/deepseek-harness-orchestrator/scripts/test_brief_compiler.py"
+PYTHONDONTWRITEBYTECODE=1 python3 \
+  "$repo_root/plugins/deepseek-harness-orchestrator/scripts/test_p00_checkpoint.py"
 PYTHONDONTWRITEBYTECODE=1 python3 "$repo_root/scripts/test-luna-runner.py"
+PYTHONDONTWRITEBYTECODE=1 python3 "$repo_root/scripts/test-opencode-durable.py"
+node --check "$repo_root/scripts/p00-source-epoch.mjs"
 "$repo_root/scripts/check-orch-identity.sh"
 python3 "$repo_root/plugins/deepseek-harness-orchestrator/scripts/validate_profiles.py"
 uv run --with pyyaml python "$validator" \
@@ -36,11 +42,22 @@ for script in \
   "$repo_root/scripts/check-orch-identity.sh" \
   "$repo_root/scripts/receipt-write.sh" \
   "$repo_root/scripts/run-deepseek-harness-worker.sh" \
-  "$repo_root/scripts/test-receipt.sh"
+  "$repo_root/scripts/test-receipt.sh" \
+  "$repo_root/scripts/test-worker-control-dir.sh"
 do
   sh -n "$script"
 done
 "$repo_root/scripts/test-receipt.sh"
+"$repo_root/scripts/test-worker-control-dir.sh"
+
+# The P00 Rust black-box entrypoint calls the generated, digest-bound legacy
+# source-epoch adapter. Build and test that adapter before exercising Rust so a
+# clean bootstrap cannot depend on stale or absent unversioned dist output.
+(
+  cd "$server_root"
+  npm test
+  npm audit --audit-level=low
+)
 
 (
   cd "$preview_root"
@@ -48,12 +65,8 @@ done
   cargo test
   cargo clippy --all-targets -- -D warnings
 )
-
-(
-  cd "$server_root"
-  npm test
-  npm audit --audit-level=low
-)
+PYTHONDONTWRITEBYTECODE=1 python3 \
+  "$repo_root/plugins/deepseek-harness-orchestrator/scripts/test_p00_git_stage.py"
 
 uv run --with pyyaml python "$validator" "$skill_root"
 xmllint --noout "$skill_root/references/evals.xml"
@@ -68,4 +81,4 @@ fi
 
 git -C "$repo_root" diff --check
 
-print "GREEN: Orch confidence/understanding/Luna/identity/profile/plugin gates, shell and receipt checks, Rust fmt/test/clippy, TypeScript tests, npm audit, skill validation, XML, and $eval_count unique evals"
+print "GREEN: Orch confidence/Critic-boundary corpus/understanding/P00 checkpoint+Git stage/Luna/OpenCode-durable/identity/profile/plugin gates, shell and receipt checks, Rust Preview/P00 fmt/test/clippy, TypeScript tests, npm audit, skill validation, XML, and $eval_count unique evals"

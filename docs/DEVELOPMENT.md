@@ -9,15 +9,16 @@ canonical orchestration skill lives at
 `plugins/deepseek-harness-orchestrator/`.
 
 This guide governs the **implemented Delegate Opus skill and MCP bridge**. The
-future Worker Orchestration product is still planning-only beyond the
-implemented Preview; its accepted v4 semantic/architectural foundation lives in
+H1 Worker Orchestration product is still planning-only beyond the implemented
+Preview and separately authorized bounded P00 proof components; its accepted
+v4 semantic/architectural foundation lives in
 Product Alignment, ADRs, the agent-native foundation, technical specification
 and executable plan. IA-0002 accepted the session-aware local application,
 staged external Rust pilots and early Delegate Opus hardening; the Preview
 closed raw-history/lifecycle scope. IA-0003 adds P00 and economically adaptive
-N-level delegation without reducing H1. P00/H1 implementation still requires
-separate Product Owner permission. Do not turn planned Worker behavior into
-current bridge behavior by implication.
+N-level delegation without reducing H1. Bounded P00 authority was exercised on
+2026-08-22; H1 still requires separate Product Owner permission. Do not turn
+planned Worker behavior into current bridge behavior by implication.
 
 Delegate Opus lets GPT-5.6 Sol obtain one bounded pass from exact Claude Opus 5
 through the user's Claude.ai Max subscription. Sol retains planning,
@@ -42,6 +43,7 @@ does not reload generated JavaScript merely because source files changed.
 README.md                           canonical product explanation
 LLM-INDEX.md                        task-specific reading router
 continue.md                         current handoff only
+apps/session-command-center-preview/ Rust Preview plus bounded `orch p00` local proof command
 src/delegate-to-opus/
   SKILL.md                          compact runtime contract and router
   agents/openai.yaml                Codex UI metadata
@@ -74,6 +76,14 @@ plugins/deepseek-harness-orchestrator/  Orch's canonical orchestration plugin, c
    AttemptReceipt from durable session logs. The Worker cannot accept itself.
 6. One adjudicated outcome may enter the local confidence ledger, but cannot
    mutate prompts, routes or policy.
+
+For bounded P00 components, Rust owns the `plan → prepare → status → finalize`
+state/effect boundary, typed evidence validation, structural review/adjudication
+and deterministic Closure persistence. Fixed Node source-epoch/snapshot and
+Python checkpoint/trusted-local-Git processes remain digest-bound
+`bootstrap_external` adapters; they receive no live policy or acceptance
+authority. Product Alignment, model dispatch, Worker/Critic execution, repair
+and Sol adjudication remain current-Orch responsibilities outside the command.
 
 Use `brief_compiler.py validate-attempt RECEIPT.json` before accepting a
 multi-actor result. Every actor must have actual `ponytail` and `orch-worker`
@@ -152,12 +162,11 @@ For a normal change:
 6. run `./scripts/activate-local.sh --check`;
 7. restart ChatGPT before a live MCP smoke test if MCP source changed.
 
-`check.sh` validates Orch learning/Brief/Luna/identity/profile contracts, runs
-Rust fmt/test/clippy for the Preview, builds and tests TypeScript, audits
-dependencies, validates both skills and parses eval XML. The current baseline
-is 47 Rust integration tests, 27 TypeScript tests, zero dependency findings and
-42 unique evals. Always use fresh gate output rather than copying these counts
-into a completion claim.
+`check.sh` validates Orch learning, guarded Critic corpus, Brief, Luna,
+OpenCode-receipt, P00 checkpoint/Git, identity and profile contracts; runs Rust
+fmt/test/clippy for Preview/P00; builds and tests TypeScript; audits
+dependencies; validates both skills and parses eval XML. Always use fresh gate
+output rather than copying old test counts into a completion claim.
 
 ## Live testing
 
