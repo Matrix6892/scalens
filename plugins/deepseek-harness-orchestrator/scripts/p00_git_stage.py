@@ -23,7 +23,8 @@ UPSERT_FIELDS = {"operation", "path", "sha256", "mode"}
 DELETE_FIELDS = {"operation", "path"}
 RECEIPT_FIELDS = {
     "schema_version", "status", "repo", "primary_repo", "checkpoint",
-    "artifact_manifest", "baseline_commit", "branch", "commit", "tree",
+    "artifact_manifest", "artifact_manifest_sha256", "checkpoint_sha256",
+    "baseline_commit", "branch", "commit", "tree",
     "message_sha256", "source_epoch", "remote_refs_sha256", "entries",
     "effects",
 }
@@ -445,6 +446,8 @@ def command_commit(args):
             "primary_repo": str(primary_repo),
             "checkpoint": str(checkpoint_path),
             "artifact_manifest": str(manifest_path),
+            "artifact_manifest_sha256": manifest_digest,
+            "checkpoint_sha256": checkpoint_digest,
             "baseline_commit": baseline,
             "branch": branch,
             "commit": commit,
