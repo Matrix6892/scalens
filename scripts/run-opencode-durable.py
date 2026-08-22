@@ -6,6 +6,7 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
+import math
 import os
 import signal
 import sqlite3
@@ -225,16 +226,18 @@ def run_recovery(args):
                 f" pinned variant {pinned_variant!r}")
         tokens = payload.get("tokens")
         if isinstance(tokens, dict):
-            tokens = {
-                key: tokens[key]
-                for key in ("input", "output")
-                if isinstance(tokens[key], int)
-                and not isinstance(tokens[key], bool)
-            } or None
+            normalized = {}
+            for key in ("input", "output"):
+                value = tokens.get(key)
+                if (isinstance(value, int) and not isinstance(value, bool)
+                        and value >= 0):
+                    normalized[key] = value
+            tokens = normalized or None
         else:
             tokens = None
         cost = payload.get("cost")
-        if isinstance(cost, bool) or not isinstance(cost, (int, float)):
+        if (isinstance(cost, bool) or not isinstance(cost, (int, float))
+                or not math.isfinite(cost)):
             cost = None
         after = _db_evidence(db_path)
     finally:

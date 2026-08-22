@@ -113,6 +113,30 @@ elif mode == "missing_identity" or mode == "missing_identity_unpinned":
     del data["providerID"]
     del data["modelID"]
     emit("m_new", session, data, ["text"])
+elif mode == "partial_tokens":
+    data = answer()
+    data["tokens"] = {"input": 11}
+    emit("m_new", session, data, ["text"])
+elif mode == "empty_tokens":
+    data = answer()
+    data["tokens"] = {}
+    emit("m_new", session, data, ["text"])
+elif mode == "bool_tokens":
+    data = answer()
+    data["tokens"] = {"output": True}
+    emit("m_new", session, data, ["text"])
+elif mode == "negative_tokens":
+    data = answer()
+    data["tokens"] = {"input": -3, "output": 22}
+    emit("m_new", session, data, ["text"])
+elif mode == "nan_cost":
+    data = answer()
+    data["cost"] = float("nan")
+    emit("m_new", session, data, ["text"])
+elif mode == "inf_cost":
+    data = answer()
+    data["cost"] = float("inf")
+    emit("m_new", session, data, ["text"])
 elif mode != "no_result":
     emit("m_new", session, answer(), ["__TEXT__"])
 conn.commit()
@@ -288,6 +312,25 @@ with tempfile.TemporaryDirectory(prefix="orch-opencode-durable-") as tmp:
         expect_rejection(mode, extra=pinned_identity)
     expect_rejection("missing_identity_unpinned")
 
+    def expect_sanitized(mode, tokens, cost):
+        case, db, fake = make_fixture(root, mode)
+        completed, receipt, launches = run_runner(
+            case, db, fake, mode, 30)
+        assert completed.returncode == 0, (mode, completed.stderr)
+        assert launches == 1, (mode, launches)
+        raw = receipt.read_text()
+        payload = json.loads(raw)
+        assert payload["recovery"]["tokens"] == tokens, mode
+        assert payload["recovery"]["cost"] == cost, mode
+        assert "NaN" not in raw and "Infinity" not in raw, mode
+
+    expect_sanitized("partial_tokens", {"input": 11}, 0.0123)
+    expect_sanitized("empty_tokens", None, 0.0123)
+    expect_sanitized("bool_tokens", None, 0.0123)
+    expect_sanitized("negative_tokens", {"output": 22}, 0.0123)
+    expect_sanitized("nan_cost", {"input": 11, "output": 22}, None)
+    expect_sanitized("inf_cost", {"input": 11, "output": 22}, None)
+
     case, db, fake = make_fixture(root, "stale_receipt")
     stale = case / "receipt.json"
     stale.write_text("KEEP\n")
@@ -364,5 +407,6 @@ with tempfile.TemporaryDirectory(prefix="orch-opencode-durable-") as tmp:
 print("OPENCODE DURABLE SELFCHECK: OK "
       "(1 timeout recovery, 1 normal-exit parity, 1 descendant-hold termination, "
       "13 fail-closed incl. pinned route identity/variant conformance, "
+      "6 usage/cost sanitization recoveries, "
       "window+identity guard drives, route passthrough, "
       "pre-launch fresh receipt, argv/evidence units)")
