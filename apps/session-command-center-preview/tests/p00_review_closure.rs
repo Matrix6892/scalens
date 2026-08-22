@@ -574,6 +574,48 @@ fn nonlocal_drifted_or_remote_git_receipts_are_rejected() {
 }
 
 #[test]
+fn before_git_validation_is_real_and_shared_with_closure_emission() {
+    fn preflight(input: &ClosureCandidateInput) -> Result<(), P00Error> {
+        validate_before_git(
+            &input.epoch,
+            &input.checkpoint,
+            &input.review,
+            &input.cost,
+            &input.learning_observation_handle,
+            &input.unresolved_work,
+        )
+    }
+
+    let mut invalid_git_only = closure_input();
+    invalid_git_only.git.status = "synthetic".to_owned();
+    assert!(preflight(&invalid_git_only).is_ok());
+    assert!(matches!(
+        emit_closure(&invalid_git_only),
+        Err(P00Error::UntrustedGitReceipt { .. })
+    ));
+
+    type Mutation = (&'static str, fn(&mut ClosureCandidateInput));
+    let mutations: [Mutation; 4] = [
+        ("self_critic", |input| {
+            input.review.critic = input.review.worker.clone()
+        }),
+        ("stale_review_epoch", |input| {
+            input.review.epoch = hex_digest(201)
+        }),
+        ("incomplete_cost", |input| input.cost.model_usage.clear()),
+        ("blank_learning", |input| {
+            input.learning_observation_handle.clear()
+        }),
+    ];
+    for (name, mutate) in mutations {
+        let mut input = closure_input();
+        mutate(&mut input);
+        let before_git = preflight(&input).expect_err(name);
+        assert_eq!(emit_closure(&input).expect_err(name), before_git, "{name}");
+    }
+}
+
+#[test]
 fn accepted_closure_candidate_is_byte_deterministic_and_serializable() {
     let mut input = closure_input();
     input

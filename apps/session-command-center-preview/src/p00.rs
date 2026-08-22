@@ -404,34 +404,73 @@ pub struct P00ClosureCandidate {
     pub git: GitReceipt,
 }
 
-pub fn emit_closure(input: &ClosureCandidateInput) -> Result<P00ClosureCandidate, P00Error> {
-    let verified_checkpoint_sha256 = verify_checkpoint(&input.checkpoint)?;
-    if input.checkpoint.active_artifact_epoch != input.epoch {
+fn validate_non_git(
+    epoch: &str,
+    checkpoint: &CheckpointEvidence,
+    review_request: &ReviewRequest,
+    cost: &CompleteCostEvidence,
+    learning_observation_handle: &str,
+    _unresolved_work: &[String],
+) -> Result<String, P00Error> {
+    let verified_checkpoint_sha256 = verify_checkpoint(checkpoint)?;
+    if checkpoint.active_artifact_epoch != epoch {
         return Err(P00Error::EpochMismatch {
-            expected: input.epoch.clone(),
-            found: input.checkpoint.active_artifact_epoch.clone(),
+            expected: epoch.to_owned(),
+            found: checkpoint.active_artifact_epoch.clone(),
         });
     }
-    if input.review.epoch != input.epoch {
+    if review_request.epoch != epoch {
         return Err(P00Error::EpochMismatch {
-            expected: input.epoch.clone(),
-            found: input.review.epoch.clone(),
+            expected: epoch.to_owned(),
+            found: review_request.epoch.clone(),
         });
     }
-    let outcome = review(&input.review)?;
+    let outcome = review(review_request)?;
     if outcome != ReviewOutcome::Accept {
         return Err(P00Error::ReviewNotAccepted { got: outcome });
     }
-    if input.review.completed_repairs != input.checkpoint.repair_count {
+    if review_request.completed_repairs != checkpoint.repair_count {
         return Err(P00Error::RepairCountMismatch {
-            review: input.review.completed_repairs,
-            checkpoint: input.checkpoint.repair_count,
+            review: review_request.completed_repairs,
+            checkpoint: checkpoint.repair_count,
         });
     }
-    input.cost.validate()?;
-    if input.learning_observation_handle.trim().is_empty() {
+    cost.validate()?;
+    if learning_observation_handle.trim().is_empty() {
         return Err(P00Error::BlankLearningObservation);
     }
+    Ok(verified_checkpoint_sha256)
+}
+
+/// Validate all Sol-owned closure inputs before the trusted Git effect.
+pub fn validate_before_git(
+    epoch: &str,
+    checkpoint: &CheckpointEvidence,
+    review_request: &ReviewRequest,
+    cost: &CompleteCostEvidence,
+    learning_observation_handle: &str,
+    unresolved_work: &[String],
+) -> Result<(), P00Error> {
+    validate_non_git(
+        epoch,
+        checkpoint,
+        review_request,
+        cost,
+        learning_observation_handle,
+        unresolved_work,
+    )
+    .map(drop)
+}
+
+pub fn emit_closure(input: &ClosureCandidateInput) -> Result<P00ClosureCandidate, P00Error> {
+    let verified_checkpoint_sha256 = validate_non_git(
+        &input.epoch,
+        &input.checkpoint,
+        &input.review,
+        &input.cost,
+        &input.learning_observation_handle,
+        &input.unresolved_work,
+    )?;
     trust_git_receipt(
         &input.git,
         &verified_checkpoint_sha256,
