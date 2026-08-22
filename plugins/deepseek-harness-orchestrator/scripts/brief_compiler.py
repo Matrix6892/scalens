@@ -220,6 +220,53 @@ def validate_understanding(receipt, packet, conflict_count=0):
     }
 
 
+def understanding_skeleton(packet):
+    """Emit the exact empty UnderstandingReceipt skeleton for a frozen packet."""
+    validate_packet(packet)
+    return {
+        field: ([] if field in {
+            "deliverables", "non_goals", "constraints", "assumptions",
+            "conflicts", "verification_plan"
+        } else "")
+        for field in UNDERSTANDING_FIELDS
+    }
+
+
+class SkillPreflightError(ValueError):
+    """A required skill cannot be resolved safely under the declared skills root."""
+
+
+def _within(path, root):
+    try:
+        path.relative_to(root)
+    except ValueError:
+        return False
+    return True
+
+
+def preflight_skills(required, skills_root):
+    """Prove every required skill resolves to a real SKILL.md inside skills_root."""
+    names = _string_list(required, "required skills")
+    root = Path(skills_root).resolve()
+    for name in names:
+        handle = root / name
+        if not handle.exists():
+            raise SkillPreflightError(
+                f"skill preflight: required skill '{name}' is missing under {root}")
+        skill_dir = handle.resolve()
+        if not _within(skill_dir, root):
+            raise SkillPreflightError(
+                f"skill preflight: required skill '{name}' escapes the skills root via symlink")
+        if not (skill_dir / "SKILL.md").is_file():
+            raise SkillPreflightError(
+                f"skill preflight: required skill '{name}' is not a resolvable "
+                "skill directory with a SKILL.md file")
+        if not _within((handle / "SKILL.md").resolve(), root):
+            raise SkillPreflightError(
+                f"skill preflight: '{name}/SKILL.md' escapes the skills root via symlink")
+    return {"skills_root": str(root), "skills": names}
+
+
 def _sha256(value, name):
     value = _nonempty(value, name)
     if len(value) != 64 or any(char not in "0123456789abcdef" for char in value):
@@ -310,7 +357,8 @@ def _bullets(values):
     return "\n".join(f"- {value}" for value in values) or "- none"
 
 
-def compile_brief(packet, manifest, route_id, skills, understanding_signals):
+def compile_brief(packet, manifest, route_id, skills, understanding_signals,
+                  skills_root=None):
     validate_packet(packet)
     route = load_route(manifest, route_id)
     policy = understanding_policy(understanding_signals)
@@ -318,6 +366,8 @@ def compile_brief(packet, manifest, route_id, skills, understanding_signals):
     required = set(route["capability_profile"]["requiredSkills"])
     if not required.issubset(skills):
         raise ValueError("route is missing required skills: " + ", ".join(sorted(required - set(skills))))
+    if skills_root is not None:
+        preflight_skills(sorted(required), skills_root)
 
     stable = {
         "brief_version": BRIEF_VERSION,
@@ -438,7 +488,11 @@ def main(argv=None):
     compile_cmd.add_argument("--manifest", default=str(DEFAULT_MANIFEST))
     compile_cmd.add_argument("--route", required=True)
     compile_cmd.add_argument("--skill", action="append", default=[])
+    compile_cmd.add_argument("--skills-root", default=None,
+                             help="explicit root under which route-required skills must resolve")
     compile_cmd.add_argument("--signals", help="JSON file of understanding signals")
+    skeleton_cmd = sub.add_parser("skeleton")
+    skeleton_cmd.add_argument("packet")
     receipt_cmd = sub.add_parser("validate-understanding")
     receipt_cmd.add_argument("receipt")
     receipt_cmd.add_argument("--packet", required=True)
@@ -453,8 +507,10 @@ def main(argv=None):
             signals = read_json(args.signals) if args.signals else {}
             result = compile_brief(
                 read_json(args.packet), read_json(args.manifest), args.route,
-                args.skill, signals,
+                args.skill, signals, skills_root=args.skills_root,
             )
+        elif args.command == "skeleton":
+            result = understanding_skeleton(read_json(args.packet))
         elif args.command == "validate-understanding":
             result = validate_understanding(
                 read_json(args.receipt), read_json(args.packet), args.prior_conflicts)
