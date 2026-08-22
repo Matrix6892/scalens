@@ -50,17 +50,20 @@ done
 "$repo_root/scripts/test-receipt.sh"
 "$repo_root/scripts/test-worker-control-dir.sh"
 
+# The P00 Rust black-box entrypoint calls the generated, digest-bound legacy
+# source-epoch adapter. Build and test that adapter before exercising Rust so a
+# clean bootstrap cannot depend on stale or absent unversioned dist output.
+(
+  cd "$server_root"
+  npm test
+  npm audit --audit-level=low
+)
+
 (
   cd "$preview_root"
   cargo fmt --check
   cargo test
   cargo clippy --all-targets -- -D warnings
-)
-
-(
-  cd "$server_root"
-  npm test
-  npm audit --audit-level=low
 )
 PYTHONDONTWRITEBYTECODE=1 python3 \
   "$repo_root/plugins/deepseek-harness-orchestrator/scripts/test_p00_git_stage.py"
