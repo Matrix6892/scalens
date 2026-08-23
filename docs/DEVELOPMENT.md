@@ -168,6 +168,13 @@ fmt/test/clippy for Preview/P00; builds and tests TypeScript; audits
 dependencies; validates both skills and parses eval XML. Always use fresh gate
 output rather than copying old test counts into a completion claim.
 
+`scripts/run-opencode-durable.py` keeps `--receipt` success-only. Pass a
+separate fresh `--failure-receipt` path when a caller needs durable evidence
+for a terminal incomplete-output rejection. That receipt contains identity, usage,
+launch and partial-text digest/byte-count evidence, never the partial text or
+retry permission. It does not make model dispatch, retry or reslicing part of
+the Python adapter.
+
 ## Live testing
 
 Use only the `opus_subscription` MCP surface. Never invoke `claude` directly or

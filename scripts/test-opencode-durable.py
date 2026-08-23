@@ -24,6 +24,7 @@ spec.loader.exec_module(durable)
 SENTINEL = "SENTINEL-CREDENTIAL-9f3a-do-not-leak"
 SESSION = "ses_known"
 TEXT = "RECOVERED EXACT TEXT"
+PARTIAL_TEXT = "оборвано 🐴"
 
 SCHEMA = """
 CREATE TABLE session (
@@ -120,6 +121,8 @@ elif mode == "two_new":
         emit("m_new_" + suffix, session, answer(), ["chunk"])
 elif mode == "unknown_finish":
     emit("m_new", session, answer(finish="unknown"), ["text"])
+elif mode == "length":
+    emit("m_new", session, answer(finish="length"), ["__PARTIAL__"])
 elif mode == "empty_text":
     emit("m_new", session, answer(), [""])
 elif mode == "no_completion":
@@ -189,7 +192,8 @@ if mode == "descendant_hang":
         "time.sleep(120)",
         os.environ["FAKE_DESC_LOG"]])
     sys.stdout.flush()
-'''.replace("__SENTINEL__", SENTINEL).replace("__TEXT__", TEXT)
+'''.replace("__SENTINEL__", SENTINEL).replace(
+    "__TEXT__", TEXT).replace("__PARTIAL__", PARTIAL_TEXT)
 
 DB_HOLDER = r'''
 import sqlite3, sys
@@ -239,7 +243,8 @@ def make_fixture(root, mode):
     return case, db, fake
 
 
-def run_runner(case, db, fake, mode, timeout_s, extra=None, extra_env=None):
+def run_runner(case, db, fake, mode, timeout_s, extra=None, extra_env=None,
+               failure_receipt=None):
     receipt = case / "receipt.json"
     log = case / "launches.log"
     environment = dict(
@@ -255,6 +260,8 @@ def run_runner(case, db, fake, mode, timeout_s, extra=None, extra_env=None):
         "--receipt", str(receipt),
         "--timeout-s", str(timeout_s),
     ]
+    if failure_receipt is not None:
+        command.extend(["--failure-receipt", str(failure_receipt)])
     command.extend(extra or [])
     completed = subprocess.run(
         command, capture_output=True, text=True, env=environment, timeout=45)
@@ -375,6 +382,89 @@ with tempfile.TemporaryDirectory(prefix="orch-opencode-durable-") as tmp:
     assert held_receipt["launch"]["outcome"] == "timeout_terminated"
     assert elapsed < 30, elapsed
 
+    failure_root = root / "failure-receipts"
+    failure_root.mkdir()
+    case, db, fake = make_fixture(failure_root, "length")
+    failure = case / "failure.json"
+    completed, receipt, launches = run_runner(
+        case, db, fake, "length", 30, failure_receipt=failure)
+    assert completed.returncode == 1, completed.stderr
+    assert launches == 1, launches
+    assert not receipt.exists()
+    rejected_raw = failure.read_text()
+    rejected = json.loads(rejected_raw)
+    assert set(rejected) == {
+        "schema_version", "runner_version", "status", "classification",
+        "retry_allowed", "session_id", "launch", "database", "terminal",
+    }
+    assert rejected["schema_version"] == 1
+    assert rejected["runner_version"] == durable.RUNNER_VERSION
+    assert rejected["status"] == "rejected"
+    assert rejected["classification"] == "incomplete_output"
+    assert rejected["retry_allowed"] is False
+    assert rejected["session_id"] == SESSION
+    assert rejected["launch"]["count"] == 1
+    assert rejected["launch"]["outcome"] == "exited"
+    assert rejected["launch"]["return_code"] == 0
+    assert set(rejected["launch"]) == {
+        "count", "argv_sha256", "timeout_s", "outcome", "return_code",
+        "stdout_sha256", "stderr_sha256",
+    }
+    terminal = rejected["terminal"]
+    assert set(terminal) == {
+        "message_id", "finish", "completed_at", "provider_id", "model_id",
+        "variant", "tokens", "partial_text_bytes", "partial_text_sha256",
+        "database_evidence_before", "database_evidence_after",
+    }
+    assert terminal["message_id"] == "m_new"
+    assert terminal["finish"] == "length"
+    assert terminal["completed_at"] == 1700000000000
+    assert terminal["provider_id"] == "openrouter"
+    assert terminal["model_id"] == "stealth/ox-alpha"
+    assert terminal["variant"] == "max"
+    assert terminal["tokens"] == {"input": 11, "output": 22}
+    partial_bytes = PARTIAL_TEXT.encode("utf-8")
+    assert terminal["partial_text_bytes"] == len(partial_bytes)
+    assert terminal["partial_text_sha256"] == hashlib.sha256(
+        partial_bytes).hexdigest()
+    evidence = terminal["database_evidence_before"]
+    assert evidence == terminal["database_evidence_after"]
+    assert rejected["database"] == {
+        "device": evidence["device"], "inode": evidence["inode"]}
+    assert evidence["sha256"] == sha256_file(db)
+    assert PARTIAL_TEXT not in rejected_raw
+    assert SENTINEL not in rejected_raw
+    assert SENTINEL not in completed.stdout
+    assert SENTINEL not in completed.stderr
+
+    for mode in ("unknown_finish", "malformed_payload"):
+        case, db, fake = make_fixture(failure_root, mode)
+        failure = case / "failure.json"
+        completed, receipt, launches = run_runner(
+            case, db, fake, mode, 30, failure_receipt=failure)
+        assert completed.returncode == 1, mode
+        assert launches == 1, mode
+        assert not receipt.exists(), mode
+        assert not failure.exists(), mode
+
+    case, db, fake = make_fixture(failure_root, "ok_exit")
+    failure = case / "failure.json"
+    failure.write_text("KEEP\n")
+    completed, receipt, launches = run_runner(
+        case, db, fake, "ok_exit", 30, failure_receipt=failure)
+    assert completed.returncode == 1
+    assert launches == 0
+    assert not receipt.exists()
+    assert failure.read_text() == "KEEP\n"
+
+    case, db, fake = make_fixture(failure_root, "same_path")
+    same_path = case / "receipt.json"
+    completed, receipt, launches = run_runner(
+        case, db, fake, "ok_exit", 30, failure_receipt=same_path)
+    assert completed.returncode == 1
+    assert launches == 0
+    assert not receipt.exists()
+
     for mode in ("no_result", "wrong_session", "unknown_finish", "empty_text",
                  "no_completion", "two_new", "malformed_payload",
                  "broken_schema", "replace_db", "chain_no_stop",
@@ -479,7 +569,7 @@ with tempfile.TemporaryDirectory(prefix="orch-opencode-durable-") as tmp:
     window_args = SimpleNamespace(
         opencode_bin=str(fake), db=str(db), session_id=SESSION,
         prompt="Say FINAL.", receipt=str(case / "window.json"),
-        timeout_s=10, arg=[])
+        failure_receipt=None, timeout_s=10, arg=[])
     original_part_text = durable._part_text
 
     def mutating_part_text(conn, session_id, message_id):
@@ -553,6 +643,7 @@ with tempfile.TemporaryDirectory(prefix="orch-opencode-durable-") as tmp:
 print("OPENCODE DURABLE SELFCHECK: OK "
       "(1 timeout recovery, 1 normal-exit parity, 1 multi-tool chain recovery, "
       "1 descendant-hold termination, "
+      "1 typed incomplete-output failure receipt and 4 preflight/mislabel guards, "
       "18 fail-closed incl. pinned route identity/variant conformance "
       "and ordered-chain rejections, "
       "6 usage/cost sanitization recoveries, "

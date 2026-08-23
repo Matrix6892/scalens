@@ -1,6 +1,6 @@
 # Current handoff — Orch
 
-**Updated:** 2026-08-22
+**Updated:** 2026-08-23
 **Purpose:** current implemented truth, active scope and the single ordered
 backlog. Product intent belongs in `README.md`; task-specific reading starts at
 `LLM-INDEX.md`. The preceding chronological handoff is preserved in Git commit
@@ -40,6 +40,13 @@ backlog. Product intent belongs in `README.md`; task-specific reading starts at
   loop without the promised write/tool call. Empty delivery is recorded as a
   failed attempt and rerouted; Ox receives no permanent routing, policy,
   primary/remote or final-acceptance authority.
+- Two comparable OpenRouter Ox Change Artifact attempts ended at exactly
+  32,000 output tokens with `finish=length`, one at max and one at high. This is
+  an observed route boundary, not a proven provider cap or quota. The current
+  runner can now preserve an opt-in typed `incomplete_output` failure receipt while
+  still rejecting the partial output and granting no retry permission. The
+  Orch route policy pre-slices terminal artifacts by independently verifiable
+  semantic units and permits at most one fresh strict-subset reslice.
 - Two fixture-only Pro → Flash holdouts found all four seeded defects each,
   after one Understanding rebrief per holdout. The original Luna shadows were
   void; a runner-v2 counter-probe fixed frozen-packet delivery but missed one
@@ -65,18 +72,22 @@ backlog. Product intent belongs in `README.md`; task-specific reading starts at
   provenance and B8 the guarded offline Critic corpus. B4 is not new UI or
   human UAT; B5 is not reconnectable H00; B8 forces
   `routing_action=no_change` and `gepa=shadow_only`.
-- One real P00 has completed as a managed engineering operation. Bounded P00
-  proof authority was exercised, but P00 satisfies none of H00/S00–S10 and
-  does not reduce or authorize broad H1.
+- A fresh real P00 repeat completed end to end through the bounded command and
+  external execution boundary. Run
+  `5c0e5854-9dd0-459e-9343-5ed1359e8c5e` produced local branch
+  `codex/p00-provider-neutral-recovery-v7`, verified commit
+  `f1b0b8f183ca3f82b01bb61da303056495b60354` and Closure without primary or
+  remote effects. P00 still satisfies none of H00/S00–S10 and does not reduce
+  or authorize broad H1.
 - No overnight automation is enabled; the heartbeat remains paused.
 
 ## Active scope
 
 - Ox8 and the bounded P00 foundation are merged and active through the canonical
-  Orch skill link. No push, PR, remote merge or deploy occurred. One clean
-  accepted repeat through `orch p00` remains required: direct-write v3 was
-  rejected for unauthorized external writes and a false handoff; write-less v4
-  and split v5 correctly stopped on truncated or malformed Change Artifacts.
+  Orch skill link. No push, PR, remote merge or deploy occurred. The clean P00
+  repeat is complete. Earlier direct-write v3 was rejected for unauthorized
+  external writes; write-less v4 and split v5/v6 supplied the incomplete-output
+  and malformed-artifact evidence that the accepted v7 route avoided.
 - Product Owner UAT of the existing Preview remains the next evidence action
   that does not require P00 runtime construction; do not build more Preview UI
   before observed friction.
@@ -95,22 +106,21 @@ backlog. Product intent belongs in `README.md`; task-specific reading starts at
 
 ## Ordered backlog
 
-1. **Complete one clean accepted repeat through `orch p00`.** Use a fresh actor
-   and trusted-host Change Artifact application; prove no Worker writes outside
-   the authorized surface, then complete Critic, Sol acceptance, local commit
-   and Closure.
-2. **Product Owner UAT on 50–60 sessions.** Find one known Codex decision and
+1. **Product Owner UAT on 50–60 sessions.** Find one known Codex decision and
    one DeepSeek workstream, reveal both exact sources, write one reviewed
    Closure, restart, and find its decision without terminal navigation. Record
    observed friction before proposing code.
-3. **Finish E3 with a real Codex Desktop disconnect/reconnect observation.**
+2. **Finish E3 with a real Codex Desktop disconnect/reconnect observation.**
    The credential-free MCP fixture now proves durable record, one spawn,
    server-observed disconnect, out-of-client completion and fresh-process get.
    It does not prove the real Desktop transport, so E3 and H00 remain blocked.
-4. **H1 Rust journal/runtime, then full Git Autopilot and deploy.** Delivery
+3. **H1 Rust journal/runtime, then full Git Autopilot and deploy.** Delivery
    follows truthful reconnectable runtime state, but must not be deferred past
-   the point where accepted work leaves the user with Git mechanics.
-5. **GEPA and measured scaling last.** Promote only after comparable real
+   the point where accepted work leaves the user with Git mechanics. When the
+   Rust scheduler actually owns dispatch, move incomplete-output enforcement
+   there with strict-subset, finite-budget and no-replay tests; do not expand
+   the current external P00 command into a second scheduler.
+4. **GEPA and measured scaling last.** Promote only after comparable real
    evidence exists; B8 remains offline `no_change`/`shadow_only` until then.
 
 ## Validation snapshot

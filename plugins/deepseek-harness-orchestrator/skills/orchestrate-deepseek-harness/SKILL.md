@@ -141,6 +141,45 @@ false formatting claims while the host oracle immediately found both real fmt
 drift and a missing trait import. Re-check this rule when the cell gains the
 exact toolchain or the task has no external oracle.
 
+## Incomplete output
+
+Treat a native output-limit finish such as `finish=length` as an incomplete
+post-launch result, never as quota evidence or a partial artifact. Before a
+terminal-only Change Artifact call, reuse an existing candidate byte-for-byte
+when its digest and current preimages can be checked. Otherwise freeze the
+smallest independently applicable and verifiable delivery units before spend.
+If the route's effective output ceiling is not pinned or adapter-attested, or a
+comparable route cohort has already ended at its observed ceiling, send one
+such unit per child rather than asking one model to reproduce the whole change.
+File, hunk-group and contract boundaries are evidence boundaries, not byte-to-
+token predictions; hidden reasoning cost is not inferable from patch size.
+Two comparable no-effect observations justify only provisional slicing for the
+same task/route cohort. They do not promote permanent routing or prove a
+universal cap.
+
+Keep reasoning and delivery choices separate. Expensive reasoning may still be
+useful for planning or critique while delivery uses smaller packets or a proven
+contained-write route. Lowering reasoning is not a recovery rule.
+
+After an output-limit finish:
+
+- preserve the raw session handle and a structured rejected receipt; apply,
+  normalize and accept none of the partial output;
+- never continue the same session or replay the same packet or prompt;
+- only when durable evidence proves no unknown or external effect may Sol issue
+  a fresh child packet with a fresh session and source binding, an unchanged
+  root intent and GateBundle, a strict-subset output surface and a decremented
+  finite descendant/rework budget;
+- allow one reslice generation. A repeated output limit, an indivisible unit or
+  exhausted budget switches to a proven contained-write route or stops for Sol;
+  it never starts recursive retries.
+
+This policy is provider/model neutral: provider names and observed token counts
+remain evidence, not branches. Revalidate the proactive slicing trigger when
+the model, provider, Harness release, reasoning mode or skills change. Do not
+add an output estimator until comparable holdouts show it predicts acceptance
+better than semantic unit boundaries.
+
 Manual Rust ownership/borrow reasoning in a toolchain-less cell is likewise a
 hypothesis, never PASS evidence. Two 2026-08-16 candidate waves crossed an
 invalid borrow that the host compiler rejected. Keep design review useful, but

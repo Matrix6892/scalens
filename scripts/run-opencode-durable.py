@@ -167,6 +167,13 @@ def run_recovery(args):
         raise RunnerError("timeout must be positive")
     if Path(args.receipt).exists():
         raise RunnerError("receipt path already exists; use a fresh receipt path")
+    if args.failure_receipt is not None:
+        if Path(args.failure_receipt).resolve() == Path(args.receipt).resolve():
+            raise RunnerError("success and failure receipt paths must differ")
+        if Path(args.failure_receipt).exists():
+            raise RunnerError(
+                "failure receipt path already exists;"
+                " use a fresh failure receipt path")
     command = build_command(
         binary, args.session_id, args.prompt,
         [tuple(pair) for pair in args.arg])
@@ -216,17 +223,10 @@ def run_recovery(args):
                 raise RunnerError(
                     f"new message {step_id} lacks completion time")
         message_id, payload = new[-1]
-        if payload.get("finish") != "stop":
-            raise RunnerError(
-                f"new message {message_id} has finish "
-                f"{payload.get('finish')!r}, expected 'stop'")
         times = payload.get("time")
         completed = times.get("completed") if isinstance(times, dict) else None
         if completed is None or completed == "":
             raise RunnerError(f"new message {message_id} lacks completion time")
-        text = _part_text(conn, args.session_id, message_id)
-        if not text.strip():
-            raise RunnerError(f"new message {message_id} has empty text")
         provider_id = payload.get("providerID")
         model_id = payload.get("modelID")
         if not isinstance(provider_id, str) or not provider_id.strip():
@@ -262,6 +262,50 @@ def run_recovery(args):
             tokens = normalized or None
         else:
             tokens = None
+        finish = payload.get("finish")
+        if finish == "length":
+            partial_bytes = _part_text(
+                conn, args.session_id, message_id).encode("utf-8")
+            after = _db_evidence(db_path)
+            if after != before:
+                raise RunnerError("database changed during the recovery window")
+            rejection = {
+                "schema_version": 1,
+                "runner_version": RUNNER_VERSION,
+                "status": "rejected",
+                "classification": "incomplete_output",
+                "retry_allowed": False,
+                "session_id": args.session_id,
+                "launch": launch,
+                "database": {
+                    "device": before["device"], "inode": before["inode"]},
+                "terminal": {
+                    "message_id": message_id,
+                    "finish": "length",
+                    "completed_at": completed,
+                    "provider_id": provider_id,
+                    "model_id": model_id,
+                    "variant": variant,
+                    "tokens": tokens,
+                    "partial_text_bytes": len(partial_bytes),
+                    "partial_text_sha256": hashlib.sha256(
+                        partial_bytes).hexdigest(),
+                    "database_evidence_before": before,
+                    "database_evidence_after": after,
+                },
+            }
+            if args.failure_receipt is not None:
+                _write_receipt(args.failure_receipt, rejection)
+            raise RunnerError(
+                f"new message {message_id} has finish 'length',"
+                " rejected as incomplete_output")
+        if finish != "stop":
+            raise RunnerError(
+                f"new message {message_id} has finish "
+                f"{finish!r}, expected 'stop'")
+        text = _part_text(conn, args.session_id, message_id)
+        if not text.strip():
+            raise RunnerError(f"new message {message_id} has empty text")
         cost = payload.get("cost")
         if (isinstance(cost, bool) or not isinstance(cost, (int, float))
                 or not math.isfinite(cost)):
@@ -317,6 +361,7 @@ def main(argv=None):
     parser.add_argument("--session-id", required=True)
     parser.add_argument("--prompt", required=True)
     parser.add_argument("--receipt", required=True)
+    parser.add_argument("--failure-receipt")
     parser.add_argument("--timeout-s", type=int, default=900)
     parser.add_argument("--arg", action="append", nargs=2, default=[],
                         metavar=("NAME", "VALUE"))
