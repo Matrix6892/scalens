@@ -52,6 +52,33 @@ assert data == {
 }, data
 PYEOF
 
+concurrent_one=$control_dir/.tmp/concurrent-one.out
+concurrent_two=$control_dir/.tmp/concurrent-two.out
+concurrent_one_err=$control_dir/.tmp/concurrent-one.err
+concurrent_two_err=$control_dir/.tmp/concurrent-two.err
+"$runner" --workspace "$workspace" --control-dir "$control_dir" \
+  --project-root "$workspace" --check >"$concurrent_one" 2>"$concurrent_one_err" &
+concurrent_one_pid=$!
+"$runner" --workspace "$workspace" --control-dir "$control_dir" \
+  --project-root "$workspace" --check >"$concurrent_two" 2>"$concurrent_two_err" &
+concurrent_two_pid=$!
+concurrent_one_status=0
+concurrent_two_status=0
+wait "$concurrent_one_pid" || concurrent_one_status=$?
+wait "$concurrent_two_pid" || concurrent_two_status=$?
+if [ "$concurrent_one_status" -ne 0 ] || [ "$concurrent_two_status" -ne 0 ]; then
+  echo "concurrent runner checks sharing one control directory failed" >&2
+  /bin/cat "$concurrent_one_err" "$concurrent_two_err" >&2
+  exit 1
+fi
+probe_residue=$(find "$control_dir/.tmp" -maxdepth 1 \
+  -name '.deepseek-worker-*-probe.*' -print)
+if [ -n "$probe_residue" ]; then
+  echo "process-scoped sandbox probes were not cleaned up" >&2
+  echo "$probe_residue" >&2
+  exit 1
+fi
+
 mkdir "$workspace/nested-control"
 if "$runner" --workspace "$workspace" \
   --control-dir "$workspace/nested-control" --check >/dev/null 2>&1; then

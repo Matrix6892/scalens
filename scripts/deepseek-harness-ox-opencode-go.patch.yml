@@ -1,0 +1,29 @@
+- id: agent-default-model
+  config:
+    provider: opencode-go
+    model: ox-alpha-free
+
+- id: llm-pi-ai
+  config:
+    providers:
+      opencode-go:
+        apiKeyEnv: OPENCODE_API_KEY
+        displayName: OpenCode Go Ox Alpha Free
+        api: openai-completions
+        baseURL: https://opencode.ai/zen/go/v1
+        reasoning: max
+        retryPolicy:
+          mode: normal
+          maxRetries: 0
+        models:
+          - id: ox-alpha-free
+            name: Ox Alpha Free
+            contextWindow: 1048576
+            maxTokens: 131072
+            input:
+              - text
+            reasoningEfforts:
+              max: max
+            compat:
+              thinkingFormat: openrouter
+              supportsReasoningEffort: true

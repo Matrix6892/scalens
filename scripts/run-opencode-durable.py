@@ -16,7 +16,7 @@ import tempfile
 from pathlib import Path
 
 
-RUNNER_VERSION = "orch-opencode-durable-v2"
+RUNNER_VERSION = "orch-opencode-durable-v3"
 ROUTE_FLAGS = {
     "model": "--model",
     "variant": "--variant",
@@ -305,7 +305,39 @@ def run_recovery(args):
                 f"{finish!r}, expected 'stop'")
         text = _part_text(conn, args.session_id, message_id)
         if not text.strip():
-            raise RunnerError(f"new message {message_id} has empty text")
+            text_bytes = text.encode("utf-8")
+            after = _db_evidence(db_path)
+            if after != before:
+                raise RunnerError("database changed during the recovery window")
+            rejection = {
+                "schema_version": 1,
+                "runner_version": RUNNER_VERSION,
+                "status": "rejected",
+                "classification": "zero_delivery",
+                "retry_allowed": False,
+                "session_id": args.session_id,
+                "launch": launch,
+                "database": {
+                    "device": before["device"], "inode": before["inode"]},
+                "terminal": {
+                    "message_id": message_id,
+                    "finish": "stop",
+                    "completed_at": completed,
+                    "provider_id": provider_id,
+                    "model_id": model_id,
+                    "variant": variant,
+                    "tokens": tokens,
+                    "text_bytes": len(text_bytes),
+                    "text_sha256": hashlib.sha256(text_bytes).hexdigest(),
+                    "database_evidence_before": before,
+                    "database_evidence_after": after,
+                },
+            }
+            if args.failure_receipt is not None:
+                _write_receipt(args.failure_receipt, rejection)
+            raise RunnerError(
+                f"new message {message_id} has empty text,"
+                " rejected as zero_delivery")
         cost = payload.get("cost")
         if (isinstance(cost, bool) or not isinstance(cost, (int, float))
                 or not math.isfinite(cost)):

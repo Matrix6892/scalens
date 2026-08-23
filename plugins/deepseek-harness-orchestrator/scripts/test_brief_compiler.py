@@ -41,6 +41,12 @@ PACKET = {
 SKILLS = ["ponytail", "orch-worker"]
 SIGNALS = {"medical_or_business": True}
 checks = []
+SKILL_FIXTURE = tempfile.TemporaryDirectory(prefix="orch-brief-skills-")
+SKILLS_ROOT = Path(SKILL_FIXTURE.name)
+for skill_name in SKILLS:
+    (SKILLS_ROOT / skill_name).mkdir()
+    (SKILLS_ROOT / skill_name / "SKILL.md").write_text(
+        "skill", encoding="utf-8")
 
 
 def check(name, condition):
@@ -63,9 +69,20 @@ def error_of(action):
     return None
 
 
-first = brief.compile_brief(PACKET, MANIFEST, "dsh-pro-native", SKILLS, SIGNALS)
-second = brief.compile_brief(copy.deepcopy(PACKET), MANIFEST, "dsh-pro-native", SKILLS, SIGNALS)
+def compile_brief(packet, manifest, route_id, skills, signals):
+    return brief.compile_brief(
+        packet, manifest, route_id, skills, signals,
+        skills_root=SKILLS_ROOT,
+    )
+
+
+first = compile_brief(PACKET, MANIFEST, "dsh-pro-native", SKILLS, SIGNALS)
+second = compile_brief(copy.deepcopy(PACKET), MANIFEST, "dsh-pro-native", SKILLS, SIGNALS)
 check("compile is deterministic", first == second)
+check("compile rejects a name-only skill digest without a staged root",
+      isinstance(error_of(lambda: brief.compile_brief(
+          PACKET, MANIFEST, "dsh-pro-native", SKILLS, SIGNALS)),
+          brief.SkillPreflightError))
 check("packets without boundaries keep the legacy brief bytes",
       hashlib.sha256(first["markdown"].encode()).hexdigest()
       == "60e41bc3f3ac2bfefa69c0b6f03fc4e96a44bee96c3db2ab34500014a9a6f647")
@@ -78,10 +95,10 @@ check("medical/business signal requires understanding", first["understanding_pol
 changed = copy.deepcopy(PACKET)
 changed["packet_id"] = "pilot-2"
 changed["outcome"] = "Another task"
-changed_brief = brief.compile_brief(changed, MANIFEST, "dsh-pro-native", SKILLS, SIGNALS)
+changed_brief = compile_brief(changed, MANIFEST, "dsh-pro-native", SKILLS, SIGNALS)
 check("task change preserves cache prefix", changed_brief["stable_prefix_digest"] == first["stable_prefix_digest"])
 
-code_brief = brief.compile_brief(PACKET, MANIFEST, "dsh-pro-code", SKILLS, {})
+code_brief = compile_brief(PACKET, MANIFEST, "dsh-pro-code", SKILLS, {})
 check("mode change changes cache prefix", code_brief["stable_prefix_digest"] != first["stable_prefix_digest"])
 
 provider_packet = copy.deepcopy(PACKET)
@@ -99,9 +116,19 @@ four_lessons["candidate_lessons"] = [{
     "expiry": "e", "rollback": "r",
 }] * 4
 check("more than three lessons rejected", rejects(lambda: brief.validate_packet(four_lessons)))
-check("missing required skill rejected", rejects(lambda: brief.compile_brief(PACKET, MANIFEST, "dsh-pro-native", ["ponytail"], SIGNALS)))
+check("missing required skill rejected", rejects(lambda: compile_brief(PACKET, MANIFEST, "dsh-pro-native", ["ponytail"], SIGNALS)))
 check("unknown route rejected", rejects(lambda: brief.load_route(MANIFEST, "unknown")))
 check("unproven minimal mode is not selectable", rejects(lambda: brief.load_route({**MANIFEST, "routes": {"x": {"harnessId": "dsh-rc7-headless", "agentModeId": "dsh-web-minimal", "modelTargetId": "deepseek-pro-max", "capabilityProfileId": "cell-worker"}}}, "x")))
+unproven_manifest = copy.deepcopy(MANIFEST)
+unproven_manifest["routes"]["dsh-openrouter-ox-alpha-max"]["status"] = "declared_unproven"
+check("unproven exact route is not selectable", rejects(
+    lambda: brief.load_route(unproven_manifest, "dsh-openrouter-ox-alpha-max")))
+ox_brief = compile_brief(
+    PACKET, MANIFEST, "dsh-openrouter-ox-alpha-max", SKILLS, SIGNALS)
+check("proven DSH Ox route keeps exact provider/model/reasoning",
+      ox_brief["invocation_plan"]["model_provider"] == "openrouter"
+      and ox_brief["invocation_plan"]["model"] == "stealth/ox-alpha"
+      and ox_brief["invocation_plan"]["reasoning"] == "max")
 
 check("mechanical task skips gate", brief.understanding_policy({"mechanical_change": True})["policy"] == "skip")
 check("material trigger overrides skip", brief.understanding_policy({"mechanical_change": True, "external_effect": True})["policy"] == "required")
@@ -114,9 +141,9 @@ boundary_packet["boundary_contracts"] = [{
     "evidence": "design-contract.md#visitor-interaction",
     "oracle_index": 1,
 }]
-boundary_brief = brief.compile_brief(
+boundary_brief = compile_brief(
     boundary_packet, MANIFEST, "dsh-pro-native", SKILLS, SIGNALS)
-flash_boundary_brief = brief.compile_brief(
+flash_boundary_brief = compile_brief(
     boundary_packet, MANIFEST, "dsh-flash-native", SKILLS, SIGNALS)
 boundary_tail = boundary_brief["markdown"].split("### Boundary contracts", 1)[1].split(
     "### Acceptance oracles", 1)[0]
@@ -127,7 +154,7 @@ check("different model routes receive the same boundary contract", boundary_tail
 check("boundary contracts are bound into the context digest",
       boundary_brief["context_digest"] == brief.packet_context_digest(boundary_packet)
       and boundary_brief["context_digest"] != first["context_digest"])
-boundary_mechanical = brief.compile_brief(
+boundary_mechanical = compile_brief(
     boundary_packet, MANIFEST, "dsh-pro-native", SKILLS, {"mechanical_change": True})
 check("a supplied boundary requires understanding even for a mechanical label",
       boundary_mechanical["understanding_policy"] == {
@@ -404,7 +431,16 @@ with tempfile.TemporaryDirectory() as tmp_name:
 
     rooted = brief.compile_brief(
         PACKET, MANIFEST, "dsh-pro-native", SKILLS, SIGNALS, skills_root=root)
-    check("explicit skills root leaves compiled brief unchanged", rooted == first)
+    check("identical staged skill bytes leave compiled brief unchanged", rooted == first)
+
+    (root / "orch-worker" / "SKILL.md").write_text(
+        "changed skill", encoding="utf-8")
+    changed_skill = brief.compile_brief(
+        PACKET, MANIFEST, "dsh-pro-native", SKILLS, SIGNALS, skills_root=root)
+    check("skill digest binds staged SKILL.md bytes",
+          changed_skill["skill_digest"] != rooted["skill_digest"]
+          and changed_skill["stable_prefix_digest"] == rooted["stable_prefix_digest"])
+    (root / "orch-worker" / "SKILL.md").write_text("skill", encoding="utf-8")
 
     hollow = root / "hollow"
     hollow.mkdir()
@@ -444,6 +480,7 @@ with tempfile.TemporaryDirectory() as tmp_name:
     check("every declared skill is preflighted",
           isinstance(err, brief.SkillPreflightError) and "ghost" in str(err))
 
+SKILL_FIXTURE.cleanup()
 for name, ok in checks:
     print(("PASS: " if ok else "FAIL: ") + name)
 if any(not ok for _, ok in checks):

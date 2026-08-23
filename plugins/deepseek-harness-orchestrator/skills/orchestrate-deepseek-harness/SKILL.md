@@ -25,10 +25,14 @@ orchestration is the default for substantial delegated work.
 2. Choose one proven route from the versioned Harness, mode, model and task
    manifests in `../../assets/capability-profiles.json`. An upstream mode name
    is only `declared_unproven` until the exact connector passes a probe.
-3. Compile a self-contained recipient-specific Brief with
-   `../../scripts/brief_compiler.py`: stable cache prefix first, minimal Context
-   Capsule next, at most three current Candidate Lessons, and task-specific
-   data last. Authority and stop conditions are immutable Sol-owned inputs.
+3. Prepare a self-contained recipient-specific Brief through
+   `../../scripts/delegation_cycle.py prepare`: it calls the selector, inserts
+   at most three current Candidate Lessons and invokes
+   `../../scripts/brief_compiler.py`. Stable cache prefix comes first, minimal
+   Context Capsule next and task-specific data last. The PreparedDelegation
+   binds exact route/manifest, staged `SKILL.md` bytes and, for execution, the
+   accepted UnderstandingReceipt digest. Authority and stop conditions remain
+   immutable Sol-owned inputs.
 4. Every actor invokes Ponytail before substantive work. Load only task-relevant
    curated skills. RTK is allowed only for a command class with prior paired
    evidence; currently that is noisy `cargo test`, with raw output retained.
@@ -38,9 +42,11 @@ orchestration is the default for substantial delegated work.
 6. Material work requires deterministic checks, a cheap independent Critic and
    Sol adjudication. A model's self-review cannot accept its own work.
 7. Before acceptance, build a per-actor `AttemptReceipt` from durable session
-   logs and validate it with `brief_compiler.py validate-attempt`. A Worker
-   claim cannot prove its own skill invocation; a dropped child skill blocks
-   acceptance until one bounded rework passes.
+   logs and settle it with `delegation_cycle.py settle` plus a Sol-authored
+   event. A Worker claim cannot prove its own skill invocation; a dropped child
+   skill is a rejected attempt and may receive at most one fresh prepared
+   rework. Exact replay is idempotent; a different result cannot reuse the same
+   PreparedDelegation.
 8. Record complete cost: first-pass result, rework, wall time, model usage,
    cache reads, waiting, Critic and Sol time, integration and escaped defects.
 
@@ -97,6 +103,45 @@ continuing the same Worker across an understanding/adjudication boundary. Use
 a separate execution attempt with the accepted UnderstandingReceipt digest
 until a continuable connector is proven.
 
+## Exact-route fallback
+
+The versioned manifest contains one explicitly authorized Ox Alpha/max
+fallback group with four independently pinned routes:
+
+- OpenCode CLI `1.18.21` → OpenRouter `stealth/ox-alpha`;
+- OpenCode CLI `1.18.21` → OpenCode Go `ox-alpha-free`;
+- DSH `dsh-v0.1.0-rc.7` → OpenRouter `stealth/ox-alpha`;
+- DSH `dsh-v0.1.0-rc.7` → OpenCode Go `ox-alpha-free`.
+
+`ox-alpha-free` is a distinct exact provider/model route, not evidence that it
+is byte-identical to OpenRouter Ox Alpha. Both DSH routes passed a live
+max-reasoning text plus sequential `ponytail`/`orch-worker` tool-call canary and
+a nono phantom-credential/endpoint audit on 2026-08-23. Both OpenCode routes
+passed separate SQLite-attested text and sequential
+`ponytail`/`orch-worker` tool-call canaries on the same date. OpenCode routes
+still require an isolated cell: their connector has durable terminal recovery,
+but does not claim DSH's credential-proxy containment.
+
+After an attempt is settled, call `../../scripts/route_fallback.py` only with
+the rejected AttemptReceipt and ledger-record digests. The policy is
+provider-neutral and state-free: provider/model names remain manifest data. It
+changes exactly one manifest axis per fresh attempt, preferring the configured
+provider axis before the Harness axis, and never widens the packet's finite
+attempt budget. Every returned `fallback` or `rebrief` requires a fresh
+session, a new selector call and a newly compiled Brief; it does not launch the
+route itself.
+
+Route switching is allowed only for a typed zero-byte failure with
+`effect_state=none_proven`, such as an unavailable route, authentication/quota
+failure, transport no-delivery or zero delivery. Validator rejection, invalid
+machine output and a missing required skill stay on the same route for the one
+bounded rebrief. `incomplete_output` uses the strict-subset reslice rule below.
+Any nonempty durable output, present/unknown effect, missing ledger evidence,
+unproven route or exhausted budget stops. Two comparable zero-delivery results
+open that exact route's circuit; re-entry needs fresh text and tool-call
+canaries within the manifest window. The policy owns no second ledger,
+scheduler, activation authority or automatic retry loop.
+
 ## Adaptive understanding
 
 Use an `UnderstandingReceipt` before execution for a new task family, prior
@@ -124,20 +169,55 @@ response contract changes.
 
 ## Learning rule
 
-After Sol adjudicates a material delegation, record its outcome in Orch's local
-runtime-state JSONL ledger and validate it with
-`scripts/delegation_confidence.py`; `scripts/test_delegation_confidence.py`
-provides the deterministic host self-check. For `orch-brief-v2`, include the
-compact `understanding` block: initial Worker status, Sol verdict, rebrief
-count, fixed mismatch categories, repair kind, receipt/packet digests, task
-role, logical parent and runtime route. Use the report to compare false
-alignment, pre-execution oracle mismatches, added cost and repeated patterns by
-model/harness/task role. These are evidence for prospective Brief lessons, not
-an automatic score or promotion mechanism. Never commit the ledger. One
-anecdote never changes routing: with fewer than two
-comparable records the recommendation is always `no_change`, and every
-recommendation is prospective, Sol-owned and versioned — the mechanism never
-mutates policy, routes or prompts itself.
+Learning is always on for material delegation; the user does not need to ask
+for it. Its automatic authority is deliberately narrow:
+
+1. After every Sol verdict, call `../../scripts/delegation_cycle.py settle`
+   with its PreparedDelegation, AttemptReceipt and adjudicated event before
+   compiling the next delegated Brief. Bind the event to explicit deployment,
+   owner, project and policy namespaces; a filesystem location is not a
+   semantic namespace. Then validate the ledger with
+   `../../scripts/delegation_confidence.py`. Settlement is idempotent and never
+   activates a lesson. Use direct `delegation_ledger.py record` only for an
+   explicitly identified legacy/non-cycle observation, never to bypass
+   PreparedDelegation validation.
+2. Before every delegated Brief, call `delegation_cycle.py prepare` with the
+   source packet, same four namespaces, current task family, exact
+   `runtime_host_route_id`, frozen manifest, staged skills root and exact route
+   facts. The wrapper calls `delegation_ledger.py select`, copies only returned
+   `candidate_lessons`, and compiles the Brief. Empty selection is valid.
+   Corrupt, drifted, cross-namespace, route-unbound or unverifiable state stops
+   delegation instead of silently dropping learning.
+3. Activation and deactivation remain explicit Sol-only decisions. Activation
+   needs at least two digest-addressed, independently adjudicated attempt
+   receipts sharing the provider-neutral route/Brief scope; one attempt,
+   whitespace aliases, rebriefs of the same logical packet and legacy
+   unnamespaced evidence never satisfy the threshold. The applicability scope
+   may be narrower than a full confidence family so a repeated error can be
+   learned across task families, but it always binds namespaces, provider,
+   model, Harness, reasoning, agent mode, Brief version and
+   understanding policy.
+4. Delivery quality does not decide whether an attempt exists. An empty
+   delivery, a missing required skill invocation, a deterministic-validator
+   rejection or an unsupported machine shape is still an adjudicated attempt,
+   including when it produces no usable artifact. Record it as rejected
+   evidence before the next Brief; never exclude it from learning because the
+   actor stopped before a handoff. Repeated failed or no-output attempts may
+   support a future scoped Candidate Lesson under the same independent-evidence
+   and Sol-activation threshold. They never silently become success, continue
+   in the failed session or activate a lesson merely by being recorded.
+
+For `orch-brief-v2`, the recorded event includes the compact `understanding`
+block: initial Worker status, Sol verdict, rebrief count, fixed mismatch
+categories, repair kind, receipt/packet digests, task role, logical parent and
+runtime route. Use the confidence report to compare false alignment,
+pre-execution oracle mismatches, added cost and repeated patterns by
+model/Harness/task role. These are evidence for prospective Brief lessons, not
+an automatic score or promotion mechanism. Never commit the ledger or lesson
+registry. One anecdote never changes routing, policy or prompt text: with fewer
+than two comparable records the recommendation is always `no_change`, and
+every activation remains prospective, Sol-owned and versioned. Provider and
+model identities are exact scope data, never source-code branches.
 
 Turn a failure into a Candidate Lesson with a cause, falsifier, holdout,
 version, expiry and rollback. Promote only after comparable repeated evidence

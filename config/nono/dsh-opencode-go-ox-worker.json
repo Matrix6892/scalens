@@ -1,0 +1,49 @@
+{
+  "meta": {
+    "name": "dsh-opencode-go-ox-worker",
+    "description": "Strict staged DSH Worker cell for exact OpenCode Go Ox Alpha Free"
+  },
+  "groups": {
+    "include": ["node_runtime", "homebrew_macos"],
+    "exclude": ["system_write_macos"]
+  },
+  "workdir": {
+    "access": "read"
+  },
+  "filesystem": {
+    "deny": [
+      "/Users/mshkurat/.local/share/opencode/auth.json",
+      "/Users/mshkurat/repos/deepseek-harness/.env"
+    ],
+    "allow_file": ["/dev/null"],
+    "read_file": ["/dev/urandom"]
+  },
+  "network": {
+    "credentials": ["dsh_opencode_go_ox"],
+    "custom_credentials": {
+      "dsh_opencode_go_ox": {
+        "upstream": "https://opencode.ai/zen/go/v1",
+        "credential_key": "cmd://dsh_opencode_go_ox",
+        "env_var": "OPENCODE_API_KEY",
+        "inject_header": "Authorization",
+        "credential_format": "Bearer {}",
+        "endpoint_rules": [
+          {"method": "POST", "path": "/zen/go/v1/chat/completions"}
+        ]
+      }
+    }
+  },
+  "credential_capture": {
+    "dsh_opencode_go_ox": {
+      "command": [
+        "/Users/mshkurat/.hermes/node/bin/node",
+        "/Users/mshkurat/repos/delegate-to-opus/scripts/read-opencode-provider-key.mjs",
+        "--provider",
+        "opencode-go"
+      ],
+      "timeout_secs": 5,
+      "cache_ttl_secs": 3600,
+      "output": "text"
+    }
+  }
+}

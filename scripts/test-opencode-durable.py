@@ -437,6 +437,34 @@ with tempfile.TemporaryDirectory(prefix="orch-opencode-durable-") as tmp:
     assert SENTINEL not in completed.stdout
     assert SENTINEL not in completed.stderr
 
+    case, db, fake = make_fixture(failure_root, "empty_text")
+    failure = case / "failure.json"
+    completed, receipt, launches = run_runner(
+        case, db, fake, "empty_text", 30,
+        extra=["--arg", "model", "openrouter/stealth/ox-alpha",
+               "--arg", "variant", "max"],
+        failure_receipt=failure)
+    assert completed.returncode == 1, completed.stderr
+    assert launches == 1
+    assert not receipt.exists()
+    zero_raw = failure.read_text()
+    zero = json.loads(zero_raw)
+    assert zero["status"] == "rejected"
+    assert zero["classification"] == "zero_delivery"
+    assert zero["retry_allowed"] is False
+    assert zero["launch"]["count"] == 1
+    terminal = zero["terminal"]
+    assert terminal["finish"] == "stop"
+    assert terminal["provider_id"] == "openrouter"
+    assert terminal["model_id"] == "stealth/ox-alpha"
+    assert terminal["variant"] == "max"
+    assert terminal["tokens"] == {"input": 11, "output": 22}
+    assert terminal["text_bytes"] == 0
+    assert terminal["text_sha256"] == hashlib.sha256(b"").hexdigest()
+    assert terminal["database_evidence_before"] == terminal[
+        "database_evidence_after"]
+    assert SENTINEL not in zero_raw
+
     for mode in ("unknown_finish", "malformed_payload"):
         case, db, fake = make_fixture(failure_root, mode)
         failure = case / "failure.json"
@@ -643,7 +671,7 @@ with tempfile.TemporaryDirectory(prefix="orch-opencode-durable-") as tmp:
 print("OPENCODE DURABLE SELFCHECK: OK "
       "(1 timeout recovery, 1 normal-exit parity, 1 multi-tool chain recovery, "
       "1 descendant-hold termination, "
-      "1 typed incomplete-output failure receipt and 4 preflight/mislabel guards, "
+      "typed incomplete-output + zero-delivery failure receipts and 4 preflight/mislabel guards, "
       "18 fail-closed incl. pinned route identity/variant conformance "
       "and ordered-chain rejections, "
       "6 usage/cost sanitization recoveries, "

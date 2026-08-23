@@ -19,6 +19,7 @@ ROOT = Path(__file__).resolve().parents[1]
 DEFAULT_MANIFEST = ROOT / "assets" / "capability-profiles.json"
 BRIEF_VERSION = "orch-brief-v2"
 PACKET_VERSION = 1
+MAX_SKILL_BYTES = 256 * 1024
 UNDERSTANDING_STATUSES = {"aligned", "needs_context", "conflict"}
 ATTEMPT_STATUSES = {"accepted_first_pass", "accepted_after_rework", "rejected"}
 BOUNDARY_RELATIONS = {"consumes", "provides", "changes"}
@@ -44,6 +45,7 @@ INVOCATION_FIELDS = (
     "agent_mode", "brief_version", "context_digest", "skill_digest",
     "understanding_policy", "understanding_receipt_digest",
 )
+LESSON_SELECTION_FIELD = "lesson_selection_digest"
 ACTOR_FIELDS = (
     "actor_id", "session_id", "role", "model", "agent_mode",
     "required_skills", "skills_invoked", "skill_evidence",
@@ -174,6 +176,8 @@ def load_route(manifest, route_id):
         capability = manifest["capabilityProfiles"][route["capabilityProfileId"]]
     except KeyError as exc:
         raise ValueError(f"unknown or incomplete route: {exc.args[0]}") from exc
+    if route.get("status") != "proven":
+        raise ValueError(f"route {route_id} is not proven")
     if mode.get("status") != "proven":
         raise ValueError(f"agent mode {route['agentModeId']} is not proven")
     if mode.get("harnessId") != route["harnessId"]:
@@ -315,9 +319,10 @@ def _within(path, root):
 
 
 def preflight_skills(required, skills_root):
-    """Prove every required skill resolves to a real SKILL.md inside skills_root."""
+    """Resolve and digest every staged SKILL.md below one explicit root."""
     names = _string_list(required, "required skills")
     root = Path(skills_root).resolve()
+    documents = []
     for name in names:
         handle = root / name
         if not handle.exists():
@@ -334,7 +339,25 @@ def preflight_skills(required, skills_root):
         if not _within((handle / "SKILL.md").resolve(), root):
             raise SkillPreflightError(
                 f"skill preflight: '{name}/SKILL.md' escapes the skills root via symlink")
-    return {"skills_root": str(root), "skills": names}
+        skill_path = (handle / "SKILL.md").resolve()
+        try:
+            content = skill_path.read_bytes()
+        except OSError as exc:
+            raise SkillPreflightError(
+                f"skill preflight: cannot read '{name}/SKILL.md': {exc}") from exc
+        if len(content) > MAX_SKILL_BYTES:
+            raise SkillPreflightError(
+                f"skill preflight: '{name}/SKILL.md' exceeds {MAX_SKILL_BYTES} bytes")
+        documents.append({
+            "name": name,
+            "skill_md_sha256": hashlib.sha256(content).hexdigest(),
+        })
+    return {
+        "schema_version": 1,
+        "skills_root": str(root),
+        "skills": names,
+        "skill_documents": documents,
+    }
 
 
 def _sha256(value, name):
@@ -344,7 +367,7 @@ def _sha256(value, name):
     return value
 
 
-def validate_attempt(receipt, packet=None):
+def validate_attempt(receipt, packet=None, lesson_selection_digest=None):
     """Validate a Sol-built receipt against durable per-actor evidence."""
     if not isinstance(receipt, dict) or set(receipt) != set(ATTEMPT_FIELDS):
         raise ValueError("AttemptReceipt has unknown or missing fields")
@@ -355,7 +378,12 @@ def validate_attempt(receipt, packet=None):
         raise ValueError("AttemptReceipt status is invalid")
 
     invocation = receipt["invocation_plan"]
-    if not isinstance(invocation, dict) or set(invocation) != set(INVOCATION_FIELDS):
+    invocation_fields = set(invocation) if isinstance(invocation, dict) else set()
+    allowed_invocation_fields = {
+        frozenset(INVOCATION_FIELDS),
+        frozenset((*INVOCATION_FIELDS, LESSON_SELECTION_FIELD)),
+    }
+    if not isinstance(invocation, dict) or frozenset(invocation_fields) not in allowed_invocation_fields:
         raise ValueError("AttemptReceipt invocation_plan has unknown or missing fields")
     for field in INVOCATION_FIELDS[:7]:
         _nonempty(invocation[field], f"invocation_plan.{field}")
@@ -371,12 +399,24 @@ def validate_attempt(receipt, packet=None):
         _sha256(understanding_digest, "invocation_plan.understanding_receipt_digest")
     elif understanding_digest is not None:
         raise ValueError("skipped understanding must not invent a receipt digest")
+    supplied_selection_digest = invocation.get(LESSON_SELECTION_FIELD)
+    if supplied_selection_digest is not None:
+        _sha256(
+            supplied_selection_digest,
+            f"invocation_plan.{LESSON_SELECTION_FIELD}",
+        )
+    if lesson_selection_digest is not None:
+        _sha256(lesson_selection_digest, "lesson_selection_digest")
+        if supplied_selection_digest != lesson_selection_digest:
+            raise ValueError(
+                "AttemptReceipt does not bind the prepared lesson selection")
 
     actors = receipt["actors"]
     if not isinstance(actors, list) or not actors:
         raise ValueError("AttemptReceipt actors must be a non-empty list")
     actor_ids = set()
     sessions = set()
+    missing_skill_actors = []
     for index, actor in enumerate(actors):
         prefix = f"actors[{index}]"
         if not isinstance(actor, dict) or set(actor) != set(ACTOR_FIELDS):
@@ -392,7 +432,8 @@ def validate_attempt(receipt, packet=None):
         if not {"ponytail", "orch-worker"}.issubset(required):
             raise ValueError(f"{prefix} must require ponytail and orch-worker")
         if not required.issubset(invoked):
-            raise ValueError(f"{prefix} is missing invoked skills: " + ", ".join(sorted(required - invoked)))
+            missing_skill_actors.append(
+                (prefix, sorted(required - invoked)))
         if actor["skill_evidence"] != "durable_session_log":
             raise ValueError(f"{prefix}.skill_evidence must be durable_session_log")
 
@@ -406,6 +447,15 @@ def validate_attempt(receipt, packet=None):
         _nonempty(check["evidence"], f"checks[{index}].evidence")
         if check["status"] not in {"pass", "fail", "blocked"}:
             raise ValueError(f"checks[{index}].status is invalid")
+    failed_required_skills = any(
+        check["name"] == "required_skills" and check["status"] == "fail"
+        for check in checks)
+    if missing_skill_actors and (
+            receipt["status"] != "rejected" or not failed_required_skills):
+        prefix, missing = missing_skill_actors[0]
+        raise ValueError(
+            f"{prefix} is missing invoked skills without a rejected required_skills check: "
+            + ", ".join(missing))
     if receipt["status"] != "rejected" and any(check["status"] != "pass" for check in checks):
         raise ValueError("an accepted attempt cannot contain a failed or blocked check")
 
@@ -457,8 +507,10 @@ def compile_brief(packet, manifest, route_id, skills, understanding_signals,
     required = set(route["capability_profile"]["requiredSkills"])
     if not required.issubset(skills):
         raise ValueError("route is missing required skills: " + ", ".join(sorted(required - set(skills))))
-    if skills_root is not None:
-        preflight_skills(skills, skills_root)
+    if skills_root is None:
+        raise SkillPreflightError(
+            "skill preflight: skills_root is required to bind staged SKILL.md content")
+    skill_preflight = preflight_skills(skills, skills_root)
 
     stable = {
         "brief_version": BRIEF_VERSION,
@@ -487,7 +539,10 @@ def compile_brief(packet, manifest, route_id, skills, understanding_signals,
     context = packet["context_plan"]
     stable_text = canonical_json(stable)
     context_digest = packet_context_digest(packet)
-    skill_digest = digest(skills)
+    skill_digest = digest({
+        "schema_version": skill_preflight["schema_version"],
+        "skill_documents": skill_preflight["skill_documents"],
+    })
     lines = [
         "# Orch Adaptive Brief",
         "",
@@ -602,6 +657,7 @@ def main(argv=None):
     attempt_cmd = sub.add_parser("validate-attempt")
     attempt_cmd.add_argument("receipt")
     attempt_cmd.add_argument("--packet")
+    attempt_cmd.add_argument("--lesson-selection-digest")
     policy_cmd = sub.add_parser("policy")
     policy_cmd.add_argument("signals")
     args = parser.parse_args(argv)
@@ -619,7 +675,8 @@ def main(argv=None):
                 read_json(args.receipt), read_json(args.packet), args.prior_conflicts)
         elif args.command == "validate-attempt":
             packet = read_json(args.packet) if args.packet else None
-            result = validate_attempt(read_json(args.receipt), packet)
+            result = validate_attempt(
+                read_json(args.receipt), packet, args.lesson_selection_digest)
         else:
             result = understanding_policy(read_json(args.signals))
     except (OSError, ValueError, json.JSONDecodeError) as exc:

@@ -1,6 +1,6 @@
 {
   "schemaVersion": 2,
-  "manifestRelease": "2026-08-20",
+  "manifestRelease": "2026-08-23",
   "defaultRoute": "dsh-pro-native",
   "harnesses": {
     "dsh-rc7-headless": {
@@ -16,6 +16,20 @@
         "cacheReadUsage": "proven",
         "cacheWriteUsage": "unsupported",
         "credentialProxyIsolation": "proven"
+      }
+    },
+    "opencode-cli-1.18.21": {
+      "harness": "opencode-cli",
+      "release": "1.18.21",
+      "commit": "sha256:8c783005340f8dfc5e7d168478dd0dd2bd1faead531cb34270de2a9689d9f135",
+      "connector": "scripts/run-opencode-durable.py",
+      "capabilities": {
+        "freshPersistedSession": "proven",
+        "continuableHeadlessSession": "proven",
+        "durableTerminalRecovery": "proven",
+        "typedZeroDeliveryReceipt": "proven",
+        "credentialProxyIsolation": "unsupported",
+        "isolatedWorkspaceRequired": "proven"
       }
     }
   },
@@ -53,6 +67,15 @@
       "trust": "shell-level-disposable-cell-only",
       "compaction": "unknown",
       "cacheFootprint": "unknown"
+    },
+    "opencode-cli-durable": {
+      "harnessId": "opencode-cli-1.18.21",
+      "nativePreset": "run-json-durable",
+      "toolsMode": "native",
+      "status": "proven",
+      "trust": "isolated-cell-required",
+      "compaction": "available",
+      "cacheFootprint": "provider-and-session-dependent"
     }
   },
   "modelTargets": {
@@ -71,6 +94,24 @@
       "contextCapacity": 1000000,
       "usageEvidence": "durable-session",
       "cacheEvidence": "cacheReadTokens"
+    },
+    "openrouter-ox-alpha-max": {
+      "provider": "openrouter",
+      "model": "stealth/ox-alpha",
+      "reasoning": "max",
+      "contextCapacity": 1048576,
+      "usageEvidence": "durable-session",
+      "cacheEvidence": "provider-dependent",
+      "billingClass": "provider-advertised-free-as-of-2026-08-23"
+    },
+    "opencode-go-ox-alpha-free-max": {
+      "provider": "opencode-go",
+      "model": "ox-alpha-free",
+      "reasoning": "max",
+      "contextCapacity": 1048576,
+      "usageEvidence": "durable-session",
+      "cacheEvidence": "provider-dependent",
+      "billingClass": "provider-advertised-free-as-of-2026-08-23"
     }
   },
   "capabilityProfiles": {
@@ -113,19 +154,113 @@
       "harnessId": "dsh-rc7-headless",
       "agentModeId": "dsh-headless-native",
       "modelTargetId": "deepseek-pro-max",
-      "capabilityProfileId": "orchestration-full"
+      "capabilityProfileId": "orchestration-full",
+      "status": "proven"
     },
     "dsh-pro-code": {
       "harnessId": "dsh-rc7-headless",
       "agentModeId": "dsh-headless-code",
       "modelTargetId": "deepseek-pro-max",
-      "capabilityProfileId": "tool-batched"
+      "capabilityProfileId": "tool-batched",
+      "status": "proven"
     },
     "dsh-flash-native": {
       "harnessId": "dsh-rc7-headless",
       "agentModeId": "dsh-headless-native",
       "modelTargetId": "deepseek-flash-max",
-      "capabilityProfileId": "cell-worker"
+      "capabilityProfileId": "cell-worker",
+      "status": "proven"
+    },
+    "opencode-cli-openrouter-ox-alpha-max": {
+      "harnessId": "opencode-cli-1.18.21",
+      "agentModeId": "opencode-cli-durable",
+      "modelTargetId": "openrouter-ox-alpha-max",
+      "capabilityProfileId": "cell-worker",
+      "status": "proven",
+      "qualificationEvidence": {
+        "observedAt": "2026-08-23T20:22:53Z",
+        "textSessionId": "ses_fcfb61251ffeZaYNH90MfmAjHf",
+        "toolSessionId": "ses_fcfb5d5d0ffeWYbx1GSGONKeKS"
+      },
+      "fallback": {
+        "groupId": "ox-alpha-max",
+        "axes": {
+          "provider": "openrouter",
+          "harness": "opencode-cli"
+        }
+      }
+    },
+    "opencode-cli-opencode-go-ox-alpha-free-max": {
+      "harnessId": "opencode-cli-1.18.21",
+      "agentModeId": "opencode-cli-durable",
+      "modelTargetId": "opencode-go-ox-alpha-free-max",
+      "capabilityProfileId": "cell-worker",
+      "status": "proven",
+      "qualificationEvidence": {
+        "observedAt": "2026-08-23T20:26:13Z",
+        "textSessionId": "ses_fcfb31a2dffehvFmAJU0AuL9m2",
+        "toolSessionId": "ses_fcfb2db5bffeHVGJSMWj9ryN7Q"
+      },
+      "fallback": {
+        "groupId": "ox-alpha-max",
+        "axes": {
+          "provider": "opencode-go",
+          "harness": "opencode-cli"
+        }
+      }
+    },
+    "dsh-openrouter-ox-alpha-max": {
+      "harnessId": "dsh-rc7-headless",
+      "agentModeId": "dsh-headless-native",
+      "modelTargetId": "openrouter-ox-alpha-max",
+      "capabilityProfileId": "cell-worker",
+      "status": "proven",
+      "qualificationEvidence": {
+        "observedAt": "2026-08-23T20:12:54Z",
+        "sessionId": "d46a0b32-d27b-488d-beec-adb0a1007b98",
+        "containmentAuditId": "38999aea635a5c8e"
+      },
+      "fallback": {
+        "groupId": "ox-alpha-max",
+        "axes": {
+          "provider": "openrouter",
+          "harness": "deepseek-harness"
+        }
+      }
+    },
+    "dsh-opencode-go-ox-alpha-free-max": {
+      "harnessId": "dsh-rc7-headless",
+      "agentModeId": "dsh-headless-native",
+      "modelTargetId": "opencode-go-ox-alpha-free-max",
+      "capabilityProfileId": "cell-worker",
+      "status": "proven",
+      "qualificationEvidence": {
+        "observedAt": "2026-08-23T20:14:41Z",
+        "sessionId": "955948ec-e7bd-4350-bbb0-9d0f5cbbc15b",
+        "containmentAuditId": "361530c909bdd0a0"
+      },
+      "fallback": {
+        "groupId": "ox-alpha-max",
+        "axes": {
+          "provider": "opencode-go",
+          "harness": "deepseek-harness"
+        }
+      }
+    }
+  },
+  "fallbackGroups": {
+    "ox-alpha-max": {
+      "routeIds": [
+        "opencode-cli-openrouter-ox-alpha-max",
+        "opencode-cli-opencode-go-ox-alpha-free-max",
+        "dsh-openrouter-ox-alpha-max",
+        "dsh-opencode-go-ox-alpha-free-max"
+      ],
+      "axes": ["provider", "harness"],
+      "axisPreference": ["provider", "harness"],
+      "zeroDeliveryCircuitThreshold": 2,
+      "canaryFreshnessSeconds": 86400,
+      "requiredCanaries": ["text", "tool_call"]
     }
   },
   "curatedMattSkills": {
