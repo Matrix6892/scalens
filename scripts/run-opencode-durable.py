@@ -28,6 +28,10 @@ class RunnerError(ValueError):
     pass
 
 
+class BaselineBusy(RunnerError):
+    pass
+
+
 def _sha256_file(path):
     return hashlib.sha256(Path(path).read_bytes()).hexdigest()
 
@@ -74,9 +78,15 @@ def _db_evidence(db_path):
     return evidence
 
 
+def _baseline_busy(exc):
+    code = getattr(exc, "sqlite_errorcode", None)
+    return isinstance(code, int) and code & 0xFF in (
+        sqlite3.SQLITE_BUSY, sqlite3.SQLITE_LOCKED)
+
+
 def _read_only_connect(db_path):
     uri = Path(db_path).resolve().as_uri() + "?mode=ro"
-    return sqlite3.connect(uri, uri=True)
+    return sqlite3.connect(uri, uri=True, timeout=0)
 
 
 def _assistant_messages(conn, session_id):
@@ -161,11 +171,17 @@ def run_recovery(args):
         binary, args.session_id, args.prompt,
         [tuple(pair) for pair in args.arg])
 
-    baseline_conn = _read_only_connect(db_path)
     try:
-        baseline = _assistant_messages(baseline_conn, args.session_id)
-    finally:
-        baseline_conn.close()
+        baseline_conn = _read_only_connect(db_path)
+        try:
+            baseline = _assistant_messages(baseline_conn, args.session_id)
+        finally:
+            baseline_conn.close()
+    except sqlite3.Error as exc:
+        if not _baseline_busy(exc):
+            raise
+        raise BaselineBusy(
+            f"baseline database is busy or locked: {db_path}") from exc
     known_ids = {message_id for message_id, _ in baseline}
     identity_before_launch = os.stat(db_path)
 
@@ -185,10 +201,21 @@ def run_recovery(args):
             for message_id, payload in candidates
             if message_id not in known_ids
         ]
-        if len(new) != 1:
-            raise RunnerError(
-                f"expected exactly one new assistant message, found {len(new)}")
-        message_id, payload = new[0]
+        if not new:
+            raise RunnerError("expected at least one new assistant message")
+        for step_id, step in new[:-1]:
+            if step.get("finish") != "tool-calls":
+                raise RunnerError(
+                    f"new message {step_id} has finish "
+                    f"{step.get('finish')!r}, expected 'tool-calls'")
+            step_times = step.get("time")
+            step_completed = (
+                step_times.get("completed")
+                if isinstance(step_times, dict) else None)
+            if step_completed is None or step_completed == "":
+                raise RunnerError(
+                    f"new message {step_id} lacks completion time")
+        message_id, payload = new[-1]
         if payload.get("finish") != "stop":
             raise RunnerError(
                 f"new message {message_id} has finish "
@@ -296,6 +323,9 @@ def main(argv=None):
     args = parser.parse_args(argv)
     try:
         receipt = run_recovery(args)
+    except BaselineBusy as exc:
+        print(f"opencode-durable: {exc}", file=sys.stderr)
+        return 2
     except (OSError, RunnerError, sqlite3.Error, json.JSONDecodeError) as exc:
         print(f"opencode-durable: {exc}", file=sys.stderr)
         return 1

@@ -89,6 +89,32 @@ if mode == "malformed_payload":
         " VALUES ('m_new', ?, ?, ?, '{not json')", (session, now, now))
 elif mode == "broken_schema":
     conn.execute("DROP TABLE part")
+elif mode == "tool_then_stop":
+    emit("m_new_1", session, answer(finish="tool-calls"), ["step one"])
+    emit("m_new_2", session, answer(finish="tool-calls"), ["step two"])
+    emit("m_new_stop", session, answer(), ["__TEXT__"])
+elif mode == "chain_no_stop":
+    for suffix in ("1", "2"):
+        emit("m_new_" + suffix, session, answer(finish="tool-calls"),
+             ["step"])
+elif mode == "stop_not_last":
+    emit("m_new_1", session, answer(), ["early stop"])
+    emit("m_new_2", session, answer(finish="tool-calls"), ["after stop"])
+elif mode == "unknown_intermediate":
+    emit("m_new_1", session, answer(finish="tool-calls"), ["step one"])
+    emit("m_new_2", session, answer(finish="unknown"), ["step two"])
+    emit("m_new_stop", session, answer(), ["__TEXT__"])
+elif mode == "missing_finish_intermediate":
+    data = answer(finish="tool-calls")
+    del data["finish"]
+    emit("m_new_1", session, data, ["step one"])
+    emit("m_new_stop", session, answer(), ["__TEXT__"])
+elif mode == "incomplete_intermediate":
+    emit("m_new_1", session, answer(finish="tool-calls", completed=None),
+         ["step one"])
+    emit("m_new_stop", session, answer(), ["__TEXT__"])
+elif mode == "post_launch_busy":
+    emit("m_new", session, answer(), ["__TEXT__"])
 elif mode == "two_new":
     for suffix in ("a", "b"):
         emit("m_new_" + suffix, session, answer(), ["chunk"])
@@ -141,6 +167,11 @@ elif mode != "no_result":
     emit("m_new", session, answer(), ["__TEXT__"])
 conn.commit()
 conn.close()
+if mode == "post_launch_busy":
+    with open(os.environ["FAKE_TRIGGER_FIFO"], "wb") as handle:
+        handle.write(b"t")
+    with open(os.environ["FAKE_READY_FIFO"], "rb") as handle:
+        handle.read(1)
 if mode == "replace_db":
     swap = os.environ["FAKE_DB"] + ".swap"
     with open(os.environ["FAKE_DB"], "rb") as source:
@@ -159,6 +190,23 @@ if mode == "descendant_hang":
         os.environ["FAKE_DESC_LOG"]])
     sys.stdout.flush()
 '''.replace("__SENTINEL__", SENTINEL).replace("__TEXT__", TEXT)
+
+DB_HOLDER = r'''
+import sqlite3, sys
+
+trigger, ready, release, db = sys.argv[1:5]
+with open(trigger, "rb") as handle:
+    handle.read(1)
+conn = sqlite3.connect(db)
+conn.isolation_level = None
+conn.execute("BEGIN EXCLUSIVE")
+with open(ready, "wb") as handle:
+    handle.write(b"r")
+with open(release, "rb") as handle:
+    handle.read(1)
+conn.execute("ROLLBACK")
+conn.close()
+'''.lstrip("\n")
 
 
 def make_fixture(root, mode):
@@ -191,12 +239,13 @@ def make_fixture(root, mode):
     return case, db, fake
 
 
-def run_runner(case, db, fake, mode, timeout_s, extra=None):
+def run_runner(case, db, fake, mode, timeout_s, extra=None, extra_env=None):
     receipt = case / "receipt.json"
     log = case / "launches.log"
     environment = dict(
         os.environ, FAKE_MODE=mode, FAKE_DB=str(db), FAKE_LOG=str(log),
         FAKE_DESC_LOG=str(case / "descendant.log"))
+    environment.update(extra_env or {})
     command = [
         sys.executable, str(RUNNER),
         "--opencode-bin", str(fake),
@@ -289,6 +338,31 @@ with tempfile.TemporaryDirectory(prefix="orch-opencode-durable-") as tmp:
     assert SENTINEL not in completed.stdout
     assert SENTINEL not in receipt.read_text()
 
+    case, db, fake = make_fixture(root, "tool_then_stop")
+    completed, receipt, launches = run_runner(
+        case, db, fake, "tool_then_stop", 30,
+        extra=["--arg", "model", "openrouter/stealth/ox-alpha",
+               "--arg", "variant", "max"])
+    assert completed.returncode == 0, completed.stderr
+    assert launches == 1, launches
+    chain_receipt = json.loads(receipt.read_text())
+    assert chain_receipt["text"] == TEXT
+    assert chain_receipt["recovery"]["message_id"] == "m_new_stop"
+    assert chain_receipt["recovery"]["finish"] == "stop"
+    assert chain_receipt["recovery"]["provider_id"] == "openrouter"
+    assert chain_receipt["recovery"]["model_id"] == "stealth/ox-alpha"
+    assert chain_receipt["recovery"]["variant"] == "max"
+    assert chain_receipt["recovery"]["tokens"] == {"input": 11, "output": 22}
+    assert chain_receipt["recovery"]["cost"] == 0.0123
+    assert (chain_receipt["recovery"]["pre_existing_assistant_messages"]
+            == 1)
+    assert set(chain_receipt) == set(timeout_receipt)
+    assert set(chain_receipt["launch"]) == set(timeout_receipt["launch"])
+    assert (set(chain_receipt["recovery"])
+            == set(timeout_receipt["recovery"]))
+    assert SENTINEL not in completed.stdout
+    assert SENTINEL not in receipt.read_text()
+
     case, db, fake = make_fixture(root, "descendant_hang")
     started = time.monotonic()
     completed, receipt, launches = run_runner(case, db, fake, "descendant_hang", 3)
@@ -303,7 +377,9 @@ with tempfile.TemporaryDirectory(prefix="orch-opencode-durable-") as tmp:
 
     for mode in ("no_result", "wrong_session", "unknown_finish", "empty_text",
                  "no_completion", "two_new", "malformed_payload",
-                 "broken_schema", "replace_db"):
+                 "broken_schema", "replace_db", "chain_no_stop",
+                 "stop_not_last", "unknown_intermediate",
+                 "missing_finish_intermediate", "incomplete_intermediate"):
         expect_rejection(mode)
 
     pinned_identity = ["--arg", "model", "openrouter/stealth/ox-alpha",
@@ -330,6 +406,66 @@ with tempfile.TemporaryDirectory(prefix="orch-opencode-durable-") as tmp:
     expect_sanitized("negative_tokens", {"output": 22}, 0.0123)
     expect_sanitized("nan_cost", {"input": 11, "output": 22}, None)
     expect_sanitized("inf_cost", {"input": 11, "output": 22}, None)
+
+    case, db, fake = make_fixture(root, "pre_launch_busy")
+    locked = sqlite3.connect(db)
+    locked.isolation_level = None
+    locked.execute("BEGIN EXCLUSIVE")
+    completed, receipt, launches = run_runner(
+        case, db, fake, "pre_launch_busy", 30)
+    assert completed.returncode == 2, (
+        completed.returncode, completed.stdout, completed.stderr)
+    assert not receipt.exists()
+    assert launches == 0, launches
+    locked.execute("ROLLBACK")
+    locked.close()
+    completed, receipt, launches = run_runner(
+        case, db, fake, "pre_launch_busy", 30)
+    assert completed.returncode == 0, completed.stderr
+    assert launches == 1, launches
+    retried = json.loads(receipt.read_text())
+    assert retried["text"] == TEXT
+    assert retried["launch"]["count"] == 1
+    assert retried["launch"]["outcome"] == "exited"
+
+    case, db, fake = make_fixture(root, "persistent_busy")
+    held = sqlite3.connect(db)
+    held.isolation_level = None
+    held.execute("BEGIN EXCLUSIVE")
+    for attempt in range(2):
+        completed, receipt, launches = run_runner(
+            case, db, fake, "persistent_busy", 30)
+        assert completed.returncode == 2, (
+            attempt, completed.returncode, completed.stderr)
+        assert not receipt.exists()
+        assert launches == 0, (attempt, launches)
+    held.execute("ROLLBACK")
+    held.close()
+
+    case, db, fake = make_fixture(root, "post_launch_busy")
+    trigger = case / "trigger.fifo"
+    ready = case / "ready.fifo"
+    release = case / "release.fifo"
+    for fifo in (trigger, ready, release):
+        os.mkfifo(fifo)
+    holder = subprocess.Popen(
+        [sys.executable, "-c",
+         DB_HOLDER, str(trigger), str(ready), str(release), str(db)],
+        stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL)
+    try:
+        completed, receipt, launches = run_runner(
+            case, db, fake, "post_launch_busy", 30,
+            extra_env={"FAKE_TRIGGER_FIFO": str(trigger),
+                       "FAKE_READY_FIFO": str(ready)})
+        assert completed.returncode == 1, (
+            completed.returncode, completed.stdout, completed.stderr)
+        assert not receipt.exists()
+        assert launches == 1, launches
+    finally:
+        with open(release, "wb") as handle:
+            handle.write(b"go")
+        assert holder.wait(timeout=45) == 0
 
     case, db, fake = make_fixture(root, "stale_receipt")
     stale = case / "receipt.json"
@@ -390,6 +526,16 @@ with tempfile.TemporaryDirectory(prefix="orch-opencode-durable-") as tmp:
             "BIN", "run", "--session", SESSION, "--format", "json",
             "--model", "p/m", "--agent", "build", "prompt"]
 
+    uncoded = sqlite3.OperationalError("database is locked")
+    assert not durable._baseline_busy(uncoded)
+    assert not durable._baseline_busy(RuntimeError("database is locked"))
+    corrupt = sqlite3.OperationalError("file is corrupted")
+    corrupt.sqlite_errorcode = sqlite3.SQLITE_CORRUPT
+    assert not durable._baseline_busy(corrupt)
+    masked = sqlite3.OperationalError("extended busy")
+    masked.sqlite_errorcode = sqlite3.SQLITE_BUSY | (5 << 8)
+    assert durable._baseline_busy(masked)
+
     probe = root / "probe.sqlite"
     probe.write_bytes(b"alpha")
     first = durable._db_evidence(probe)
@@ -405,8 +551,13 @@ with tempfile.TemporaryDirectory(prefix="orch-opencode-durable-") as tmp:
     assert durable._db_evidence(probe)["shm_exists"] is True
 
 print("OPENCODE DURABLE SELFCHECK: OK "
-      "(1 timeout recovery, 1 normal-exit parity, 1 descendant-hold termination, "
-      "13 fail-closed incl. pinned route identity/variant conformance, "
+      "(1 timeout recovery, 1 normal-exit parity, 1 multi-tool chain recovery, "
+      "1 descendant-hold termination, "
+      "18 fail-closed incl. pinned route identity/variant conformance "
+      "and ordered-chain rejections, "
       "6 usage/cost sanitization recoveries, "
+      "1 pre-launch busy exit-2 with single frozen-argv retry recovery, "
+      "1 persistent-busy double stop, 1 post-launch busy launch guard, "
+      "busy-classifier negatives, "
       "window+identity guard drives, route passthrough, "
       "pre-launch fresh receipt, argv/evidence units)")

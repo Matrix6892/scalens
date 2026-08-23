@@ -274,7 +274,7 @@ def _sha256(value, name):
     return value
 
 
-def validate_attempt(receipt):
+def validate_attempt(receipt, packet=None):
     """Validate a Sol-built receipt against durable per-actor evidence."""
     if not isinstance(receipt, dict) or set(receipt) != set(ATTEMPT_FIELDS):
         raise ValueError("AttemptReceipt has unknown or missing fields")
@@ -350,6 +350,12 @@ def validate_attempt(receipt):
     if isinstance(wall_s, bool) or not isinstance(wall_s, (int, float)) or wall_s < 0:
         raise ValueError("usage.wall_s must be a non-negative number")
     _nonempty(receipt["result"], "result")
+    if packet is not None:
+        validate_packet(packet)
+        if receipt["packet_id"] != packet["packet_id"]:
+            raise ValueError(
+                f"AttemptReceipt packet_id {receipt['packet_id']!r} does not match "
+                f"Work Packet packet_id {packet['packet_id']!r}")
     return {"valid": True, "receipt_digest": digest(receipt)}
 
 
@@ -499,6 +505,7 @@ def main(argv=None):
     receipt_cmd.add_argument("--prior-conflicts", type=int, default=0)
     attempt_cmd = sub.add_parser("validate-attempt")
     attempt_cmd.add_argument("receipt")
+    attempt_cmd.add_argument("--packet")
     policy_cmd = sub.add_parser("policy")
     policy_cmd.add_argument("signals")
     args = parser.parse_args(argv)
@@ -515,7 +522,8 @@ def main(argv=None):
             result = validate_understanding(
                 read_json(args.receipt), read_json(args.packet), args.prior_conflicts)
         elif args.command == "validate-attempt":
-            result = validate_attempt(read_json(args.receipt))
+            packet = read_json(args.packet) if args.packet else None
+            result = validate_attempt(read_json(args.receipt), packet)
         else:
             result = understanding_policy(read_json(args.signals))
     except (OSError, ValueError, json.JSONDecodeError) as exc:

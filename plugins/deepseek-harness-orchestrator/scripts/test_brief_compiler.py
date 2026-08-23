@@ -1,7 +1,9 @@
 #!/usr/bin/env python3
 """Deterministic self-check for adaptive briefing contracts."""
 
+import contextlib
 import copy
+import io
 import json
 import os
 import sys
@@ -190,6 +192,54 @@ check("accepted attempt rejects a failed gate", rejects(lambda: brief.validate_a
 invented_understanding = copy.deepcopy(attempt)
 invented_understanding["invocation_plan"]["understanding_policy"] = "skip"
 check("skipped understanding rejects an invented digest", rejects(lambda: brief.validate_attempt(invented_understanding)))
+
+
+def run_cli(argv):
+    stdout = io.StringIO()
+    stderr = io.StringIO()
+    try:
+        with contextlib.redirect_stdout(stdout), contextlib.redirect_stderr(stderr):
+            code = brief.main(argv)
+    except SystemExit as exc:
+        return exc.code, stdout.getvalue(), stderr.getvalue()
+    return code, stdout.getvalue(), stderr.getvalue()
+
+
+legacy_result = {"valid": True, "receipt_digest": brief.digest(attempt)}
+check("attempt validates against its own matching packet",
+      brief.validate_attempt(attempt, PACKET) == legacy_result)
+
+foreign_attempt = copy.deepcopy(attempt)
+foreign_attempt["packet_id"] = "pilot-2"
+check("attempt rejects a foreign packet_id",
+      rejects(lambda: brief.validate_attempt(foreign_attempt, PACKET)))
+
+mismatched_id_packet = {"schema_version": 99, "packet_id": PACKET["packet_id"]}
+check("attempt rejects a structurally invalid packet even with matching id",
+      rejects(lambda: brief.validate_attempt(attempt, mismatched_id_packet)))
+
+with tempfile.TemporaryDirectory() as cli_tmp:
+    cli_dir = Path(cli_tmp)
+    receipt_path = cli_dir / "receipt.json"
+    foreign_receipt_path = cli_dir / "foreign-receipt.json"
+    packet_path = cli_dir / "packet.json"
+    receipt_path.write_text(json.dumps(attempt), encoding="utf-8")
+    foreign_receipt_path.write_text(json.dumps(foreign_attempt), encoding="utf-8")
+    packet_path.write_text(json.dumps(PACKET), encoding="utf-8")
+
+    cli_code, cli_out, cli_err = run_cli([
+        "validate-attempt", str(receipt_path), "--packet", str(packet_path)])
+    check("--packet CLI routes a matching packet to acceptance",
+          cli_code == 0 and json.loads(cli_out) == legacy_result and cli_err == "")
+
+    cli_code, cli_out, cli_err = run_cli([
+        "validate-attempt", str(foreign_receipt_path), "--packet", str(packet_path)])
+    check("--packet CLI fails a mismatched packet_id without stdout payload",
+          cli_code == 1 and cli_out == "" and "does not match" in cli_err)
+
+    bare_code, bare_out, bare_err = run_cli(["validate-attempt", str(receipt_path)])
+    check("bare validate-attempt keeps the legacy result and digest",
+          bare_code == 0 and json.loads(bare_out) == legacy_result and bare_err == "")
 
 skeleton = brief.understanding_skeleton(PACKET)
 check("skeleton has the exact UNDERSTANDING_FIELDS shape",
