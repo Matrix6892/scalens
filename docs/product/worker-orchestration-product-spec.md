@@ -1,8 +1,9 @@
 # Worker Orchestration — Product Requirements Document (PRD)
 
 **Статус:** канонический PRD accepted v4 через Intent Amendments 0001–0003;
-Preview и bounded P00 proof components реализованы, H1 остаётся planning-only
-**Дата среза:** 2026-08-22
+Preview, bounded P00 proof components и current-Orch learning precursor
+реализованы, H1 остаётся planning-only
+**Дата среза:** 2026-08-24
 
 **Для кого этот документ:** product owner и любой новый участник, которому
 нужно проверить, что мы одинаково понимаем пользу, MVP и направление роста.
@@ -599,6 +600,19 @@ Lesson → Active Policy/Solution`. Ни Worker, ни Critic, ни optimizer н�
 routes/topologies исследуются отдельно; основную пользовательскую работу нельзя
 ухудшать ради получения удобной ошибки.
 
+Текущий Orch уже реализует ограниченный предшественник этой цепочки. Его
+локальный skill-протокол явно выполняет `record → select → prepare Brief →
+AttemptReceipt → Sol verdict → settle`: сохраняет и хорошие, и пустые, и
+отклонённые попытки; перед похожей делегацией выбирает до трёх Candidate
+Lessons только из того же deployment/owner/project/policy и exact
+model/harness-release scope; затем digest-ами связывает selection, packet,
+staged skills, принятый UnderstandingReceipt, exact route и AttemptReceipt.
+Это помогает не терять ошибки и не подмешивать чужой опыт. Запись ничего не
+активирует. Статус `active` в текущем JSON registry означает лишь
+selection-eligible bounded Candidate Lesson trial — не Validated Lesson, не
+Active Policy, не routing promotion и не GEPA. Enforcement пока принадлежит
+single-user host/skill protocol, а не H1 scheduler или Rust `AccessContext`.
+
 Похожие задачи считаются сопоставимыми не потому, что у них похожие слова или
 один repository, а потому что у них похожи критерии успеха и поверхности
 ошибок. Повторяющиеся outcomes могут породить Candidate Lesson. Для него нужны
@@ -1091,7 +1105,7 @@ abstraction или property suite и может удалить ceremony. Для 
 
 | Состояние | Что уже получает пользователь | Что сознательно ещё не обещаем | Почему архитектура не упирается в потолок |
 | --- | --- | --- | --- |
-| **Сейчас: accepted v4 + bounded P00 proof** | Accepted IA-0001–0003, Session Command Center Preview, accepted real repeat через bounded `orch p00` с проверенным локальным commit и Closure, evidence/review/local-Git contracts и текущий Orch substrate | Product Alignment/model/Critic/Sol stages остаются внешними; H00/H1 runtime, полный Git Autopilot, deploy и learning promotion не реализованы; P00 не удовлетворяет ни одному S00–S10 | Intent, session, authority, context и adapter contracts разделены; N-level topology использует существующие route/packet/capsule/receipt contracts |
+| **Сейчас: accepted v4 + bounded P00/current-Orch proofs** | Accepted IA-0001–0003, Session Command Center Preview, accepted real repeat через bounded `orch p00` с проверенным локальным commit и Closure, evidence/review/local-Git contracts и namespaced current-Orch `record/select/prepare/settle` seam с explicit Sol activation только для bounded Candidate Lesson trials | Product Alignment/model/Critic/Sol stages остаются внешними; Rust scheduler enforcement, H00/H1 runtime, полный S08 lifecycle `Validated Lesson → Active Policy`, GEPA/routing promotion, Git Autopilot и deploy не реализованы; P00/current seam не удовлетворяют S00–S10 | Current bootstrap receipts сохраняют digest/namespace provenance для будущего import; H1 заменяет, а не дублирует H0 activation authority |
 | **MVP: session-aware local closed loop** | Один local user/project получает session/workstream command center → deliberate alignment → plan → walking skeleton/contracts → project baseline/Context Capsule → Workers → critique/Sol → Git/preview/undo → closure/learning evidence | Cloud/team/mobile sync, production deploy, cross-project learning, автоматический rewrite frameworks | Project, Session, Intent, Context, model, harness, Cell, Skill, EvidenceStore, Effect и Policy Laboratory seams сменны; session registry не зависит от одного provider |
 | **Надёжный self-service local product** | Самостоятельные установка/обновление/recovery, несколько изолированных проектов, incremental audits, richer activity/economics/search UI, больше доказанных routes | Общая память команды и скрытая отправка evidence в cloud | Project/tenant/policy namespaces уже существуют; новые adapters/candidates не меняют Plan/Brief/Acceptance |
 | **Team product** | Авторизованная общая работа, tenant isolation, encryption/keys, роли, audit, retention/delete/export, optional явное cross-project learning | Автоматический обмен приватными уроками и authority у optimizer | Local backend заменяется deployment/storage adapter; старые artifacts мигрируются versioned, а local mode остаётся поддержан |

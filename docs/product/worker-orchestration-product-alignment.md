@@ -9,6 +9,12 @@ P00 и H1 оставались planning-only; отдельная authority 2026-
 **Operational evidence:** 2026-08-23 принят один real repeat через bounded
 `orch p00`: проверенный локальный commit и Closure без primary/remote effects.
 Это подтверждает P00, но не изменяет accepted intent и не разрешает H1.
+**Operational authority 2026-08-23:** отдельная явная инструкция Product Owner
+разрешила текущему Orch skill всегда записывать material Sol-adjudicated
+delegation attempts и перед новым Brief выбирать уже отдельно активированные
+scoped Candidate Lessons. Она не разрешает auto-activation, routing/policy
+promotion, cross-project learning, H1/S08 или GEPA. Это operational note, а не
+Intent Amendment: accepted product meaning не изменился.
 **Читатель:** product owner, Sol и любой новый planner, которому нужно сначала
 понять, какой продукт строится, а уже затем проектировать его реализацию.
 **Действие после чтения:** новый planner проверяет, что предлагаемая работа
