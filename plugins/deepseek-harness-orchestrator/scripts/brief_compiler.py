@@ -21,6 +21,8 @@ BRIEF_VERSION = "orch-brief-v2"
 PACKET_VERSION = 1
 UNDERSTANDING_STATUSES = {"aligned", "needs_context", "conflict"}
 ATTEMPT_STATUSES = {"accepted_first_pass", "accepted_after_rework", "rejected"}
+BOUNDARY_RELATIONS = {"consumes", "provides", "changes"}
+BOUNDARY_FIELDS = {"contract_id", "relation", "evidence", "oracle_index"}
 FORBIDDEN_PACKET_KEYS = {
     "provider", "model", "harness", "reasoning", "agent_mode", "tools_mode"
 }
@@ -57,6 +59,9 @@ DELIVERABLE_ORACLE = re.compile(
 IRRELEVANT_ORACLE = re.compile(
     r"^acceptance_oracles\[(\d+)\]\s*->\s*irrelevant\s*:\s*(.+)$"
 )
+BOUNDARY_ORACLE = re.compile(
+    r"^boundary_contracts\[(\d+)\]\s*->\s*acceptance_oracles\[(\d+)\]\s*:\s*(.+)$"
+)
 
 
 def canonical_json(value) -> str:
@@ -65,6 +70,15 @@ def canonical_json(value) -> str:
 
 def digest(value) -> str:
     return hashlib.sha256(canonical_json(value).encode()).hexdigest()
+
+
+def packet_context_digest(packet) -> str:
+    context = packet["context_plan"]
+    boundaries = packet.get("boundary_contracts", [])
+    return digest(
+        {"context_plan": context, "boundary_contracts": boundaries}
+        if boundaries else context
+    )
 
 
 def _nonempty(value, name):
@@ -79,6 +93,18 @@ def _string_list(value, name):
     return [v.strip() for v in value]
 
 
+def _packet_text(value, name):
+    value = _nonempty(value, name)
+    if "\n" in value or "\r" in value or "```" in value:
+        raise ValueError(f"{name} must not inject Markdown structure")
+    return value
+
+
+def _packet_string_list(value, name):
+    values = _string_list(value, name)
+    return [_packet_text(item, f"{name}[{index}]") for index, item in enumerate(values)]
+
+
 def validate_packet(packet):
     if not isinstance(packet, dict):
         raise ValueError("Work Packet must be an object")
@@ -91,21 +117,41 @@ def validate_packet(packet):
         if field not in packet:
             raise ValueError(f"Work Packet missing {field}")
     for field in ("packet_id", "task_family", "outcome"):
-        _nonempty(packet[field], field)
+        _packet_text(packet[field], field)
     for field in ("deliverables", "non_goals", "constraints", "acceptance_oracles", "stop_conditions"):
-        _string_list(packet[field], field)
+        _packet_string_list(packet[field], field)
     context = packet["context_plan"]
     if not isinstance(context, dict):
         raise ValueError("context_plan must be an object")
     if set(context) != {"must_know", "may_discover", "excluded", "relevant_failures"}:
         raise ValueError("context_plan must contain must_know, may_discover, excluded, relevant_failures")
     for field, value in context.items():
-        _string_list(value, f"context_plan.{field}")
+        _packet_string_list(value, f"context_plan.{field}")
+    boundaries = packet.get("boundary_contracts", [])
+    if not isinstance(boundaries, list):
+        raise ValueError("boundary_contracts must be a list")
+    contract_ids = set()
+    for index, boundary in enumerate(boundaries):
+        prefix = f"boundary_contracts[{index}]"
+        if not isinstance(boundary, dict) or set(boundary) != BOUNDARY_FIELDS:
+            raise ValueError(f"{prefix} must contain contract_id, relation, evidence, oracle_index")
+        contract_id = _packet_text(boundary["contract_id"], f"{prefix}.contract_id")
+        if contract_id in contract_ids:
+            raise ValueError(f"duplicate boundary contract_id: {contract_id}")
+        contract_ids.add(contract_id)
+        relation = _packet_text(boundary["relation"], f"{prefix}.relation")
+        if relation not in BOUNDARY_RELATIONS:
+            raise ValueError(f"{prefix}.relation must be consumes, provides, or changes")
+        _packet_text(boundary["evidence"], f"{prefix}.evidence")
+        oracle_index = boundary["oracle_index"]
+        if (isinstance(oracle_index, bool) or not isinstance(oracle_index, int)
+                or oracle_index < 0 or oracle_index >= len(packet["acceptance_oracles"])):
+            raise ValueError(f"{prefix}.oracle_index must reference an acceptance oracle")
     authority = packet["authority"]
     if not isinstance(authority, dict) or set(authority) != {"acceptance_owner", "worker_may_decide"}:
         raise ValueError("authority must contain acceptance_owner and worker_may_decide")
-    _nonempty(authority["acceptance_owner"], "authority.acceptance_owner")
-    _string_list(authority["worker_may_decide"], "authority.worker_may_decide")
+    _packet_text(authority["acceptance_owner"], "authority.acceptance_owner")
+    _packet_string_list(authority["worker_may_decide"], "authority.worker_may_decide")
     lessons = packet.get("candidate_lessons", [])
     if not isinstance(lessons, list) or len(lessons) > 3:
         raise ValueError("candidate_lessons must contain at most 3 entries")
@@ -113,7 +159,7 @@ def validate_packet(packet):
         if not isinstance(lesson, dict):
             raise ValueError(f"candidate_lessons[{index}] must be an object")
         for field in ("version", "cause", "falsifier", "holdout", "expiry", "rollback"):
-            _nonempty(lesson.get(field), f"candidate_lessons[{index}].{field}")
+            _packet_text(lesson.get(field), f"candidate_lessons[{index}].{field}")
     return packet
 
 
@@ -163,6 +209,8 @@ def understanding_policy(signals):
 
 def validate_understanding(receipt, packet, conflict_count=0):
     validate_packet(packet)
+    if isinstance(conflict_count, bool) or not isinstance(conflict_count, int) or conflict_count < 0:
+        raise ValueError("prior conflict count must be a non-negative integer")
     if not isinstance(receipt, dict) or set(receipt) != set(UNDERSTANDING_FIELDS):
         raise ValueError("UnderstandingReceipt has unknown or missing fields")
     if "score" in receipt:
@@ -181,9 +229,11 @@ def validate_understanding(receipt, packet, conflict_count=0):
 
     covered_deliverables = set()
     covered_oracles = set()
+    covered_boundaries = set()
     for index, item in enumerate(receipt["verification_plan"]):
         mapping = DELIVERABLE_ORACLE.fullmatch(item)
         irrelevant = IRRELEVANT_ORACLE.fullmatch(item)
+        boundary = BOUNDARY_ORACLE.fullmatch(item)
         if mapping:
             deliverable_index, oracle_index = map(int, mapping.group(1, 2))
             observation = mapping.group(3).strip()
@@ -196,6 +246,24 @@ def validate_understanding(receipt, packet, conflict_count=0):
                 raise ValueError(f"verification_plan[{index}] must state an observation, not a shell command")
             covered_deliverables.add(deliverable_index)
             covered_oracles.add(oracle_index)
+        elif boundary:
+            boundary_index, oracle_index = map(int, boundary.group(1, 2))
+            observation = boundary.group(3).strip()
+            boundaries = packet.get("boundary_contracts", [])
+            if boundary_index >= len(boundaries):
+                raise ValueError(f"verification_plan[{index}] references an unknown boundary contract")
+            if oracle_index >= len(packet["acceptance_oracles"]):
+                raise ValueError(f"verification_plan[{index}] references an unknown acceptance oracle")
+            if oracle_index != boundaries[boundary_index]["oracle_index"]:
+                raise ValueError(
+                    f"verification_plan[{index}] must use the boundary contract's frozen acceptance oracle")
+            if boundary_index in covered_boundaries:
+                raise ValueError(f"verification_plan[{index}] maps a boundary contract more than once")
+            if (observation == packet["acceptance_oracles"][oracle_index]
+                    or any(token in observation for token in ("&&", "||", ";", "`", "$("))):
+                raise ValueError(f"verification_plan[{index}] must state an observation, not a shell command")
+            covered_boundaries.add(boundary_index)
+            covered_oracles.add(oracle_index)
         elif irrelevant:
             oracle_index = int(irrelevant.group(1))
             if oracle_index >= len(packet["acceptance_oracles"]):
@@ -204,19 +272,21 @@ def validate_understanding(receipt, packet, conflict_count=0):
         else:
             raise ValueError(
                 f"verification_plan[{index}] must map a deliverable to an acceptance oracle "
-                "or mark an oracle irrelevant"
+                "or boundary contract, or mark an oracle irrelevant"
             )
     if status == "aligned":
         missing_deliverables = set(range(len(packet["deliverables"]))) - covered_deliverables
         missing_oracles = set(range(len(packet["acceptance_oracles"]))) - covered_oracles
-        if missing_deliverables or missing_oracles:
-            raise ValueError("aligned receipt must cover every deliverable and acceptance oracle")
+        missing_boundaries = set(range(len(packet.get("boundary_contracts", [])))) - covered_boundaries
+        if missing_deliverables or missing_oracles or missing_boundaries:
+            raise ValueError(
+                "aligned receipt must cover every deliverable, boundary contract and acceptance oracle")
     return {
         "valid": True,
         "execute": status == "aligned",
         "stop_branch": status != "aligned" and conflict_count >= 1,
         "status": status,
-        "receipt_digest": digest(receipt),
+        "receipt_digest": digest({"packet_id": packet["packet_id"], "receipt": receipt}),
     }
 
 
@@ -289,6 +359,8 @@ def validate_attempt(receipt, packet=None):
         raise ValueError("AttemptReceipt invocation_plan has unknown or missing fields")
     for field in INVOCATION_FIELDS[:7]:
         _nonempty(invocation[field], f"invocation_plan.{field}")
+    if invocation["brief_version"] != BRIEF_VERSION:
+        raise ValueError(f"invocation_plan.brief_version must be {BRIEF_VERSION}")
     for field in ("context_digest", "skill_digest"):
         _sha256(invocation[field], f"invocation_plan.{field}")
     policy = invocation["understanding_policy"]
@@ -356,6 +428,11 @@ def validate_attempt(receipt, packet=None):
             raise ValueError(
                 f"AttemptReceipt packet_id {receipt['packet_id']!r} does not match "
                 f"Work Packet packet_id {packet['packet_id']!r}")
+        if (packet.get("boundary_contracts")
+                and invocation["understanding_policy"] != "required"):
+            raise ValueError("a Work Packet with boundary_contracts requires understanding")
+        if invocation["context_digest"] != packet_context_digest(packet):
+            raise ValueError("AttemptReceipt context_digest does not bind the Work Packet context")
     return {"valid": True, "receipt_digest": digest(receipt)}
 
 
@@ -368,12 +445,20 @@ def compile_brief(packet, manifest, route_id, skills, understanding_signals,
     validate_packet(packet)
     route = load_route(manifest, route_id)
     policy = understanding_policy(understanding_signals)
+    boundaries = packet.get("boundary_contracts", [])
+    if boundaries:
+        policy = {
+            "policy": "required",
+            "reasons": sorted(
+                {"boundary_contract"}
+                | {reason for reason in policy["reasons"] if reason in REQUIRED_GATE_SIGNALS}),
+        }
     skills = _string_list(skills, "skills")
     required = set(route["capability_profile"]["requiredSkills"])
     if not required.issubset(skills):
         raise ValueError("route is missing required skills: " + ", ".join(sorted(required - set(skills))))
     if skills_root is not None:
-        preflight_skills(sorted(required), skills_root)
+        preflight_skills(skills, skills_root)
 
     stable = {
         "brief_version": BRIEF_VERSION,
@@ -401,7 +486,7 @@ def compile_brief(packet, manifest, route_id, skills, understanding_signals,
     }
     context = packet["context_plan"]
     stable_text = canonical_json(stable)
-    context_digest = digest(context)
+    context_digest = packet_context_digest(packet)
     skill_digest = digest(skills)
     lines = [
         "# Orch Adaptive Brief",
@@ -434,6 +519,9 @@ def compile_brief(packet, manifest, route_id, skills, understanding_signals,
         ("Restate the observable effect and intended use. Map every deliverables[i] "
          "to acceptance_oracles[n] with the expected observation; cover every oracle "
          "or mark it irrelevant with a Brief-backed reason."
+         + (" Map every boundary_contracts[i] to its frozen acceptance_oracles[n]; "
+            "a missing, contradictory or newly discovered boundary requires context or stop, not a guess."
+            if boundaries else "")
          if policy["policy"] == "required" else "Proceed under the frozen oracles."),
         "",
         "## Candidate Lessons",
@@ -454,6 +542,14 @@ def compile_brief(packet, manifest, route_id, skills, understanding_signals,
         "",
         "### Constraints",
         _bullets(packet["constraints"]),
+    ]
+    if boundaries:
+        lines.extend([
+            "",
+            "### Boundary contracts",
+            _bullets([canonical_json(boundary) for boundary in boundaries]),
+        ])
+    lines.extend([
         "",
         "### Acceptance oracles",
         _bullets(packet["acceptance_oracles"]),
@@ -465,7 +561,7 @@ def compile_brief(packet, manifest, route_id, skills, understanding_signals,
         "",
         "### Stop conditions (immutable)",
         _bullets(packet["stop_conditions"]),
-    ]
+    ])
     markdown = "\n".join(lines) + "\n"
     return {
         "schema_version": 1,

@@ -70,6 +70,17 @@ prefer one deep module over pass-through layers. Every technical directive
 carries its observable reason, scope and verification or cites an existing
 repository contract.
 
+When a packet crosses a real component or project boundary, add only the
+relevant `boundary_contracts`: stable `contract_id`, packet relation
+`consumes | provides | changes`, exact source/evidence handle and a Sol-frozen
+`oracle_index`. Omit the field for an internal change that crosses no boundary.
+The UnderstandingReceipt must map every supplied boundary to that exact oracle.
+A missing, contradictory or newly discovered boundary returns `needs_context`
+before execution or a stop during execution; a Worker never guesses or invents
+the contract. A `changes` relation needs a discriminating consumer-facing gate.
+This is an optional Work Packet view, not a registry, service or second source
+of contract truth.
+
 ## Harness mode routing
 
 - Headless `native` is proven as `standard-equivalent` for planning, research
@@ -95,8 +106,10 @@ skip it when no material trigger applies. Validate the shape with
 `brief_compiler.py validate-understanding --packet <work-packet>`.
 `orch-brief-v2` requires the Worker to restate the observable effect and
 intended use, map every deliverable to a frozen acceptance oracle, and cover or
-Brief-justify the irrelevance of every oracle. Pro judges semantic alignment,
-and Sol returns `accept | rebrief | stop`; after one rebrief, a second mismatch
+Brief-justify the irrelevance of every oracle. When `boundary_contracts` are
+present it also requires an exact boundary-to-frozen-oracle mapping. Pro judges
+semantic alignment, and Sol returns `accept | rebrief | stop`; after one
+rebrief, a second mismatch
 stops the branch. Execution is a separate attempt bound to the accepted receipt
 digest. Never show routine paraphrases to the user; a genuinely new product
 decision still returns to the owner. Completion without fresh Sol-owned gate

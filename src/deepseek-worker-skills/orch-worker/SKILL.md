@@ -25,6 +25,7 @@ only and return one JSON `UnderstandingReceipt`:
   "conflicts": ["..."],
   "verification_plan": [
     "deliverables[0] -> acceptance_oracles[1]: expected observable evidence",
+    "boundary_contracts[0] -> acceptance_oracles[1]: expected consumer-visible evidence",
     "acceptance_oracles[2] -> irrelevant: reason grounded in the Brief"
   ],
   "first_action": "first planned execution action"
@@ -34,10 +35,13 @@ only and return one JSON `UnderstandingReceipt`:
 Do not add a confidence score, copy the Brief, answer with generic assent or
 propose a shell command as an oracle. Use `aligned` only when the observable
 effect, intended use, boundaries and frozen oracle coverage agree with the
-Brief. Every deliverable and oracle must be covered; an irrelevant oracle needs
-a Brief-backed reason. Use `needs_context` when a fact is missing and `conflict`
-when two requirements cannot both hold. Do not start implementation in the
-understanding attempt. Sol may rebrief once; a second mismatch stops the branch.
+Brief. Every deliverable, supplied boundary contract and oracle must be covered;
+each boundary uses the exact frozen oracle named by its packet entry. An
+irrelevant oracle needs a Brief-backed reason. Use `needs_context` when a fact
+or boundary is missing and record that missing dependency in `conflicts`; use
+`conflict` when two requirements cannot both hold. Do not start implementation
+in the understanding attempt. Sol may rebrief once; a second mismatch stops the
+branch.
 
 ## During execution
 
@@ -45,6 +49,10 @@ understanding attempt. Sol may rebrief once; a second mismatch stops the branch.
 - Change only the writable surface named by the Brief.
 - Stop for a new product decision, a medical/business meaning change, missing
   authority, failed safety boundary or an oracle that cannot be run.
+- Treat a boundary's source/evidence handle as authoritative. Preserve
+  `consumes` and `provides`; for `changes`, run the frozen consumer-facing gate.
+  Stop instead of guessing when execution reveals an undocumented or
+  contradictory boundary.
 - Run the assigned deterministic oracle. A self-review is not acceptance.
 - Treat completion without fresh Sol-owned GateBundle evidence as `unverified`.
 - Do not read credentials or broaden permissions. Do not commit, push, deploy,

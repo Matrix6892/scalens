@@ -18,6 +18,12 @@ backlog. Product intent belongs in `README.md`; task-specific reading starts at
   Required understanding now covers observable effect/use, every deliverable
   and every frozen acceptance oracle before execution. Completion without a
   fresh external GateBundle remains `unverified`.
+- Work Packets now have a backward-compatible optional `boundary_contracts`
+  view for real component edges: stable contract identity, packet relation,
+  exact evidence handle and frozen oracle. The compiler binds it into context,
+  and an aligned UnderstandingReceipt must cover every supplied boundary.
+  Internal changes add nothing; unknown or contradictory boundaries stop
+  instead of becoming model-specific folklore.
 - The current Worker substrate is exact DeepSeek Harness `dsh-v0.1.0-rc.7` at
   commit `99f6f02fecdb7dff40c3fbc9470f5907c29f74ca`. Pro/max orchestration,
   Flash/max foreground subworkers, headless native standard-equivalent and

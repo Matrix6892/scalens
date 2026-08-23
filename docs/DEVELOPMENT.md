@@ -65,11 +65,15 @@ plugins/deepseek-harness-orchestrator/  Orch's canonical orchestration plugin, c
 
 1. Sol freezes a host-neutral Work Packet and chooses a proven route from
    `plugins/deepseek-harness-orchestrator/assets/capability-profiles.json`.
+   A packet that crosses a real component edge includes only its optional
+   evidence-backed `boundary_contracts`; an internal change omits them.
 2. `brief_compiler.py` emits a deterministic recipient Brief: stable
    cacheable protocol first, bounded context and lessons next, task data last.
 3. New, interdisciplinary, medical/business or externally effective work
    passes an UnderstandingReceipt before execution. A mechanical verified
-   repeat may skip it.
+   repeat may skip it. Every supplied boundary maps to its Sol-frozen oracle;
+   an unknown or contradictory boundary blocks execution instead of being
+   guessed by the Worker.
 4. The connector stages only curated cell-local skills and runs exact RC7
    under the pinned `nono` credential proxy. Native is standard-equivalent;
    code is PTC-equivalent; other DSH UI modes remain unproven headlessly.

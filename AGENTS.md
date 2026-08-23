@@ -118,7 +118,12 @@ overrides them.
   or compensation, exact Worker/model/harness identity, declared authority and
   evidence provenance. The current implementation Worker may not author its own
   GateBundle; freeze its transitive inputs and run final validation from a
-  Sol-owned workspace outside the Worker Workspace.
+  Sol-owned workspace outside the Worker Workspace. When a Work Packet crosses
+  a component boundary, its optional `boundary_contracts` bind only the stable
+  contract ID, `consumes | provides | changes` relation, exact evidence handle
+  and Sol-frozen oracle; omit them for internal changes. Every executing actor
+  maps each supplied boundary to that oracle in its UnderstandingReceipt and
+  stops rather than guessing an undocumented or contradictory boundary.
 - Build material behavior through one executable walking skeleton with visible
   boundary fakes and consumer contracts before parallel real modules. Fakes
   never satisfy final eligibility for a Product-Owner-accepted `real_required`
