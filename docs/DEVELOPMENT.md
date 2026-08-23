@@ -56,31 +56,48 @@ docs/architecture/                   future-product contracts and build plan
 docs/product/                        Product Alignment and PRD
 docs/research/                       source evidence loaded only when relevant
 scripts/                             bootstrap, validation and activation
-config/nono/                         pinned DeepSeek Worker Cell policy
+config/nono/                         pinned provider-specific Worker Cell policies
 src/deepseek-worker-skills/          cell-staged support skills, separate from Delegate Opus
-plugins/deepseek-harness-orchestrator/  Orch's canonical orchestration plugin, confidence validator/self-check and current DeepSeek substrate
+plugins/deepseek-harness-orchestrator/  Orch's canonical orchestration plugin, learning/fallback validators and current Worker adapters
 ```
 
-## Current Orch → DeepSeek flow
+## Current Orch Worker flow
 
-1. Sol freezes a host-neutral Work Packet and chooses a proven route from
+1. Sol freezes a host-neutral CurrentOrchBriefInputV1 and chooses a proven route from
    `plugins/deepseek-harness-orchestrator/assets/capability-profiles.json`.
    A packet that crosses a real component edge includes only its optional
    evidence-backed `boundary_contracts`; an internal change omits them.
-2. `brief_compiler.py` emits a deterministic recipient Brief: stable
-   cacheable protocol first, bounded context and lessons next, task data last.
+2. `delegation_cycle.py prepare` requires exact `runtime_host_route_id`, calls
+   the namespaced selector and then `brief_compiler.py`. Its
+   `LessonSelectionReceipt` and `PreparedDelegation` bind selection, resolved
+   input, route manifest, actual staged `SKILL.md` bytes and — for execution —
+   the accepted UnderstandingReceipt digest. The Brief keeps stable cacheable
+   protocol first, bounded context and lessons next, task data last.
 3. New, interdisciplinary, medical/business or externally effective work
    passes an UnderstandingReceipt before execution. A mechanical verified
    repeat may skip it. Every supplied boundary maps to its Sol-frozen oracle;
    an unknown or contradictory boundary blocks execution instead of being
    guessed by the Worker.
-4. The connector stages only curated cell-local skills and runs exact RC7
-   under the pinned `nono` credential proxy. Native is standard-equivalent;
-   code is PTC-equivalent; other DSH UI modes remain unproven headlessly.
+4. The connector stages only curated cell-local skills and runs an exact
+   manifest route. DSH RC7 uses the pinned `nono` credential proxy; native is
+   standard-equivalent and code is PTC-equivalent. OpenCode CLI `1.18.21` is a
+   second durable adapter for isolated cells, not a claim of equivalent
+   credential containment.
 5. Sol validates deterministic gates, an independent Critic and a per-actor
-   AttemptReceipt from durable session logs. The Worker cannot accept itself.
-6. One adjudicated outcome may enter the local confidence ledger, but cannot
-   mutate prompts, routes or policy.
+   AttemptReceipt from durable session logs. `delegation_cycle.py settle`
+   accepts only the matching PreparedDelegation plus Sol event and records
+   accepted, rejected and zero-delivery attempts. The Worker cannot accept
+   itself; exact settlement replay is idempotent, while rework needs a fresh
+   prepare/session.
+6. Every adjudicated outcome enters the local ledger before another Brief.
+   `route_fallback.py` may then propose one proven single-axis alternative for
+   a typed zero-byte/no-effect failure. The next attempt still needs a fresh
+   selector call and Brief; the policy cannot launch, activate lessons, widen
+   budget or replay partial/possibly effective work.
+
+The Sol-only `activate/select/deactivate` lifecycle belongs to
+`delegation_ledger.py`. `delegation_cycle.py` deliberately exposes only
+`prepare/settle`; preparing or recording an attempt cannot activate a lesson.
 
 For bounded P00 components, Rust owns the `plan → prepare → status → finalize`
 state/effect boundary, typed evidence validation, structural review/adjudication
@@ -90,10 +107,13 @@ Python checkpoint/trusted-local-Git processes remain digest-bound
 authority. Product Alignment, model dispatch, Worker/Critic execution, repair
 and Sol adjudication remain current-Orch responsibilities outside the command.
 
-Use `brief_compiler.py validate-attempt RECEIPT.json` before accepting a
-multi-actor result. Every actor must have actual `ponytail` and `orch-worker`
+Use `delegation_cycle.py settle` for cycle-prepared work; direct
+`brief_compiler.py validate-attempt RECEIPT.json` remains a lower-level or
+legacy validator. Every actor must have actual `ponytail` and `orch-worker`
 skill calls plus its task-specific skills in the durable log; a model's
-`skills_invoked` prose alone is not evidence.
+`skills_invoked` prose alone is not evidence. Current registry `active` means
+only selection-eligible bounded Candidate Lesson trial under single-user
+host/skill authority, not H1 Active Policy.
 
 ## Current runtime flow
 
@@ -195,15 +215,45 @@ must prove:
 A denied unnecessary operation is containment evidence, not a reason to widen
 the sandbox. Narrow the brief or supply bounded context instead.
 
-## DeepSeek evidence connector
+## DSH evidence connector
 
 `scripts/run-deepseek-harness-worker.sh` is a separate, current evidence
 connector; it is not part of the Delegate Opus MCP runtime. Its promoted write
-route requires a prepared directory under `~/.dsh/worker-cells/`, exact
-DeepSeek Pro/max, pinned Harness/nono/RTK identities, cell-local Ponytail and
-RTK skills, provider-only egress, a supervisor-captured real key with only a
-phantom token inside the cell, and a passing per-dispatch preflight. Workers
-may not receive this repository as their writable cell.
+route requires a prepared directory under `~/.dsh/worker-cells/`, an allowlisted
+exact route, pinned Harness/nono/RTK/patch identities, cell-local Ponytail and
+Orch Worker skills, provider-only egress, a supervisor-captured real key with
+only a phantom token inside the cell, and a passing per-dispatch preflight.
+The default remains DeepSeek Pro/max. The two flat Ox routes are
+`dsh-openrouter-ox-alpha-max` and `dsh-opencode-go-ox-alpha-free-max`; their
+provider overlays disable DeepSeek, subdelegation, workflow and web surfaces.
+Workers may not receive this repository as their writable cell.
+
+For those two DSH routes, nono invokes
+`scripts/read-opencode-provider-key.mjs` only as a trusted-parent credential
+capture command. The helper accepts only the `openrouter` or `opencode-go`
+entry from the pinned OpenCode auth file and fails closed on a symlink,
+group/world-readable file, invalid size/JSON, unexpected entry shape, short
+key or whitespace. The auth file is explicitly denied inside the Worker cell;
+nono injects a short-lived phantom credential at the allowlisted endpoint, so
+the Harness and Worker never receive the stored provider key. The helper has
+no broker, routing or fallback authority, and its deterministic tests use only
+synthetic credentials.
+
+OpenRouter `stealth/ox-alpha` and OpenCode Go `ox-alpha-free` are separate exact
+models. Both DSH combinations passed max-reasoning text/skill canaries and
+managed-credential endpoint audits on 2026-08-23. The first OpenRouter probe
+returned a pre-effect 401 because the endpoint rule matched a relative path;
+the preserved nono audit exposed the full request path, and the validator now
+pins full provider paths for both profiles. This repair is a generic contract
+check, not permanent Ox prompt folklore.
+
+Both OpenCode CLI combinations also passed separate text and sequential
+`ponytail` then `orch-worker` canaries with provider/model/max identity checked
+against the durable local SQLite session record. This qualifies delivery and
+tool use, not credential-proxy containment; OpenCode still requires an isolated
+cell. These qualification claims are backed by the saved canary/audit receipts;
+the normal aggregate repository gate validates their pinned contracts and
+offline fallback logic but does not repeat live provider calls.
 
 Use RTK only for noisy `cargo test` output and keep the raw external gate. A
 credential, Keychain, sibling-cell or unrelated-read probe failure blocks the

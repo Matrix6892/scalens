@@ -243,10 +243,30 @@ Modernized PDL Approach for Ada Software Development
 
 | Часть | Статус сегодня | Граница |
 | --- | --- | --- |
-| Orch | Sol (ChatGPT/GPT-5.6) — единственный root orchestrator и владелец финальной приёмки; pinned DeepSeek Harness RC7 — текущий субстрат. Работают versioned manifests, cache-friendly Brief compiler, adaptive UnderstandingReceipt, per-actor AttemptReceipt и локальный confidence ledger | Ночная автоматизация не включена. Один пилот не меняет routing: рекомендации только prospective/Sol-owned/versioned; H00 durable transport не доказан |
+| Orch | Sol (ChatGPT/GPT-5.6) — единственный root orchestrator и владелец финальной приёмки; pinned DeepSeek Harness RC7 — основной текущий субстрат, OpenCode CLI `1.18.21` — второй bounded adapter. Работают versioned manifests, cache-friendly Brief compiler, adaptive UnderstandingReceipt, per-actor AttemptReceipt, namespace-bound `record/select/prepare/settle` loop и digest-bound smart fallback между доказанными exact routes | Это обязательный current skill-протокол, а не Rust scheduler hook. Fallback сам ничего не запускает и не расширяет attempt budget. Запись опыта сама не активирует урок и не меняет routing/policy/prompt; H00 durable transport не доказан |
 | Delegate Opus | Реализованный TypeScript/MCP legacy compatibility adapter; bounded exact `claude-opus-5` planning/challenge через Claude.ai Max работает | H00 durable disconnect/reconnect transport не доказан; bridge не является Worker route и не получает auto-merge/push/PR/deploy authority |
-| DeepSeek Harness connector | Квалифицирован exact `dsh-v0.1.0-rc.7`: Pro/max, Flash/max subagents, native standard-equivalent и code PTC-equivalent, cell-local skills, durable usage/cache evidence и hostile credential probes. Пилот «Наука» прошёл понимание → четыре Flash-аудита → one-line patch → независимую Flash-критику → Sol-приёмку | Web `minimal` и `cordis/creation` пока `declared_unproven`; headless continuation того же Worker не доказан. Запись только в disposable cell, credentials остаются за proxy; это не reconnectable Job API, deploy-контур или полный Worker runtime |
-| Worker Orchestration | Accepted v4 Product Alignment/IA-0001–0003; Session Command Center Preview; один accepted real P00 repeat с проверенным локальным commit и Closure; повторяемая Rust-команда `orch p00`; Understanding/skill preflight, durable OpenCode success и typed incomplete-output failure receipts, trusted local Git-stage provenance и guarded offline Critic corpus | Разрешены только bounded P00 proof components. `orch p00` связывает `plan → prepare → status → finalize`, но не выполняет Product Alignment, model dispatch, Worker/Critic work или Sol adjudication. Node snapshot/source epoch и Python checkpoint/Git stage остаются digest-bound `bootstrap_external` adapters. H00/H1, полный Git Autopilot, deploy и GEPA promotion не реализованы; P00 не удовлетворяет H00/S00–S10 |
+| Worker route adapters | Квалифицирован exact `dsh-v0.1.0-rc.7`: DeepSeek Pro/max и Flash/max, а также flat Ox Alpha/max через OpenRouter и OpenCode Go. Второй Harness — exact OpenCode CLI `1.18.21` с теми же двумя Ox provider routes. Сохранённые live canary receipts связывают exact model/reasoning, последовательные `ponytail`/`orch-worker` и text delivery; DSH receipts дополнительно покрывают phantom-credential containment | Обычный aggregate gate проверяет pins, profiles и fallback logic, но не повторяет live provider calls. `ox-alpha-free` — отдельный exact route, а не молчаливая подмена OpenRouter-модели. OpenCode adapter требует isolated cell и не заявляет DSH credential-proxy isolation. DSH web modes и same-session understanding→execution continuation остаются unproven; это не Job API или deploy-контур |
+| Worker Orchestration | Accepted v4 Product Alignment/IA-0001–0003; Session Command Center Preview; один accepted real P00 repeat с проверенным локальным commit и Closure; повторяемая Rust-команда `orch p00`; Understanding/skill preflight, durable OpenCode success, typed incomplete-output и zero-delivery receipts, trusted local Git-stage provenance и guarded offline Critic corpus | Разрешены только bounded P00 proof components. `orch p00` связывает `plan → prepare → status → finalize`, но не выполняет Product Alignment, model dispatch, Worker/Critic work или Sol adjudication. Node snapshot/source epoch и Python checkpoint/Git stage остаются digest-bound `bootstrap_external` adapters. H00/H1, полный Git Autopilot, deploy и GEPA promotion не реализованы; P00 не удовлетворяет H00/S00–S10 |
+
+### Что даёт текущий bounded learning loop
+
+Простыми словами, Orch больше не выбрасывает неудачную делегацию из истории.
+Пустой ответ, неверный JSON, потерянный обязательный skill и validator rejection
+становятся отклонённой попыткой с receipt, а не «несостоявшимся агентом».
+Перед похожим заданием selector может вернуть до трёх уже разрешённых Sol
+Candidate Lessons. `delegation_cycle.py prepare` связывает selection, packet,
+exact route, байты staged `SKILL.md` и принятый UnderstandingReceipt в один
+`PreparedDelegation`; `settle` принимает только совпадающий AttemptReceipt и
+Sol-authored verdict и идемпотентно пишет observation.
+
+Польза для пользователя — меньше повторяющихся ошибок и меньше тихих подмен:
+урок из другого проекта или Harness release не попадёт в Brief, а изменение
+lesson text, route, packet или receipt остановит settlement. После доказанной
+zero-delivery/no-effect ошибки smart fallback предлагает только одну следующую
+доказанную route-комбинацию и не увеличивает бюджет. Он ничего не запускает
+сам. Текущий `active` означает лишь **допущен к bounded Candidate Lesson
+trial**; это не H1 Active Policy, не GEPA и не автоматическое изменение
+routing. Authority пока честно ограничена single-user host/skill boundary.
 
 Нельзя выдавать будущую спецификацию за текущее поведение Orch или Delegate
 Opus. Bounded synchronous Opus call не доказывает H00 reconnect. Ночная
@@ -262,9 +282,26 @@ authority уже была отдельно выдана и использова�
 - Канонический навык оркестрации Orch (текущий субстрат DeepSeek Harness):
   [orchestrate-deepseek-harness](plugins/deepseek-harness-orchestrator/skills/orchestrate-deepseek-harness/SKILL.md).
 - Механизм обучения по делегированию:
+  [delegation_ledger.py](plugins/deepseek-harness-orchestrator/scripts/delegation_ledger.py)
+  атомарно записывает все рассмотренные Sol попытки, включая пустые и
+  отклонённые, хранит Sol-owned registry и выбирает до трёх
+  selection-eligible Candidate Lesson trials для нового Brief;
+  [delegation_cycle.py](plugins/deepseek-harness-orchestrator/scripts/delegation_cycle.py)
+  digest-ами связывает selector receipt, packet, staged skills, Understanding,
+  exact route и settlement. Только `delegation_ledger.py` предоставляет
+  Sol-only lifecycle CLI `activate/select/deactivate`; cycle wrapper имеет лишь
+  `prepare/settle` и сам не активирует уроки;
   [delegation_confidence.py](plugins/deepseek-harness-orchestrator/scripts/delegation_confidence.py)
-  — validator/scorer локального JSONL-журнала с детерминированной
-  самопроверкой. Сам журнал является runtime state и не хранится в репозитории.
+  валидирует и сравнивает локальный JSONL-журнал. Journal/registry являются
+  project/policy-scoped runtime state и не хранятся в репозитории. Старые
+  unnamespaced events остаются отдельным historical cohort до явной
+  provenance-preserving migration.
+- Умный fallback exact routes:
+  [route_fallback.py](plugins/deepseek-harness-orchestrator/scripts/route_fallback.py)
+  выбирает только следующий доказанный single-axis route после уже записанной
+  zero-effect ошибки. Он не повторяет неполный результат, неизвестный effect,
+  validator rejection или missing-skill как provider failover и не хранит
+  отдельного состояния.
 - Обслуживание legacy-адаптера Delegate Opus: [AGENTS.md](AGENTS.md), затем
   [development guide](docs/DEVELOPMENT.md) и [runtime skill
   contract](src/delegate-to-opus/SKILL.md).
