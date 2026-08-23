@@ -4,8 +4,11 @@
 Preview-границы, P00 Proof Slice и экономически адаптивная глубина делегирования
 получили содержательные внешние Product Owner receipts. На момент acceptance
 P00 и H1 оставались planning-only; отдельная authority 2026-08-22 покрыла
-только bounded P00 proof components, не H1
+только bounded P00 proof components, не H1.
 **Дата среза:** 2026-08-22
+**Operational evidence:** 2026-08-23 принят один real repeat через bounded
+`orch p00`: проверенный локальный commit и Closure без primary/remote effects.
+Это подтверждает P00, но не изменяет accepted intent и не разрешает H1.
 **Читатель:** product owner, Sol и любой новый planner, которому нужно сначала
 понять, какой продукт строится, а уже затем проектировать его реализацию.
 **Действие после чтения:** новый planner проверяет, что предлагаемая работа

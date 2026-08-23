@@ -17,8 +17,9 @@ and executable plan. IA-0002 accepted the session-aware local application,
 staged external Rust pilots and early Delegate Opus hardening; the Preview
 closed raw-history/lifecycle scope. IA-0003 adds P00 and economically adaptive
 N-level delegation without reducing H1. Bounded P00 authority was exercised on
-2026-08-22; H1 still requires separate Product Owner permission. Do not turn
-planned Worker behavior into current bridge behavior by implication.
+2026-08-22, and an accepted real repeat through the bounded command completed
+on 2026-08-23; H1 still requires separate Product Owner permission. Do not
+turn planned Worker behavior into current bridge behavior by implication.
 
 Delegate Opus lets GPT-5.6 Sol obtain one bounded pass from exact Claude Opus 5
 through the user's Claude.ai Max subscription. Sol retains planning,

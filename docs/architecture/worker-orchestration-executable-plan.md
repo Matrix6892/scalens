@@ -332,15 +332,16 @@ accepted. Module ownership is exclusive within an active wave.
 `risk: high` · `depends: [accepted v4, current qualified Orch substrate]` ·
 `does_not_satisfy: [H00, S00–S10]`
 
-**Implementation status (2026-08-22):** один real P00 уже прошёл как managed
-engineering operation. Bounded Rust `orch p00` теперь связывает `plan`,
+**Implementation status (2026-08-23):** accepted real repeat завершён через
+bounded Rust `orch p00`, который связывает `plan`,
 двухфазный `prepare`, read-only `status` и `finalize` с Understanding/receipt,
 review/adjudication, guarded learning и trusted local Git contracts. Node
 snapshot/source epoch и Python checkpoint/Git stage остаются fixed digest-bound
 `bootstrap_external` adapters; Product Alignment, model work, Critic/repair и
-Sol adjudication остаются внешними этапами текущего Orch. Один accepted real
-повтор через эту command surface ещё не завершён; текущая attempt/failure
-evidence принадлежит `continue.md`. Это не H00/S00–S10.
+Sol adjudication остаются внешними этапами текущего Orch. Run
+`5c0e5854-9dd0-459e-9343-5ed1359e8c5e` создал проверенный локальный commit
+`f1b0b8f183ca3f82b01bb61da303056495b60354` и Closure без primary/remote
+effects. Текущий evidence route принадлежит `continue.md`. Это не H00/S00–S10.
 
 **User-visible outcome:** one real repository task ends in a checked local
 `codex/...` branch/commit and a plain Closure without Git questions. No push,

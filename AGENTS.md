@@ -123,8 +123,9 @@ overrides them.
   boundary fakes and consumer contracts before parallel real modules. Fakes
   never satisfy final eligibility for a Product-Owner-accepted `real_required`
   adapter, effect or product promise.
-- One real P00 current-Orch path has already been completed as a managed
-  engineering operation. The bounded Rust `orch p00` command now composes
+- One accepted real P00 repeat has completed through the current-Orch path and
+  produced a verified local commit plus Closure without primary or remote
+  effects. The bounded Rust `orch p00` command composes
   `plan`, two-phase `prepare`, read-only `status` and `finalize` around the
   implemented Understanding/skill, durable receipt, review/adjudication,
   guarded learning and trusted local-Git contracts. Product Alignment, model

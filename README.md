@@ -44,9 +44,9 @@ Worker Orchestration помогает человеку и сильной мод�
 не по минимальной цене вызова, а по минимальной полной стоимости результата,
 который прошёл заранее зафиксированную планку качества.
 
-Перед широким H1 **P00 Proof Slice** уже прошёл как управляемая инженерная
-операция: одна реальная задача
-идёт от Product Alignment и безопасной отдельной копии source до Worker
+Перед широким H1 **P00 Proof Slice** уже завершён принятым повтором через
+bounded `orch p00`: одна реальная задача
+прошла от Product Alignment и безопасной отдельной копии source до Worker
 Understanding, проверок, дешёвой независимой критики, Sol acceptance,
 проверенного локального commit и Closure. P00 не выполняет push/PR/merge/deploy
 и не сокращает H1. Внутри route может быть N временных coordinator/Worker
@@ -57,7 +57,9 @@ Understanding, проверок, дешёвой независимой крит�
 checkpoint/status, проверяет финальные evidence и после Sol acceptance создаёт
 только локальный commit и Closure. Product Alignment, model dispatch, работа
 Worker/Critic и Sol adjudication остаются внешними этапами текущего Orch; один
-реальный повтор через новую команду ещё нужен.
+принятый повтор уже создал проверенный локальный commit и Closure без изменения
+основного checkout или remote state. Точные evidence handles хранит
+[текущий handoff](continue.md).
 
 MVP является полноценным локальным приложением, а не только командой в одном
 чате. Один project может содержать 50–60 Codex/OpenCode/Hermes/Pi/Claude sessions:

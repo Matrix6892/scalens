@@ -125,7 +125,7 @@ backlog. Product intent belongs in `README.md`; task-specific reading starts at
 
 ## Validation snapshot
 
-As of 2026-08-22 the authoritative repository gate covers:
+As of 2026-08-23 the authoritative repository gate covers:
 
 - Orch learning and guarded Critic-boundary corpus self-checks;
 - Brief/Understanding/Attempt and durable OpenCode receipt conformance;
