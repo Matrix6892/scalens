@@ -3,7 +3,7 @@
 **Статус:** agent-grabbable accepted-v4 plan; bounded P00 proof components
 отдельно разрешены и реализованы, H1 остаётся planning-only; bounded exact-Opus
 planning/challenge работает, H00 durable transport не доказан
-**Дата среза:** 2026-08-22
+**Дата среза:** 2026-08-24
 **Source of truth:** [accepted Product Alignment](../product/worker-orchestration-product-alignment.md),
 принятые ADR и [technical specification](worker-orchestration-technical-spec.md). При
 противоречии этот план останавливается и исправляется; он не переопределяет
@@ -111,6 +111,28 @@ project/session view → user intent → plain-language recognized Product Align
     Model/harness не задаёт роль. Новый уровень проходит тот же Marginal Value
     Gate; отдельного ContextRelay service/store/artifact нет.
 
+### 2.1 Current Orch H0 boundary
+
+Текущий `orch-brief-v2` schema-v1 input — **CurrentOrchBriefInputV1**, а не
+нормативный H1 `WorkPacket` ниже. Его provider-neutral
+`delegation_cycle.py prepare` вызывает namespaced selector, добавляет только
+выбранные Candidate Lessons, компилирует Brief и создаёт
+`LessonSelectionReceipt` + `PreparedDelegation`. Digests связывают весь
+selection receipt, resolved input, actual staged `SKILL.md` bytes, exact
+route/manifest и принятый UnderstandingReceipt для execution. Optional
+`boundary_contracts` передают только stable contract ID, relation, evidence
+handle и frozen consumer oracle; internal task их не добавляет.
+
+`settle` проверяет PreparedDelegation, AttemptReceipt и Sol event, сохраняет
+включая rejected/zero-delivery attempt и допускает только идемпотентный replay
+той же попытки. Rework/fallback всегда использует fresh selector, prepare и
+session. Wrapper не активирует lessons и не запускает fallback. Это
+single-user host/skill authority: registry `active` означает bounded Candidate
+Lesson trial, не H1 Active Policy/GEPA. H0 JSONL/registry позже импортируются в
+E8/S08 как `bootstrap_external` с исходными digests/namespaces; cutover одной
+миграцией выключает H0 activation и включает Rust Sol lease/`AccessContext`,
+чтобы двух live policy authorities не существовало.
+
 ## 3. Контракт Work Packet
 
 Перед dispatch Sol и Rust обязаны материализовать одну immutable структуру.
@@ -159,6 +181,10 @@ WorkPacket {
   quality_contract_digest, gate_bundle_digest, gate_input_closure_digest
   gate_provenance, kernel_forbidden_surface_policy_digest
   acceptance_oracle_digest
+  boundary_contracts[]? {
+    contract_id, relation = consumes | provides | changes
+    evidence_handle, acceptance_oracle_digest
+  }
   attempt_time_resource_and_cost_budget
   maximum_blast_radius
   rollback_or_compensation_plan_digest
@@ -208,6 +234,9 @@ Dispatch gate rejects a packet when:
   slice; `UNKNOWN` blocks only when mapped to the current Quality Contract,
   route, safety or authority, while unrelated unknowns stay explicit;
 - a required Skill Capsule cannot be inspected and activated exactly;
+- supplied `boundary_contracts` do not map one-to-one to stable
+  consumer-facing oracles, or a `changes` relation lacks a discriminating
+  consumer gate;
 - required contract/invariant was truncated to meet a context budget, or the
   finite cumulative request/addendum/surface policy is absent or permits
   blanket/salami repository access;
@@ -250,7 +279,13 @@ Worker self-report, commit hash или model score не заменяет ни о
 ```mermaid
 flowchart LR
   P00["P00 Real task → local commit"] --> H00
-  E3["E3 Delegate Opus transport"] --> H00["H00 Durable Opus jobs"]
+  R02["R02 Product Owner Preview UAT"] --> PREVIEW["Observed-friction Preview backlog"]
+  E3A["E3a deterministic fixture complete"] --> R04["R04 live Desktop reconnect"]
+  R04 --> E3["Sol accepts E3"]
+  E3 --> H00["H00 Durable Opus jobs"]
+  H00SCOPE["Separate H00 scope authority"] --> H00
+  PLANEXIT["Explicit end of planning-only for scope"] --> H00
+  PLANEXIT --> S00
   E10["E10 Session adapters"] --> S00["S00 Local app + sessions"]
   H00 --> S00
   S00 --> S01["S01 Durable alignment + plan"]
@@ -300,7 +335,7 @@ Source inspection позволяет начать подготовку пара�
 | **E0 — exact subscription routes** | Luna native Codex candidate; Flash Hermes/Pi/native OpenCode candidates; clean run-owned configs | Identity receipts plus consumer-owned common-subset contract/conformance portfolio for provider/account/model/reasoning/harness/adapter, no API/fallback, quota, requested/effective invocation and degradation | One no-op/fact Capsule returns equivalent typed identity/unsupported behavior through each viable route | Any hidden billing/fallback/model ambiguity or conformance divergence rejects that exact route; MVP may proceed with one Worker only until a second route is proven, but S03 cannot |
 | **E1 — Shell + Cell** | One E0 route; pinned P0/P1 candidates; hostile corpus | Separate Shell Containment and Execution Cell manifests/receipts, consumer-owned broker contracts, resource/startup trace | Harness sees provider but not repo; tool sees workspace but no bearer/remote; generated escape/authority cases fail for intended reason | Unbrokerable host tool or credential path rejects Invocation Plan; do not widen mount/network |
 | **E2 — durable journal** | Requirement-linked state schemas, fake adapters and independently frozen illegal transitions | Sol-owned GateBundle, append/replay/migration fixtures, idempotency/lease/heartbeat, bounded evaluator-bound generators/event classes/flake policy and replayed shrink seeds | Kill/generate interleavings; restart reaches one correct terminal/typed unknown; double-authority/effect mutants fail and rerun cannot erase failure | Duplicate effect, lost artifact, optimistic retry, unvisited event class, non-replayable shrink or Worker-authored gate blocks design |
-| **E3 — Delegate Opus job transport** | Current subscription bridge and Codex Desktop MCP capabilities | Durable delegation ID/progress/heartbeat/log/result/cancel contract plus fallback retrieval protocol and liveness classes | Start a long Opus job, disconnect client, reconnect and retrieve the same exact result/status without resubmission | Longer synchronous timeout alone does not pass; E3 gates H00 and S00, while bridge rewrite remains separate |
+| **E3a/E3b — Delegate Opus job transport** | Current subscription bridge, completed deterministic credential-free fixture and Codex Desktop MCP capabilities | E3a keeps fixture durability/identity evidence; E3b adds one separately authorized live Desktop record with exact app/build/config/rollback digests and Sol verdict | Through real ChatGPT.app start one fixture job, disconnect, complete outside the client, reconnect and retrieve the same exact result/status without resubmission | Synthetic clients or longer synchronous timeout do not pass E3b; only Sol-accepted live evidence opens R04, and H00 still needs separate scope authority |
 | **E4 — RTK quality/economics** | Pinned RTK release, raw corpus, candidate filter classes | Per-class raw/compact artifacts, property/round-trip recovery proof, Worker/Sol outcomes and ledger | Generated filter cases plus same tasks run raw/compact; every handle returns exact raw bytes and failing filter falls back raw | Any acceptance regression, unrecoverable evidence, tautological oracle or hidden hook rejects that class |
 | **E5 — external effects** | Test Git remote; separate secret-free Vercel test account/team/project | Target-bound effect/compensation receipts, model/state freshness/idempotency/race fixtures with replayable counterexamples | Generated apply/retry/crash/compensate sequences plus push/PR/merge and unique preview reach exact verified operational states | Unscoped credential, duplicate effect, missing exact target or unproven compensation disables that adapter |
 | **E6 — model × harness utility** | E0/E1 viable Flash routes, same exact model/Brief/Capsule/Envelope | Paired requested/effective runs, variance, outcome/cost ledgers and scoped decision | Hermes/Pi/native OpenCode common subset compared; native feature tested only on viable winner | No material difference keeps simplest route; do not build three full adapters first |
@@ -610,7 +645,7 @@ requires global evidence scope.
 
 `risk: high` · `depends: [S01,E1]` · `mode: AFK`
 
-**Outcome/demo:** one exact Luna or Flash route receives one narrow coding slice
+**Outcome/demo:** one exact E0-proven Worker route receives one narrow coding slice
 and minimum-sufficient Context Capsule in a disposable fixture repository,
 works outside the primary checkout, passes one authoritative RED→GREEN gate and
 returns a Sol-reviewed Change Artifact.
@@ -678,7 +713,8 @@ improvement.
 
 **Outcome/demo:** second provider route reviews immutable work from the first.
 Frozen cases include seeded true defects, clean changes and misleading
-suspicions. Luna and Flash rotate Builder/Critic roles; Sol labels valid, false
+suspicions. Exact E0-selected Worker A/B routes rotate Builder/Critic roles;
+Sol labels valid, false
 and missed findings by severity. After fixture calibration, one narrow real
 project Change Artifact passes the complete material loop and becomes the first
 artifact eligible for Integration Queue. The first external target is

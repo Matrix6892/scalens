@@ -3,7 +3,7 @@
 **Статус:** согласованная архитектурная основа accepted v4; Session Command
 Center Preview и bounded P00 proof components реализованы, H1 production
 implementation остаётся planning-only
-**Дата среза:** 2026-08-22
+**Дата среза:** 2026-08-24
 **Область:** будущий отдельный продукт Worker Orchestration. Текущий Delegate Opus остаётся самостоятельным TypeScript/MCP-модулем и не получает описанную здесь Git- или Worker-authority автоматически.
 
 **Основной читатель:** Sol и implementation-агенты, которым нужно построить
@@ -39,8 +39,8 @@ OpenCode и bounded parser adapters. Command/Supervisor session может на�
 и запускать children, но действует только под exclusive Sol lease.
 Sol принимает один immutable Plan Artifact; для material work он может сравнить небольшой
 portfolio полных resource-aware delivery routes для уже принятого плана, после
-чего Rust отбрасывает неисполнимые варианты. Выбранный plan превращается в вертикальные
-Execution Slices, запускает Luna, Flash и последующие модели через сменные
+чего Rust отбрасывает неисполнимые варианты. Выбранный plan превращается в
+вертикальные Execution Slices и запускает выбранные E0 exact routes через сменные
 subscription-only Host Adapters в приватных Worker Workspaces, собирает
 канонические evidence и deterministic tests, заказывает дешёвую
 cross-provider-критику, а затем возвращает работу и критику Sol для приёмки.
@@ -84,6 +84,53 @@ commit и Closure. Он не засчитывает H00/S00–S10. Внутри 
 coordinator может создавать children только внутри frozen parent packet.
 Глубина и progressive context relay являются измеряемыми полями существующих
 Route/Packet/Capsule/Request/Attempt/Value records, а не новым сервисом.
+
+### 1.1 Текущий Orch H0 — bootstrap-контракты, не H1 runtime
+
+До H1 текущий Orch реализует локальный provider-neutral precursor. Чтобы не
+смешивать два разных контракта, компактный schema-v1 input
+`brief_compiler.py` здесь называется **CurrentOrchBriefInputV1**; историческое
+имя «Work Packet» в current-Orch коде не означает нормативный H1 `WorkPacket`
+из §6. `CurrentOrchBriefInputV1` может содержать optional
+`boundary_contracts[]` только с `contract_id`, отношением `consumes | provides
+| changes`, точным evidence handle и индексом Sol-frozen consumer oracle.
+Поле отсутствует у internal change; каждую переданную boundary обязан точно
+отобразить UnderstandingReceipt.
+
+Текущий enforceable цикл использует два bootstrap artifacts:
+
+- **LessonSelectionReceipt** связывает normalized deployment/owner/project/
+  policy namespace, task family и exact provider/model/harness release/
+  reasoning/agent-mode/runtime-host route request с максимум тремя Candidate
+  Lessons, их IDs/evidence handles, exclusions, bounded-mechanism flags,
+  `request_digest` и digest всего receipt. Lesson prose в resolved input обязан
+  совпадать с receipt байт-в-байт.
+- **PreparedDelegation** связывает resolved input, полный selection receipt,
+  compiled `orch-brief-v2`, exact route/manifest identity, SHA-256 фактических
+  staged `SKILL.md` bytes и, для execution, digest принятого
+  UnderstandingReceipt. Изменение любого компонента меняет
+  `prepared_delegation_digest`.
+
+`prepare` сам выполняет selector и compiler и требует exact
+`runtime_host_route_id`; missing/corrupt ledger, skill root, route или malformed
+compiled invocation plan завершаются typed `CycleError` до dispatch. `settle`
+принимает только соответствующие PreparedDelegation, AttemptReceipt и
+Sol-authored event, записывает accepted/rejected/zero-delivery attempts и
+идемпотентно принимает точный replay. Один PreparedDelegation может закрыть
+только одну уникальную попытку; rework/fallback требует fresh selector,
+prepare и session. Wrapper не предоставляет activation/deactivation.
+
+Authority H0 — честная **single-user host/skill authority**. Registry status
+`active` означает только selection-eligible bounded Candidate Lesson trial, а
+не Validated Lesson, Active Policy, routing promotion или GEPA. Legacy
+unnamespaced events остаются отдельным historical cohort. При будущем E8/S08
+import сохраняет исходные record/receipt digests, namespaces и
+`bootstrap_external` provenance; policy с live evidence dependency сначала
+retire/rollback, затем evidence удаляется. Project deletion retire-ит его H0
+policy. Cutover обязан одной атомарной миграцией выключить H0 activation в тот
+же момент, когда Rust Sol lease + `AccessContext` получают authority: два live
+policy authorities являются дефектом. Второй ledger, подписи «от имени Sol» и
+отдельный learning service для этого не создаются.
 
 ## 2. Обоснование архитектуры
 
@@ -355,7 +402,7 @@ published mechanical contracts. Эта таблица является вычи�
 | **Open Product Decision** | Unresolved product alternatives, affected artifacts/effects, provenance, blocking scope и resolution authority |
 | **Execution Slice** | Vertical outcome, dependencies, source epoch, write/output ownership, constraints, worker route, skills, tests, evidence output, replan triggers |
 | **Worker Brief** | Один resolved objective с boundaries, exact inputs, done criteria, stop conditions и no competing policy fragments |
-| **Work Packet** | Immutable Slice/Brief plus root/parent packet and attempt lineage, relative role, bounded subdelegation scope/routes/depth/descendant budget, unchanged root intent/Quality Contract/GateBundle digests, author-independent acceptance oracle, Context Capsule, finite Attempt budget, maximum blast radius, rollback/compensation plan, exact Worker/model/harness identity, declared Attempt authority, evidence-provenance policy, no-human-dependency proof and typed unexpected-dependency stop |
+| **Work Packet** | Immutable Slice/Brief plus root/parent packet and attempt lineage, relative role, bounded subdelegation scope/routes/depth/descendant budget, unchanged root intent/Quality Contract/GateBundle digests, author-independent acceptance oracle, Context Capsule, finite Attempt budget, maximum blast radius, rollback/compensation plan, exact Worker/model/harness identity, declared Attempt authority, evidence-provenance policy, no-human-dependency proof and typed unexpected-dependency stop; optional `boundary_contracts` bind only stable contract ID, `consumes | provides | changes`, exact evidence handle and Sol-frozen consumer oracle |
 | **Skill Capsule** | Exact approved bytes, source/materialized digests, compatibility, effect report, read-only run view и activation evidence |
 | **Harness Capability Manifest** | Exact provider/model/harness/adapter/safety identities, demand-driven capability states, probe receipts, manifest digest и invalidation boundary |
 | **Harness Invocation Plan** | Sol-selected typed native operation, reasoning, tools, skills, session/context/compaction, subagent, liveness, safety и required-receipt settings |
@@ -1443,8 +1490,8 @@ distribution и затем неизменяемы внутри experiment versio
 
 | Horizon | Что реально работает | Что остаётся выключено | Exit evidence |
 | --- | --- | --- | --- |
-| **H0 — Accepted spine + current Preview/P00 proof (сейчас)** | Accepted v4/IA-0001–0003, ADR, current Orch substrate, Session Command Center Preview, accepted real repeat через bounded `orch p00` с проверенным локальным commit и Closure, P00 evidence/review/local-Git contracts | Durable H00 transport, autonomous model/Worker execution inside `orch p00`, full H1 runtime/effects/learning promotion, full Git Autopilot and deploy | P00 repeat принят; Product Alignment/model/Critic/Sol stages остаются внешними, H1 требует отдельной явной authority, а local-commit proof не заменяет H00/S00–S10 |
-| **H1 — Session-aware local closed-loop MVP** | Ранний Delegate Opus hardening; один local user/project with Workstream/Session command center; exact Luna + Flash routes; accepted plan; Context Capsule; Shell + Cell; tests + heterogeneous Critic + Sol; journal; integration; Git/PR + disposable preview; closure/project memory; namespaced Archive; terminal GEPA decision | Cloud/team/mobile sync, cross-project learning, production deploy, automatic Sol rotation, universal harness, automatic framework ports | E3 + H00, E10 + S00, S01–S10 and required E0–E2/E4–E9; Battleship external pilot; Quality/fitness/session lifecycle contracts pass; no zero-tolerance event; one complete Economics/Architecture Return Review |
+| **H0 — Accepted spine + current Preview/P00/learning proofs (сейчас)** | Accepted v4/IA-0001–0003, ADR, current Orch substrate, Session Command Center Preview, accepted real repeat через bounded `orch p00`, P00 evidence/review/local-Git contracts и namespaced current-Orch `record/select/prepare/settle` seam с bounded Candidate Lesson trials | Durable H00 transport, autonomous model/Worker execution inside `orch p00`, Rust scheduler/AccessContext, full S08 lifecycle/Active Policy/GEPA/routing promotion, full Git Autopilot and deploy | P00 repeat и current learning gates приняты; Product Alignment/model/Critic/Sol stages остаются внешними, H1 требует отдельной authority, а bootstrap proofs не заменяют H00/S00–S10 |
+| **H1 — Session-aware local closed-loop MVP** | Ранний Delegate Opus hardening; один local user/project with Workstream/Session command center; две exact heterogeneous E0-proven routes без навечно закреплённых model roles; accepted plan; Context Capsule; Shell + Cell; tests + heterogeneous Critic + Sol; journal; integration; Git/PR + disposable preview; closure/project memory; namespaced Archive; terminal GEPA decision | Cloud/team/mobile sync, cross-project learning, production deploy, automatic Sol rotation, universal harness, automatic framework ports | E3 + H00, E10 + S00, S01–S10 and required E0–E2/E4–E9; Battleship external pilot; Quality/fitness/session lifecycle contracts pass; no zero-tolerance event; one complete Economics/Architecture Return Review |
 | **H2 — Reliable local product** | Installer/upgrades/migrations; several project namespaces without shared learning; richer search/activity/economics UI; proven additional adapters/task families; adaptive but bounded policies and recovery | Organization tenancy and implicit cross-project learning; unproven production effects | Repeated real-user cohorts, archive/delete/recovery drills, release revalidation, positive mechanism records and support burden within budget |
 | **H3 — Team product** | Authenticated multi-user deployment adapter, tenant-isolated storage/keys, roles/audit/export/deletion, policy namespaces, optional explicit cross-project cohorts, multi-host scheduling and separately approved production effect adapters | Default sharing of private evidence, optimizer authority, automatic unsafe convergence | Threat model, tenant isolation and deletion proofs, migration rehearsal, admin/user product decisions and per-adapter compensation gates |
 | **H4 — Continuous convergence** | Valuable upstream mechanisms may be wrapped, combined or ported to Rust with parity and lifecycle advantage; new Workers/harnesses compete by evidence | Rust rewrite quotas, automatic upstream merge, permanent model roles | Per-candidate Convergence Gate and continuing marginal-value evidence |
@@ -1459,7 +1506,7 @@ distribution и затем неизменяемы внутри experiment versio
 | `SessionSourceAdapter` | S00 must normalize ACP/Codex/OpenCode discovery/lifecycle while preserving native cascade and unsupported states | Consumer-owned Rust port, two real native adapters and deterministic fake/parser fixtures |
 | `ProjectMemoryQuery` | S00/S01 must retrieve accepted closure knowledge without automatic raw-transcript preload | Concrete Planning API over immutable registry/evidence views; no vector/plugin seam in H1 |
 | `ApplicationPresentation` | Product Owner chose a full local application while product/domain authority must remain in Rust | Replaceable typed command/read-model boundary and one Rust-native presentation implementation; non-Rust UI needs explicit approval |
-| `HostAdapter` | Luna/Flash routes isolate volatile harness/provider and require substitution contracts | Consumer-owned port plus real route adapters |
+| `HostAdapter` | E0-selected exact heterogeneous routes isolate volatile harness/provider identities and require substitution contracts | Consumer-owned port plus real route adapters |
 | `ContextAssembler` | S02 must assemble/prove one Capsule independently of harness prompt loading | Concrete Planning module API; trait only after second implementation or deterministic fake need |
 | `ExecutionCellBackend` | Credentials/trust containment and hostile fake must not leak into Slice semantics | Narrow consumer-owned containment port, one real backend plus test double |
 | `EvidenceStore` + Namespace | Restart/export/delete/migration fixtures need storage substitution and provenance isolation now | Narrow storage port, one local backend plus deterministic test backend |
@@ -1499,13 +1546,13 @@ E7b намеренно идёт после S03, потому что real all-arm
 
 | Gate | Доказательство | Решение после gate |
 | --- | --- | --- |
-| **E0 — Host + harness identity/capability** | Exact Luna subscription route и Flash candidates; model/release/reasoning/quota/no API-or-fallback, structured control, common minimal invocation subset (`plain`, tool allowlist, Capsule activation, receipts), requested/effective plan и degradation | Активировать один exact route + common subset или отказать exact combination; mechanism-specific adapter work допускается только для E6 winner |
+| **E0 — Host + harness identity/capability** | Current exact route candidates from the dispatch-time manifest; model/release/reasoning/quota/billing, no silent API-or-fallback, structured control, common minimal invocation subset (`plain`, tool allowlist, Capsule activation, receipts), requested/effective plan и degradation | Выбрать exact Worker A/Worker B routes + common subset или отказать комбинациям; current Luna/DeepSeek/Ox evidence остаётся candidate evidence, а не навсегда закреплённой ролью |
 | **E1 — Shell + Execution Cell** | Отдельные hostile probes Shell Containment (provider-only egress, no repo mount, Keychain isolation, redaction, tool broker) и Cell filesystem/network/credential/process/mount/resource/crash probes; nono P0 и Apple `container` P1 source candidates, startup/cache cost | Promote один доказанный Shell+Cell route; второй backend/P2 реализуется только по measured requirement либо slices сужаются |
 | **E2 — Durable journal** | Sol-owned GateBundle with generated crash/interleaving properties, independent seeded illegal transitions, replay/flake policy, heartbeat loss, duplicate delivery, cancellation and artifact recovery | Подтвердить embedded design and discriminating state model or show need for another runtime |
-| **E3 — Delegate Opus jobs** | Durable ID/progress/heartbeat/log/result/cancel contract, Codex Desktop MCP task/progress negotiation, fallback job-tool retrieval and disconnect/reconnect fixture | Выбрать transport и допустить H00; longer synchronous timeout alone fails, Rust rewrite remains separate |
+| **E3a/E3b — Delegate Opus jobs** | E3a deterministic credential-free fixture уже доказывает durable identity/state; E3b требует один отдельно разрешённый real ChatGPT.app same-job disconnect/reconnect record с app/build/config/rollback digests и Sol verdict | Только accepted E3b открывает R04; H00 всё равно требует отдельной scope authority. Synthetic client и longer synchronous timeout не проходят |
 | **E4 — RTK quality/economics** | Frozen raw-vs-compact tasks, exact recovery, Worker quality, Sol effort, latency и real quota evidence | Promote отдельные filter classes или оставить raw |
 | **E5 — Autopilot effects** | Test remote + separate Vercel test account/team/project, unique preview identity, credential scope, race/freshness, idempotency, exact deletion compensation и residual reporting | Зафиксировать `create_disposable_target` capability либо оставить deploy disabled; production promotion остаётся отдельным adapter class |
-| **E6 — Harness utility/economics** | Paired Hermes/Pi/native OpenCode Flash runs на exact OpenCode Go model и common minimal subset; затем mechanism-specific paired variants только для viable winner, repeated-run variance, accepted quality, Sol effort, latency, quota и maintenance cost | Принять scoped harness/operation policy или оставить несколько routes; не строить три полных feature adapters заранее |
+| **E6 — Harness utility/economics** | Paired runs одной exact model identity через viable harness candidates и common minimal subset; затем mechanism-specific variants только для viable winner, repeated-run variance, accepted quality, Sol effort, latency, quota и maintenance cost | Принять scoped harness/operation policy или оставить несколько routes; provider/model names остаются manifest data, не source roles, и три полных adapters заранее не строятся |
 | **E7a — Manual Sol handoff** | Embedded journal, two scripted Sol Epochs, source-verified Capsule, lease/vacancy and omitted-decision control cases; no real Worker route required | Freeze manual exclusive handoff for S01; automatic rotation trigger remains post-MVP policy |
 | **E7b — Slice routing evidence** | After S03: frozen slice corpus where every viable Worker × harness × Cell × validation route is actually executed, deterministic feasibility rejection, oracle headroom and conservative baseline vs shadow ranker | Keep Sol baseline or promote only scoped slice ranking for S08/T13; complete-plan observations stay descriptive |
 | **E8 — Local Evidence Archive contract** | Namespace + AccessContext isolation, lifecycle properties, export/delete/migration, logical digest transform, negative cross-project query, plus Context Capsule/friction payload redaction/retention/storage-cost class | Promote one local backend behind `EvidenceStore`; cloud/cross-project remain unsupported without team gates |
@@ -1838,8 +1885,8 @@ condition.
 
 ## 22. Definition of MVP complete
 
-MVP завершён, когда H00, S00 и S01–S09 проходят end-to-end с реальными Luna и Flash
-subscription routes там, где slice требует Worker, а S10 либо даёт измеренную
+MVP завершён, когда H00, S00 и S01–S09 проходят end-to-end с двумя реальными
+heterogeneous E0-proven routes там, где slice требует Worker, а S10 либо даёт измеренную
 безопасную границу выше single-worker baseline, либо честно доказывает, что в
 текущем cohort один Worker доминирует и остаётся default. Наличие router или
 parallelism headroom не является release requirement. Дополнительно обязательны:
