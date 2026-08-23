@@ -70,7 +70,11 @@ read-only legacy cohort. Version 2 adds exact route/Brief evidence:
 Bucketing: v1 stays in a separate ``legacy-v1`` cohort. Version 2 uses exact
 task/model/Harness/profile/reasoning/release/mode/Brief/context/skills/
 understanding-policy/toolchain identity. Versions never mix and there is never
-one global score.
+one global score. New ledger records may additionally bind provider plus
+deployment/owner/project/policy namespaces; those fields split confidence
+families so evidence never aggregates across projects. Provenance-only
+namespace migration records stay visible in their new namespaced family and
+never merge with the unnamespaced source cohort.
 
 Confidence states per family: ``unproven | emerging | reliable | stale``.
 
@@ -142,6 +146,10 @@ V2_STR_FIELDS = (
     "reasoning", "harness_release", "agent_mode", "brief_version",
     "context_digest", "skill_digest", "understanding_policy",
 )
+EVIDENCE_NAMESPACE_FIELDS = (
+    "deployment_namespace", "owner_namespace", "project_namespace",
+    "policy_namespace",
+)
 UNDERSTANDING_FIELDS = {
     "initial_status", "sol_verdict", "rebrief_count", "mismatch_categories",
     "repair_kind", "initial_receipt_digest", "final_receipt_digest",
@@ -203,8 +211,12 @@ def _nonneg_int(obj, field):
 
 def _nonneg_num(obj, field):
     value = obj.get(field)
+    try:
+        finite = math.isfinite(value) if isinstance(value, (int, float)) else False
+    except OverflowError:
+        finite = False
     if (isinstance(value, bool) or not isinstance(value, (int, float))
-            or not math.isfinite(value) or value < 0):
+            or not finite or value < 0):
         raise ValueError("%s must be a finite non-negative number" % field)
     return value
 
@@ -265,6 +277,15 @@ def validate_record(obj):
     }
     for field in STR_FIELDS:
         rec[field] = _nonempty_str(obj, field)
+    scoped_fields = ("provider",) + EVIDENCE_NAMESPACE_FIELDS
+    if any(field in obj for field in scoped_fields + ("migrated_from_record_digest",)):
+        if not all(field in obj for field in scoped_fields):
+            raise ValueError("namespaced evidence requires provider and all namespace fields")
+        for field in scoped_fields:
+            rec[field] = _nonempty_str(obj, field)
+        if "migrated_from_record_digest" in obj:
+            rec["migrated_from_record_digest"] = _sha256(
+                obj, "migrated_from_record_digest")
     if schema_version == 2:
         for field in V2_STR_FIELDS:
             rec[field] = _nonempty_str(obj, field)
@@ -324,9 +345,12 @@ def validate_record(obj):
 
 def family_key(rec):
     """Comparable bucket key; legacy v1 can never mix with exact-route v2."""
+    namespace = tuple(
+        rec.get(field, "legacy-unnamespaced") for field in EVIDENCE_NAMESPACE_FIELDS)
     base = (
-        rec["cohort"], rec["task_family"], rec["model"], rec["harness"],
-        rec["profile"], rec["toolchain_epoch"],
+        rec["cohort"], *namespace, rec.get("provider", "legacy-unspecified"),
+        rec["task_family"], rec["model"], rec["harness"], rec["profile"],
+        rec["toolchain_epoch"],
     )
     if rec["schema_version"] == 1:
         return base
@@ -497,6 +521,8 @@ def family_cost(records):
 
 def score_records(records, now, current_epoch, stale_days):
     """Bucket validated records and derive per-family confidence + routing."""
+    migration_records = sum(
+        1 for record in records if "migrated_from_record_digest" in record)
     buckets = {}
     for rec in records:
         buckets.setdefault(family_key(rec), []).append(rec)
@@ -507,12 +533,17 @@ def score_records(records, now, current_epoch, stale_days):
         accepted = sum(1 for r in family if r["outcome"] != "rejected")
         families.append({
             "cohort": key[0],
-            "task_family": key[1],
-            "model": key[2],
-            "harness": key[3],
-            "profile": key[4],
-            "toolchain_epoch": key[5],
-            **({field: key[6 + index] for index, field in enumerate(V2_STR_FIELDS)}
+            "evidence_namespace": {
+                field: key[1 + index]
+                for index, field in enumerate(EVIDENCE_NAMESPACE_FIELDS)
+            },
+            "provider": key[5],
+            "task_family": key[6],
+            "model": key[7],
+            "harness": key[8],
+            "profile": key[9],
+            "toolchain_epoch": key[10],
+            **({field: key[11 + index] for index, field in enumerate(V2_STR_FIELDS)}
                if key[0] == "v2" else {}),
             "attempts": len(family),
             "full_coverage_attempts": sum(
@@ -547,6 +578,7 @@ def score_records(records, now, current_epoch, stale_days):
         "understanding_evidence": understanding_evidence(records),
         "families": families,
         "records": len(records),
+        "migration_records": migration_records,
     }
 
 

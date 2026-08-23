@@ -94,6 +94,18 @@ def understood(record, status="aligned", verdict="accept", categories=None,
     return upgraded
 
 
+def namespaced(record, project="local-project-a"):
+    scoped = dict(record)
+    scoped.update({
+        "provider": "fixture-provider",
+        "deployment_namespace": "local-deployment",
+        "owner_namespace": "local-owner",
+        "project_namespace": project,
+        "policy_namespace": "orch-policy-v1",
+    })
+    return scoped
+
+
 checks = []
 
 
@@ -191,6 +203,25 @@ check("v2 record retains exact invocation identity",
       current["reasoning"] == "max"
       and current["harness_release"] == "dsh-v0.1.0-rc.7"
       and current["agent_mode"] == "dsh-headless-native")
+
+project_a = score.validate_record(namespaced(v2(rec(13, 10)), "project-a"))
+project_b = score.validate_record(namespaced(v2(rec(13, 11)), "project-b"))
+namespace_report = score.score_records(
+    [project_a, project_b], score.parse_ts(NOW), EPOCH, score.STALE_DAYS)
+check("project namespaces remain separate confidence families",
+      len(namespace_report["families"]) == 2
+      and {family["evidence_namespace"]["project_namespace"]
+           for family in namespace_report["families"]} == {"project-a", "project-b"})
+
+migrated = namespaced(v2(rec(13, 12)))
+migrated["migrated_from_record_digest"] = "f" * 64
+migration_report = score.score_records(
+    [score.validate_record(rec(13, 12)), score.validate_record(migrated)],
+    score.parse_ts(NOW), EPOCH, score.STALE_DAYS)
+check("namespace migration stays separate from its legacy source cohort",
+      migration_report["records"] == 2
+      and migration_report["migration_records"] == 1
+      and len(migration_report["families"]) == 2)
 bad_v2 = v2(rec(13, 12))
 bad_v2.pop("skill_digest")
 try:
@@ -352,6 +383,17 @@ except ValueError:
 else:
     inf_rejected = False
 check("infinite wall cost is rejected", inf_rejected)
+
+huge_integer_record = rec(13, 15)
+huge_integer_record["cost"] = {"wall_s": 10 ** 400}
+try:
+    score.validate_record(huge_integer_record)
+except ValueError:
+    huge_integer_rejected = True
+else:
+    huge_integer_rejected = False
+check("huge integer cost uses the normal ValueError contract",
+      huge_integer_rejected)
 
 space_ts = rec(13, 16)
 space_ts["ts"] = "2026-08-13 10:00:00Z"
