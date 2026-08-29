@@ -3,10 +3,8 @@ set -euo pipefail
 
 script_dir="${0:A:h}"
 repo_root="${script_dir:h}"
-server_root="$repo_root/src/delegate-to-opus/scripts/mcp-server"
-
-cd "$server_root"
-npm ci
-
+command -v cargo >/dev/null || {
+  print -u2 "Rust toolchain is required: install rustup, cargo, rustfmt and clippy."
+  exit 2
+}
 exec "$repo_root/scripts/check.sh"
-

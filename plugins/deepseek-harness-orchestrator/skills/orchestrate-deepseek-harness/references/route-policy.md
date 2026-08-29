@@ -21,7 +21,7 @@ containment; its provider policy allows prompts and completions to train future
 Meta models, so implicit or private input is rejected.
 
 The manifest preserves Ox Alpha evidence for audit, but every Ox route has
-`selectionEnabled: false`. `route_fallback.py` therefore cannot return an Ox
+`selectionEnabled: false`. `orch route fallback` therefore cannot return an Ox
 route for a new attempt.
 
 ## Qualification receipt

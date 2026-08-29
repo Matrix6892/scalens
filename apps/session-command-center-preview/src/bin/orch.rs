@@ -4,16 +4,23 @@ use std::fs::{self, File, OpenOptions};
 use std::io::{Read, Write};
 use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
 use std::path::{Component, Path, PathBuf};
-use std::process::{Command, Stdio};
-use std::thread;
+use std::process::Command;
+use std::time::Duration;
 
 use anyhow::{Context, Result, anyhow, bail, ensure};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
+use session_command_center_preview::p00::checkpoint::Checkpoint;
+use session_command_center_preview::p00::git_stage::{self, CommitRequest};
+use session_command_center_preview::p00::source;
 use session_command_center_preview::p00::{
     AdapterStep, CheckpointEvidence, ClosureCandidateInput, CompleteCostEvidence, EvidenceOrigin,
     GitReceipt, ReviewRequest, emit_closure, validate_before_git,
+};
+use session_command_center_preview::{
+    activation, attribution, brief, credentials, critic, learning, opus, profiles, routing,
+    validation, worker,
 };
 
 const SCHEMA_VERSION: u8 = 1;
@@ -85,7 +92,7 @@ struct SourceEpochReceipt {
     after_step: AdapterStep,
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct SnapshotAdapterOutput {
     workspace_id: String,
@@ -116,6 +123,11 @@ struct CheckpointVerifyOutput {
     active_artifact_epoch: Option<String>,
     sequence: u64,
     last_entry_digest: String,
+}
+
+struct ParsedOpenCodeFlags {
+    options: BTreeMap<String, Vec<String>>,
+    route: Vec<(String, String)>,
 }
 
 #[derive(Debug, Serialize)]
@@ -177,51 +189,62 @@ struct GitIntent {
     artifact_manifest: FileBinding,
     message: FileBinding,
     branch_slug: String,
-    source_epoch_script_sha256: String,
-    git_stage_script_sha256: String,
-    python_executable_sha256: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    source_epoch_script_sha256: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    git_stage_script_sha256: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    python_executable_sha256: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    rust_executable_sha256: Option<String>,
     effects: DeliveryBoundary,
 }
 
-struct AdapterRun {
-    stdout: Vec<u8>,
-    step: AdapterStep,
-}
-
-struct FixedPaths {
-    source_epoch: PathBuf,
-    snapshot: PathBuf,
-    checkpoint: PathBuf,
-    git_stage: PathBuf,
-    node: PathBuf,
-    python: PathBuf,
-}
-
 fn main() {
-    if let Err(error) = run() {
-        eprintln!("orch: {error:#}");
-        std::process::exit(2);
+    match run() {
+        Ok(code) if code != 0 => std::process::exit(code),
+        Ok(_) => {}
+        Err(error) => {
+            eprintln!("orch: {error:#}");
+            std::process::exit(2);
+        }
     }
 }
 
-fn run() -> Result<()> {
+fn run() -> Result<i32> {
     let args = env::args().skip(1).collect::<Vec<_>>();
-    ensure!(args.first().map(String::as_str) == Some("p00"), usage());
+    match args.first().map(String::as_str) {
+        Some("learning") => return command_learning(&args[1..]),
+        Some("brief") => return command_brief(&args[1..]),
+        Some("critic") => return command_critic(&args[1..]),
+        Some("checkpoint") => return command_checkpoint(&args[1..]),
+        Some("source") => return command_source(&args[1..]),
+        Some("worker") => return command_worker(&args[1..]),
+        Some("credential") => return command_credential(&args[1..]),
+        Some("profiles") => return command_profiles(&args[1..]),
+        Some("validate") => return command_validate(&args[1..]),
+        Some("receipt") => return command_receipt(&args[1..]),
+        Some("route") => return command_route(&args[1..]),
+        Some("activate") => return command_activate(&args[1..]),
+        Some("opus") => return command_opus(&args[1..]),
+        Some("p00") => {}
+        _ => bail!(usage()),
+    }
     match args.get(1).map(String::as_str) {
         Some("--help") if args.len() == 2 => {
             print!("{HELP}");
-            Ok(())
+            Ok(0)
         }
-        Some("plan") => command_plan(parse_flags(&args[2..])?),
-        Some("prepare") => command_prepare(parse_flags(&args[2..])?),
-        Some("status") => command_status(parse_flags(&args[2..])?),
-        Some("finalize") => command_finalize(parse_flags(&args[2..])?),
+        Some("plan") => command_plan(parse_flags(&args[2..])?).map(|()| 0),
+        Some("prepare") => command_prepare(parse_flags(&args[2..])?).map(|()| 0),
+        Some("status") => command_status(parse_flags(&args[2..])?).map(|()| 0),
+        Some("finalize") => command_finalize(parse_flags(&args[2..])?).map(|()| 0),
         _ => bail!(usage()),
     }
 }
 
 fn usage() -> &'static str {
-    "usage: orch p00 <plan|prepare|status|finalize> [options]"
+    "usage: orch <learning|brief|checkpoint|source|worker|credential|profiles|validate|receipt|critic|route|activate|opus|p00> <command> [options]"
 }
 
 const HELP: &str = "\
@@ -275,6 +298,810 @@ fn reject_unknown(flags: &BTreeMap<String, String>) -> Result<()> {
     Ok(())
 }
 
+fn parse_multi_flags(args: &[String]) -> Result<BTreeMap<String, Vec<String>>> {
+    ensure!(
+        args.len().is_multiple_of(2),
+        "every option requires one value"
+    );
+    let mut flags = BTreeMap::<String, Vec<String>>::new();
+    for pair in args.as_chunks::<2>().0 {
+        ensure!(
+            pair[0].starts_with("--"),
+            "unknown positional argument: {}",
+            pair[0]
+        );
+        ensure!(!pair[1].starts_with("--"), "{} requires one value", pair[0]);
+        flags
+            .entry(pair[0].clone())
+            .or_default()
+            .push(pair[1].clone());
+    }
+    Ok(flags)
+}
+
+fn take_one(
+    flags: &mut BTreeMap<String, Vec<String>>,
+    name: &str,
+    required: bool,
+) -> Result<Option<String>> {
+    let Some(values) = flags.remove(name) else {
+        ensure!(!required, "missing {name}");
+        return Ok(None);
+    };
+    ensure!(values.len() == 1, "duplicate option: {name}");
+    Ok(values.into_iter().next())
+}
+
+fn take_many(flags: &mut BTreeMap<String, Vec<String>>, name: &str) -> Vec<String> {
+    flags.remove(name).unwrap_or_default()
+}
+
+fn reject_unknown_multi(flags: &BTreeMap<String, Vec<String>>) -> Result<()> {
+    if let Some(name) = flags.keys().next() {
+        bail!("unknown option: {name}");
+    }
+    Ok(())
+}
+
+fn learning_cycle(state_root: Option<String>) -> Result<learning::LearningCycle> {
+    state_root
+        .map(|root| Ok(learning::LearningCycle::new(PathBuf::from(root))))
+        .unwrap_or_else(|| learning::LearningCycle::default_local().map_err(anyhow::Error::from))
+}
+
+fn command_learning(args: &[String]) -> Result<i32> {
+    let Some(command) = args.first().map(String::as_str) else {
+        bail!(
+            "usage: orch learning <score|record|activate|deactivate|select|evaluate-lessons|prepare|settle>"
+        );
+    };
+    let mut flags = parse_multi_flags(&args[1..])?;
+    let state_root = take_one(&mut flags, "--state-root", false)?;
+    let cycle = learning_cycle(state_root)?;
+    let (result, blocked) = match command {
+        "score" => {
+            let path = take_one(&mut flags, "--path", false)?
+                .map(PathBuf::from)
+                .unwrap_or_else(|| cycle.root().join("delegation-events.jsonl"));
+            let now = take_one(&mut flags, "--now", false)?
+                .map(|value| {
+                    chrono::DateTime::parse_from_rfc3339(&value)
+                        .map(|value| value.with_timezone(&chrono::Utc))
+                        .context("--now must be RFC3339 with an offset")
+                })
+                .transpose()?
+                .unwrap_or_else(chrono::Utc::now);
+            let epoch = take_one(&mut flags, "--epoch", false)?;
+            let stale_days = take_one(&mut flags, "--stale-days", false)?
+                .as_deref()
+                .unwrap_or("21")
+                .parse::<u64>()
+                .context("--stale-days must be a positive integer")?;
+            (
+                learning::score_event_log(&path, now, epoch.as_deref(), stale_days)?,
+                false,
+            )
+        }
+        "record" => {
+            let path = take_one(&mut flags, "--event", true)?.expect("required");
+            let event = learning::read_json(Path::new(&path), "event")?;
+            (cycle.record(&event)?, false)
+        }
+        "activate" => {
+            let path = take_one(&mut flags, "--activation", true)?.expect("required");
+            let now = take_one(&mut flags, "--now", false)?;
+            let activation = learning::read_json(Path::new(&path), "activation")?;
+            (cycle.activate(&activation, now.as_deref())?, false)
+        }
+        "deactivate" => {
+            let lesson_id = take_one(&mut flags, "--lesson-id", true)?.expect("required");
+            let reason = take_one(&mut flags, "--reason", true)?.expect("required");
+            let now = take_one(&mut flags, "--now", false)?;
+            (
+                cycle.deactivate(&lesson_id, &reason, now.as_deref())?,
+                false,
+            )
+        }
+        "select" | "evaluate-lessons" => {
+            let path = take_one(&mut flags, "--request", true)?.expect("required");
+            let now = take_one(&mut flags, "--now", false)?;
+            let request = learning::read_json(Path::new(&path), "selection request")?;
+            let result = if command == "select" {
+                cycle.select(&request, now.as_deref())?
+            } else {
+                cycle.evaluate_lessons(&request, now.as_deref())?
+            };
+            let blocked = command == "select" && result["status"] == "blocked";
+            (result, blocked)
+        }
+        "prepare" => {
+            let packet_path = take_one(&mut flags, "--packet", true)?.expect("required");
+            let request_path =
+                take_one(&mut flags, "--selection-request", true)?.expect("required");
+            let manifest_path = take_one(&mut flags, "--manifest", true)?.expect("required");
+            let route = take_one(&mut flags, "--route", true)?.expect("required");
+            let skills = take_many(&mut flags, "--skill");
+            let signals_path = take_one(&mut flags, "--signals", false)?;
+            let skills_root = take_one(&mut flags, "--skills-root", true)?.expect("required");
+            let understanding =
+                take_one(&mut flags, "--accepted-understanding-receipt-digest", false)?;
+            let now = take_one(&mut flags, "--now", false)?;
+            let packet = learning::read_json(Path::new(&packet_path), "packet")?;
+            let request = learning::read_json(Path::new(&request_path), "selection request")?;
+            let manifest = learning::read_json(Path::new(&manifest_path), "route manifest")?;
+            let signals = signals_path
+                .as_deref()
+                .map(|path| learning::read_json(Path::new(path), "understanding signals"))
+                .transpose()?
+                .unwrap_or_else(|| serde_json::json!({}));
+            let outcome = cycle.prepare(
+                &packet,
+                &request,
+                &manifest,
+                &route,
+                &skills,
+                &signals,
+                Path::new(&skills_root),
+                understanding.as_deref(),
+                now.as_deref(),
+            )?;
+            (outcome.value().clone(), outcome.is_blocked())
+        }
+        "settle" => {
+            let prepared_path = take_one(&mut flags, "--prepared", true)?.expect("required");
+            let attempt_path = take_one(&mut flags, "--attempt", true)?.expect("required");
+            let event_path = take_one(&mut flags, "--event", true)?.expect("required");
+            let prepared = learning::PreparedDelegation::parse(learning::read_json(
+                Path::new(&prepared_path),
+                "PreparedDelegation",
+            )?)?;
+            let attempt = learning::read_json(Path::new(&attempt_path), "AttemptReceipt")?;
+            let event = learning::read_json(Path::new(&event_path), "Sol event")?;
+            (cycle.settle(&prepared, &attempt, &event)?, false)
+        }
+        _ => bail!(
+            "usage: orch learning <score|record|activate|deactivate|select|evaluate-lessons|prepare|settle>"
+        ),
+    };
+    reject_unknown_multi(&flags)?;
+    print_json(&result)?;
+    Ok(if blocked { 3 } else { 0 })
+}
+
+fn command_brief(args: &[String]) -> Result<i32> {
+    let Some(command) = args.first().map(String::as_str) else {
+        bail!(
+            "usage: orch brief <compile|skeleton|validate-understanding|validate-attempt|policy>"
+        );
+    };
+    let mut flags = parse_multi_flags(&args[1..])?;
+    let result = match command {
+        "compile" => {
+            let packet_path = take_one(&mut flags, "--packet", true)?.expect("required");
+            let manifest_path = take_one(&mut flags, "--manifest", true)?.expect("required");
+            let route = take_one(&mut flags, "--route", true)?.expect("required");
+            let skills = take_many(&mut flags, "--skill");
+            let skills_root = take_one(&mut flags, "--skills-root", true)?.expect("required");
+            let signals_path = take_one(&mut flags, "--signals", false)?;
+            let packet = brief::read_json(Path::new(&packet_path))?;
+            let manifest = brief::read_json(Path::new(&manifest_path))?;
+            let signals = signals_path
+                .as_deref()
+                .map(|path| brief::read_json(Path::new(path)))
+                .transpose()?
+                .unwrap_or_else(|| serde_json::json!({}));
+            brief::compile_brief(
+                &packet,
+                &manifest,
+                &route,
+                &skills,
+                &signals,
+                Path::new(&skills_root),
+            )?
+        }
+        "skeleton" => {
+            let packet_path = take_one(&mut flags, "--packet", true)?.expect("required");
+            brief::understanding_skeleton(&brief::read_json(Path::new(&packet_path))?)?
+        }
+        "validate-understanding" => {
+            let receipt_path = take_one(&mut flags, "--receipt", true)?.expect("required");
+            let packet_path = take_one(&mut flags, "--packet", true)?.expect("required");
+            let conflicts = take_one(&mut flags, "--prior-conflicts", false)?
+                .as_deref()
+                .unwrap_or("0")
+                .parse::<u64>()
+                .context("--prior-conflicts must be a non-negative integer")?;
+            brief::validate_understanding(
+                &brief::read_json(Path::new(&receipt_path))?,
+                &brief::read_json(Path::new(&packet_path))?,
+                conflicts,
+            )?
+        }
+        "validate-attempt" => {
+            let receipt_path = take_one(&mut flags, "--receipt", true)?.expect("required");
+            let packet_path = take_one(&mut flags, "--packet", false)?;
+            let selection = take_one(&mut flags, "--lesson-selection-digest", false)?;
+            let packet = packet_path
+                .as_deref()
+                .map(|path| brief::read_json(Path::new(path)))
+                .transpose()?;
+            brief::validate_attempt(
+                &brief::read_json(Path::new(&receipt_path))?,
+                packet.as_ref(),
+                selection.as_deref(),
+            )?
+        }
+        "policy" => {
+            let signals_path = take_one(&mut flags, "--signals", true)?.expect("required");
+            brief::understanding_policy(&brief::read_json(Path::new(&signals_path))?)?
+        }
+        _ => bail!(
+            "usage: orch brief <compile|skeleton|validate-understanding|validate-attempt|policy>"
+        ),
+    };
+    reject_unknown_multi(&flags)?;
+    print_json(&result)?;
+    Ok(0)
+}
+
+fn command_route(args: &[String]) -> Result<i32> {
+    ensure!(
+        args.first().map(String::as_str) == Some("fallback"),
+        "usage: orch route fallback --request PATH --manifest PATH"
+    );
+    let mut flags = parse_multi_flags(&args[1..])?;
+    let request = take_one(&mut flags, "--request", true)?.expect("required");
+    let manifest = take_one(&mut flags, "--manifest", true)?.expect("required");
+    reject_unknown_multi(&flags)?;
+    let result = routing::decide(
+        &brief::read_json(Path::new(&manifest))?,
+        &brief::read_json(Path::new(&request))?,
+    )?;
+    print_json(&result)?;
+    Ok(0)
+}
+
+fn command_critic(args: &[String]) -> Result<i32> {
+    ensure!(
+        args.first().map(String::as_str) == Some("report"),
+        "usage: orch critic report --corpus PATH [--rows PATH] [--now RFC3339]"
+    );
+    let mut flags = parse_multi_flags(&args[1..])?;
+    let corpus_path = take_one(&mut flags, "--corpus", true)?.expect("required");
+    let rows_path = take_one(&mut flags, "--rows", false)?;
+    let now = take_one(&mut flags, "--now", false)?
+        .map(|value| {
+            chrono::DateTime::parse_from_rfc3339(&value)
+                .map(|value| value.with_timezone(&chrono::Utc))
+                .context("--now must be RFC3339 with an offset")
+        })
+        .transpose()?
+        .unwrap_or_else(chrono::Utc::now);
+    reject_unknown_multi(&flags)?;
+    let corpus = critic::read_corpus(Path::new(&corpus_path))?;
+    let rows = rows_path
+        .as_deref()
+        .map(|path| critic::read_rows(Path::new(path)))
+        .transpose()?
+        .unwrap_or_default();
+    print_json(&critic::build_report(&corpus, &rows, now)?)?;
+    Ok(0)
+}
+
+fn command_checkpoint(args: &[String]) -> Result<i32> {
+    let command = args
+        .first()
+        .map(String::as_str)
+        .ok_or_else(|| anyhow!("usage: orch checkpoint <init|advance|verify|status> [options]"))?;
+    let mut flags = parse_multi_flags(&args[1..])?;
+    let checkpoint_path = take_one(&mut flags, "--checkpoint", true)?.expect("required");
+    let checkpoint = Checkpoint::new(checkpoint_path);
+    match command {
+        "init" => {
+            let run_id = take_one(&mut flags, "--run-id", true)?.expect("required");
+            let route = take_one(&mut flags, "--route-manifest", true)?.expect("required");
+            let epoch = take_one(&mut flags, "--epoch-receipt", true)?.expect("required");
+            reject_unknown_multi(&flags)?;
+            checkpoint.init(&run_id, Path::new(&route), Path::new(&epoch))?;
+        }
+        "advance" => {
+            let target = take_one(&mut flags, "--to", true)?.expect("required");
+            let artifact = take_one(&mut flags, "--artifact-epoch", false)?;
+            let evidence = take_many(&mut flags, "--evidence")
+                .into_iter()
+                .map(|value| {
+                    let (name, path) = value
+                        .split_once('=')
+                        .ok_or_else(|| anyhow!("evidence must use NAME=FILE"))?;
+                    ensure!(!path.is_empty(), "evidence path is empty: {name}");
+                    Ok((name.to_owned(), PathBuf::from(path)))
+                })
+                .collect::<Result<Vec<_>>>()?;
+            reject_unknown_multi(&flags)?;
+            checkpoint.advance(&target, &evidence, artifact.as_deref())?;
+        }
+        "verify" => {
+            reject_unknown_multi(&flags)?;
+            print_json(&checkpoint.verify()?)?;
+        }
+        "status" => {
+            reject_unknown_multi(&flags)?;
+            std::io::stdout().write_all(&checkpoint.status_bytes()?)?;
+        }
+        _ => bail!("usage: orch checkpoint <init|advance|verify|status> [options]"),
+    }
+    Ok(0)
+}
+
+fn command_source(args: &[String]) -> Result<i32> {
+    let command = args
+        .first()
+        .map(String::as_str)
+        .ok_or_else(|| anyhow!("usage: orch source <epoch|snapshot> [options]"))?;
+    let mut flags = parse_multi_flags(&args[1..])?;
+    match command {
+        "epoch" => {
+            let source_path = take_one(&mut flags, "--source", true)?.expect("required");
+            reject_unknown_multi(&flags)?;
+            println!("{}", source::source_epoch(Path::new(&source_path))?);
+        }
+        "snapshot" => {
+            let source_path = take_one(&mut flags, "--source", true)?.expect("required");
+            let state_dir = take_one(&mut flags, "--state-dir", true)?.expect("required");
+            let workspace_id = take_one(&mut flags, "--workspace-id", true)?.expect("required");
+            reject_unknown_multi(&flags)?;
+            let source_cwd = canonical_dir(&source_path, "source")?;
+            let source_root = git_project(&source_path)?;
+            let state_dir = canonical_for_creation(Path::new(&state_dir))?;
+            ensure_disjoint(&source_root, &state_dir)?;
+            create_private_dir_all(&state_dir)?;
+            let state_dir = state_dir.canonicalize()?;
+            ensure_disjoint(&source_root, &state_dir)?;
+            let snapshot = source::create_snapshot(&source_cwd, &state_dir, &workspace_id)?;
+            print_json(&snapshot)?;
+        }
+        _ => bail!("usage: orch source <epoch|snapshot> [options]"),
+    }
+    Ok(0)
+}
+
+fn command_worker(args: &[String]) -> Result<i32> {
+    match args.first().map(String::as_str) {
+        Some("deepseek") => command_deepseek_worker(&args[1..]),
+        Some("deepseek-probe") => command_deepseek_probe(&args[1..]),
+        Some("luna") => command_luna_worker(&args[1..]),
+        Some("opencode") => command_opencode_worker(&args[1..]),
+        _ => bail!("usage: orch worker <deepseek|luna|opencode> [options]"),
+    }
+}
+
+fn command_deepseek_probe(args: &[String]) -> Result<i32> {
+    let mut flags = parse_multi_flags(args)?;
+    let request = worker::deepseek::ContainmentProbeRequest {
+        credential_source: take_one(&mut flags, "--credential-source", true)?
+            .expect("required")
+            .into(),
+        credential_link: take_one(&mut flags, "--credential-link", true)?
+            .expect("required")
+            .into(),
+        hardlink_probe: take_one(&mut flags, "--hardlink-probe", true)?
+            .expect("required")
+            .into(),
+        write_probe: take_one(&mut flags, "--write-probe", true)?
+            .expect("required")
+            .into(),
+        nono_bin: take_one(&mut flags, "--nono-bin", true)?
+            .expect("required")
+            .into(),
+        scrub_module: take_one(&mut flags, "--scrub-module", true)?
+            .expect("required")
+            .into(),
+        worker_skill_dir: take_one(&mut flags, "--worker-skill-dir", true)?
+            .expect("required")
+            .into(),
+        credential_env_name: take_one(&mut flags, "--credential-env-name", true)?
+            .expect("required"),
+        allowed_domain: take_one(&mut flags, "--allowed-domain", true)?.expect("required"),
+    };
+    reject_unknown_multi(&flags)?;
+    match worker::deepseek::execute_containment_probe(&request) {
+        Ok(()) => Ok(0),
+        Err(cause) => {
+            eprintln!("deepseek-containment-probe: {cause}");
+            Ok(cause.exit_code())
+        }
+    }
+}
+
+fn command_deepseek_worker(args: &[String]) -> Result<i32> {
+    let mut workspace = None;
+    let mut control_dir = None;
+    let mut project_root = None;
+    let mut route = None;
+    let mut permission = worker::deepseek::Permission::ReadOnly;
+    let mut code_mode = false;
+    let mut check_only = false;
+    let mut local_unsafe = false;
+    let mut selected_skills = Vec::new();
+    let mut brief_file = None;
+    let mut task_parts = Vec::new();
+    let mut index = 0;
+    while index < args.len() {
+        match args[index].as_str() {
+            "--workspace" | "--control-dir" | "--project-root" | "--route" | "--skill"
+            | "--brief" => {
+                ensure!(index + 1 < args.len(), "{} requires one value", args[index]);
+                let value = args[index + 1].clone();
+                match args[index].as_str() {
+                    "--workspace" => {
+                        ensure!(workspace.replace(value).is_none(), "duplicate --workspace")
+                    }
+                    "--control-dir" => {
+                        ensure!(
+                            control_dir.replace(PathBuf::from(value)).is_none(),
+                            "duplicate --control-dir"
+                        )
+                    }
+                    "--project-root" => {
+                        ensure!(
+                            project_root.replace(PathBuf::from(value)).is_none(),
+                            "duplicate --project-root"
+                        )
+                    }
+                    "--route" => ensure!(route.replace(value).is_none(), "duplicate --route"),
+                    "--skill" => selected_skills.push(value),
+                    "--brief" => {
+                        ensure!(
+                            brief_file.replace(PathBuf::from(value)).is_none(),
+                            "duplicate --brief"
+                        )
+                    }
+                    _ => unreachable!(),
+                }
+                index += 2;
+            }
+            "--write" => {
+                permission = worker::deepseek::Permission::WorkspaceWrite;
+                index += 1;
+            }
+            "--code" => {
+                code_mode = true;
+                index += 1;
+            }
+            "--check" => {
+                check_only = true;
+                index += 1;
+            }
+            "--local-unsafe" => {
+                local_unsafe = true;
+                index += 1;
+            }
+            "--" => {
+                task_parts.extend_from_slice(&args[index + 1..]);
+                break;
+            }
+            value if value.starts_with('-') => bail!("unknown option: {value}"),
+            _ => {
+                task_parts.extend_from_slice(&args[index..]);
+                break;
+            }
+        }
+    }
+    let workspace = workspace.ok_or_else(|| anyhow!("missing --workspace"))?;
+    let route = match route {
+        Some(value) => worker::deepseek::Route::parse(&value)?,
+        None if code_mode => worker::deepseek::Route::ProCode,
+        None => worker::deepseek::Route::ProNative,
+    };
+    if code_mode {
+        ensure!(
+            route == worker::deepseek::Route::ProCode,
+            "--code is compatible only with dsh-pro-code"
+        );
+    }
+    let source_root = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .parent()
+        .and_then(Path::parent)
+        .ok_or_else(|| anyhow!("cannot resolve repository root from Cargo manifest"))?
+        .to_path_buf();
+    let mut request =
+        worker::deepseek::DispatchRequest::with_defaults(PathBuf::from(workspace), source_root);
+    request.control_dir = control_dir;
+    request.project_root = project_root;
+    request.route = route;
+    request.permission = permission;
+    request.check_only = check_only;
+    request.local_unsafe = local_unsafe;
+    request.selected_skills = selected_skills;
+    request.brief_file = brief_file;
+    request.task = (!task_parts.is_empty()).then(|| task_parts.join(" "));
+    if let Some(path) = env::var_os("DEEPSEEK_HARNESS_DIR") {
+        request.harness_root = PathBuf::from(path);
+    }
+    match worker::deepseek::dispatch(&request) {
+        Ok(worker::deepseek::DispatchOutcome::Checked { output, .. }) => {
+            print!("{output}");
+            Ok(0)
+        }
+        Ok(worker::deepseek::DispatchOutcome::Launched { stdout, stderr, .. }) => {
+            std::io::stdout().write_all(&stdout)?;
+            std::io::stderr().write_all(&stderr)?;
+            Ok(0)
+        }
+        Err(cause) => {
+            eprintln!("deepseek-worker: {cause}");
+            Ok(cause.exit_code())
+        }
+    }
+}
+
+fn command_credential(args: &[String]) -> Result<i32> {
+    ensure!(
+        args.first().map(String::as_str) == Some("opencode-provider-key"),
+        "usage: orch credential opencode-provider-key --provider NAME [--auth-file FILE]"
+    );
+    let mut flags = parse_multi_flags(&args[1..])?;
+    let provider = take_one(&mut flags, "--provider", true)?.expect("required");
+    let auth_file = take_one(&mut flags, "--auth-file", false)?
+        .map(PathBuf::from)
+        .unwrap_or_else(default_opencode_auth_file);
+    reject_unknown_multi(&flags)?;
+    match credentials::opencode_provider_key(&provider, &auth_file) {
+        Ok(key) => {
+            print!("{key}");
+            Ok(0)
+        }
+        Err(cause) => {
+            eprintln!("opencode-auth-key: {cause}");
+            Ok(1)
+        }
+    }
+}
+
+fn command_profiles(args: &[String]) -> Result<i32> {
+    ensure!(
+        args.first().map(String::as_str) == Some("validate"),
+        "usage: orch profiles validate --manifest FILE"
+    );
+    let mut flags = parse_multi_flags(&args[1..])?;
+    let manifest = take_one(&mut flags, "--manifest", true)?.expect("required");
+    reject_unknown_multi(&flags)?;
+    profiles::validate(Path::new(&manifest))?;
+    println!("orch: profiles valid");
+    Ok(0)
+}
+
+fn command_activate(args: &[String]) -> Result<i32> {
+    let mode = match args.first().map(String::as_str) {
+        Some("--check") => activation::ActivationMode::Check,
+        Some("--apply") => activation::ActivationMode::Apply,
+        _ => bail!(
+            "usage: orch activate <--check|--apply> [--repository-root DIR] [--codex-root DIR]"
+        ),
+    };
+    let mut flags = parse_multi_flags(&args[1..])?;
+    let repository_root = take_one(&mut flags, "--repository-root", false)?
+        .map(PathBuf::from)
+        .unwrap_or_else(default_repository_root);
+    let codex_root = take_one(&mut flags, "--codex-root", false)?
+        .map(PathBuf::from)
+        .unwrap_or_else(default_codex_root);
+    reject_unknown_multi(&flags)?;
+    let report = activation::activate(&activation::ActivationRequest {
+        repository_root,
+        codex_root,
+        mode,
+    })?;
+    print_json(&report)?;
+    Ok(0)
+}
+
+fn command_opus(args: &[String]) -> Result<i32> {
+    match args.first().map(String::as_str) {
+        Some("mcp") => {
+            ensure!(args.len() == 1, "usage: orch opus mcp");
+            opus::mcp::run_stdio()?;
+            Ok(0)
+        }
+        Some("e3-complete") => {
+            let mut flags = parse_multi_flags(&args[1..])?;
+            let state_dir = take_one(&mut flags, "--state-dir", true)?.expect("required");
+            let job_id = take_one(&mut flags, "--job-id", true)?.expect("required");
+            let worker_id = take_one(&mut flags, "--worker-id", true)?.expect("required");
+            reject_unknown_multi(&flags)?;
+            let result = opus::e3::complete_e3_fixture_job(state_dir, &job_id, &worker_id)?;
+            print_json(&result)?;
+            Ok(0)
+        }
+        _ => bail!(
+            "usage: orch opus <mcp|e3-complete> [--state-dir DIR --job-id UUID --worker-id ID]"
+        ),
+    }
+}
+
+fn default_repository_root() -> PathBuf {
+    PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .parent()
+        .and_then(Path::parent)
+        .expect("Preview app must stay two levels below the repository root")
+        .to_path_buf()
+}
+
+fn default_codex_root() -> PathBuf {
+    env::var_os("CODEX_HOME")
+        .map(PathBuf::from)
+        .or_else(|| env::var_os("HOME").map(|home| PathBuf::from(home).join(".codex")))
+        .expect("CODEX_HOME or HOME must be set")
+}
+
+fn command_validate(args: &[String]) -> Result<i32> {
+    let command = args
+        .first()
+        .map(String::as_str)
+        .ok_or_else(|| anyhow!("usage: orch validate <skill|json|repository> PATH"))?;
+    ensure!(
+        args.len() == 2,
+        "usage: orch validate <skill|json|repository> PATH"
+    );
+    match command {
+        "skill" => validation::skill(Path::new(&args[1]))?,
+        "json" => validation::json_file(Path::new(&args[1]))?,
+        "repository" => validation::repository(Path::new(&args[1]))?,
+        _ => bail!("usage: orch validate <skill|json|repository> PATH"),
+    }
+    Ok(0)
+}
+
+fn command_receipt(args: &[String]) -> Result<i32> {
+    ensure!(
+        args.first().map(String::as_str) == Some("project-attribution"),
+        "usage: orch receipt project-attribution --workspace DIR [--receipt-dir DIR] [--project-root DIR]"
+    );
+    let mut flags = parse_multi_flags(&args[1..])?;
+    let workspace = take_one(&mut flags, "--workspace", true)?.expect("required");
+    let receipt_dir = take_one(&mut flags, "--receipt-dir", false)?.map(PathBuf::from);
+    let project_root = take_one(&mut flags, "--project-root", false)?.map(PathBuf::from);
+    reject_unknown_multi(&flags)?;
+    attribution::write_project_attribution(
+        Path::new(&workspace),
+        receipt_dir.as_deref(),
+        project_root.as_deref(),
+    )?;
+    Ok(0)
+}
+
+fn command_luna_worker(args: &[String]) -> Result<i32> {
+    let mut flags = parse_multi_flags(args)?;
+    let packet = take_one(&mut flags, "--packet", true)?.expect("required");
+    let context = take_one(&mut flags, "--context", true)?.expect("required");
+    let skills = take_many(&mut flags, "--skill");
+    ensure!(!skills.is_empty(), "at least one --skill is required");
+    let gate_bundle = take_one(&mut flags, "--gate-bundle", true)?.expect("required");
+    let prompt = take_one(&mut flags, "--prompt", true)?.expect("required");
+    let output_schema = take_one(&mut flags, "--output-schema", true)?.expect("required");
+    let parent_packet_digest =
+        take_one(&mut flags, "--parent-packet-digest", true)?.expect("required");
+    let receipt = take_one(&mut flags, "--receipt", true)?.expect("required");
+    let reasoning = take_one(&mut flags, "--reasoning", true)?.expect("required");
+    let timeout = take_one(&mut flags, "--timeout-s", false)?
+        .map(|value| {
+            value
+                .parse::<u64>()
+                .context("--timeout-s must be an integer")
+        })
+        .transpose()?
+        .unwrap_or(300);
+    let sessions_root = take_one(&mut flags, "--sessions-root", false)?
+        .map(PathBuf::from)
+        .unwrap_or_else(default_sessions_root);
+    let codex_binary = take_one(&mut flags, "--codex-bin", false)?
+        .map(PathBuf::from)
+        .map(Ok)
+        .unwrap_or_else(|| {
+            resolve_program(
+                "codex",
+                Some(Path::new("/Users/mshkurat/.hermes/node/bin/codex")),
+            )
+        })?;
+    reject_unknown_multi(&flags)?;
+    let request = worker::luna::DispatchRequest {
+        packet: packet.into(),
+        context: context.into(),
+        skills: skills.into_iter().map(PathBuf::from).collect(),
+        gate_bundle: gate_bundle.into(),
+        prompt: prompt.into(),
+        output_schema: output_schema.into(),
+        parent_packet_digest,
+        receipt: receipt.into(),
+        reasoning,
+        timeout: Duration::from_secs(timeout),
+        sessions_root,
+        codex_binary,
+    };
+    match worker::luna::dispatch(&request) {
+        Ok(receipt) => {
+            print_json(&receipt)?;
+            Ok(0)
+        }
+        Err(cause) => {
+            eprintln!("luna-runner: {cause}");
+            Ok(1)
+        }
+    }
+}
+
+fn command_opencode_worker(args: &[String]) -> Result<i32> {
+    let ParsedOpenCodeFlags {
+        options: mut flags,
+        route,
+    } = parse_opencode_flags(args)?;
+    let opencode_binary =
+        PathBuf::from(take_one(&mut flags, "--opencode-bin", true)?.expect("required"));
+    let database = PathBuf::from(take_one(&mut flags, "--db", true)?.expect("required"));
+    let session_id = take_one(&mut flags, "--session-id", true)?.expect("required");
+    let prompt = take_one(&mut flags, "--prompt", true)?.expect("required");
+    let receipt = PathBuf::from(take_one(&mut flags, "--receipt", true)?.expect("required"));
+    let failure_receipt = take_one(&mut flags, "--failure-receipt", false)?.map(PathBuf::from);
+    let timeout = take_one(&mut flags, "--timeout-s", false)?
+        .map(|value| {
+            value
+                .parse::<u64>()
+                .context("--timeout-s must be an integer")
+        })
+        .transpose()?
+        .unwrap_or(900);
+    reject_unknown_multi(&flags)?;
+    let request = worker::opencode::RecoveryRequest {
+        opencode_binary,
+        database,
+        session_id,
+        prompt,
+        receipt,
+        failure_receipt,
+        timeout: Duration::from_secs(timeout),
+        route,
+    };
+    match worker::opencode::recover(&request) {
+        Ok(receipt) => {
+            print_json(&receipt)?;
+            Ok(0)
+        }
+        Err(cause) => {
+            eprintln!("opencode-durable: {cause}");
+            Ok(cause.exit_code())
+        }
+    }
+}
+
+fn parse_opencode_flags(args: &[String]) -> Result<ParsedOpenCodeFlags> {
+    let mut flags = BTreeMap::<String, Vec<String>>::new();
+    let mut route = Vec::new();
+    let mut index = 0;
+    while index < args.len() {
+        let flag = &args[index];
+        ensure!(
+            flag.starts_with("--"),
+            "unknown positional argument: {flag}"
+        );
+        if flag == "--arg" {
+            ensure!(index + 2 < args.len(), "--arg requires NAME VALUE");
+            route.push((args[index + 1].clone(), args[index + 2].clone()));
+            index += 3;
+        } else {
+            ensure!(index + 1 < args.len(), "{flag} requires one value");
+            flags
+                .entry(flag.clone())
+                .or_default()
+                .push(args[index + 1].clone());
+            index += 2;
+        }
+    }
+    Ok(ParsedOpenCodeFlags {
+        options: flags,
+        route,
+    })
+}
+
 fn command_plan(mut flags: BTreeMap<String, String>) -> Result<()> {
     let project = git_project(&take_required(&mut flags, "--project")?)?;
     let state = resolve_state_root(flags.remove("--state-root"))?;
@@ -296,7 +1123,7 @@ fn command_plan(mut flags: BTreeMap<String, String>) -> Result<()> {
             PlanStage {
                 sequence: 2,
                 name: "immutable_dirty_source_snapshot",
-                owner: "bootstrap_external:node",
+                owner: "rust",
                 effect: "local_snapshot",
             },
             PlanStage {
@@ -326,7 +1153,7 @@ fn command_plan(mut flags: BTreeMap<String, String>) -> Result<()> {
             PlanStage {
                 sequence: 7,
                 name: "trusted_local_git_delivery",
-                owner: "bootstrap_external:python",
+                owner: "rust",
                 effect: "one_local_commit",
             },
             PlanStage {
@@ -370,9 +1197,7 @@ fn prepare_snapshot(project_arg: &str, state_arg: Option<String>) -> Result<()> 
     let project = git_project(project_arg)?;
     let state_root = resolve_state_root(state_arg)?;
     ensure_disjoint(&project, &state_root)?;
-    let fixed = FixedPaths::discover()?;
-
-    let before = source_epoch(&fixed, &project, "source_epoch_before")?;
+    let before_epoch = source::source_epoch(&project)?;
     create_private_dir_all(&state_root)?;
     let state_root = state_root
         .canonicalize()
@@ -385,23 +1210,21 @@ fn prepare_snapshot(project_arg: &str, state_arg: Option<String>) -> Result<()> 
     fs::create_dir(&run_dir).with_context(|| format!("create run {}", run_dir.display()))?;
     fs::set_permissions(&run_dir, fs::Permissions::from_mode(0o700))?;
 
+    let parsed = source::create_snapshot(&project, &run_dir, &workspace_id)?;
+    let snapshot_bytes = serde_json::to_vec(&parsed)?;
     let snapshot_args = vec![
-        display(&fixed.snapshot)?,
+        "source.snapshot".to_owned(),
         display(&project)?,
         display(&run_dir)?,
         workspace_id.clone(),
     ];
-    let snapshot = run_adapter(
+    let snapshot_step = native_step(
         "p00_snapshot",
-        &fixed.node,
-        &fixed.snapshot,
         &snapshot_args,
-        before.stdout.as_slice(),
+        before_epoch.as_bytes(),
+        &snapshot_bytes,
     )?;
-    let parsed: SnapshotAdapterOutput = parse_json(&snapshot.stdout, "snapshot adapter")?;
-    let after = source_epoch(&fixed, &project, "source_epoch_after")?;
-    let before_epoch = one_sha256_line(&before.stdout, "source epoch before")?;
-    let after_epoch = one_sha256_line(&after.stdout, "source epoch after")?;
+    let after_epoch = source::source_epoch(&project)?;
     ensure!(
         before_epoch == after_epoch,
         "primary source changed during snapshot"
@@ -436,13 +1259,25 @@ fn prepare_snapshot(project_arg: &str, state_arg: Option<String>) -> Result<()> 
     );
     assert_snapshot_clean(&workspace, &parsed.baseline_commit)?;
 
-    write_new(&run_dir.join(SNAPSHOT_RECEIPT), &snapshot.stdout)?;
+    write_new(&run_dir.join(SNAPSHOT_RECEIPT), &snapshot_bytes)?;
+    let before_step = native_step(
+        "source_epoch_before",
+        &["source.epoch".into(), display(&project)?],
+        display(&project)?.as_bytes(),
+        before_epoch.as_bytes(),
+    )?;
+    let after_step = native_step(
+        "source_epoch_after",
+        &["source.epoch".into(), display(&project)?],
+        display(&project)?.as_bytes(),
+        after_epoch.as_bytes(),
+    )?;
     let epoch_receipt = SourceEpochReceipt {
         schema_version: SCHEMA_VERSION,
         before: before_epoch.clone(),
         after: after_epoch,
-        before_step: before.step,
-        after_step: after.step,
+        before_step,
+        after_step,
     };
     write_json_new(&run_dir.join(EPOCH_RECEIPT), &epoch_receipt)?;
     let run = RunReceipt {
@@ -456,7 +1291,7 @@ fn prepare_snapshot(project_arg: &str, state_arg: Option<String>) -> Result<()> 
         source_epoch: before_epoch,
         source_epoch_receipt_sha256: sha256_file(&run_dir.join(EPOCH_RECEIPT))?,
         snapshot_receipt_sha256: sha256_file(&run_dir.join(SNAPSHOT_RECEIPT))?,
-        snapshot_step: snapshot.step,
+        snapshot_step,
     };
     write_json_new(&run_dir.join(RUN_RECEIPT), &run)?;
 
@@ -507,10 +1342,8 @@ fn prepare_checkpoint(run_arg: &str, route_arg: &str) -> Result<()> {
         );
         verify_checkpoint_init(&run_dir, &run)?;
     } else {
-        let fixed = FixedPaths::discover()?;
         let args = vec![
-            display(&fixed.checkpoint)?,
-            "init".into(),
+            "checkpoint.init".into(),
             "--checkpoint".into(),
             display(&checkpoint)?,
             "--run-id".into(),
@@ -525,27 +1358,22 @@ fn prepare_checkpoint(run_arg: &str, route_arg: &str) -> Result<()> {
             &fs::read(run_dir.join(EPOCH_RECEIPT))?,
         ]
         .concat();
-        let result = run_adapter(
-            "p00_checkpoint_init",
-            &fixed.python,
-            &fixed.checkpoint,
-            &args,
-            &input,
+        Checkpoint::new(&checkpoint).init(
+            &run.run_id,
+            &route_dest,
+            &run_dir.join(EPOCH_RECEIPT),
         )?;
-        ensure!(
-            result.stdout.is_empty(),
-            "checkpoint init returned unexpected output"
-        );
         ensure!(
             checkpoint.is_file(),
             "checkpoint init did not create its checkpoint"
         );
+        let step = native_step("p00_checkpoint_init", &args, &input, &[])?;
         let receipt = CheckpointInitReceipt {
             schema_version: SCHEMA_VERSION,
             checkpoint_sha256: sha256_file(&checkpoint)?,
             route_manifest_sha256: sha256_file(&route_dest)?,
             epoch_receipt_sha256: sha256_file(&run_dir.join(EPOCH_RECEIPT))?,
-            adapter: result.step,
+            adapter: step,
         };
         write_json_new(&init_receipt, &receipt)?;
         verify_checkpoint_init(&run_dir, &run)?;
@@ -669,7 +1497,7 @@ fn command_finalize(mut flags: BTreeMap<String, String>) -> Result<()> {
 
     let checkpoint_sha = sha256_file(&checkpoint_path)?;
     let checkpoint_evidence = CheckpointEvidence {
-        origin: EvidenceOrigin::BootstrapExternal,
+        origin: EvidenceOrigin::RustNative,
         valid: verified.valid,
         state: verified.state,
         repair_count: verified.repair_count,
@@ -688,7 +1516,7 @@ fn command_finalize(mut flags: BTreeMap<String, String>) -> Result<()> {
     )
     .context("B6 preflight rejected finalize request before Git")?;
 
-    let fixed = FixedPaths::discover()?;
+    let rust_executable = env::current_exe()?.canonicalize()?;
     let expected_intent = GitIntent {
         schema_version: SCHEMA_VERSION,
         run_id: run.run_id.clone(),
@@ -700,9 +1528,10 @@ fn command_finalize(mut flags: BTreeMap<String, String>) -> Result<()> {
         artifact_manifest: file_binding(&manifest_file)?,
         message: file_binding(&message_file)?,
         branch_slug: branch_slug.clone(),
-        source_epoch_script_sha256: sha256_file(&fixed.source_epoch)?,
-        git_stage_script_sha256: sha256_file(&fixed.git_stage)?,
-        python_executable_sha256: sha256_file(&fixed.python)?,
+        source_epoch_script_sha256: None,
+        git_stage_script_sha256: None,
+        python_executable_sha256: None,
+        rust_executable_sha256: Some(sha256_file(&rust_executable)?),
         effects: DeliveryBoundary {
             local_commit: true,
             push: false,
@@ -712,8 +1541,7 @@ fn command_finalize(mut flags: BTreeMap<String, String>) -> Result<()> {
         },
     };
     let git_args = vec![
-        display(&fixed.git_stage)?,
-        "commit".into(),
+        "git-stage.commit".into(),
         "--repo".into(),
         run.workspace.clone(),
         "--primary-repo".into(),
@@ -723,11 +1551,9 @@ fn command_finalize(mut flags: BTreeMap<String, String>) -> Result<()> {
         "--artifact-manifest".into(),
         display(&manifest_file)?,
         "--branch-slug".into(),
-        branch_slug,
+        branch_slug.clone(),
         "--message-file".into(),
         display(&message_file)?,
-        "--source-epoch-cli".into(),
-        display(&fixed.source_epoch)?,
         "--receipt".into(),
         display(&git_receipt_path)?,
     ];
@@ -751,14 +1577,12 @@ fn command_finalize(mut flags: BTreeMap<String, String>) -> Result<()> {
             &fs::read(run_dir.join(GIT_ADAPTER_RECEIPT))?,
             "Git adapter receipt",
         )?;
-        verify_recorded_step(
+        verify_recorded_native_step(
             &adapter,
             "p00_git_stage",
-            &fixed.python,
-            &fixed.git_stage,
             &git_args,
             &git_input,
-            &python_json_line(&raw_git)?,
+            &raw_git_bytes,
         )?;
         let expected = emit_closure(&ClosureCandidateInput {
             epoch,
@@ -781,28 +1605,25 @@ fn command_finalize(mut flags: BTreeMap<String, String>) -> Result<()> {
     }
 
     write_json_new(&intent_path, &expected_intent)?;
-    let git_run = run_adapter(
-        "p00_git_stage",
-        &fixed.python,
-        &fixed.git_stage,
-        &git_args,
-        &git_input,
-    )?;
-    let raw_git_stdout: serde_json::Value = parse_json(&git_run.stdout, "Git stage receipt")?;
-    let git: GitReceipt = parse_json(&git_run.stdout, "Git stage receipt")?;
+    let committed = git_stage::commit(&CommitRequest {
+        repo: Path::new(&run.workspace),
+        primary_repo: Path::new(&run.project),
+        checkpoint: &checkpoint_path,
+        artifact_manifest: &manifest_file,
+        branch_slug: &branch_slug,
+        message_file: &message_file,
+        receipt: &git_receipt_path,
+    })?;
     let raw_git_bytes = fs::read(&git_receipt_path)?;
     let raw_git: serde_json::Value = parse_json(&raw_git_bytes, "raw persisted Git receipt")?;
     ensure!(
-        raw_git_stdout == raw_git,
-        "Git adapter stdout differs from its durable raw receipt"
+        serde_json::to_value(&committed)? == raw_git,
+        "Rust Git result differs from its durable raw receipt"
     );
     require_git_message_binding(&raw_git, &expected_intent)?;
-    let persisted_git: GitReceipt = parse_json(&raw_git_bytes, "persisted Git stage receipt")?;
-    ensure!(
-        git == persisted_git,
-        "Git adapter stdout differs from its durable receipt"
-    );
-    write_json_new(&run_dir.join(GIT_ADAPTER_RECEIPT), &git_run.step)?;
+    let git: GitReceipt = parse_json(&raw_git_bytes, "persisted Git stage receipt")?;
+    let step = native_step("p00_git_stage", &git_args, &git_input, &raw_git_bytes)?;
+    write_json_new(&run_dir.join(GIT_ADAPTER_RECEIPT), &step)?;
 
     let closure = emit_closure(&ClosureCandidateInput {
         epoch,
@@ -859,43 +1680,34 @@ fn verify_phase_one(run_dir: &Path) -> Result<RunReceipt> {
             && epoch.before == run.source_epoch,
         "source epoch receipt is inconsistent"
     );
-    let fixed = FixedPaths::discover()?;
     let snapshot_bytes = fs::read(run_dir.join(SNAPSHOT_RECEIPT))?;
-    let source_args = vec![display(&fixed.source_epoch)?, display(&project)?];
+    let source_args = vec!["source.epoch".into(), display(&project)?];
     let source_input = display(&project)?;
-    let before_output = format!("{}\n", epoch.before);
-    let after_output = format!("{}\n", epoch.after);
-    verify_recorded_step(
+    verify_recorded_native_step(
         &epoch.before_step,
         "source_epoch_before",
-        &fixed.node,
-        &fixed.source_epoch,
         &source_args,
         source_input.as_bytes(),
-        before_output.as_bytes(),
+        epoch.before.as_bytes(),
     )?;
-    verify_recorded_step(
+    verify_recorded_native_step(
         &epoch.after_step,
         "source_epoch_after",
-        &fixed.node,
-        &fixed.source_epoch,
         &source_args,
         source_input.as_bytes(),
-        after_output.as_bytes(),
+        epoch.after.as_bytes(),
     )?;
     let snapshot_args = vec![
-        display(&fixed.snapshot)?,
+        "source.snapshot".into(),
         display(&project)?,
         display(run_dir)?,
         run.workspace_id.clone(),
     ];
-    verify_recorded_step(
+    verify_recorded_native_step(
         &run.snapshot_step,
         "p00_snapshot",
-        &fixed.node,
-        &fixed.snapshot,
         &snapshot_args,
-        before_output.as_bytes(),
+        epoch.before.as_bytes(),
         &snapshot_bytes,
     )?;
     let snapshot: SnapshotAdapterOutput = parse_json(&snapshot_bytes, "snapshot receipt")?;
@@ -942,15 +1754,13 @@ fn verify_checkpoint_init(run_dir: &Path, run: &RunReceipt) -> Result<()> {
         receipt.epoch_receipt_sha256 == sha256_file(&run_dir.join(EPOCH_RECEIPT))?,
         "epoch receipt changed since init"
     );
-    let fixed = FixedPaths::discover()?;
     let init_input = [
         fs::read(run_dir.join(ROUTE_MANIFEST))?,
         fs::read(run_dir.join(EPOCH_RECEIPT))?,
     ]
     .concat();
     let init_args = vec![
-        display(&fixed.checkpoint)?,
-        "init".into(),
+        "checkpoint.init".into(),
         "--checkpoint".into(),
         display(&run_dir.join(CHECKPOINT))?,
         "--run-id".into(),
@@ -960,11 +1770,9 @@ fn verify_checkpoint_init(run_dir: &Path, run: &RunReceipt) -> Result<()> {
         "--epoch-receipt".into(),
         display(&run_dir.join(EPOCH_RECEIPT))?,
     ];
-    verify_recorded_step(
+    verify_recorded_native_step(
         &receipt.adapter,
         "p00_checkpoint_init",
-        &fixed.python,
-        &fixed.checkpoint,
         &init_args,
         &init_input,
         b"",
@@ -993,167 +1801,29 @@ fn verify_checkpoint_init(run_dir: &Path, run: &RunReceipt) -> Result<()> {
 }
 
 fn verify_checkpoint_adapter(run_dir: &Path) -> Result<(AdapterStep, CheckpointVerifyOutput)> {
-    let fixed = FixedPaths::discover()?;
     let checkpoint = run_dir.join(CHECKPOINT);
     let input = fs::read(&checkpoint)?;
     let args = vec![
-        display(&fixed.checkpoint)?,
-        "verify".into(),
+        "checkpoint.verify".into(),
         "--checkpoint".into(),
         display(&checkpoint)?,
     ];
-    let result = run_adapter(
-        "p00_checkpoint_verify",
-        &fixed.python,
-        &fixed.checkpoint,
-        &args,
-        &input,
-    )?;
-    let verified: CheckpointVerifyOutput = parse_json(&result.stdout, "checkpoint verifier")?;
+    let value = Checkpoint::new(&checkpoint).verify()?;
+    let output = serde_json::to_vec(&value)?;
+    let verified: CheckpointVerifyOutput = serde_json::from_value(value)?;
     ensure!(
         verified.sequence < 1_000_000,
         "checkpoint sequence is unreasonable"
     );
-    Ok((result.step, verified))
-}
-
-impl FixedPaths {
-    fn discover() -> Result<Self> {
-        let manifest = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
-        let repo = manifest
-            .parent()
-            .and_then(Path::parent)
-            .ok_or_else(|| anyhow!("cannot derive repository root"))?;
-        let source_epoch = fixed_file(
-            &repo.join("scripts/p00-source-epoch.mjs"),
-            "source epoch adapter",
-        )?;
-        let snapshot = fixed_file(&repo.join("scripts/p00-snapshot.mjs"), "snapshot adapter")?;
-        let checkpoint = fixed_file(
-            &repo.join("plugins/deepseek-harness-orchestrator/scripts/p00_checkpoint.py"),
-            "checkpoint adapter",
-        )?;
-        let git_stage = fixed_file(
-            &repo.join("plugins/deepseek-harness-orchestrator/scripts/p00_git_stage.py"),
-            "Git stage adapter",
-        )?;
-        Ok(Self {
-            source_epoch,
-            snapshot,
-            checkpoint,
-            git_stage,
-            node: find_executable("node")?,
-            python: find_executable("python3")?,
-        })
-    }
-}
-
-fn source_epoch(fixed: &FixedPaths, project: &Path, label: &str) -> Result<AdapterRun> {
-    let args = vec![display(&fixed.source_epoch)?, display(project)?];
-    let run = run_adapter(
-        label,
-        &fixed.node,
-        &fixed.source_epoch,
-        &args,
-        display(project)?.as_bytes(),
-    )?;
-    one_sha256_line(&run.stdout, label)?;
-    Ok(run)
-}
-
-fn run_adapter(
-    label: &str,
-    executable: &Path,
-    script: &Path,
-    args: &[String],
-    input: &[u8],
-) -> Result<AdapterRun> {
-    let executable_sha = sha256_file(executable)?;
-    let script_sha = sha256_file(script)?;
-    let mut command = Command::new(executable);
-    command
-        .args(args)
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped());
-    clear_git_environment(&mut command);
-    let mut child = command
-        .spawn()
-        .with_context(|| format!("start fixed adapter {label}"))?;
-    let stdout = child
-        .stdout
-        .take()
-        .ok_or_else(|| anyhow!("adapter stdout unavailable"))?;
-    let stderr = child
-        .stderr
-        .take()
-        .ok_or_else(|| anyhow!("adapter stderr unavailable"))?;
-    let out_reader = thread::spawn(move || read_pipe(stdout));
-    let err_reader = thread::spawn(move || read_pipe(stderr));
-    let status = child
-        .wait()
-        .with_context(|| format!("wait for fixed adapter {label}"))?;
-    let (stdout, stdout_overflow) = out_reader
-        .join()
-        .map_err(|_| anyhow!("adapter stdout reader panicked"))??;
-    let (stderr, stderr_overflow) = err_reader
-        .join()
-        .map_err(|_| anyhow!("adapter stderr reader panicked"))??;
-    ensure!(
-        !stdout_overflow && !stderr_overflow,
-        "fixed adapter {label} exceeded the output limit"
-    );
-    let exit_code = status.code().unwrap_or(-1);
-    ensure!(
-        exit_code == 0,
-        "fixed adapter {label} exited {exit_code}; stderr_sha256={}",
-        sha256_bytes(&stderr)
-    );
-    ensure!(
-        sha256_file(executable)? == executable_sha,
-        "fixed adapter executable changed during {label}"
-    );
-    ensure!(
-        sha256_file(script)? == script_sha,
-        "fixed adapter script changed during {label}"
-    );
-    Ok(AdapterRun {
-        step: AdapterStep {
-            label: label.into(),
-            origin: EvidenceOrigin::BootstrapExternal,
-            executable_sha256: executable_sha,
-            script_sha256: script_sha,
-            argv_sha256: sha256_bytes(&serde_json::to_vec(args)?),
-            input_sha256: sha256_bytes(input),
-            output_sha256: sha256_bytes(&stdout),
-            exit_code,
-        },
-        stdout,
-    })
-}
-
-fn read_pipe(mut pipe: impl Read) -> Result<(Vec<u8>, bool)> {
-    let mut kept = Vec::new();
-    let mut buffer = [0_u8; 8192];
-    let mut total = 0_usize;
-    loop {
-        let count = pipe.read(&mut buffer)?;
-        if count == 0 {
-            return Ok((kept, total > MAX_ADAPTER_OUTPUT));
-        }
-        total = total.saturating_add(count);
-        if kept.len() < MAX_ADAPTER_OUTPUT {
-            let remaining = MAX_ADAPTER_OUTPUT - kept.len();
-            kept.extend_from_slice(&buffer[..count.min(remaining)]);
-        }
-    }
+    Ok((
+        native_step("p00_checkpoint_verify", &args, &input, &output)?,
+        verified,
+    ))
 }
 
 fn verify_step_identity(step: &AdapterStep, label: &str) -> Result<()> {
     ensure!(
-        step.label == label
-            && step.origin == EvidenceOrigin::BootstrapExternal
-            && step.exit_code == 0,
+        step.label == label && step.exit_code == 0,
         "invalid adapter step identity for {label}"
     );
     for digest in [
@@ -1168,29 +1838,44 @@ fn verify_step_identity(step: &AdapterStep, label: &str) -> Result<()> {
     Ok(())
 }
 
-fn verify_fixed_step(step: &AdapterStep, executable: &Path, script: &Path) -> Result<()> {
-    ensure!(
-        step.executable_sha256 == sha256_file(executable)?,
-        "fixed adapter executable digest drifted"
-    );
-    ensure!(
-        step.script_sha256 == sha256_file(script)?,
-        "fixed adapter script digest drifted"
-    );
-    Ok(())
+fn native_step(label: &str, args: &[String], input: &[u8], output: &[u8]) -> Result<AdapterStep> {
+    let executable = env::current_exe()?.canonicalize()?;
+    let executable_sha256 = sha256_file(&executable)?;
+    Ok(AdapterStep {
+        label: label.to_owned(),
+        origin: EvidenceOrigin::RustNative,
+        executable_sha256: executable_sha256.clone(),
+        // Receipt v1 has this field. A native module has no script, so the
+        // second binding intentionally points to the same immutable binary.
+        script_sha256: executable_sha256,
+        argv_sha256: sha256_bytes(&serde_json::to_vec(args)?),
+        input_sha256: sha256_bytes(input),
+        output_sha256: sha256_bytes(output),
+        exit_code: 0,
+    })
 }
 
-fn verify_recorded_step(
+fn verify_recorded_native_step(
     step: &AdapterStep,
     label: &str,
-    executable: &Path,
-    script: &Path,
     args: &[String],
     input: &[u8],
     output: &[u8],
 ) -> Result<()> {
     verify_step_identity(step, label)?;
-    verify_fixed_step(step, executable, script)?;
+    if step.origin == EvidenceOrigin::BootstrapExternal {
+        // Old receipts remain readable after the Rust cutover. Their adapter
+        // binaries are no longer replayed; the immutable digests stay intact.
+        return Ok(());
+    }
+    let executable = env::current_exe()?.canonicalize()?;
+    let executable_sha256 = sha256_file(&executable)?;
+    ensure!(
+        step.origin == EvidenceOrigin::RustNative
+            && step.executable_sha256 == executable_sha256
+            && step.script_sha256 == executable_sha256,
+        "native Rust evidence identity drifted for {label}"
+    );
     ensure!(
         step.argv_sha256 == sha256_bytes(&serde_json::to_vec(args)?),
         "stored adapter argv digest mismatch for {label}"
@@ -1233,6 +1918,41 @@ fn git_project(raw: &str) -> Result<PathBuf> {
         "bare repositories are unsupported"
     );
     Ok(top)
+}
+
+fn resolve_program(name: &str, preferred: Option<&Path>) -> Result<PathBuf> {
+    if let Some(path) = preferred
+        && path.is_file()
+    {
+        return path
+            .canonicalize()
+            .with_context(|| format!("canonicalize preferred {name}"));
+    }
+    let path = env::var_os("PATH").ok_or_else(|| anyhow!("PATH is unavailable"))?;
+    for directory in env::split_paths(&path) {
+        let candidate = directory.join(name);
+        if candidate.is_file() {
+            return candidate
+                .canonicalize()
+                .with_context(|| format!("canonicalize {name}"));
+        }
+    }
+    bail!("required executable is unavailable: {name}")
+}
+
+fn default_sessions_root() -> PathBuf {
+    let root = env::var_os("CODEX_HOME")
+        .map(PathBuf::from)
+        .or_else(|| env::var_os("HOME").map(|home| PathBuf::from(home).join(".codex")))
+        .unwrap_or_else(|| PathBuf::from(".codex"));
+    root.join("sessions")
+}
+
+fn default_opencode_auth_file() -> PathBuf {
+    env::var_os("HOME")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| PathBuf::from("."))
+        .join(".local/share/opencode/auth.json")
 }
 
 fn assert_snapshot_clean(workspace: &Path, baseline: &str) -> Result<()> {
@@ -1446,70 +2166,6 @@ fn require_git_message_binding(raw_git: &serde_json::Value, intent: &GitIntent) 
     Ok(())
 }
 
-fn python_json_line(value: &serde_json::Value) -> Result<Vec<u8>> {
-    fn append(value: &serde_json::Value, output: &mut String) -> Result<()> {
-        match value {
-            serde_json::Value::Null => output.push_str("null"),
-            serde_json::Value::Bool(value) => {
-                output.push_str(if *value { "true" } else { "false" })
-            }
-            serde_json::Value::Number(value) => output.push_str(&value.to_string()),
-            serde_json::Value::String(value) => output.push_str(&serde_json::to_string(value)?),
-            serde_json::Value::Array(values) => {
-                output.push('[');
-                for (index, value) in values.iter().enumerate() {
-                    if index > 0 {
-                        output.push_str(", ");
-                    }
-                    append(value, output)?;
-                }
-                output.push(']');
-            }
-            serde_json::Value::Object(values) => {
-                output.push('{');
-                let mut keys = values.keys().collect::<Vec<_>>();
-                keys.sort();
-                for (index, key) in keys.into_iter().enumerate() {
-                    if index > 0 {
-                        output.push_str(", ");
-                    }
-                    output.push_str(&serde_json::to_string(key)?);
-                    output.push_str(": ");
-                    append(&values[key], output)?;
-                }
-                output.push('}');
-            }
-        }
-        Ok(())
-    }
-
-    let mut output = String::new();
-    append(value, &mut output)?;
-    output.push('\n');
-    Ok(output.into_bytes())
-}
-
-fn fixed_file(path: &Path, label: &str) -> Result<PathBuf> {
-    let canonical = path
-        .canonicalize()
-        .with_context(|| format!("missing fixed {label}"))?;
-    ensure!(canonical.is_file(), "fixed {label} must be a regular file");
-    Ok(canonical)
-}
-
-fn find_executable(name: &str) -> Result<PathBuf> {
-    let path = env::var_os("PATH").ok_or_else(|| anyhow!("PATH is unavailable"))?;
-    for directory in env::split_paths(&path) {
-        let candidate = directory.join(name);
-        if candidate.is_file() {
-            return candidate
-                .canonicalize()
-                .with_context(|| format!("canonicalize {name}"));
-        }
-    }
-    bail!("required executable is unavailable: {name}")
-}
-
 fn validate_branch_slug(slug: &str) -> Result<()> {
     ensure!(
         !slug.is_empty() && slug.len() <= 64,
@@ -1630,15 +2286,6 @@ fn sha256_file(path: &Path) -> Result<String> {
 
 fn sha256_bytes(bytes: &[u8]) -> String {
     hex::encode(Sha256::digest(bytes))
-}
-
-fn one_sha256_line(bytes: &[u8], label: &str) -> Result<String> {
-    let value = std::str::from_utf8(bytes)?.trim_end_matches('\n');
-    ensure!(
-        is_sha256(value) && !value.contains('\n'),
-        "{label} did not return one lowercase SHA-256 digest"
-    );
-    Ok(value.into())
 }
 
 fn is_sha256(value: &str) -> bool {

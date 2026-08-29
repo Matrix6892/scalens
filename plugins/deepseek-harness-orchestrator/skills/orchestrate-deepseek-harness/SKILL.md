@@ -28,7 +28,8 @@ the versioned manifest, not model folklore, owns their current role.
    with unknown identity, billing, quota, sandbox or qualification state is
    unavailable. This step is complete when exact provider, model, reasoning,
    harness release, agent mode and runtime route are frozen.
-3. **Prepare the delegation.** Call `../../scripts/delegation_cycle.py prepare`
+3. **Prepare the delegation.** Call
+   `../../../../apps/session-command-center-preview/target/release/orch learning prepare`
    with the source packet, four semantic namespaces, exact runtime route,
    frozen manifest and staged skills root. The command calls the selector,
    copies every applicable active Candidate Lesson and compiles the Brief. If
@@ -53,7 +54,7 @@ the versioned manifest, not model folklore, owns their current role.
    Worker self-review is supporting evidence, never acceptance. This step is
    complete only with fresh Sol-owned gate evidence and a Sol verdict.
 7. **Settle every considered attempt.** Build the `AttemptReceipt` from durable
-   logs and call `delegation_cycle.py settle` with the matching prepared
+   logs and call `orch learning settle` with the matching prepared
    delegation and Sol-authored event. Empty output, invalid machine data,
    missing required skills and validator rejection are rejected attempts, not
    missing history. This step is complete when the idempotent ledger receipt
@@ -128,7 +129,7 @@ selects all when zero to three apply. Four or more produce
 `lesson_capacity_conflict` before dispatch because a known applicable failure
 must be covered by its lesson, a machine guard, or a stopped packet.
 
-`evaluate-lessons` reads the exact scoped registry and ledger without changing
+`orch learning evaluate-lessons` reads the exact scoped registry and ledger without changing
 either. It reports source-error evidence, independent attributed attempts,
 outcomes with and without each lesson, counterevidence, staleness and whether a
 deterministic guard may replace prose. Its `keep | narrow | retire |

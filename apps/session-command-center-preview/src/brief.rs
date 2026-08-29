@@ -1,0 +1,1296 @@
+//! Deterministic, provider-neutral Work Packet contracts.
+//!
+//! This module owns the data that is given to a Worker.  Provider routing is
+//! resolved from a frozen manifest, staged skills are bound by content digest,
+//! and no Worker supplied prose can widen authority.
+
+use std::collections::{BTreeMap, BTreeSet};
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::sync::OnceLock;
+
+use regex::Regex;
+use serde_json::{Map, Value, json};
+use sha2::{Digest, Sha256};
+use thiserror::Error;
+
+pub const BRIEF_VERSION: &str = "orch-brief-v2";
+pub const MAX_SKILL_BYTES: usize = 256 * 1024;
+
+const REQUIRED_PACKET_FIELDS: &[&str] = &[
+    "packet_id",
+    "task_family",
+    "outcome",
+    "deliverables",
+    "non_goals",
+    "constraints",
+    "acceptance_oracles",
+    "context_plan",
+    "authority",
+    "stop_conditions",
+];
+const FORBIDDEN_PACKET_FIELDS: &[&str] = &[
+    "provider",
+    "model",
+    "harness",
+    "reasoning",
+    "agent_mode",
+    "tools_mode",
+];
+const REQUIRED_SIGNALS: &[&str] = &[
+    "new_task_family",
+    "past_understanding_error",
+    "cross_disciplinary",
+    "medical_or_business",
+    "external_effect",
+];
+const SKIP_SIGNALS: &[&str] = &["exact_verification", "mechanical_change", "proven_repeat"];
+
+#[derive(Debug, Error)]
+pub enum BriefError {
+    #[error("{0}")]
+    Contract(String),
+    #[error("skill preflight: {0}")]
+    Skill(String),
+    #[error("cannot read {path}: {source}")]
+    Io {
+        path: PathBuf,
+        #[source]
+        source: std::io::Error,
+    },
+}
+
+pub type Result<T> = std::result::Result<T, BriefError>;
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct RouteIdentity {
+    pub route_id: String,
+    pub provider: String,
+    pub model: String,
+    pub harness: String,
+    pub harness_release: String,
+    pub reasoning: String,
+    pub agent_mode: String,
+    pub capability_profile: String,
+}
+
+#[derive(Clone, Debug)]
+struct LoadedRoute {
+    identity: RouteIdentity,
+    harness_commit: String,
+    native_preset: String,
+    required_skills: Vec<String>,
+    input_policy: String,
+    training_policy: Option<String>,
+}
+
+fn contract(message: impl Into<String>) -> BriefError {
+    BriefError::Contract(message.into())
+}
+
+pub fn canonical_json(value: &Value) -> Result<String> {
+    serde_json::to_string(value).map_err(|error| contract(format!("cannot encode JSON: {error}")))
+}
+
+pub fn digest(value: &Value) -> Result<String> {
+    Ok(hex::encode(Sha256::digest(
+        canonical_json(value)?.as_bytes(),
+    )))
+}
+
+pub fn sha256_bytes(bytes: &[u8]) -> String {
+    hex::encode(Sha256::digest(bytes))
+}
+
+pub fn require_sha256(value: &Value, name: &str) -> Result<String> {
+    let text = nonempty(value, name)?;
+    if text.len() != 64
+        || !text
+            .bytes()
+            .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
+    {
+        return Err(contract(format!(
+            "{name} must be a lowercase SHA-256 digest"
+        )));
+    }
+    Ok(text)
+}
+
+pub fn nonempty(value: &Value, name: &str) -> Result<String> {
+    let Some(text) = value.as_str() else {
+        return Err(contract(format!("{name} must be a non-empty string")));
+    };
+    let normalized = text.trim();
+    if normalized.is_empty() {
+        return Err(contract(format!("{name} must be a non-empty string")));
+    }
+    Ok(normalized.to_owned())
+}
+
+fn packet_text(value: &Value, name: &str) -> Result<String> {
+    let text = nonempty(value, name)?;
+    if text.contains('\n') || text.contains('\r') || text.contains("```") {
+        return Err(contract(format!(
+            "{name} must not inject Markdown structure"
+        )));
+    }
+    Ok(text)
+}
+
+pub fn string_list(value: &Value, name: &str) -> Result<Vec<String>> {
+    let Some(items) = value.as_array() else {
+        return Err(contract(format!(
+            "{name} must be a list of non-empty strings"
+        )));
+    };
+    items
+        .iter()
+        .enumerate()
+        .map(|(index, item)| nonempty(item, &format!("{name}[{index}]")))
+        .collect()
+}
+
+fn packet_string_list(value: &Value, name: &str) -> Result<Vec<String>> {
+    string_list(value, name)?
+        .into_iter()
+        .enumerate()
+        .map(|(index, item)| packet_text(&Value::String(item), &format!("{name}[{index}]")))
+        .collect()
+}
+
+fn object<'a>(value: &'a Value, name: &str) -> Result<&'a Map<String, Value>> {
+    value
+        .as_object()
+        .ok_or_else(|| contract(format!("{name} must be an object")))
+}
+
+fn exact_fields(map: &Map<String, Value>, expected: &[&str], name: &str) -> Result<()> {
+    let actual = map.keys().map(String::as_str).collect::<BTreeSet<_>>();
+    let expected = expected.iter().copied().collect::<BTreeSet<_>>();
+    if actual != expected {
+        return Err(contract(format!("{name} has unknown or missing fields")));
+    }
+    Ok(())
+}
+
+pub fn validate_packet(packet: &Value) -> Result<()> {
+    let map = object(packet, "Work Packet")?;
+    if map.get("schema_version").and_then(Value::as_u64) != Some(1) {
+        return Err(contract("Work Packet schema_version must be 1"));
+    }
+    let forbidden = FORBIDDEN_PACKET_FIELDS
+        .iter()
+        .filter(|field| map.contains_key(**field))
+        .copied()
+        .collect::<Vec<_>>();
+    if !forbidden.is_empty() {
+        return Err(contract(format!(
+            "provider-specific fields belong in route facts: {}",
+            forbidden.join(", ")
+        )));
+    }
+    for field in REQUIRED_PACKET_FIELDS {
+        if !map.contains_key(*field) {
+            return Err(contract(format!("Work Packet missing {field}")));
+        }
+    }
+    for field in ["packet_id", "task_family", "outcome"] {
+        packet_text(&map[field], field)?;
+    }
+    match map
+        .get("data_classification")
+        .and_then(Value::as_str)
+        .unwrap_or("private")
+    {
+        "public" | "private" | "confidential" => {}
+        _ => {
+            return Err(contract(
+                "data_classification must be public, private, or confidential",
+            ));
+        }
+    }
+    for field in [
+        "deliverables",
+        "non_goals",
+        "constraints",
+        "acceptance_oracles",
+        "stop_conditions",
+    ] {
+        packet_string_list(&map[field], field)?;
+    }
+    let context = object(&map["context_plan"], "context_plan")?;
+    exact_fields(
+        context,
+        &["must_know", "may_discover", "excluded", "relevant_failures"],
+        "context_plan",
+    )?;
+    for field in ["must_know", "may_discover", "excluded", "relevant_failures"] {
+        packet_string_list(&context[field], &format!("context_plan.{field}"))?;
+    }
+
+    let boundaries = map
+        .get("boundary_contracts")
+        .map(|value| {
+            value
+                .as_array()
+                .ok_or_else(|| contract("boundary_contracts must be a list"))
+        })
+        .transpose()?
+        .cloned()
+        .unwrap_or_default();
+    let oracle_count = map["acceptance_oracles"].as_array().map_or(0, Vec::len);
+    let mut contract_ids = BTreeSet::new();
+    for (index, boundary) in boundaries.iter().enumerate() {
+        let prefix = format!("boundary_contracts[{index}]");
+        let boundary = object(boundary, &prefix)?;
+        exact_fields(
+            boundary,
+            &["contract_id", "relation", "evidence", "oracle_index"],
+            &prefix,
+        )?;
+        let contract_id = packet_text(&boundary["contract_id"], &format!("{prefix}.contract_id"))?;
+        if !contract_ids.insert(contract_id.clone()) {
+            return Err(contract(format!(
+                "duplicate boundary contract_id: {contract_id}"
+            )));
+        }
+        let relation = packet_text(&boundary["relation"], &format!("{prefix}.relation"))?;
+        if !matches!(relation.as_str(), "consumes" | "provides" | "changes") {
+            return Err(contract(format!(
+                "{prefix}.relation must be consumes, provides, or changes"
+            )));
+        }
+        packet_text(&boundary["evidence"], &format!("{prefix}.evidence"))?;
+        let Some(oracle_index) = boundary["oracle_index"].as_u64() else {
+            return Err(contract(format!(
+                "{prefix}.oracle_index must reference an acceptance oracle"
+            )));
+        };
+        if oracle_index as usize >= oracle_count {
+            return Err(contract(format!(
+                "{prefix}.oracle_index must reference an acceptance oracle"
+            )));
+        }
+    }
+
+    let authority = object(&map["authority"], "authority")?;
+    exact_fields(
+        authority,
+        &["acceptance_owner", "worker_may_decide"],
+        "authority",
+    )?;
+    packet_text(&authority["acceptance_owner"], "authority.acceptance_owner")?;
+    packet_string_list(
+        &authority["worker_may_decide"],
+        "authority.worker_may_decide",
+    )?;
+
+    let lessons = map
+        .get("candidate_lessons")
+        .map(|value| {
+            value
+                .as_array()
+                .ok_or_else(|| contract("candidate_lessons must contain at most 3 entries"))
+        })
+        .transpose()?
+        .cloned()
+        .unwrap_or_default();
+    if lessons.len() > 3 {
+        return Err(contract("candidate_lessons must contain at most 3 entries"));
+    }
+    for (index, lesson) in lessons.iter().enumerate() {
+        let lesson = object(lesson, &format!("candidate_lessons[{index}]"))?;
+        for field in [
+            "version",
+            "cause",
+            "falsifier",
+            "holdout",
+            "expiry",
+            "rollback",
+        ] {
+            packet_text(
+                lesson.get(field).unwrap_or(&Value::Null),
+                &format!("candidate_lessons[{index}].{field}"),
+            )?;
+        }
+    }
+    Ok(())
+}
+
+pub fn packet_context_digest(packet: &Value) -> Result<String> {
+    validate_packet(packet)?;
+    let map = object(packet, "Work Packet")?;
+    let context = map["context_plan"].clone();
+    let value = match map.get("boundary_contracts").and_then(Value::as_array) {
+        Some(boundaries) if !boundaries.is_empty() => json!({
+            "context_plan": context,
+            "boundary_contracts": boundaries,
+        }),
+        _ => context,
+    };
+    digest(&value)
+}
+
+fn manifest_entry<'a>(manifest: &'a Value, section: &str, id: &str) -> Result<&'a Value> {
+    manifest
+        .get(section)
+        .and_then(Value::as_object)
+        .and_then(|entries| entries.get(id))
+        .ok_or_else(|| contract(format!("unknown or incomplete route: {id}")))
+}
+
+fn entry_text(entry: &Value, field: &str, label: &str) -> Result<String> {
+    nonempty(
+        entry.get(field).unwrap_or(&Value::Null),
+        &format!("{label}.{field}"),
+    )
+}
+
+fn load_route(manifest: &Value, route_id: &str) -> Result<LoadedRoute> {
+    if manifest.get("schemaVersion").and_then(Value::as_u64) != Some(2) {
+        return Err(contract("manifest schemaVersion must be 2"));
+    }
+    let route = manifest_entry(manifest, "routes", route_id)?;
+    if route.get("status").and_then(Value::as_str) != Some("proven") {
+        return Err(contract(format!("route {route_id} is not proven")));
+    }
+    if route.get("selectionEnabled").and_then(Value::as_bool) != Some(true) {
+        return Err(contract(format!(
+            "route {route_id} is not explicitly enabled for new selection"
+        )));
+    }
+    let harness_id = entry_text(route, "harnessId", "route")?;
+    let mode_id = entry_text(route, "agentModeId", "route")?;
+    let model_id = entry_text(route, "modelTargetId", "route")?;
+    let profile_id = entry_text(route, "capabilityProfileId", "route")?;
+    let harness = manifest_entry(manifest, "harnesses", &harness_id)?;
+    let mode = manifest_entry(manifest, "agentModes", &mode_id)?;
+    let model = manifest_entry(manifest, "modelTargets", &model_id)?;
+    let profile = manifest_entry(manifest, "capabilityProfiles", &profile_id)?;
+    if mode.get("status").and_then(Value::as_str) != Some("proven") {
+        return Err(contract(format!("agent mode {mode_id} is not proven")));
+    }
+    if mode.get("harnessId").and_then(Value::as_str) != Some(harness_id.as_str()) {
+        return Err(contract("route agent mode belongs to another Harness"));
+    }
+    let required_skills = string_list(
+        profile.get("requiredSkills").unwrap_or(&Value::Null),
+        "capabilityProfile.requiredSkills",
+    )?;
+    Ok(LoadedRoute {
+        identity: RouteIdentity {
+            route_id: route_id.to_owned(),
+            provider: entry_text(model, "provider", "modelTarget")?,
+            model: entry_text(model, "model", "modelTarget")?,
+            harness: entry_text(harness, "harness", "harness")?,
+            harness_release: entry_text(harness, "release", "harness")?,
+            reasoning: entry_text(model, "reasoning", "modelTarget")?,
+            agent_mode: mode_id,
+            capability_profile: profile_id,
+        },
+        harness_commit: entry_text(harness, "commit", "harness")?,
+        native_preset: entry_text(mode, "nativePreset", "agentMode")?,
+        required_skills,
+        input_policy: profile
+            .get("inputPolicy")
+            .and_then(Value::as_str)
+            .unwrap_or("standard")
+            .to_owned(),
+        training_policy: model
+            .get("trainingPolicy")
+            .and_then(Value::as_str)
+            .map(str::to_owned),
+    })
+}
+
+pub fn route_identity(manifest: &Value, route_id: &str) -> Result<RouteIdentity> {
+    Ok(load_route(manifest, route_id)?.identity)
+}
+
+pub fn understanding_policy(signals: &Value) -> Result<Value> {
+    let map = object(signals, "understanding signals")?;
+    if map.values().any(|value| !value.is_boolean()) {
+        return Err(contract("understanding signals must be a boolean object"));
+    }
+    let allowed = REQUIRED_SIGNALS
+        .iter()
+        .chain(SKIP_SIGNALS)
+        .copied()
+        .collect::<BTreeSet<_>>();
+    let unknown = map
+        .keys()
+        .map(String::as_str)
+        .filter(|key| !allowed.contains(key))
+        .collect::<Vec<_>>();
+    if !unknown.is_empty() {
+        return Err(contract(format!(
+            "unknown understanding signals: {}",
+            unknown.join(", ")
+        )));
+    }
+    let reasons = REQUIRED_SIGNALS
+        .iter()
+        .filter(|name| map.get(**name).and_then(Value::as_bool) == Some(true))
+        .copied()
+        .collect::<Vec<_>>();
+    if !reasons.is_empty() {
+        return Ok(json!({"policy": "required", "reasons": reasons}));
+    }
+    let skips = SKIP_SIGNALS
+        .iter()
+        .filter(|name| map.get(**name).and_then(Value::as_bool) == Some(true))
+        .copied()
+        .collect::<Vec<_>>();
+    if skips.is_empty() {
+        Ok(json!({"policy": "required", "reasons": ["unproven_task_class"]}))
+    } else {
+        Ok(json!({"policy": "skip", "reasons": skips}))
+    }
+}
+
+pub fn effective_understanding_policy(packet: &Value, signals: &Value) -> Result<Value> {
+    let mut policy = understanding_policy(signals)?;
+    let has_boundaries = packet
+        .get("boundary_contracts")
+        .and_then(Value::as_array)
+        .is_some_and(|items| !items.is_empty());
+    if has_boundaries {
+        let mut reasons = policy["reasons"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(Value::as_str)
+            .filter(|reason| REQUIRED_SIGNALS.contains(reason))
+            .map(str::to_owned)
+            .collect::<BTreeSet<_>>();
+        reasons.insert("boundary_contract".to_owned());
+        policy = json!({"policy": "required", "reasons": reasons});
+    }
+    Ok(policy)
+}
+
+fn preflight_skills(skills: &[String], skills_root: &Path) -> Result<Value> {
+    let root = skills_root
+        .canonicalize()
+        .map_err(|source| BriefError::Io {
+            path: skills_root.to_path_buf(),
+            source,
+        })?;
+    let mut documents = Vec::with_capacity(skills.len());
+    for name in skills {
+        let handle = root.join(name);
+        let skill_dir = handle.canonicalize().map_err(|_| {
+            BriefError::Skill(format!(
+                "required skill '{name}' is missing under {}",
+                root.display()
+            ))
+        })?;
+        if !skill_dir.starts_with(&root) {
+            return Err(BriefError::Skill(format!(
+                "required skill '{name}' escapes the skills root via symlink"
+            )));
+        }
+        let skill_path = skill_dir.join("SKILL.md");
+        let resolved = skill_path.canonicalize().map_err(|_| {
+            BriefError::Skill(format!(
+                "required skill '{name}' is not a resolvable skill directory with a SKILL.md file"
+            ))
+        })?;
+        if !resolved.starts_with(&root) || !resolved.is_file() {
+            return Err(BriefError::Skill(format!(
+                "'{name}/SKILL.md' escapes the skills root via symlink"
+            )));
+        }
+        let content = fs::read(&resolved).map_err(|source| BriefError::Io {
+            path: resolved.clone(),
+            source,
+        })?;
+        if content.len() > MAX_SKILL_BYTES {
+            return Err(BriefError::Skill(format!(
+                "'{name}/SKILL.md' exceeds {MAX_SKILL_BYTES} bytes"
+            )));
+        }
+        documents.push(json!({
+            "name": name,
+            "skill_md_sha256": sha256_bytes(&content),
+        }));
+    }
+    Ok(json!({
+        "schema_version": 1,
+        "skills_root": root.to_string_lossy(),
+        "skills": skills,
+        "skill_documents": documents,
+    }))
+}
+
+fn bullets(values: &[String]) -> String {
+    if values.is_empty() {
+        "- none".to_owned()
+    } else {
+        values
+            .iter()
+            .map(|value| format!("- {value}"))
+            .collect::<Vec<_>>()
+            .join("\n")
+    }
+}
+
+pub fn compile_brief(
+    packet: &Value,
+    manifest: &Value,
+    route_id: &str,
+    skills: &[String],
+    signals: &Value,
+    skills_root: &Path,
+) -> Result<Value> {
+    validate_packet(packet)?;
+    let route = load_route(manifest, route_id)?;
+    let classification = packet
+        .get("data_classification")
+        .and_then(Value::as_str)
+        .unwrap_or("private");
+    if route.input_policy == "public_only" && classification != "public" {
+        return Err(contract(format!(
+            "route {route_id} accepts only explicitly public input"
+        )));
+    }
+    let policy = effective_understanding_policy(packet, signals)?;
+    let supplied = skills.iter().cloned().collect::<BTreeSet<_>>();
+    let missing = route
+        .required_skills
+        .iter()
+        .filter(|name| !supplied.contains(*name))
+        .cloned()
+        .collect::<Vec<_>>();
+    if !missing.is_empty() {
+        return Err(contract(format!(
+            "route is missing required skills: {}",
+            missing.join(", ")
+        )));
+    }
+    let skill_preflight = preflight_skills(skills, skills_root)?;
+    let mut route_facts = Map::new();
+    route_facts.insert(
+        "harness".into(),
+        Value::String(route.identity.harness.clone()),
+    );
+    route_facts.insert(
+        "harness_release".into(),
+        Value::String(route.identity.harness_release.clone()),
+    );
+    route_facts.insert("harness_commit".into(), Value::String(route.harness_commit));
+    route_facts.insert(
+        "agent_mode".into(),
+        Value::String(route.identity.agent_mode.clone()),
+    );
+    route_facts.insert("native_preset".into(), Value::String(route.native_preset));
+    route_facts.insert(
+        "model_provider".into(),
+        Value::String(route.identity.provider.clone()),
+    );
+    route_facts.insert("model".into(), Value::String(route.identity.model.clone()));
+    route_facts.insert(
+        "reasoning".into(),
+        Value::String(route.identity.reasoning.clone()),
+    );
+    route_facts.insert(
+        "capability_profile".into(),
+        Value::String(route.identity.capability_profile.clone()),
+    );
+    if route.input_policy != "standard" {
+        route_facts.insert("input_policy".into(), Value::String(route.input_policy));
+    }
+    if let Some(training_policy) = route.training_policy {
+        route_facts.insert("training_policy".into(), Value::String(training_policy));
+    }
+    let stable = json!({
+        "brief_version": BRIEF_VERSION,
+        "protocol": "orch-adaptive-briefing",
+        "quality_contract": {
+            "deterministic_gate": true,
+            "independent_critic": true,
+            "sol_acceptance": true,
+            "primary_checkout_write": false,
+            "real_credentials": false,
+        },
+        "route": route_facts,
+        "skills": skills,
+        "understanding_policy": policy,
+    });
+    let stable_text = canonical_json(&stable)?;
+    let context_digest = packet_context_digest(packet)?;
+    let skill_digest = digest(&json!({
+        "schema_version": skill_preflight["schema_version"],
+        "skill_documents": skill_preflight["skill_documents"],
+    }))?;
+    let map = object(packet, "Work Packet")?;
+    let context = object(&map["context_plan"], "context_plan")?;
+    let list = |field: &str| string_list(&map[field], field);
+    let context_list = |field: &str| string_list(&context[field], &format!("context_plan.{field}"));
+    let boundaries = map
+        .get("boundary_contracts")
+        .and_then(Value::as_array)
+        .cloned()
+        .unwrap_or_default();
+    let mut lines = vec![
+        "# Orch Adaptive Brief".to_owned(),
+        String::new(),
+        "## Stable cache prefix".to_owned(),
+        String::new(),
+        "```json".to_owned(),
+        stable_text.clone(),
+        "```".to_owned(),
+        String::new(),
+        "## Context Capsule".to_owned(),
+        String::new(),
+        "### Must know".to_owned(),
+        bullets(&context_list("must_know")?),
+        String::new(),
+        "### May discover".to_owned(),
+        bullets(&context_list("may_discover")?),
+        String::new(),
+        "### Excluded".to_owned(),
+        bullets(&context_list("excluded")?),
+        String::new(),
+        "### Relevant prior failures".to_owned(),
+        bullets(&context_list("relevant_failures")?),
+        String::new(),
+        "## Understanding gate".to_owned(),
+        String::new(),
+    ];
+    if policy["policy"] == "required" {
+        lines.push("Before execution, return only an orch-brief-v2 UnderstandingReceipt.".into());
+        let mut instruction = "Restate the observable effect and intended use. Map every deliverables[i] to acceptance_oracles[n] with the expected observation; cover every oracle or mark it irrelevant with a Brief-backed reason.".to_owned();
+        if !boundaries.is_empty() {
+            instruction.push_str(" Map every boundary_contracts[i] to its frozen acceptance_oracles[n]; a missing, contradictory or newly discovered boundary requires context or stop, not a guess.");
+        }
+        lines.push(instruction);
+    } else {
+        lines.push("UnderstandingReceipt is skipped for this proven mechanical task.".into());
+        lines.push("Proceed under the frozen oracles.".into());
+    }
+    let lesson_lines = map
+        .get("candidate_lessons")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .map(canonical_json)
+        .collect::<Result<Vec<_>>>()?;
+    lines.extend([
+        String::new(),
+        "## Candidate Lessons".into(),
+        String::new(),
+        bullets(&lesson_lines),
+        String::new(),
+        "## Task-specific tail".into(),
+        String::new(),
+        format!("Packet: {}", nonempty(&map["packet_id"], "packet_id")?),
+        format!(
+            "Task family: {}",
+            nonempty(&map["task_family"], "task_family")?
+        ),
+    ]);
+    if map.contains_key("data_classification") {
+        lines.push(format!("Data classification: {classification}"));
+    }
+    lines.extend([
+        format!("Outcome: {}", nonempty(&map["outcome"], "outcome")?),
+        String::new(),
+        "### Deliverables".into(),
+        bullets(&list("deliverables")?),
+        String::new(),
+        "### Non-goals".into(),
+        bullets(&list("non_goals")?),
+        String::new(),
+        "### Constraints".into(),
+        bullets(&list("constraints")?),
+    ]);
+    if !boundaries.is_empty() {
+        let boundary_lines = boundaries
+            .iter()
+            .map(canonical_json)
+            .collect::<Result<Vec<_>>>()?;
+        lines.extend([
+            String::new(),
+            "### Boundary contracts".into(),
+            bullets(&boundary_lines),
+        ]);
+    }
+    let authority = object(&map["authority"], "authority")?;
+    lines.extend([
+        String::new(),
+        "### Acceptance oracles".into(),
+        bullets(&list("acceptance_oracles")?),
+        String::new(),
+        "### Authority (immutable)".into(),
+        format!(
+            "Acceptance owner: {}",
+            nonempty(&authority["acceptance_owner"], "authority.acceptance_owner")?
+        ),
+        "Worker may decide:".into(),
+        bullets(&string_list(
+            &authority["worker_may_decide"],
+            "authority.worker_may_decide",
+        )?),
+        String::new(),
+        "### Stop conditions (immutable)".into(),
+        bullets(&list("stop_conditions")?),
+    ]);
+    let markdown = format!("{}\n", lines.join("\n"));
+    Ok(json!({
+        "schema_version": 1,
+        "brief_version": BRIEF_VERSION,
+        "packet_id": map["packet_id"],
+        "route_id": route_id,
+        "stable_prefix": stable_text,
+        "stable_prefix_digest": sha256_bytes(stable_text.as_bytes()),
+        "context_digest": context_digest,
+        "skill_digest": skill_digest,
+        "understanding_policy": policy,
+        "invocation_plan": stable["route"],
+        "markdown": markdown,
+    }))
+}
+
+fn mapping_regex() -> &'static Regex {
+    static VALUE: OnceLock<Regex> = OnceLock::new();
+    VALUE.get_or_init(|| {
+        Regex::new(r"^deliverables\[(\d+)\]\s*->\s*acceptance_oracles\[(\d+)\]\s*:\s*(.+)$")
+            .expect("static mapping regex")
+    })
+}
+
+fn irrelevant_regex() -> &'static Regex {
+    static VALUE: OnceLock<Regex> = OnceLock::new();
+    VALUE.get_or_init(|| {
+        Regex::new(r"^acceptance_oracles\[(\d+)\]\s*->\s*irrelevant\s*:\s*(.+)$")
+            .expect("static irrelevant regex")
+    })
+}
+
+fn boundary_regex() -> &'static Regex {
+    static VALUE: OnceLock<Regex> = OnceLock::new();
+    VALUE.get_or_init(|| {
+        Regex::new(r"^boundary_contracts\[(\d+)\]\s*->\s*acceptance_oracles\[(\d+)\]\s*:\s*(.+)$")
+            .expect("static boundary regex")
+    })
+}
+
+pub fn understanding_skeleton(packet: &Value) -> Result<Value> {
+    validate_packet(packet)?;
+    Ok(json!({
+        "status": "",
+        "restated_outcome": "",
+        "deliverables": [],
+        "non_goals": [],
+        "constraints": [],
+        "assumptions": [],
+        "conflicts": [],
+        "verification_plan": [],
+        "first_action": "",
+    }))
+}
+
+pub fn validate_understanding(
+    receipt: &Value,
+    packet: &Value,
+    conflict_count: u64,
+) -> Result<Value> {
+    validate_packet(packet)?;
+    let receipt = object(receipt, "UnderstandingReceipt")?;
+    exact_fields(
+        receipt,
+        &[
+            "status",
+            "restated_outcome",
+            "deliverables",
+            "non_goals",
+            "constraints",
+            "assumptions",
+            "conflicts",
+            "verification_plan",
+            "first_action",
+        ],
+        "UnderstandingReceipt",
+    )?;
+    let status = receipt["status"].as_str().ok_or_else(|| {
+        contract("UnderstandingReceipt status must be aligned, needs_context, or conflict")
+    })?;
+    if !matches!(status, "aligned" | "needs_context" | "conflict") {
+        return Err(contract(
+            "UnderstandingReceipt status must be aligned, needs_context, or conflict",
+        ));
+    }
+    nonempty(&receipt["restated_outcome"], "restated_outcome")?;
+    nonempty(&receipt["first_action"], "first_action")?;
+    for field in [
+        "deliverables",
+        "non_goals",
+        "constraints",
+        "assumptions",
+        "conflicts",
+        "verification_plan",
+    ] {
+        string_list(&receipt[field], field)?;
+    }
+    let conflicts = receipt["conflicts"].as_array().expect("validated list");
+    if status == "aligned" && !conflicts.is_empty() {
+        return Err(contract("aligned receipt cannot contain conflicts"));
+    }
+    if status != "aligned" && conflicts.is_empty() {
+        return Err(contract(format!(
+            "{status} receipt must explain the mismatch"
+        )));
+    }
+    let packet_map = object(packet, "Work Packet")?;
+    let deliverables = packet_map["deliverables"]
+        .as_array()
+        .expect("validated list");
+    let oracles = packet_map["acceptance_oracles"]
+        .as_array()
+        .expect("validated list");
+    let boundaries = packet_map
+        .get("boundary_contracts")
+        .and_then(Value::as_array)
+        .cloned()
+        .unwrap_or_default();
+    let mut covered_deliverables = BTreeSet::new();
+    let mut covered_oracles = BTreeSet::new();
+    let mut covered_boundaries = BTreeSet::new();
+    for (index, line) in string_list(&receipt["verification_plan"], "verification_plan")?
+        .iter()
+        .enumerate()
+    {
+        if let Some(captures) = mapping_regex().captures(line) {
+            let deliverable_index = captures[1].parse::<usize>().expect("digits");
+            let oracle_index = captures[2].parse::<usize>().expect("digits");
+            if deliverable_index >= deliverables.len() {
+                return Err(contract(format!(
+                    "verification_plan[{index}] references an unknown deliverable"
+                )));
+            }
+            if oracle_index >= oracles.len() {
+                return Err(contract(format!(
+                    "verification_plan[{index}] references an unknown acceptance oracle"
+                )));
+            }
+            require_observation(&captures[3], &oracles[oracle_index], index)?;
+            covered_deliverables.insert(deliverable_index);
+            covered_oracles.insert(oracle_index);
+        } else if let Some(captures) = boundary_regex().captures(line) {
+            let boundary_index = captures[1].parse::<usize>().expect("digits");
+            let oracle_index = captures[2].parse::<usize>().expect("digits");
+            if boundary_index >= boundaries.len() {
+                return Err(contract(format!(
+                    "verification_plan[{index}] references an unknown boundary contract"
+                )));
+            }
+            if oracle_index >= oracles.len() {
+                return Err(contract(format!(
+                    "verification_plan[{index}] references an unknown acceptance oracle"
+                )));
+            }
+            if boundaries[boundary_index]["oracle_index"].as_u64() != Some(oracle_index as u64) {
+                return Err(contract(format!(
+                    "verification_plan[{index}] must use the boundary contract's frozen acceptance oracle"
+                )));
+            }
+            if !covered_boundaries.insert(boundary_index) {
+                return Err(contract(format!(
+                    "verification_plan[{index}] maps a boundary contract more than once"
+                )));
+            }
+            require_observation(&captures[3], &oracles[oracle_index], index)?;
+            covered_oracles.insert(oracle_index);
+        } else if let Some(captures) = irrelevant_regex().captures(line) {
+            let oracle_index = captures[1].parse::<usize>().expect("digits");
+            if oracle_index >= oracles.len() {
+                return Err(contract(format!(
+                    "verification_plan[{index}] references an unknown acceptance oracle"
+                )));
+            }
+            covered_oracles.insert(oracle_index);
+        } else {
+            return Err(contract(format!(
+                "verification_plan[{index}] must map a deliverable to an acceptance oracle or boundary contract, or mark an oracle irrelevant"
+            )));
+        }
+    }
+    if status == "aligned"
+        && (covered_deliverables.len() != deliverables.len()
+            || covered_oracles.len() != oracles.len()
+            || covered_boundaries.len() != boundaries.len())
+    {
+        return Err(contract(
+            "aligned receipt must cover every deliverable, boundary contract and acceptance oracle",
+        ));
+    }
+    let receipt_value = Value::Object(receipt.clone());
+    Ok(json!({
+        "valid": true,
+        "execute": status == "aligned",
+        "stop_branch": status != "aligned" && conflict_count >= 1,
+        "status": status,
+        "receipt_digest": digest(&json!({
+            "packet_id": packet_map["packet_id"],
+            "receipt": receipt_value,
+        }))?,
+    }))
+}
+
+fn require_observation(observation: &str, oracle: &Value, index: usize) -> Result<()> {
+    let observation = observation.trim();
+    if oracle.as_str() == Some(observation)
+        || ["&&", "||", ";", "`", "$("]
+            .iter()
+            .any(|token| observation.contains(token))
+    {
+        return Err(contract(format!(
+            "verification_plan[{index}] must state an observation, not a shell command"
+        )));
+    }
+    Ok(())
+}
+
+pub fn validate_attempt(
+    receipt: &Value,
+    packet: Option<&Value>,
+    lesson_selection_digest: Option<&str>,
+) -> Result<Value> {
+    let receipt = object(receipt, "AttemptReceipt")?;
+    exact_fields(
+        receipt,
+        &[
+            "schema_version",
+            "packet_id",
+            "status",
+            "invocation_plan",
+            "actors",
+            "checks",
+            "usage",
+            "result",
+        ],
+        "AttemptReceipt",
+    )?;
+    if receipt["schema_version"].as_u64() != Some(1) {
+        return Err(contract("AttemptReceipt schema_version must be 1"));
+    }
+    nonempty(&receipt["packet_id"], "packet_id")?;
+    let status = receipt["status"].as_str().unwrap_or_default();
+    if !matches!(
+        status,
+        "accepted_first_pass" | "accepted_after_rework" | "rejected"
+    ) {
+        return Err(contract("AttemptReceipt status is invalid"));
+    }
+    let invocation = object(
+        &receipt["invocation_plan"],
+        "AttemptReceipt invocation_plan",
+    )?;
+    let base = [
+        "route_id",
+        "harness",
+        "harness_release",
+        "model",
+        "reasoning",
+        "agent_mode",
+        "brief_version",
+        "context_digest",
+        "skill_digest",
+        "understanding_policy",
+        "understanding_receipt_digest",
+    ];
+    let mut with_selection = base.to_vec();
+    with_selection.push("lesson_selection_digest");
+    let actual = invocation
+        .keys()
+        .map(String::as_str)
+        .collect::<BTreeSet<_>>();
+    let base_set = base.into_iter().collect::<BTreeSet<_>>();
+    let selection_set = with_selection.into_iter().collect::<BTreeSet<_>>();
+    if actual != base_set && actual != selection_set {
+        return Err(contract(
+            "AttemptReceipt invocation_plan has unknown or missing fields",
+        ));
+    }
+    for field in [
+        "route_id",
+        "harness",
+        "harness_release",
+        "model",
+        "reasoning",
+        "agent_mode",
+    ] {
+        nonempty(&invocation[field], &format!("invocation_plan.{field}"))?;
+    }
+    if invocation["brief_version"] != BRIEF_VERSION {
+        return Err(contract(format!(
+            "invocation_plan.brief_version must be {BRIEF_VERSION}"
+        )));
+    }
+    require_sha256(
+        &invocation["context_digest"],
+        "invocation_plan.context_digest",
+    )?;
+    require_sha256(&invocation["skill_digest"], "invocation_plan.skill_digest")?;
+    match invocation["understanding_policy"].as_str() {
+        Some("required") => {
+            require_sha256(
+                &invocation["understanding_receipt_digest"],
+                "invocation_plan.understanding_receipt_digest",
+            )?;
+        }
+        Some("skip") if invocation["understanding_receipt_digest"].is_null() => {}
+        Some("skip") => {
+            return Err(contract(
+                "skipped understanding must not invent a receipt digest",
+            ));
+        }
+        _ => {
+            return Err(contract(
+                "invocation_plan.understanding_policy must be required or skip",
+            ));
+        }
+    }
+    if let Some(value) = invocation.get("lesson_selection_digest") {
+        require_sha256(value, "invocation_plan.lesson_selection_digest")?;
+    }
+    if let Some(expected) = lesson_selection_digest
+        && invocation
+            .get("lesson_selection_digest")
+            .and_then(Value::as_str)
+            != Some(expected)
+    {
+        return Err(contract(
+            "AttemptReceipt does not bind the prepared lesson selection",
+        ));
+    }
+
+    let actors = receipt["actors"]
+        .as_array()
+        .filter(|actors| !actors.is_empty())
+        .ok_or_else(|| contract("AttemptReceipt actors must be a non-empty list"))?;
+    let mut actor_ids = BTreeSet::new();
+    let mut sessions = BTreeSet::new();
+    let mut missing_skills = Vec::new();
+    for (index, actor) in actors.iter().enumerate() {
+        let prefix = format!("actors[{index}]");
+        let actor = object(actor, &prefix)?;
+        exact_fields(
+            actor,
+            &[
+                "actor_id",
+                "session_id",
+                "role",
+                "model",
+                "agent_mode",
+                "required_skills",
+                "skills_invoked",
+                "skill_evidence",
+            ],
+            &prefix,
+        )?;
+        for field in ["actor_id", "session_id", "role", "model", "agent_mode"] {
+            nonempty(&actor[field], &format!("{prefix}.{field}"))?;
+        }
+        let actor_id = actor["actor_id"].as_str().expect("validated");
+        let session_id = actor["session_id"].as_str().expect("validated");
+        if !actor_ids.insert(actor_id) || !sessions.insert(session_id) {
+            return Err(contract(
+                "AttemptReceipt actor and session identities must be unique",
+            ));
+        }
+        let required = string_list(
+            &actor["required_skills"],
+            &format!("{prefix}.required_skills"),
+        )?
+        .into_iter()
+        .collect::<BTreeSet<_>>();
+        let invoked = string_list(
+            &actor["skills_invoked"],
+            &format!("{prefix}.skills_invoked"),
+        )?
+        .into_iter()
+        .collect::<BTreeSet<_>>();
+        if !required.contains("ponytail") || !required.contains("orch-worker") {
+            return Err(contract(format!(
+                "{prefix} must require ponytail and orch-worker"
+            )));
+        }
+        let missing = required.difference(&invoked).cloned().collect::<Vec<_>>();
+        if !missing.is_empty() {
+            missing_skills.push((prefix.clone(), missing));
+        }
+        if actor["skill_evidence"] != "durable_session_log" {
+            return Err(contract(format!(
+                "{prefix}.skill_evidence must be durable_session_log"
+            )));
+        }
+    }
+    let checks = receipt["checks"]
+        .as_array()
+        .filter(|checks| !checks.is_empty())
+        .ok_or_else(|| contract("AttemptReceipt checks must be a non-empty list"))?;
+    let mut required_skill_failure = false;
+    let mut non_pass = false;
+    for (index, check) in checks.iter().enumerate() {
+        let check = object(check, &format!("checks[{index}]"))?;
+        exact_fields(
+            check,
+            &["name", "status", "evidence"],
+            &format!("checks[{index}]"),
+        )?;
+        let name = nonempty(&check["name"], &format!("checks[{index}].name"))?;
+        nonempty(&check["evidence"], &format!("checks[{index}].evidence"))?;
+        let check_status = check["status"].as_str().unwrap_or_default();
+        if !matches!(check_status, "pass" | "fail" | "blocked") {
+            return Err(contract(format!("checks[{index}].status is invalid")));
+        }
+        required_skill_failure |= name == "required_skills" && check_status == "fail";
+        non_pass |= check_status != "pass";
+    }
+    if let Some((prefix, missing)) = missing_skills.first()
+        && (status != "rejected" || !required_skill_failure)
+    {
+        return Err(contract(format!(
+            "{prefix} is missing invoked skills without a rejected required_skills check: {}",
+            missing.join(", ")
+        )));
+    }
+    if status != "rejected" && non_pass {
+        return Err(contract(
+            "an accepted attempt cannot contain a failed or blocked check",
+        ));
+    }
+    let usage = object(&receipt["usage"], "AttemptReceipt usage")?;
+    exact_fields(
+        usage,
+        &[
+            "input_tokens",
+            "output_tokens",
+            "cache_read_tokens",
+            "wall_s",
+        ],
+        "AttemptReceipt usage",
+    )?;
+    for field in ["input_tokens", "output_tokens", "cache_read_tokens"] {
+        if usage[field].as_u64().is_none() {
+            return Err(contract(format!(
+                "usage.{field} must be a non-negative integer"
+            )));
+        }
+    }
+    let wall_s = usage["wall_s"].as_f64();
+    if wall_s.is_none_or(|value| !value.is_finite() || value < 0.0) {
+        return Err(contract("usage.wall_s must be a non-negative number"));
+    }
+    nonempty(&receipt["result"], "result")?;
+    if let Some(packet) = packet {
+        validate_packet(packet)?;
+        if receipt["packet_id"] != packet["packet_id"] {
+            return Err(contract(format!(
+                "AttemptReceipt packet_id {:?} does not match Work Packet packet_id {:?}",
+                receipt["packet_id"], packet["packet_id"]
+            )));
+        }
+        let has_boundaries = packet
+            .get("boundary_contracts")
+            .and_then(Value::as_array)
+            .is_some_and(|items| !items.is_empty());
+        if has_boundaries && invocation["understanding_policy"] != "required" {
+            return Err(contract(
+                "a Work Packet with boundary_contracts requires understanding",
+            ));
+        }
+        if invocation["context_digest"].as_str() != Some(&packet_context_digest(packet)?) {
+            return Err(contract(
+                "AttemptReceipt context_digest does not bind the Work Packet context",
+            ));
+        }
+    }
+    let receipt_value = Value::Object(receipt.clone());
+    Ok(json!({"valid": true, "receipt_digest": digest(&receipt_value)?}))
+}
+
+pub fn invocation_identity(compiled: &Value) -> Result<RouteIdentity> {
+    let invocation = object(
+        compiled.get("invocation_plan").unwrap_or(&Value::Null),
+        "compiled Brief invocation_plan",
+    )?;
+    let expected = [
+        "harness",
+        "harness_release",
+        "harness_commit",
+        "agent_mode",
+        "native_preset",
+        "model_provider",
+        "model",
+        "reasoning",
+        "capability_profile",
+    ];
+    let required = expected.iter().copied().collect::<BTreeSet<_>>();
+    let actual = invocation
+        .keys()
+        .map(String::as_str)
+        .collect::<BTreeSet<_>>();
+    if !required.is_subset(&actual)
+        || actual
+            .difference(&required)
+            .any(|key| !matches!(*key, "input_policy" | "training_policy"))
+    {
+        return Err(contract(
+            "compiled Brief invocation_plan has unknown or missing fields",
+        ));
+    }
+    for field in actual {
+        nonempty(
+            &invocation[field],
+            &format!("compiled_brief.invocation_plan.{field}"),
+        )?;
+    }
+    Ok(RouteIdentity {
+        route_id: nonempty(
+            compiled.get("route_id").unwrap_or(&Value::Null),
+            "compiled_brief.route_id",
+        )?,
+        provider: nonempty(&invocation["model_provider"], "model_provider")?,
+        model: nonempty(&invocation["model"], "model")?,
+        harness: nonempty(&invocation["harness"], "harness")?,
+        harness_release: nonempty(&invocation["harness_release"], "harness_release")?,
+        reasoning: nonempty(&invocation["reasoning"], "reasoning")?,
+        agent_mode: nonempty(&invocation["agent_mode"], "agent_mode")?,
+        capability_profile: nonempty(&invocation["capability_profile"], "capability_profile")?,
+    })
+}
+
+pub fn route_identity_json(identity: &RouteIdentity) -> Value {
+    json!({
+        "route_id": identity.route_id,
+        "provider": identity.provider,
+        "model": identity.model,
+        "harness": identity.harness,
+        "harness_release": identity.harness_release,
+        "reasoning": identity.reasoning,
+        "agent_mode": identity.agent_mode,
+    })
+}
+
+pub fn read_json(path: &Path) -> Result<Value> {
+    let bytes = fs::read(path).map_err(|source| BriefError::Io {
+        path: path.to_path_buf(),
+        source,
+    })?;
+    serde_json::from_slice(&bytes).map_err(|error| {
+        contract(format!(
+            "{} is not valid UTF-8 JSON: {error}",
+            path.display()
+        ))
+    })
+}
+
+pub fn sorted_string_map(value: &Value, name: &str) -> Result<BTreeMap<String, String>> {
+    let map = object(value, name)?;
+    map.iter()
+        .map(|(key, value)| Ok((key.clone(), nonempty(value, &format!("{name}.{key}"))?)))
+        .collect()
+}

@@ -90,7 +90,7 @@ output of the budget and evidence, not a routing constant.
 
 ## Evaluation report
 
-`delegation_ledger.py evaluate-lessons` is a read-only decision aid. For each
+`orch learning evaluate-lessons` is a read-only decision aid. For each
 registry lesson it reports the Sol-owned source-error evidence, distinct
 attributed attempts, outcomes with and without the lesson, counterevidence,
 expiry/dependency drift and a possible deterministic-guard replacement.

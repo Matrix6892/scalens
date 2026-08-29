@@ -14,7 +14,7 @@
       "harness": "deepseek-harness",
       "release": "dsh-v0.1.0-rc.7",
       "commit": "99f6f02fecdb7dff40c3fbc9470f5907c29f74ca",
-      "connector": "scripts/run-deepseek-harness-worker.sh",
+      "connector": "orch worker deepseek",
       "capabilities": {
         "freshPersistedSession": "proven",
         "continuableHeadlessSession": "unsupported",
@@ -29,7 +29,7 @@
       "harness": "opencode-cli",
       "release": "1.18.21",
       "commit": "sha256:8c783005340f8dfc5e7d168478dd0dd2bd1faead531cb34270de2a9689d9f135",
-      "connector": "scripts/run-opencode-durable.py",
+      "connector": "orch worker opencode",
       "capabilities": {
         "freshPersistedSession": "proven",
         "continuableHeadlessSession": "proven",
@@ -43,7 +43,7 @@
       "harness": "codex-cli",
       "release": "0.148.0",
       "commit": "sha256:134063e133f0b4244fa3b251acf973d4fe4b4aeeacbdc135211bf480f59f1477",
-      "connector": "scripts/run-codex-luna-worker.py",
+      "connector": "orch worker luna",
       "capabilities": {
         "freshPersistedSession": "proven",
         "durableRolloutAttestation": "proven",
@@ -57,7 +57,7 @@
       "harness": "opencode-cli",
       "release": "1.18.23",
       "commit": "sha256:f7c45939a895e5a9febf141ab16307418bc41da31879aa0b2e65223190ca1c1a",
-      "connector": "scripts/run-opencode-durable.py",
+      "connector": "orch worker opencode",
       "capabilities": {
         "freshPersistedSession": "proven",
         "continuableHeadlessSession": "proven",
@@ -247,14 +247,16 @@
       "agentModeId": "dsh-headless-native",
       "modelTargetId": "deepseek-pro-max",
       "capabilityProfileId": "orchestration-full",
-      "status": "proven"
+      "status": "proven",
+      "selectionEnabled": true
     },
     "dsh-pro-code": {
       "harnessId": "dsh-rc7-headless",
       "agentModeId": "dsh-headless-code",
       "modelTargetId": "deepseek-pro-max",
       "capabilityProfileId": "tool-batched",
-      "status": "proven"
+      "status": "proven",
+      "selectionEnabled": true
     },
     "dsh-flash-native": {
       "harnessId": "dsh-rc7-headless",
@@ -262,6 +264,7 @@
       "modelTargetId": "deepseek-flash-max",
       "capabilityProfileId": "cell-worker",
       "status": "proven",
+      "selectionEnabled": true,
       "qualificationEvidence": {
         "observedAt": "2026-08-29T19:15:00Z",
         "acceptedSessionId": "d1af3a8d-97e5-4828-81cc-bc21b9580e10",
@@ -279,6 +282,7 @@
       "modelTargetId": "openai-luna-max",
       "capabilityProfileId": "read-only-worker",
       "status": "proven",
+      "selectionEnabled": true,
       "qualificationEvidence": {
         "observedAt": "2026-08-29T19:12:22Z",
         "threadId": "01a04eef-8f0c-7f73-aa24-a1e62af2788a",
@@ -293,6 +297,7 @@
       "modelTargetId": "opencode-zen-muse-spark-contributor-free-xhigh",
       "capabilityProfileId": "public-read-only-worker",
       "status": "proven",
+      "selectionEnabled": true,
       "qualificationEvidence": {
         "observedAt": "2026-08-29T19:17:03Z",
         "sessionId": "ses_fb10be54affesJirRT4wA5kZAa",

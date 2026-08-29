@@ -83,13 +83,6 @@ impl Fixture {
     }
 }
 
-fn repo_root() -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../..")
-        .canonicalize()
-        .unwrap()
-}
-
 fn path_text(path: &Path) -> &str {
     path.to_str().unwrap()
 }
@@ -150,6 +143,23 @@ fn orch_ok(args: &[&str]) -> Value {
 
 fn orch_fails(args: &[&str]) -> Output {
     command_fails(&mut orch_command(args))
+}
+
+#[test]
+fn low_level_snapshot_rejects_state_inside_the_source_repository() {
+    let fixture = Fixture::dirty();
+    let nested_state = fixture.project.join(".unsafe-state");
+    orch_fails(&[
+        "source",
+        "snapshot",
+        "--source",
+        path_text(&fixture.project),
+        "--state-dir",
+        path_text(&nested_state),
+        "--workspace-id",
+        "00000000-0000-4000-8000-000000000001",
+    ]);
+    assert!(!nested_state.exists());
 }
 
 fn git_output<I, S>(repo: &Path, args: I) -> Vec<u8>
@@ -275,12 +285,9 @@ fn checkpoint_advance(
     epoch: Option<&str>,
     evidence: &[(&str, &Path)],
 ) {
-    let script =
-        repo_root().join("plugins/deepseek-harness-orchestrator/scripts/p00_checkpoint.py");
-    let mut command = Command::new("python3");
+    let mut command = Command::new(ORCH);
     command
-        .arg(script)
-        .args(["advance", "--checkpoint"])
+        .args(["checkpoint", "advance", "--checkpoint"])
         .arg(checkpoint)
         .args(["--to", state]);
     for (name, path) in evidence {

@@ -7,16 +7,27 @@ use std::path::PathBuf;
 
 use sha2::{Digest, Sha256};
 
+pub mod activation;
+pub mod attribution;
+pub mod brief;
 mod closure;
 mod codex;
+pub mod credentials;
+pub mod critic;
 mod deepseek;
 mod job_seam;
+pub mod learning;
 mod lifecycle;
+pub mod opus;
 pub mod p00;
+pub mod profiles;
 mod refresh;
 mod registry;
+pub mod routing;
 mod snapshot;
 pub mod ui;
+pub mod validation;
+pub mod worker;
 pub use closure::{ClosureDraft, ClosureDraftError};
 pub use codex::CodexAdapter;
 pub use deepseek::DeepSeekHarnessAdapter;

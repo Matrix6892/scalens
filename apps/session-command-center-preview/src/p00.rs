@@ -11,10 +11,15 @@ use std::collections::BTreeSet;
 
 use serde::{Deserialize, Serialize};
 
+pub mod checkpoint;
+pub mod git_stage;
+pub mod source;
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum EvidenceOrigin {
     BootstrapExternal,
+    RustNative,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -31,9 +36,6 @@ pub struct AdapterStep {
 
 impl AdapterStep {
     fn verify(&self) -> Result<(), P00Error> {
-        if self.origin != EvidenceOrigin::BootstrapExternal {
-            return Err(P00Error::ForeignEvidenceOrigin);
-        }
         if self.label.trim().is_empty() || self.label != self.label.trim() {
             return Err(P00Error::InvalidAdapterIdentity);
         }
@@ -71,9 +73,6 @@ pub struct CheckpointEvidence {
 }
 
 pub fn verify_checkpoint(checkpoint: &CheckpointEvidence) -> Result<String, P00Error> {
-    if checkpoint.origin != EvidenceOrigin::BootstrapExternal {
-        return Err(P00Error::ForeignEvidenceOrigin);
-    }
     if !checkpoint.valid {
         return Err(P00Error::CheckpointNotValid);
     }
@@ -359,7 +358,7 @@ pub struct GitBeforeAfter {
     pub after: String,
 }
 
-/// Smallest typed projection of the trusted `p00_git_stage.py` v1 receipt.
+/// Smallest typed projection of the historical Git-stage v1 receipt.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct GitReceipt {
     pub schema_version: u8,
@@ -540,7 +539,7 @@ fn trust_git_receipt(
 
 #[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
 pub enum P00Error {
-    #[error("adapter evidence origin must be exactly \"bootstrap_external\"")]
+    #[error("evidence origin is not trusted")]
     ForeignEvidenceOrigin,
     #[error("adapter identity must be nonblank and exact")]
     InvalidAdapterIdentity,
