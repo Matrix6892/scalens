@@ -156,6 +156,8 @@ UNDERSTANDING_FIELDS = {
     "packet_digest", "task_role", "logical_parent_packet_id",
     "runtime_host_route_id",
 }
+LESSON_APPLICATION_FIELDS = {"selection_digest", "selected"}
+LESSON_APPLICATION_ITEM_FIELDS = {"lesson_id", "version"}
 UNDERSTANDING_STATUSES = {"aligned", "needs_context", "conflict"}
 SOL_VERDICTS = {"accept", "rebrief", "stop"}
 MISMATCH_CATEGORIES = {
@@ -263,6 +265,30 @@ def validate_understanding(obj):
     return normalized
 
 
+def validate_lesson_application(obj):
+    if not isinstance(obj, dict) or set(obj) != LESSON_APPLICATION_FIELDS:
+        raise ValueError("lesson_application has unknown or missing fields")
+    selection_digest = _sha256(obj, "selection_digest")
+    selected = obj.get("selected")
+    if not isinstance(selected, list) or len(selected) > 3:
+        raise ValueError("lesson_application.selected must contain at most 3 lessons")
+    normalized = []
+    seen = set()
+    for index, item in enumerate(selected):
+        if not isinstance(item, dict) or set(item) != LESSON_APPLICATION_ITEM_FIELDS:
+            raise ValueError(
+                "lesson_application.selected[%d] has unknown or missing fields" % index)
+        identity = (
+            _nonempty_str(item, "lesson_id"),
+            _nonempty_str(item, "version"),
+        )
+        if identity in seen:
+            raise ValueError("lesson_application.selected contains a duplicate lesson")
+        seen.add(identity)
+        normalized.append({"lesson_id": identity[0], "version": identity[1]})
+    return {"selection_digest": selection_digest, "selected": normalized}
+
+
 def validate_record(obj):
     """Validate one event record; return a normalized dict or raise ValueError."""
     if not isinstance(obj, dict):
@@ -295,6 +321,17 @@ def validate_record(obj):
             raise ValueError("orch-brief-v2 requires understanding evidence")
         if "understanding" in obj:
             rec["understanding"] = validate_understanding(obj["understanding"])
+        if "lesson_application" in obj:
+            application = validate_lesson_application(obj["lesson_application"])
+            for field in (
+                    "attempt_receipt_digest", "prepared_delegation_digest",
+                    "lesson_selection_digest"):
+                _sha256(obj, field)
+            if application["selection_digest"] != obj["lesson_selection_digest"]:
+                raise ValueError(
+                    "lesson_application.selection_digest must match "
+                    "lesson_selection_digest")
+            rec["lesson_application"] = application
     outcome = _nonempty_str(obj, "outcome")
     if outcome not in OUTCOMES:
         raise ValueError("outcome must be one of %s" % (OUTCOMES,))

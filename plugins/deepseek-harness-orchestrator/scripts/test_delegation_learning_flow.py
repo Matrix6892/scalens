@@ -143,6 +143,22 @@ def seed(root, *, activate=True, project="project-a"):
         }, now=ACTIVATED_AT)
 
 
+def seed_applicable_lessons(root, count):
+    events = [observation(1), observation(2)]
+    digests = [ledger.record_event(root, item)["record_digest"] for item in events]
+    for index in range(count):
+        ledger.activate_lesson(root, {
+            "schema_version": 1,
+            "lesson_id": f"capacity-lesson-{index + 1}",
+            "lesson": {**lesson(), "version": f"v{index + 1}"},
+            "scope": activation_scope(events[0]),
+            "evidence_record_digests": digests,
+            "expires_at": EXPIRES_AT,
+            "decision_reason": "Sol accepted two comparable fixture observations.",
+            "activated_by": "sol",
+        }, now=ACTIVATED_AT)
+
+
 def staged_skills(root):
     skills_root = Path(root) / "staged-skills"
     for name in ("ponytail", "orch-worker"):
@@ -281,6 +297,60 @@ class DelegationLearningFlow(unittest.TestCase):
         self.assertEqual(selected["resolved_packet"]["candidate_lessons"], [lesson()])
         self.assertEqual(receipt["request_digest"], ledger.digest_json(receipt["request"]))
 
+    def test_four_lessons_return_preparation_blocked_without_brief_or_attempt(self):
+        root = self.base / "blocked-prepare"
+        seed_applicable_lessons(root, 4)
+
+        result = prepared(root)
+
+        self.assertEqual(result["status"], "blocked")
+        self.assertEqual(result["reason"], "lesson_capacity_conflict")
+        self.assertEqual(
+            result["lesson_selection_receipt"]["blocking"]["applicable_count"],
+            4,
+        )
+        self.assertNotIn("compiled_brief", result)
+        self.assertNotIn("attempt_receipt", result)
+        self.assertEqual(cycle.validate_preparation_blocked(result), result)
+        with self.assertRaises(cycle.CycleError):
+            cycle.validate_prepared(result)
+
+    def test_blocked_prepare_cli_prints_receipt_and_returns_three(self):
+        root = self.base / "blocked-prepare-cli"
+        seed_applicable_lessons(root, 4)
+        inputs = {
+            "packet": packet(),
+            "selection-request": request(),
+            "manifest": MANIFEST,
+            "signals": {},
+        }
+        paths = {}
+        for name, value in inputs.items():
+            path = self.base / f"{name}.json"
+            path.write_text(json.dumps(value, ensure_ascii=False), encoding="utf-8")
+            paths[name] = path
+
+        cli = subprocess.run(
+            [
+                sys.executable, str(SCRIPT_DIR / "delegation_cycle.py"),
+                "prepare", "--packet", str(paths["packet"]),
+                "--selection-request", str(paths["selection-request"]),
+                "--manifest", str(paths["manifest"]), "--route", ROUTE,
+                "--skill", "ponytail", "--skill", "orch-worker",
+                "--signals", str(paths["signals"]),
+                "--skills-root", str(staged_skills(root)),
+                "--accepted-understanding-receipt-digest", "c" * 64,
+                "--state-root", str(root), "--now", NOW,
+            ],
+            text=True, capture_output=True, check=False,
+        )
+
+        self.assertEqual(cli.returncode, 3)
+        self.assertEqual(cli.stderr, "")
+        result = json.loads(cli.stdout)
+        self.assertEqual(result["status"], "blocked")
+        self.assertNotIn("compiled_brief", result)
+
     def test_prepare_binds_staged_skill_content_not_only_names(self):
         root = self.base / "skill-content"
         seed(root, activate=False)
@@ -331,6 +401,24 @@ class DelegationLearningFlow(unittest.TestCase):
         changed_selection["lesson_selection_receipt"]["excluded"].append({
             "lesson_id": "other", "reason": "cap"})
         mutations.append(changed_selection)
+        changed_applied_list = copy.deepcopy(original)
+        changed_applied_list["lesson_selection_receipt"]["selected"][0][
+            "lesson_id"] = "substituted-lesson"
+        mutations.append(changed_applied_list)
+        changed_request_route = copy.deepcopy(original)
+        changed_receipt = changed_request_route["lesson_selection_receipt"]
+        changed_receipt["request"]["model"] = "foreign-model"
+        changed_receipt["request_digest"] = ledger.digest_json(
+            changed_receipt["request"])
+        changed_receipt["selection_digest"] = ledger.digest_json({
+            key: value for key, value in changed_receipt.items()
+            if key != "selection_digest"
+        })
+        changed_request_route["prepared_delegation_digest"] = brief.digest({
+            key: value for key, value in changed_request_route.items()
+            if key != "prepared_delegation_digest"
+        })
+        mutations.append(changed_request_route)
         changed_route = copy.deepcopy(original)
         changed_route["route_identity"]["model"] = "foreign-model"
         mutations.append(changed_route)
@@ -372,6 +460,17 @@ class DelegationLearningFlow(unittest.TestCase):
         self.assertFalse(first["idempotent"])
         self.assertTrue(second["idempotent"])
         self.assertEqual(first["record_digest"], second["record_digest"])
+        self.assertEqual(first["lesson_application"], {
+            "selection_digest": accepted_prepared[
+                "lesson_selection_receipt"]["selection_digest"],
+            "selected": [{
+                "lesson_id": "selection-binding-v1",
+                "version": "v1",
+            }],
+        })
+        recorded = ledger._ledger_records(
+            (root / ledger.LEDGER_NAME).read_bytes())[first["record_digest"]]
+        self.assertEqual(recorded["lesson_application"], first["lesson_application"])
 
         rejected_prepared = prepared(
             root, packet_id="flow-packet-2", now="2026-08-23T12:01:00Z")
@@ -402,6 +501,15 @@ class DelegationLearningFlow(unittest.TestCase):
         changed_event["prepared_delegation_digest"] = "e" * 64
         with self.assertRaises(cycle.CycleError):
             cycle.settle(prepared_value, attempt, changed_event, state_root=root)
+        claimed_application = copy.deepcopy(event)
+        claimed_application["lesson_application"] = {
+            "selection_digest": prepared_value[
+                "lesson_selection_receipt"]["selection_digest"],
+            "selected": [{"lesson_id": "foreign-lesson", "version": "v1"}],
+        }
+        with self.assertRaisesRegex(cycle.CycleError, "derived by delegation settle"):
+            cycle.settle(
+                prepared_value, attempt, claimed_application, state_root=root)
         changed_understanding = copy.deepcopy(attempt)
         changed_understanding["invocation_plan"][
             "understanding_receipt_digest"] = "d" * 64
@@ -448,6 +556,34 @@ class DelegationLearningFlow(unittest.TestCase):
                 prepared_value["resolved_packet"],
                 prepared_value["lesson_selection_receipt"]["selection_digest"],
             )
+
+    def test_v1_selection_receipt_and_prepared_delegation_still_settle(self):
+        root = self.base / "legacy-prepared"
+        seed(root)
+        legacy = copy.deepcopy(prepared(root))
+        receipt = legacy["lesson_selection_receipt"]
+        receipt["schema_version"] = 1
+        for field in ("status", "applicable", "blocking"):
+            receipt.pop(field)
+        receipt["selection_digest"] = ledger.digest_json({
+            key: value for key, value in receipt.items()
+            if key != "selection_digest"
+        })
+        legacy["prepared_delegation_digest"] = brief.digest({
+            key: value for key, value in legacy.items()
+            if key != "prepared_delegation_digest"
+        })
+        cycle.validate_prepared(legacy)
+        attempt = attempt_for(legacy)
+        event = settlement_event(legacy, attempt)
+
+        result = cycle.settle(legacy, attempt, event, state_root=root)
+
+        self.assertTrue(result["settled"])
+        self.assertEqual(result["lesson_application"]["selected"], [{
+            "lesson_id": "selection-binding-v1",
+            "version": "v1",
+        }])
 
 
 if __name__ == "__main__":

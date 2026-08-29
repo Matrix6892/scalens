@@ -43,11 +43,14 @@ import delegation_confidence as confidence
 REGISTRY_SCHEMA_VERSION = 1
 REQUEST_SCHEMA_VERSION = 1
 ACTIVATION_SCHEMA_VERSION = 1
+SELECTION_RECEIPT_SCHEMA_VERSION = 2
+LESSON_EVALUATION_SCHEMA_VERSION = 1
 LEDGER_NAME = "delegation-events.jsonl"
 REGISTRY_NAME = "delegation-lessons.json"
 LOCK_NAME = ".delegation-learning.lock"
 MAX_INPUT_BYTES = 256 * 1024
 MAX_TEXT_CHARS = 2000
+MAX_SELECTED_LESSONS = 3
 LESSON_FIELDS = ("version", "cause", "falsifier", "holdout", "expiry", "rollback")
 SCOPE_FIELDS = (
     "deployment_namespace",
@@ -90,6 +93,7 @@ EVENT_BASE_FIELDS = {
     "cost", "lesson", "security_lesson", "migrated_from_record_digest",
     "attempt_receipt_digest", "prepared_delegation_digest",
     "lesson_selection_digest",
+    "lesson_application",
 } | EVIDENCE_NAMESPACE_FIELDS
 EVENT_V2_FIELDS = set(confidence.V2_STR_FIELDS) | {"understanding"}
 REGISTRY_FIELDS = {"schema_version", "updated_at", "lessons"}
@@ -105,6 +109,13 @@ ACTIVATION_FIELDS = {
 }
 LESSON_ID = re.compile(r"[a-z0-9][a-z0-9._-]{2,79}", re.ASCII)
 SHA256 = re.compile(r"[a-f0-9]{64}", re.ASCII)
+LESSON_APPLICATION_FIELDS = {"selection_digest", "selected"}
+LESSON_APPLICATION_ITEM_FIELDS = {"lesson_id", "version"}
+DEPENDENCY_SCOPE_FIELDS = {
+    "provider", "model", "harness", "harness_release", "reasoning",
+    "agent_mode", "brief_version", "toolchain_epoch",
+}
+EVALUATION_BOUNDARY_FIELDS = EVIDENCE_NAMESPACE_FIELDS | {"provider"}
 
 
 class LedgerError(ValueError):
@@ -301,6 +312,32 @@ def _atomic_json(path, value):
     _atomic_bytes(path, (canonical_json(value) + "\n").encode("utf-8"))
 
 
+def _lesson_application(value, name="lesson_application"):
+    if not isinstance(value, dict) or set(value) != LESSON_APPLICATION_FIELDS:
+        raise LedgerError(f"{name} has unknown or missing fields")
+    selection_digest = _digest(value["selection_digest"], f"{name}.selection_digest")
+    selected = value["selected"]
+    if not isinstance(selected, list) or len(selected) > MAX_SELECTED_LESSONS:
+        raise LedgerError(
+            f"{name}.selected must contain at most {MAX_SELECTED_LESSONS} lessons")
+    normalized = []
+    seen = set()
+    for index, item in enumerate(selected):
+        prefix = f"{name}.selected[{index}]"
+        if not isinstance(item, dict) or set(item) != LESSON_APPLICATION_ITEM_FIELDS:
+            raise LedgerError(f"{prefix} has unknown or missing fields")
+        lesson_id = _text(item["lesson_id"], f"{prefix}.lesson_id", maximum=80)
+        if not LESSON_ID.fullmatch(lesson_id):
+            raise LedgerError(f"{prefix}.lesson_id is invalid")
+        version = _text(item["version"], f"{prefix}.version")
+        identity = (lesson_id, version)
+        if identity in seen:
+            raise LedgerError(f"{name}.selected contains a duplicate lesson")
+        seen.add(identity)
+        normalized.append({"lesson_id": lesson_id, "version": version})
+    return {"selection_digest": selection_digest, "selected": normalized}
+
+
 def _strict_nested_fields(event):
     nested_contracts = (
         ("cost", set(confidence.COST_INT_FIELDS) | set(confidence.COST_NUM_FIELDS)),
@@ -311,6 +348,8 @@ def _strict_nested_fields(event):
         value = event.get(field)
         if value is not None and (not isinstance(value, dict) or set(value) - allowed):
             raise LedgerError(f"event.{field} contains unknown fields or is not an object")
+    if "lesson_application" in event:
+        _lesson_application(event["lesson_application"], "event.lesson_application")
 
 
 def _normalize_event(event):
@@ -343,7 +382,7 @@ def _normalize_event(event):
     return normalized
 
 
-def _strict_event(event, *, require_namespace=True):
+def _strict_event(event, *, require_namespace=True, allow_lesson_application=False):
     if not isinstance(event, dict):
         raise LedgerError("event must be a JSON object")
     schema_version = event.get("schema_version")
@@ -351,6 +390,9 @@ def _strict_event(event, *, require_namespace=True):
     unknown = sorted(set(event) - allowed)
     if unknown:
         raise LedgerError("event contains unknown fields: " + ", ".join(unknown))
+    if "lesson_application" in event and not allow_lesson_application:
+        raise LedgerError(
+            "event.lesson_application may only be derived by delegation settle")
     if require_namespace and not (EVIDENCE_NAMESPACE_FIELDS | {"provider"}).issubset(event):
         raise LedgerError("event is missing its explicit evidence namespace or provider")
     if "migrated_from_record_digest" in event:
@@ -402,7 +444,8 @@ def _ledger_records(raw):
             continue
         try:
             event = json.loads(line)
-            event = _strict_event(event, require_namespace=False)
+            event = _strict_event(
+                event, require_namespace=False, allow_lesson_application=True)
         except (json.JSONDecodeError, ValueError) as exc:
             raise LedgerError(f"delegation ledger line {lineno} is invalid: {exc}") from exc
         record_digest = digest_json(event)
@@ -414,8 +457,13 @@ def _ledger_records(raw):
     return records
 
 
-def record_event(root, event):
+def _record_event(root, event, *, derived_lesson_application=None):
     event = _strict_event(event)
+    if derived_lesson_application is not None:
+        event = dict(event)
+        event["lesson_application"] = _lesson_application(
+            derived_lesson_application, "derived_lesson_application")
+        event = _strict_event(event, allow_lesson_application=True)
     record_digest = digest_json(event)
     payload = (canonical_json(event) + "\n").encode("utf-8")
     with locked_state(root) as locked:
@@ -447,6 +495,17 @@ def record_event(root, event):
         "record_digest": record_digest,
         "evidence_handle": f"{LEDGER_NAME}#sha256={record_digest}",
     }
+
+
+def record_event(root, event):
+    """Record a direct Sol event; lesson attribution is never caller supplied."""
+    return _record_event(root, event)
+
+
+def _record_settled_event(root, event, lesson_application):
+    """Internal settlement seam that adds verified PreparedDelegation lessons."""
+    return _record_event(
+        root, event, derived_lesson_application=lesson_application)
 
 
 def _lesson(value, name="lesson"):
@@ -676,6 +735,15 @@ def validate_request(request):
     return normalized
 
 
+def _selection_entry(entry):
+    return {
+        "lesson_id": entry["lesson_id"],
+        "version": entry["lesson"]["version"],
+        "evidence_handles": [
+            f"{LEDGER_NAME}#sha256={item}" for item in entry["evidence_handles"]],
+    }
+
+
 def select_lessons(root, request, now=None):
     request = validate_request(request)
     now = _now_text(now)
@@ -708,26 +776,25 @@ def select_lessons(root, request, now=None):
         key=lambda item: (_timestamp(item["activated_at"], "activated_at"), item["lesson_id"]),
         reverse=True,
     )
-    for entry in selected[3:]:
-        excluded.append({"lesson_id": entry["lesson_id"], "reason": "cap"})
-    selected = selected[:3]
+    applicable = [_selection_entry(entry) for entry in selected]
+    blocked = len(selected) > MAX_SELECTED_LESSONS
+    included = [] if blocked else selected
     excluded.sort(key=lambda item: (item["lesson_id"], item["reason"]))
     result = {
-        "schema_version": 1,
+        "schema_version": SELECTION_RECEIPT_SCHEMA_VERSION,
+        "status": "blocked" if blocked else "ready",
         "now": now,
         "request": request,
         "request_digest": digest_json(request),
-        "candidate_lessons": [entry["lesson"] for entry in selected],
-        "selected": [
-            {
-                "lesson_id": entry["lesson_id"],
-                "version": entry["lesson"]["version"],
-                "evidence_handles": [
-                    f"{LEDGER_NAME}#sha256={item}" for item in entry["evidence_handles"]],
-            }
-            for entry in selected
-        ],
+        "candidate_lessons": [entry["lesson"] for entry in included],
+        "applicable": applicable,
+        "selected": [_selection_entry(entry) for entry in included],
         "excluded": excluded,
+        "blocking": ({
+            "reason": "lesson_capacity_conflict",
+            "applicable_count": len(selected),
+            "limit": MAX_SELECTED_LESSONS,
+        } if blocked else None),
         "mechanism": {
             "mutates_policy": False,
             "mutates_routes": False,
@@ -736,6 +803,144 @@ def select_lessons(root, request, now=None):
         },
     }
     result["selection_digest"] = digest_json(result)
+    return result
+
+
+def _application_contains(event, lesson_id, version):
+    application = event.get("lesson_application")
+    return isinstance(application, dict) and {
+        "lesson_id": lesson_id, "version": version,
+    } in application["selected"]
+
+
+def _outcome_counts(events):
+    return {
+        outcome: sum(item["outcome"] == outcome for item in events)
+        for outcome in confidence.OUTCOMES
+    }
+
+
+def evaluate_lessons(root, request, now=None):
+    """Return a read-only, non-promoting report for the exact request scope."""
+    request = validate_request(request)
+    now = _now_text(now)
+    with locked_state(root) as locked:
+        registry = _registry(
+            _read_runtime_bytes(locked / REGISTRY_NAME, missing_ok=True), now)
+        records = _ledger_records(
+            _read_runtime_bytes(locked / LEDGER_NAME, missing_ok=True))
+        for entry in registry["lessons"]:
+            _verify_handles(entry, records, activated_at=entry["activated_at"])
+
+    now_dt = _timestamp(now, "now")
+    reports = []
+    for entry in registry["lessons"]:
+        if any(request[field] != entry["scope"][field]
+               for field in EVALUATION_BOUNDARY_FIELDS):
+            continue
+        lesson_id = entry["lesson_id"]
+        version = entry["lesson"]["version"]
+        evidence = [records[digest] for digest in entry["evidence_handles"]]
+        comparable = [
+            event for event in records.values()
+            if _event_matches_scope(event, entry["scope"])
+        ]
+        applied = [
+            event for event in comparable
+            if _application_contains(event, lesson_id, version)
+        ]
+        without = [
+            event for event in comparable
+            if "lesson_application" in event
+            and not _application_contains(event, lesson_id, version)
+        ]
+        applied_identities = {
+            (
+                event["understanding"]["logical_parent_packet_id"],
+                event["understanding"]["final_receipt_digest"],
+            )
+            for event in applied if isinstance(event.get("understanding"), dict)
+        }
+        outcomes = _outcome_counts(applied)
+        without_outcomes = _outcome_counts(without)
+        accepted = outcomes["accepted_first_pass"] + outcomes["accepted_after_rework"]
+        if not applied:
+            improvement = "unobserved"
+        elif outcomes["rejected"]:
+            improvement = "counterevidence_observed"
+        elif accepted >= 2 and without_outcomes["rejected"]:
+            improvement = "positive_observation_needs_holdout"
+        else:
+            improvement = "insufficient_comparable_evidence"
+
+        security_values = [event.get("security_lesson") for event in evidence]
+        guard_candidate = (
+            all(isinstance(value, dict) for value in security_values)
+            and len({canonical_json(value) for value in security_values}) == 1
+        )
+        mismatched = sorted(
+            field for field, expected in entry["scope"].items()
+            if request.get(field) != expected
+        )
+        namespaces_match = all(
+            request.get(field) == entry["scope"].get(field)
+            for field in EVIDENCE_NAMESPACE_FIELDS
+        )
+        dependency_mismatches = sorted(
+            set(mismatched) & DEPENDENCY_SCOPE_FIELDS)
+        expired = _timestamp(entry["expires_at"], "expires_at") <= now_dt
+        stale_reasons = (["expired"] if expired else [])
+        if namespaces_match:
+            stale_reasons.extend(
+                f"dependency_mismatch:{field}" for field in dependency_mismatches)
+        stale = bool(stale_reasons)
+        if entry["status"] != "active" or stale:
+            recommendation = "retire"
+        elif outcomes["rejected"]:
+            recommendation = "narrow"
+        elif guard_candidate:
+            recommendation = "guard_candidate"
+        else:
+            recommendation = "keep"
+        reports.append({
+            "lesson_id": lesson_id,
+            "version": version,
+            "registry_status": entry["status"],
+            "source_error_proven_by_sol": True,
+            "source_evidence_count": len(entry["evidence_handles"]),
+            "source_evidence_handles": [
+                f"{LEDGER_NAME}#sha256={digest}"
+                for digest in entry["evidence_handles"]
+            ],
+            "source_evidence_outcomes": _outcome_counts(evidence),
+            "applicable_to_request": not mismatched and not expired
+            and entry["status"] == "active",
+            "scope_mismatches": mismatched,
+            "stale": stale,
+            "stale_reasons": stale_reasons,
+            "applied_distinct_attempts": len(applied_identities),
+            "outcomes_with_lesson": outcomes,
+            "outcomes_without_lesson": without_outcomes,
+            "improvement_evidence": improvement,
+            "counterevidence_observed": outcomes["rejected"] > 0,
+            "machine_guard_candidate": guard_candidate,
+            "recommendation": recommendation,
+        })
+    reports.sort(key=lambda item: (item["lesson_id"], item["version"]))
+    result = {
+        "schema_version": LESSON_EVALUATION_SCHEMA_VERSION,
+        "now": now,
+        "request": request,
+        "request_digest": digest_json(request),
+        "lessons": reports,
+        "mechanism": {
+            "mutates_registry": False,
+            "mutates_policy": False,
+            "mutates_routes": False,
+            "promotion_owner": "sol",
+        },
+    }
+    result["report_digest"] = digest_json(result)
     return result
 
 
@@ -758,6 +963,10 @@ def main(argv=None):
     select_cmd.add_argument("--request", required=True)
     select_cmd.add_argument("--state-root")
     select_cmd.add_argument("--now")
+    evaluate_cmd = sub.add_parser("evaluate-lessons")
+    evaluate_cmd.add_argument("--request", required=True)
+    evaluate_cmd.add_argument("--state-root")
+    evaluate_cmd.add_argument("--now")
     args = parser.parse_args(argv)
     try:
         if args.command == "record":
@@ -768,13 +977,18 @@ def main(argv=None):
         elif args.command == "deactivate":
             result = deactivate_lesson(
                 args.state_root, args.lesson_id, args.reason, args.now)
-        else:
+        elif args.command == "select":
             result = select_lessons(
+                args.state_root, _read_json_file(args.request, "selection request"), args.now)
+        else:
+            result = evaluate_lessons(
                 args.state_root, _read_json_file(args.request, "selection request"), args.now)
     except (LedgerError, OSError, ValueError) as exc:
         print(f"delegation-ledger: {exc}", file=sys.stderr)
         return 1
     print(json.dumps(result, ensure_ascii=False, indent=2, sort_keys=True, allow_nan=False))
+    if args.command == "select" and result.get("status") == "blocked":
+        return 3
     return 0
 
 

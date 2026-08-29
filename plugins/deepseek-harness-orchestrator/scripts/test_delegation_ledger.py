@@ -236,6 +236,10 @@ class DelegationLedgerSelfCheck(unittest.TestCase):
         self.assertFalse((root / ledger.LEDGER_NAME).exists())
         self.assertFalse((root / ledger.REGISTRY_NAME).exists())
         self.assertEqual(result["candidate_lessons"], [])
+        self.assertEqual(result["schema_version"], 2)
+        self.assertEqual(result["status"], "ready")
+        self.assertEqual(result["applicable"], [])
+        self.assertIsNone(result["blocking"])
         self.assertEqual(result["selected"], [])
         self.assertEqual(result["excluded"], [])
         self.assertEqual(result["mechanism"], {
@@ -684,7 +688,7 @@ class DelegationLedgerSelfCheck(unittest.TestCase):
             mismatch_result["excluded"],
         )
 
-    def test_project_and_policy_namespaces_cannot_cross_select(self):
+    def test_project_policy_and_harness_release_cannot_cross_select(self):
         root = self.root("namespace-isolation")
         first, _, digests = self.record_pair(root)
         ledger.activate_lesson(
@@ -703,6 +707,7 @@ class DelegationLedgerSelfCheck(unittest.TestCase):
         for field, wrong_value in (
             ("project_namespace", "another-project"),
             ("policy_namespace", "another-policy-version"),
+            ("harness_release", "fixture-release-2"),
         ):
             with self.subTest(field=field):
                 isolated = ledger.select_lessons(
@@ -756,7 +761,7 @@ class DelegationLedgerSelfCheck(unittest.TestCase):
             result["excluded"],
         )
 
-    def test_selection_is_deterministic_and_capped_at_three(self):
+    def test_four_applicable_lessons_block_instead_of_silent_cap(self):
         root = self.root("cap")
         first, _, digests = self.record_pair(root)
         scope = required_scope(first)
@@ -773,18 +778,189 @@ class DelegationLedgerSelfCheck(unittest.TestCase):
             root, request_for(first), now=SELECTED_AT)
 
         self.assertEqual(selected_once, selected_twice)
+        self.assertEqual(selected_once["schema_version"], 2)
+        self.assertEqual(selected_once["status"], "blocked")
+        self.assertEqual(selected_once["selected"], [])
+        self.assertEqual(selected_once["candidate_lessons"], [])
         self.assertEqual(
-            [item["lesson_id"] for item in selected_once["selected"]],
-            ["cap-04", "cap-03", "cap-02"],
+            [item["lesson_id"] for item in selected_once["applicable"]],
+            ["cap-04", "cap-03", "cap-02", "cap-01"],
         )
-        self.assertEqual(len(selected_once["candidate_lessons"]), 3)
-        self.assertIn(
-            {"lesson_id": "cap-01", "reason": "cap"},
-            selected_once["excluded"],
-        )
+        self.assertEqual(selected_once["blocking"], {
+            "reason": "lesson_capacity_conflict",
+            "applicable_count": 4,
+            "limit": 3,
+        })
+        self.assertNotIn("cap", {item["reason"] for item in selected_once["excluded"]})
         digestless = dict(selected_once)
         selection_digest = digestless.pop("selection_digest")
         self.assertEqual(selection_digest, ledger.digest_json(digestless))
+
+        request_path = self.base / "blocked-selection-request.json"
+        request_path.write_text(
+            json.dumps(request_for(first), ensure_ascii=False), encoding="utf-8")
+        cli = subprocess.run(
+            [
+                sys.executable, str(SCRIPT_DIR / "delegation_ledger.py"),
+                "select", "--request", str(request_path),
+                "--state-root", str(root), "--now", SELECTED_AT,
+            ],
+            text=True, capture_output=True, check=False,
+        )
+        self.assertEqual(cli.returncode, 3)
+        self.assertEqual(json.loads(cli.stdout)["status"], "blocked")
+
+    def test_direct_event_cannot_claim_lesson_application(self):
+        root = self.root("direct-lesson-application")
+        fixture = event(1)
+        fixture.update({
+            "attempt_receipt_digest": "1" * 64,
+            "prepared_delegation_digest": "2" * 64,
+            "lesson_selection_digest": "3" * 64,
+            "lesson_application": {
+                "selection_digest": "3" * 64,
+                "selected": [{"lesson_id": "claimed-lesson", "version": "v1"}],
+            },
+        })
+
+        with self.assertRaisesRegex(
+                ledger.LedgerError, "may only be derived by delegation settle"):
+            ledger.record_event(root, fixture)
+
+        self.assertFalse(root.exists())
+
+        mismatched_root = self.root("mismatched-lesson-application")
+        event_without_claim = dict(fixture)
+        event_without_claim.pop("lesson_application")
+        with self.assertRaisesRegex(
+                ledger.LedgerError, "must match lesson_selection_digest"):
+            ledger._record_settled_event(mismatched_root, event_without_claim, {
+                "selection_digest": "4" * 64,
+                "selected": [{"lesson_id": "claimed-lesson", "version": "v1"}],
+            })
+        self.assertFalse(mismatched_root.exists())
+
+    def test_evaluate_lessons_is_read_only_and_scope_isolated(self):
+        root = self.root("evaluate-lessons")
+        first = event(1)
+        second = event(2)
+        digests = [
+            ledger.record_event(root, item)["record_digest"]
+            for item in (first, second)
+        ]
+        ledger.activate_lesson(
+            root,
+            activation("evaluated-lesson", digests, required_scope(first)),
+            now=ACTIVATED_AT,
+        )
+
+        def record_attributed(index, outcome, selected, **identity):
+            attributed = event(index, **identity)
+            attributed["outcome"] = outcome
+            selection_digest = f"{index + 20:064x}"
+            attributed.update({
+                "attempt_receipt_digest": f"{index + 30:064x}",
+                "prepared_delegation_digest": f"{index + 40:064x}",
+                "lesson_selection_digest": selection_digest,
+            })
+            return ledger._record_settled_event(root, attributed, {
+                "selection_digest": selection_digest,
+                "selected": selected,
+            })
+
+        applied_identity = [{
+            "lesson_id": "evaluated-lesson",
+            "version": "v1-evaluated-lesson",
+        }]
+        record_attributed(3, "accepted_first_pass", applied_identity)
+        record_attributed(4, "accepted_after_rework", applied_identity)
+        record_attributed(5, "rejected", [])
+        record_attributed(
+            6, "rejected", applied_identity, project_namespace="foreign-project")
+        record_attributed(
+            7, "rejected", applied_identity, harness="other-harness")
+
+        registry_before = (root / ledger.REGISTRY_NAME).read_bytes()
+        events_before = (root / ledger.LEDGER_NAME).read_bytes()
+        result = ledger.evaluate_lessons(
+            root, request_for(first), now=SELECTED_AT)
+        report = result["lessons"][0]
+
+        self.assertTrue(report["source_error_proven_by_sol"])
+        self.assertEqual(len(report["source_evidence_handles"]), 2)
+        self.assertEqual(report["source_evidence_outcomes"], {
+            "accepted_first_pass": 2,
+            "accepted_after_rework": 0,
+            "rejected": 0,
+        })
+        self.assertEqual(report["applied_distinct_attempts"], 2)
+        self.assertEqual(report["outcomes_with_lesson"], {
+            "accepted_first_pass": 1,
+            "accepted_after_rework": 1,
+            "rejected": 0,
+        })
+        self.assertEqual(report["outcomes_without_lesson"]["rejected"], 1)
+        self.assertEqual(
+            report["improvement_evidence"],
+            "positive_observation_needs_holdout",
+        )
+        self.assertFalse(report["counterevidence_observed"])
+        self.assertEqual(report["recommendation"], "keep")
+        self.assertEqual(result["mechanism"], {
+            "mutates_registry": False,
+            "mutates_policy": False,
+            "mutates_routes": False,
+            "promotion_owner": "sol",
+        })
+        self.assertEqual((root / ledger.REGISTRY_NAME).read_bytes(), registry_before)
+        self.assertEqual((root / ledger.LEDGER_NAME).read_bytes(), events_before)
+        foreign = ledger.evaluate_lessons(
+            root,
+            request_for(first, project_namespace="foreign-project"),
+            now=SELECTED_AT,
+        )
+        self.assertEqual(foreign["lessons"], [])
+
+        request_path = self.base / "lesson-evaluation-request.json"
+        request_path.write_text(
+            json.dumps(request_for(first), ensure_ascii=False), encoding="utf-8")
+        cli = subprocess.run(
+            [
+                sys.executable, str(SCRIPT_DIR / "delegation_ledger.py"),
+                "evaluate-lessons", "--request", str(request_path),
+                "--state-root", str(root), "--now", SELECTED_AT,
+            ],
+            text=True, capture_output=True, check=False,
+        )
+        self.assertEqual(cli.returncode, 0)
+        self.assertEqual(
+            json.loads(cli.stdout)["report_digest"], result["report_digest"])
+
+    def test_stale_guard_candidate_is_retired_not_promoted(self):
+        root = self.root("stale-guard-candidate")
+        source = [event(1), event(2)]
+        for item in source:
+            item["security_lesson"] = {
+                "invariant": "Every applicable lesson is covered before dispatch.",
+                "counter_probe": "Try to dispatch with four applicable lessons.",
+            }
+        digests = [
+            ledger.record_event(root, item)["record_digest"] for item in source]
+        ledger.activate_lesson(
+            root,
+            activation("guard-candidate", digests, required_scope(source[0])),
+            now=ACTIVATED_AT,
+        )
+
+        changed_release = request_for(source[0], harness_release="fixture-release-2")
+        report = ledger.evaluate_lessons(
+            root, changed_release, now=SELECTED_AT)["lessons"][0]
+
+        self.assertTrue(report["machine_guard_candidate"])
+        self.assertTrue(report["stale"])
+        self.assertIn(
+            "dependency_mismatch:harness_release", report["stale_reasons"])
+        self.assertEqual(report["recommendation"], "retire")
 
     def test_mixed_precision_activation_times_sort_chronologically(self):
         root = self.root("mixed-precision-order")
