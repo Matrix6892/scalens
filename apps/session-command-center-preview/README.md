@@ -5,6 +5,12 @@ on one screen. It shows provider, project, state, lineage, model/usage and atten
 search includes reviewed Closure memory, and **Reveal source file** opens the
 exact provider transcript in Finder without changing it.
 
+The product control plane is the Rust release binary `target/release/orch`.
+It owns JSON contracts, receipts, route checks, learning state, isolation and
+the local acceptance boundary. External `git`, Claude Code, Codex CLI,
+OpenCode CLI and DSH Node CLI programs are bounded adapters started by Rust;
+they are not alternative product runtimes.
+
 For a selected session, **Write reviewed closure** records the goal, outcome,
 decisions to keep, unfinished work, useful artifacts, dependencies and next
 safe action. Goal, outcome and next action are required, and an explicit review
@@ -38,6 +44,13 @@ Read-only discovery probe without opening a window:
 cargo run -- --probe /absolute/project/path
 ```
 
+Build the product command binary once and use it directly:
+
+```sh
+cargo build --release --bin orch
+./target/release/orch --help
+```
+
 Defaults:
 
 - Codex source: `~/.codex/sessions`
@@ -48,22 +61,24 @@ Override them with `SCC_CODEX_ROOT`, `SCC_DEEPSEEK_ROOT` and `SCC_DATA_DIR`.
 
 DeepSeek Harness proves project membership either from the durable session
 `cwd` or from a trusted-parent receipt written by the connector before model
-dispatch. Pass `--project-root /absolute/source/project` to
-`scripts/run-deepseek-harness-worker.sh`; sessions from that isolated Worker
+dispatch. `orch worker deepseek --project-root /absolute/source/project`
+passes that identity to the DSH adapter; sessions from the isolated Worker
 cell then appear under the source project with the cell name as their
-workstream. Missing, malformed, foreign or path-escaping receipts fail closed;
-the Preview never guesses project membership from a cell name or copied files.
+workstream. Missing, malformed, foreign or path-escaping receipts fail
+closed; the Preview never guesses project membership from a cell name or copied
+files.
 
 ## Bounded P00 command surface
 
-The same Rust crate ships an `orch` binary for the local P00 trust boundary:
+The same Rust crate ships an `orch` binary for the local P00 trust boundary.
+The examples below use the release binary:
 
 ```sh
-cargo run --bin orch -- p00 plan --project /absolute/project/path --state-root /absolute/state/path
-cargo run --bin orch -- p00 prepare --project /absolute/project/path --state-root /absolute/state/path
-cargo run --bin orch -- p00 prepare --run-dir /absolute/run/path --route-manifest /absolute/route.json
-cargo run --bin orch -- p00 status --run-dir /absolute/run/path
-cargo run --bin orch -- p00 finalize --run-dir /absolute/run/path --request /absolute/finalize.json --artifact-manifest /absolute/artifacts.json --message-file /absolute/message.txt --branch-slug task-name
+./target/release/orch p00 plan --project /absolute/project/path --state-root /absolute/state/path
+./target/release/orch p00 prepare --project /absolute/project/path --state-root /absolute/state/path
+./target/release/orch p00 prepare --run-dir /absolute/run/path --route-manifest /absolute/route.json
+./target/release/orch p00 status --run-dir /absolute/run/path
+./target/release/orch p00 finalize --run-dir /absolute/run/path --request /absolute/finalize.json --artifact-manifest /absolute/artifacts.json --message-file /absolute/message.txt --branch-slug task-name
 ```
 
 Every successful command returns JSON with the next safe action. `prepare`
@@ -74,12 +89,29 @@ calls the trusted local Git adapter, creates one collision-safe `codex/...`
 commit and persists a byte-stable Closure. Interrupted Git intent fails closed
 for Sol reconciliation instead of guessing whether to retry.
 
-Rust rechecks the exact path, arguments and input/output digests of the fixed
-Node snapshot/source-epoch and Python checkpoint/Git adapters. Product
-Alignment, model dispatch, Worker/Critic execution, bounded repair and Sol
-adjudication still happen through current Orch outside this command. The
-current `node` and `python3` executables are resolved from `PATH` and then
-frozen by canonical path and digest; a host allowlist is not yet implemented.
+P00 is fully rust_native. Product Alignment, model dispatch, Worker/Critic
+execution, bounded repair and Sol adjudication still happen through current
+Orch outside this command. Rust may call the external `git` CLI for one checked
+local commit, but P00 state, snapshot, checkpoint and evidence validation stay
+inside the Rust binary.
+
+## Other Rust command surfaces
+
+The same release binary exposes the current orchestration surfaces:
+
+```text
+orch learning ...
+orch brief ...
+orch worker luna ...
+orch worker opencode ...
+orch worker deepseek ...
+orch opus mcp
+```
+
+`orch worker deepseek` is the Rust controller of the pinned DSH route. The
+`opus mcp` command starts the bounded MCP (протокол вызова инструментов)
+adapter for exact Claude.ai Max `claude-opus-5`; it does not add remote Git,
+merge, deploy or H00 durable-job authority.
 
 This is not complete S00, H00 or an orchestration MVP. Durable reconnectable
 jobs, provider mutation, remote Git effects, network service, vector database

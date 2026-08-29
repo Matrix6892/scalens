@@ -58,7 +58,7 @@ transport.
 - [ ] canonical app `/Applications/ChatGPT.app`, bundle ID `com.openai.codex`,
   точную app version и task/thread handle;
 - [ ] commit и digest собранного MCP server, прошедшие `./scripts/check.sh` и
-  `./scripts/activate-local.sh --check`;
+  `apps/session-command-center-preview/target/release/orch activate --check`;
 - [ ] backup обычной MCP configuration, SHA-256 её точных исходных байтов
   (`baseline_config_digest`) и план восстановления;
 - [ ] новый изолированный `OPUS_BRIDGE_STATE_DIR`, не совпадающий с production

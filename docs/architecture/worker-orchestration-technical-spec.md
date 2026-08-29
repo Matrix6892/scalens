@@ -89,7 +89,8 @@ Route/Packet/Capsule/Request/Attempt/Value records, а не новым серв�
 
 До H1 текущий Orch реализует локальный provider-neutral precursor. Чтобы не
 смешивать два разных контракта, компактный schema-v1 input
-`brief_compiler.py` здесь называется **CurrentOrchBriefInputV1**; историческое
+Исторический Python Brief compiler здесь называется
+**CurrentOrchBriefInputV1**; прежнее
 имя «Work Packet» в current-Orch коде не означает нормативный H1 `WorkPacket`
 из §6. `CurrentOrchBriefInputV1` может содержать optional
 `boundary_contracts[]` только с `contract_id`, отношением `consumes | provides

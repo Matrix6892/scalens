@@ -1,6 +1,6 @@
 # Current handoff — Orch
 
-**Updated:** 2026-08-29
+**Updated:** 2026-08-30
 **Purpose:** current implemented truth, open verification and the ordered
 backlog. Product intent belongs in `README.md`; task-specific reading starts at
 `LLM-INDEX.md`. Older wave narratives remain recoverable from Git and runtime
@@ -10,6 +10,12 @@ evidence instead of staying in this always-read handoff.
 
 - GPT-5.6 Sol is the sole root orchestrator, integrator, policy promoter and
   final acceptance authority.
+- The product runtime is one Rust release binary:
+  `apps/session-command-center-preview/target/release/orch`. It exposes
+  `learning`, `brief`, `route`, `critic`, `checkpoint`, `source`, `worker`,
+  `credential`, `profiles`, `validate`, `receipt`, `activate`, `p00` and
+  `opus mcp`. `worker deepseek` is the current Rust controller for the pinned
+  DSH routes.
 - The canonical Orch skill is
   `plugins/deepseek-harness-orchestrator/skills/orchestrate-deepseek-harness/`.
   Its active Codex path is a direct symlink to this checkout.
@@ -35,7 +41,7 @@ evidence instead of staying in this always-read handoff.
   zero session cost. The live model catalog exposes no `max`; `xhigh` is its
   largest variant and currently reports zero input/output/cache cost.
 - Muse's provider may use prompts and completions to train future Meta models.
-  `brief_compiler.py` therefore defaults unspecified data to private and
+  The Rust Brief compiler therefore defaults unspecified data to private and
   rejects Muse unless the packet explicitly declares
   `data_classification: public`.
 - All Ox Alpha routes retain historical evidence but have
@@ -45,10 +51,14 @@ evidence instead of staying in this always-read handoff.
   main loop, completion criteria per step and context pointers to route and
   learning/recovery references. `writing-for-agents` is guidance only; Workers
   do not need it installed.
+- Rust owns routing, contracts, receipts, isolation and acceptance checks. It
+  starts external `git`, Claude Code, Codex CLI, OpenCode CLI and DSH Node CLI
+  processes as bounded adapters. The setup and gate shell commands are thin
+  wrappers and do not contain a second product runtime.
 
 ## Current learning boundary
 
-- `delegation_cycle.py prepare` selects every active scoped Candidate Lesson
+- `orch learning prepare` selects every active scoped Candidate Lesson
   when at most three apply and binds selection, packet, exact route, staged
   skill bytes and the accepted UnderstandingReceipt.
 - Four or more applicable lessons produce `PreparationBlocked` with
@@ -92,37 +102,34 @@ adapters belong to future S05/S06 and are neither implemented nor authorized.
 
 ## Verification snapshot
 
-Passed on 2026-08-29:
+Passed on 2026-08-30:
 
-- active skill link check;
-- 47 confidence checks;
-- 36 ledger/selector/evaluator tests;
-- 14 prepare/blocked/settle flow tests;
-- 78 Brief/Understanding/Attempt checks;
-- 10 route fallback tests;
-- profile and skill validators;
-- Luna runner, OpenCode durable runner, provider-key, receipt/control-dir and
-  30 Delegate Opus TypeScript tests;
-- JSON, shell syntax and `git diff --check`.
+- `cargo fmt --check`, the complete Rust test suite, Clippy with warnings as
+  errors and the optimized `orch` build;
+- a real local DSH containment check, including two concurrent checks, without
+  a provider call;
+- the Rust MCP stdio process and its exact five production tools, without a
+  Claude call;
+- learning, Brief, routing, confidence, Critic, P00, Opus policy/profile,
+  isolated worktree, E3 fixture, activation, profile and skill contracts;
+- both active skill links, JSON, XML, repository identity and
+  `git diff --check`;
+- no executable Python, JavaScript or TypeScript product source remains.
 
-`./scripts/check.sh` reaches the Rust Preview/P00 gate and then stops because
-the host has no `cargo` executable; `/Users/mshkurat/.zshenv` also points to the
-absent `/Users/mshkurat/.cargo/env`. This is an external toolchain gap, not a
-failing Rust test. Do not claim the full repository gate is green until cargo
-is restored and `cargo fmt/test/clippy` plus the remaining tail complete.
+The Rust release binary and toolchain are installed locally. Completion or a
+commit still requires a fresh `./scripts/check.sh` after the last change.
 
 ## Ordered backlog
 
-1. Restore or provide the pinned Rust toolchain, then rerun `./scripts/check.sh`.
-2. Run Product Owner UAT on the existing Preview with 50–60 real sessions and
+1. Run Product Owner UAT on the existing Preview with 50–60 real sessions and
    record observed friction before more UI code.
-3. With separate live-action authority, perform one real Codex Desktop E3
+2. With separate live-action authority, perform one real Codex Desktop E3
    disconnect/reconnect observation.
-4. After accepted E3 and separate implementation authority, prove H00 durable
+3. After accepted E3 and separate implementation authority, prove H00 durable
    jobs and E10, then complete S00 Session Manager.
-5. Continue S01–S10 in dependency order. Git Autopilot remote effects arrive in
+4. Continue S01–S10 in dependency order. Git Autopilot remote effects arrive in
    S05/S06; reversible learning lifecycle arrives in S08; GEPA follows in S09.
-6. Requalify any Worker route when model, provider, harness, reasoning, billing
+5. Requalify any Worker route when model, provider, harness, reasoning, billing
    or sandbox identity changes. Muse's free price and public-input policy are
    evidence with an expiry, not a permanent product promise.
 

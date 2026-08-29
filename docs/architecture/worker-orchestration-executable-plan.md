@@ -115,7 +115,7 @@ project/session view → user intent → plain-language recognized Product Align
 
 Текущий `orch-brief-v2` schema-v1 input — **CurrentOrchBriefInputV1**, а не
 нормативный H1 `WorkPacket` ниже. Его provider-neutral
-`delegation_cycle.py prepare` вызывает namespaced selector, добавляет только
+Rust-команда `orch learning prepare` вызывает namespaced selector, добавляет только
 выбранные Candidate Lessons, компилирует Brief и создаёт
 `LessonSelectionReceipt` + `PreparedDelegation`. Selector v2 выбирает все
 применимые lessons при количестве до трёх. Четыре и более возвращают

@@ -3,11 +3,12 @@
 This repository is the staged development source of **Orch**. GPT-5.6 Sol
 (ChatGPT) is the sole root orchestrator and final acceptance authority. The
 current Worker policy uses Luna/max first, Flash/max second and Muse/xhigh only
-for explicitly public input. The legacy `delegate-to-opus`
-skill and its subscription-only MCP bridge remain here as a
-bounded optional compatibility adapter. H1 Worker Orchestration stays
-planning-only beyond the separately authorized Preview and bounded P00 proof
-components; those P00 components grant no H1 authority.
+for explicitly public input. The product runtime is a single Rust release
+binary, `apps/session-command-center-preview/target/release/orch`; it keeps the
+legacy `delegate-to-opus` subscription bridge as a bounded optional adapter.
+H1 Worker Orchestration stays planning-only beyond the separately authorized
+Preview and bounded P00 proof components; those P00 components grant no H1
+authority.
 
 ## Orch
 
@@ -21,10 +22,9 @@ components; those P00 components grant no H1 authority.
   but disabled for new selection. Models and harnesses are adapters behind
   replaceable seams, not hardcoded semantic roles.
 - Delegation learning is recorded in local runtime state and validated through
-  `plugins/deepseek-harness-orchestrator/scripts/delegation_confidence.py`
-  plus its deterministic pure-stdlib self-check. One anecdote
-  never changes routing; recommendations are prospective, Sol-owned and
-  versioned.
+  `orch learning score|record|select|prepare|settle|evaluate-lessons`. One
+  anecdote never changes routing; recommendations are prospective, Sol-owned
+  and versioned.
 - The Delegate Opus bridge currently passes exact `claude-opus-5`, Claude.ai
   Max and disabled-extra-usage preflight for bounded planning/challenge calls.
   H00 durable jobs remain blocked: a successful synchronous call does not
@@ -61,18 +61,48 @@ components; those P00 components grant no H1 authority.
   `/Users/mshkurat/repos/delegate-to-opus/src/delegate-to-opus`
 - Orch learning state: `/Users/mshkurat/.codex/state/orch/`
 - Delegate Opus state: `/Users/mshkurat/.codex/state/delegate-to-opus/`
-- MCP configuration: `/Users/mshkurat/.codex/config.toml`, server name
-  `opus_subscription`
+- MCP (протокол вызова инструментов) configuration:
+  `/Users/mshkurat/.codex/config.toml`, server name `opus_subscription`; the
+  command is `orch opus mcp`.
 
 Edit only the appropriate canonical source. Active skill paths are deliberately
-direct symlinks, not copied deployments. Run `./scripts/check.sh`, confirm legacy activation
-with `./scripts/activate-local.sh --check`, then restart the canonical
-`/Applications/ChatGPT.app` so its persistent MCP process reloads the generated
-`dist` build. Use `./scripts/activate-local.sh --apply` only if the link is
-absent; the script refuses to replace any occupied path.
+direct symlinks, not copied deployments. Build the release binary with
+`cargo build --release --bin orch --manifest-path
+apps/session-command-center-preview/Cargo.toml`, run `./scripts/check.sh`, and
+confirm activation with
+`apps/session-command-center-preview/target/release/orch activate --check`.
+Restart the
+canonical `/Applications/ChatGPT.app` after the MCP command or its config
+changes so the persistent MCP process starts the new binary. Use
+`apps/session-command-center-preview/target/release/orch activate --apply`
+only if a link is absent; the Rust command refuses to replace any occupied
+path.
 
 Do not commit runtime telemetry (`events.jsonl`, `profile.json`), credentials,
-OAuth material, worktrees, `node_modules`, or generated `dist` files.
+OAuth material, worktrees, or untracked build artifacts.
+
+## Product runtime entry point
+
+Use the release binary after building it:
+
+```text
+apps/session-command-center-preview/target/release/orch learning ...
+apps/session-command-center-preview/target/release/orch brief ...
+apps/session-command-center-preview/target/release/orch worker luna ...
+apps/session-command-center-preview/target/release/orch worker opencode ...
+apps/session-command-center-preview/target/release/orch worker deepseek ...
+apps/session-command-center-preview/target/release/orch opus mcp
+```
+
+`orch worker deepseek` is the Rust controller for the pinned DSH route.
+`orch learning prepare` must call the selector before every Brief;
+lessons are never inserted by a provider-specific branch. Invalid output,
+missing skills and validator rejection remain durable rejected attempts.
+
+Rust owns the product contracts and checks. It launches the external `git`,
+Claude Code, Codex CLI, OpenCode CLI and DSH Node CLI only as bounded adapters;
+those programs do not become Orch authorities. Shell remains only for the
+short repository build and aggregate check entry points.
 
 ## Non-negotiable invariants
 
@@ -139,10 +169,10 @@ overrides them.
   implemented Understanding/skill, durable receipt, review/adjudication,
   guarded learning and trusted local-Git contracts. Product Alignment, model
   dispatch, Worker/Critic execution and Sol adjudication remain external.
-  Node snapshot/source epoch and Python checkpoint/Git stage remain fixed
-  digest-bound `bootstrap_external` adapters. P00 never touches the primary
-  checkout or remote state, does not push/PR/merge/deploy, and satisfies none
-  of H00/S00–S10.
+  P00's state, snapshot, checkpoint and Git-stage checks are all rust_native;
+  Rust may invoke the external `git` CLI, but no second-language product
+  runtime owns a P00 step. P00 never touches the primary checkout or remote
+  state, does not push/PR/merge/deploy, and satisfies none of H00/S00–S10.
 - Treat Clean Architecture, DDD, SOLID, TDD, and property testing as means of
   reducing sufficient agent context and increasing observable reliability, not
   as folder, trait, layer, test-count, or crate quotas. Default to a modular
@@ -189,8 +219,8 @@ Run:
 ```bash
 ./scripts/bootstrap.sh   # first checkout or dependency change
 ./scripts/check.sh       # normal full gate
-./scripts/activate-local.sh --check # verify the active source link
-./scripts/activate-local.sh --apply # create the link only when absent
+apps/session-command-center-preview/target/release/orch activate --check
+apps/session-command-center-preview/target/release/orch activate --apply # only when absent
 ```
 
 The full gate must finish green before claiming completion.

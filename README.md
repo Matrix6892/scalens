@@ -8,15 +8,19 @@
 оркестратор и владелец финальной приёмки — **Sol (ChatGPT/GPT-5.6)**. Основной
 текущий Worker — Luna/max через Codex CLI; второй — Flash/max через DeepSeek
 Harness; Muse/xhigh через OpenCode Zen разрешён только для явно публичных
-данных. Модели и harness'ы — сменяемые адаптеры, а не навсегда закреплённые
-семантические роли.
+данных. Управляющий контур продукта теперь собран в одном Rust-бинарнике
+`apps/session-command-center-preview/target/release/orch`. Модели, harness'ы и
+внешние CLI (командные программы) остаются сменными адаптерами, а не
+семантическими ролями, зашитыми навсегда.
 
 Этот репозиторий содержит реализованные адаптеры **DeepSeek Harness** и
 **Delegate Opus** — последний остаётся опциональным адаптером совместимости
 для ограниченных planning/challenge-вызовов exact `claude-opus-5` через
-Claude.ai Max. Его synchronous bridge работает, но H00 durable-job transport
-ещё не доказан. Рядом лежит проектирование следующего продукта —
-**Worker Orchestration**. Это связанные, но разные вещи.
+Claude.ai Max. Оба адаптера вызываются Rust-контроллерами; сам Rust-контур
+проверяет их входы, границы и receipts (квитанции с доказательствами). Его
+синхронный вызов работает, но H00 durable-job transport ещё не доказан.
+Рядом лежит проектирование следующего продукта — **Worker Orchestration**.
+Это связанные, но разные вещи.
 
 Отдельного «обычного нового Delegate Opus» нет: имя относится к legacy
 compatibility adapter. Основной текущий продуктовый маршрут — Orch с Sol и
@@ -59,7 +63,9 @@ checkpoint/status, проверяет финальные evidence и после 
 только локальный commit и Closure. Product Alignment, model dispatch, работа
 Worker/Critic и Sol adjudication остаются внешними этапами текущего Orch; один
 принятый повтор уже создал проверенный локальный commit и Closure без изменения
-основного checkout или remote state. Точные evidence handles хранит
+основного checkout или remote state. P00 полностью rust_native: его состояние,
+проверки, snapshot и локальная Git-доставка не передаются отдельным скриптам.
+Точные evidence handles хранит
 [текущий handoff](continue.md).
 
 MVP является полноценным локальным приложением, а не только командой в одном
@@ -244,9 +250,17 @@ Modernized PDL Approach for Ada Software Development
 | Часть | Статус сегодня | Граница |
 | --- | --- | --- |
 | Orch | Sol (ChatGPT/GPT-5.6) — единственный root orchestrator и владелец финальной приёмки. Manifest назначает Luna/max основным Worker, Flash/max вторым и Muse/xhigh публичным третьим маршрутом. Работают cache-friendly Brief compiler, adaptive UnderstandingReceipt, per-actor AttemptReceipt и namespace-bound `record/select/prepare/settle/evaluate` loop | Это обязательный current skill-протокол, а не Rust scheduler hook. Смена Worker остаётся новым Sol-решением, а не скрытым provider fallback. Запись опыта сама не активирует урок и не меняет routing/policy/prompt; H00 durable transport не доказан |
-| Delegate Opus | Реализованный TypeScript/MCP legacy compatibility adapter; bounded exact `claude-opus-5` planning/challenge через Claude.ai Max работает | H00 durable disconnect/reconnect transport не доказан; bridge не является Worker route и не получает auto-merge/push/PR/deploy authority |
+| Delegate Opus | Rust/MCP (протокол вызова инструментов) legacy compatibility adapter; bounded exact `claude-opus-5` planning/challenge через Claude.ai Max работает через `orch opus mcp` | H00 durable disconnect/reconnect transport не доказан; bridge не является Worker route и не получает auto-merge/push/PR/deploy authority |
 | Worker route adapters | Живыми canary подтверждены Codex CLI `0.148.0` → `gpt-5.6-luna`/max, DSH RC7 → `deepseek-v4-flash`/max и OpenCode CLI `1.18.23` → Zen `muse-spark-1.2-contributor-free`/xhigh. Все три сохранили exact identity; Flash и Muse доказали последовательные `ponytail`/`orch-worker`. Ox Alpha сохранён только как историческое evidence и отключён для новых задач | Luna остаётся read-only. Flash — плоский Worker без nested delegation. Muse принимает только явно публичные данные: каталог сейчас показывает нулевую цену, но prompts и completions могут обучать будущие модели Meta, а бесплатность не считается вечной. Live calls не повторяются обычным repository gate |
-| Worker Orchestration | Accepted v4 Product Alignment/IA-0001–0003; Session Command Center Preview; один accepted real P00 repeat с проверенным локальным commit и Closure; повторяемая Rust-команда `orch p00`; Understanding/skill preflight, durable OpenCode success, typed incomplete-output и zero-delivery receipts, trusted local Git-stage provenance и guarded offline Critic corpus | Разрешены только bounded P00 proof components. `orch p00` связывает `plan → prepare → status → finalize`, но не выполняет Product Alignment, model dispatch, Worker/Critic work или Sol adjudication. Node snapshot/source epoch и Python checkpoint/Git stage остаются digest-bound `bootstrap_external` adapters. H00/H1, полный Git Autopilot, deploy и GEPA promotion не реализованы; P00 не удовлетворяет H00/S00–S10 |
+| Worker Orchestration | Accepted v4 Product Alignment/IA-0001–0003; Session Command Center Preview; один accepted real P00 repeat с проверенным локальным commit и Closure; повторяемая Rust-команда `orch p00`; Understanding/skill preflight, durable OpenCode success, typed incomplete-output и zero-delivery receipts, trusted local Git provenance и guarded offline Critic corpus | Разрешены только bounded P00 proof components. `orch p00` связывает `plan → prepare → status → finalize`, но не выполняет Product Alignment, model dispatch, Worker/Critic work или Sol adjudication. P00 полностью rust_native. H00/H1, полный Git Autopilot, deploy и GEPA promotion не реализованы; P00 не удовлетворяет H00/S00–S10 |
+
+Rust здесь означает весь продуктовый управляющий контур, а не замену каждой
+внешней программе. Для работы он запускает и проверяет сторонние CLI: `git`,
+Claude Code, Codex CLI, OpenCode CLI и DSH Node CLI. Эти программы выполняют
+узкую внешнюю операцию; правила маршрута, receipts, изоляция и финальная
+приёмка остаются в Rust. Тонкие shell-команды `check`, `bootstrap` и `activate`
+только запускают проверки и подключают канонический skill, но не содержат
+продуктовую логику.
 
 ### Что даёт текущий bounded learning loop
 
@@ -255,11 +269,11 @@ Modernized PDL Approach for Ada Software Development
 становятся отклонённой попыткой с receipt, а не «несостоявшимся агентом».
 Перед похожим заданием selector находит все разрешённые Sol Candidate Lessons
 из точной области задачи. Если их не больше трёх, он включает каждый. Если их
-четыре или больше, `delegation_cycle.py prepare` возвращает проверяемую
+четыре или больше, `orch learning prepare` возвращает проверяемую
 `PreparationBlocked`, не создаёт Brief и не запускает Worker. Так ограничение
 контекста больше не заставляет систему молча повторять известную ошибку.
 
-При готовой подготовке `delegation_cycle.py prepare` связывает selection,
+При готовой подготовке `orch learning prepare` связывает selection,
 packet, exact route, байты staged `SKILL.md` и принятый UnderstandingReceipt в
 один `PreparedDelegation`; `settle` принимает только совпадающий AttemptReceipt
 и Sol-authored verdict и идемпотентно пишет observation. Список реально
@@ -319,29 +333,21 @@ authority уже была отдельно выдана и использова�
 - Текущий статус и следующий безопасный шаг: [continue.md](continue.md).
 - Канонический навык оркестрации Orch (текущая Worker policy):
   [orchestrate-deepseek-harness](plugins/deepseek-harness-orchestrator/skills/orchestrate-deepseek-harness/SKILL.md).
-- Механизм обучения по делегированию:
-  [delegation_ledger.py](plugins/deepseek-harness-orchestrator/scripts/delegation_ledger.py)
-  атомарно записывает все рассмотренные Sol попытки, включая пустые и
-  отклонённые, хранит Sol-owned registry и либо выбирает все (до трёх)
-  применимые Candidate Lesson trials, либо возвращает
-  `lesson_capacity_conflict` без Brief;
-  [delegation_cycle.py](plugins/deepseek-harness-orchestrator/scripts/delegation_cycle.py)
-  digest-ами связывает selector receipt, packet, staged skills, Understanding,
-  exact route и settlement. Только `delegation_ledger.py` предоставляет
-  Sol-only lifecycle CLI `activate/select/deactivate` и read-only
-  `evaluate-lessons`; cycle wrapper имеет лишь `prepare/settle` и сам не
-  активирует уроки;
-  [delegation_confidence.py](plugins/deepseek-harness-orchestrator/scripts/delegation_confidence.py)
-  валидирует и сравнивает локальный JSONL-журнал. Journal/registry являются
-  project/policy-scoped runtime state и не хранятся в репозитории. Старые
-  unnamespaced events остаются отдельным historical cohort до явной
-  provenance-preserving migration.
-- Механизм typed route recovery:
-  [route_fallback.py](plugins/deepseek-harness-orchestrator/scripts/route_fallback.py)
-  допускает только следующий доказанный single-axis route после уже записанной
-  zero-effect ошибки. Все его прежние Ox routes отключены для новых задач, так
-  что сейчас смену Luna/Flash/Muse заново решает Sol; это не автоматический
-  provider failover.
+- Механизм обучения по делегированию и typed route recovery (восстановление
+  после строго определённой ошибки) доступен через `orch learning ...` и
+  `orch route fallback`. Он записывает каждую рассмотренную попытку, включая
+  пустую и отклонённую, связывает урок, packet, staged skills, Understanding,
+  точный route и settlement (закрытие попытки), а превышение трёх применимых
+  уроков останавливает packet без Brief. `orch learning activate/select/deactivate`
+  остаются Sol-only, а `orch learning evaluate-lessons` только строит отчёт.
+  Journal/registry — локальное runtime state (состояние выполнения), они не
+  хранятся в репозитории. Старые события без namespace остаются отдельной
+  исторической группой до миграции с сохранением происхождения.
+- Все команды продукта находятся в одном бинарнике
+  `apps/session-command-center-preview/target/release/orch`. Основные точки
+  входа: `orch learning ...`, `orch brief ...`, `orch worker luna`,
+  `orch worker opencode`, `orch opus mcp`, а `orch worker deepseek` пока
+  остаётся планируемой командой для DSH.
 - Обслуживание legacy-адаптера Delegate Opus: [AGENTS.md](AGENTS.md), затем
   [development guide](docs/DEVELOPMENT.md) и [runtime skill
   contract](src/delegate-to-opus/SKILL.md).

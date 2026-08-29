@@ -33,10 +33,12 @@ validation, FUSE reduction, integration and final authority.
 - Runtime learning state: `~/.codex/state/delegate-to-opus/`; it is deliberately
   outside Git.
 - MCP server name: `opus_subscription`.
+- Runtime command: `apps/session-command-center-preview/target/release/orch opus mcp`.
 
-Edit only the canonical source. After MCP source or dependency changes, run the
-full checks and restart `/Applications/ChatGPT.app`; the persistent MCP process
-does not reload generated JavaScript merely because source files changed.
+Edit only the canonical source. After MCP command or configuration changes,
+build the release binary, run the full checks and restart
+`/Applications/ChatGPT.app`; the persistent MCP process must be restarted to
+pick up the new binary.
 
 ## Repository map
 
@@ -44,21 +46,22 @@ does not reload generated JavaScript merely because source files changed.
 README.md                           canonical product explanation
 LLM-INDEX.md                        task-specific reading router
 continue.md                         current handoff only
-apps/session-command-center-preview/ Rust Preview plus bounded `orch p00` local proof command
+apps/session-command-center-preview/ Rust Preview plus the `orch` command binary
 src/delegate-to-opus/
   SKILL.md                          compact runtime contract and router
   agents/openai.yaml                Codex UI metadata
   references/                       progressive-disclosure operating guidance
-  scripts/mcp-server/               TypeScript bridge, generated build and tests
+apps/session-command-center-preview/src/opus/
+                                    Rust Opus policy, MCP transport and state adapters
 docs/audits/                         frozen current-runtime design evidence
 docs/adr/                            accepted future-product decision records
 docs/architecture/                   future-product contracts and build plan
 docs/product/                        Product Alignment and PRD
 docs/research/                       source evidence loaded only when relevant
-scripts/                             bootstrap, validation and activation
+scripts/                             thin bootstrap, validation and activation wrappers
 config/nono/                         pinned provider-specific Worker Cell policies
 src/deepseek-worker-skills/          cell-staged support skills, separate from Delegate Opus
-plugins/deepseek-harness-orchestrator/  Orch's canonical orchestration plugin, learning/fallback validators and current Worker adapters
+plugins/deepseek-harness-orchestrator/  Orch's canonical skill and route manifests
 ```
 
 ## Current Orch Worker flow
@@ -67,8 +70,8 @@ plugins/deepseek-harness-orchestrator/  Orch's canonical orchestration plugin, l
    `plugins/deepseek-harness-orchestrator/assets/capability-profiles.json`.
    A packet that crosses a real component edge includes only its optional
    evidence-backed `boundary_contracts`; an internal change omits them.
-2. `delegation_cycle.py prepare` requires exact `runtime_host_route_id`, calls
-   the namespaced selector and then `brief_compiler.py`. Its
+2. `orch learning prepare` requires exact `runtime_host_route_id`, calls
+   the namespaced selector and then the Rust Brief compiler. Its
    `LessonSelectionReceipt` and `PreparedDelegation` bind selection, resolved
    input, route manifest, actual staged `SKILL.md` bytes and — for execution —
    the accepted UnderstandingReceipt digest. The Brief keeps stable cacheable
@@ -84,32 +87,32 @@ plugins/deepseek-harness-orchestrator/  Orch's canonical orchestration plugin, l
    pinned `nono` boundary; OpenCode's isolated cell does not claim equivalent
    credential-proxy containment.
 5. Sol validates deterministic gates, an independent Critic and a per-actor
-   AttemptReceipt from durable session logs. `delegation_cycle.py settle`
+   AttemptReceipt from durable session logs. `orch learning settle`
    accepts only the matching PreparedDelegation plus Sol event and records
    accepted, rejected and zero-delivery attempts. The Worker cannot accept
    itself; exact settlement replay is idempotent, while rework needs a fresh
    prepare/session.
 6. Every adjudicated outcome enters the local ledger before another Brief.
-   `route_fallback.py` may then propose one proven single-axis alternative for
+   `orch route fallback` may then propose one proven single-axis alternative for
    a typed zero-byte/no-effect failure. The next attempt still needs a fresh
    selector call and Brief; the policy cannot launch, activate lessons, widen
    budget or replay partial/possibly effective work.
 
 The Sol-only `activate/select/deactivate` lifecycle belongs to
-`delegation_ledger.py`. `delegation_cycle.py` deliberately exposes only
-`prepare/settle`; preparing or recording an attempt cannot activate a lesson.
+`orch learning`. The preparation and settlement commands deliberately expose
+no activation authority; preparing or recording an attempt cannot activate a
+lesson.
 
 For bounded P00 components, Rust owns the `plan → prepare → status → finalize`
 state/effect boundary, typed evidence validation, structural review/adjudication
-and deterministic Closure persistence. Fixed Node source-epoch/snapshot and
-Python checkpoint/trusted-local-Git processes remain digest-bound
-`bootstrap_external` adapters; they receive no live policy or acceptance
-authority. Product Alignment, model dispatch, Worker/Critic execution, repair
+and deterministic Closure persistence. P00 is fully rust_native. Rust may invoke
+the external `git` CLI for the final local commit, but no external script owns a
+P00 stage. Product Alignment, model dispatch, Worker/Critic execution, repair
 and Sol adjudication remain current-Orch responsibilities outside the command.
 
-Use `delegation_cycle.py settle` for cycle-prepared work; direct
-`brief_compiler.py validate-attempt RECEIPT.json` remains a lower-level or
-legacy validator. Every actor must have actual `ponytail` and `orch-worker`
+Use `orch learning settle` for prepared work; use
+`orch brief validate-attempt` for the lower-level receipt check. Every actor
+must have actual `ponytail` and `orch-worker`
 skill calls plus its task-specific skills in the durable log; a model's
 `skills_invoked` prose alone is not evidence. Current registry `active` means
 only selection-eligible bounded Candidate Lesson trial under single-user
@@ -184,21 +187,19 @@ For a normal change:
 3. edit canonical source and synchronized documentation/evals;
 4. add deterministic tests for every new enforceable boundary;
 5. rerun `./scripts/check.sh`;
-6. run `./scripts/activate-local.sh --check`;
+6. run `apps/session-command-center-preview/target/release/orch activate --check`;
 7. restart ChatGPT before a live MCP smoke test if MCP source changed.
 
 `check.sh` validates Orch learning, guarded Critic corpus, Brief, Luna,
 OpenCode-receipt, P00 checkpoint/Git, identity and profile contracts; runs Rust
-fmt/test/clippy for Preview/P00; builds and tests TypeScript; audits
-dependencies; validates both skills and parses eval XML. Always use fresh gate
-output rather than copying old test counts into a completion claim.
+fmt/test/clippy for the Preview and the `orch` binary; audits dependencies,
+skills and evals. Always use fresh gate output rather than copying old test
+counts into a completion claim.
 
-`scripts/run-opencode-durable.py` keeps `--receipt` success-only. Pass a
-separate fresh `--failure-receipt` path when a caller needs durable evidence
-for a terminal incomplete-output rejection. That receipt contains identity, usage,
-launch and partial-text digest/byte-count evidence, never the partial text or
-retry permission. It does not make model dispatch, retry or reslicing part of
-the Python adapter.
+The release binary owns success and failure receipts. A terminal incomplete
+output is recorded as a rejected attempt with identity, usage, launch and
+partial-text digest/byte-count evidence; the partial text itself and any retry
+permission stay out of the receipt. Retry and reslicing remain Sol decisions.
 
 ## Live testing
 
@@ -217,6 +218,10 @@ the sandbox. Narrow the brief or supply bounded context instead.
 
 ## Current Worker connectors
 
+The release binary is the only Orch runtime entry point. Use
+`orch worker luna` for the primary Codex route and `orch worker opencode` for
+OpenCode recovery. Use `orch worker deepseek` for the pinned DSH routes.
+
 The manifest's primary route is `codex-luna-max`. Its runner pins Codex CLI
 `0.148.0`, `gpt-5.6-luna`, max reasoning, ChatGPT authentication, a read-only
 sandbox and durable rollout evidence. It cannot write a checkout.
@@ -233,20 +238,15 @@ The tertiary route is `opencode-zen-muse-spark-free-xhigh`. OpenCode CLI
 `1.18.23` attested provider `opencode`, model
 `muse-spark-1.2-contributor-free`, variant `xhigh` and zero observed catalog and
 session cost. `xhigh` is the largest exposed variant. Because the provider may
-use prompts and completions to train future Meta models, `brief_compiler.py`
+use prompts and completions to train future Meta models, the Rust Brief compiler
 rejects this route unless the packet explicitly says
 `data_classification: public`.
 
-The retired Ox DSH routes used nono to invoke
-`scripts/read-opencode-provider-key.mjs` only as a trusted-parent credential
-capture command. The helper accepts only the `openrouter` or `opencode-go`
-entry from the pinned OpenCode auth file and fails closed on a symlink,
-group/world-readable file, invalid size/JSON, unexpected entry shape, short
-key or whitespace. The auth file is explicitly denied inside the Worker cell;
-nono injects a short-lived phantom credential at the allowlisted endpoint, so
-the Harness and Worker never receive the stored provider key. The helper has
-no broker, routing or fallback authority, and its deterministic tests use only
-synthetic credentials.
+The DSH connector remains an external Node CLI adapter. Rust validates the
+route, cell, credentials and sandbox boundary before starting it; the Harness
+and Worker never receive the stored provider key. The adapter has no broker,
+routing or fallback authority, and its route identity is checked against the
+versioned manifest.
 
 OpenRouter `stealth/ox-alpha` and OpenCode Go `ox-alpha-free` remain separate
 historical identities. Their saved qualification evidence and generic endpoint
@@ -266,15 +266,15 @@ boundaries are in ADR-0039 and the linked research record.
 
 ## Activation contract
 
-`./scripts/activate-local.sh --check` validates the repository and confirms
-that the stable skill path resolves to canonical source. `--apply` may create
-the direct symlink only when the target is absent; it refuses occupied paths,
-copied trees, broken links and links to another source.
+`orch activate --check` confirms that both stable skill paths resolve to
+canonical source. `orch activate --apply` may create a direct symlink only
+when its target is absent; it refuses occupied paths, copied trees, broken
+links and links to another source.
 
 There is intentionally no synchronization or copy step. Never point the MCP
 configuration at a temporary worktree, generated audit copy or unverified
 build. Do not commit runtime telemetry, credentials, OAuth material, managed
-worktrees, `node_modules` or generated `dist` files.
+worktrees or untracked build artifacts.
 
 ## Future Worker Orchestration route
 
