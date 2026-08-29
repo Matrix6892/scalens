@@ -17,6 +17,7 @@ from pathlib import Path
 MODEL = "gpt-5.6-luna"
 CODEX_VERSION = "0.148.0"
 RUNNER_VERSION = "orch-native-luna-v2"
+CANONICAL_CODEX_BIN = Path("/Users/mshkurat/.hermes/node/bin/codex")
 REASONING_EFFORTS = {"low", "medium", "high", "xhigh", "max"}
 PROVIDER_OVERRIDE_ENV = {
     "OPENAI_API_KEY", "OPENAI_API_BASE", "OPENAI_BASE_URL", "OPENAI_ORG_ID",
@@ -386,7 +387,10 @@ def main(argv=None):
     parser.add_argument("--sessions-root")
     parser.add_argument("--codex-bin")
     args = parser.parse_args(argv)
-    args.codex_bin = args.codex_bin or shutil.which("codex")
+    args.codex_bin = args.codex_bin or (
+        str(CANONICAL_CODEX_BIN)
+        if CANONICAL_CODEX_BIN.is_file() else shutil.which("codex")
+    )
     if not args.codex_bin:
         print("luna-runner: codex executable not found", file=sys.stderr)
         return 1

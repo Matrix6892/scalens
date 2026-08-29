@@ -1,0 +1,9 @@
+{
+  "additionalProperties": false,
+  "properties": {
+    "answer": {"const": 42, "type": "integer"},
+    "status": {"const": "ok", "type": "string"}
+  },
+  "required": ["status", "answer"],
+  "type": "object"
+}

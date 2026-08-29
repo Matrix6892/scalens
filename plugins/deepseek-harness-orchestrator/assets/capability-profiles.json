@@ -1,7 +1,14 @@
 {
   "schemaVersion": 2,
-  "manifestRelease": "2026-08-23",
-  "defaultRoute": "dsh-pro-native",
+  "manifestRelease": "2026-08-29",
+  "defaultRoute": "codex-luna-max",
+  "workerRoutePolicy": {
+    "primaryRoute": "codex-luna-max",
+    "secondaryRoute": "dsh-flash-native",
+    "tertiaryRoute": "opencode-zen-muse-spark-free-xhigh",
+    "tertiaryInputPolicy": "public_only",
+    "retiredRouteFamily": "ox-alpha-max"
+  },
   "harnesses": {
     "dsh-rc7-headless": {
       "harness": "deepseek-harness",
@@ -22,6 +29,34 @@
       "harness": "opencode-cli",
       "release": "1.18.21",
       "commit": "sha256:8c783005340f8dfc5e7d168478dd0dd2bd1faead531cb34270de2a9689d9f135",
+      "connector": "scripts/run-opencode-durable.py",
+      "capabilities": {
+        "freshPersistedSession": "proven",
+        "continuableHeadlessSession": "proven",
+        "durableTerminalRecovery": "proven",
+        "typedZeroDeliveryReceipt": "proven",
+        "credentialProxyIsolation": "unsupported",
+        "isolatedWorkspaceRequired": "proven"
+      }
+    },
+    "codex-cli-0.148.0": {
+      "harness": "codex-cli",
+      "release": "0.148.0",
+      "commit": "sha256:134063e133f0b4244fa3b251acf973d4fe4b4aeeacbdc135211bf480f59f1477",
+      "connector": "scripts/run-codex-luna-worker.py",
+      "capabilities": {
+        "freshPersistedSession": "proven",
+        "durableRolloutAttestation": "proven",
+        "chatgptAuth": "proven",
+        "readOnlySandbox": "proven",
+        "workspaceWrite": "unsupported",
+        "primaryCheckoutWrites": "unsupported"
+      }
+    },
+    "opencode-cli-1.18.23": {
+      "harness": "opencode-cli",
+      "release": "1.18.23",
+      "commit": "sha256:f7c45939a895e5a9febf141ab16307418bc41da31879aa0b2e65223190ca1c1a",
       "connector": "scripts/run-opencode-durable.py",
       "capabilities": {
         "freshPersistedSession": "proven",
@@ -76,6 +111,24 @@
       "trust": "isolated-cell-required",
       "compaction": "available",
       "cacheFootprint": "provider-and-session-dependent"
+    },
+    "codex-cli-readonly": {
+      "harnessId": "codex-cli-0.148.0",
+      "nativePreset": "exec-json-readonly",
+      "toolsMode": "native",
+      "status": "proven",
+      "trust": "read-only-disposable-cell",
+      "compaction": "available",
+      "cacheFootprint": "codex-session-dependent"
+    },
+    "opencode-cli-public-readonly": {
+      "harnessId": "opencode-cli-1.18.23",
+      "nativePreset": "run-json-durable",
+      "toolsMode": "native",
+      "status": "proven",
+      "trust": "public-input-isolated-cell",
+      "compaction": "available",
+      "cacheFootprint": "provider-and-session-dependent"
     }
   },
   "modelTargets": {
@@ -94,6 +147,26 @@
       "contextCapacity": 1000000,
       "usageEvidence": "durable-session",
       "cacheEvidence": "cacheReadTokens"
+    },
+    "openai-luna-max": {
+      "provider": "openai",
+      "model": "gpt-5.6-luna",
+      "reasoning": "max",
+      "contextCapacity": 272000,
+      "usageEvidence": "durable-rollout",
+      "cacheEvidence": "cachedInputTokens",
+      "billingClass": "chatgpt-auth-no-usage-credits"
+    },
+    "opencode-zen-muse-spark-contributor-free-xhigh": {
+      "provider": "opencode",
+      "model": "muse-spark-1.2-contributor-free",
+      "reasoning": "xhigh",
+      "contextCapacity": 1048576,
+      "usageEvidence": "durable-session",
+      "cacheEvidence": "provider-dependent",
+      "billingClass": "temporary-free-as-of-2026-08-29",
+      "inputPolicy": "public_only",
+      "trainingPolicy": "provider_may_use_prompts_and_completions_to_train_future_meta_models"
     },
     "openrouter-ox-alpha-max": {
       "provider": "openrouter",
@@ -147,6 +220,25 @@
       "maximumParallelism": 1,
       "maximumDepth": 0,
       "primaryCheckoutWrites": false
+    },
+    "read-only-worker": {
+      "purpose": "Produce bounded analysis, review or a change artifact for Sol without editing a checkout.",
+      "requiredTools": ["native"],
+      "requiredSkills": ["ponytail", "orch-worker"],
+      "permissions": "read-only",
+      "maximumParallelism": 1,
+      "maximumDepth": 0,
+      "primaryCheckoutWrites": false
+    },
+    "public-read-only-worker": {
+      "purpose": "Handle only explicitly public, non-sensitive bounded work in an isolated cell.",
+      "requiredTools": ["native"],
+      "requiredSkills": ["ponytail", "orch-worker"],
+      "permissions": "public-read-only",
+      "inputPolicy": "public_only",
+      "maximumParallelism": 1,
+      "maximumDepth": 0,
+      "primaryCheckoutWrites": false
     }
   },
   "routes": {
@@ -169,7 +261,51 @@
       "agentModeId": "dsh-headless-native",
       "modelTargetId": "deepseek-flash-max",
       "capabilityProfileId": "cell-worker",
-      "status": "proven"
+      "status": "proven",
+      "qualificationEvidence": {
+        "observedAt": "2026-08-29T19:15:00Z",
+        "acceptedSessionId": "d1af3a8d-97e5-4828-81cc-bc21b9580e10",
+        "acceptedSessionSha256": "85fa7e94efc684ce24ca328bd3a75f3235429621239ce4e4f80c901b0dfc584b",
+        "rejectedSessionId": "eff5ad59-8957-4048-bcd3-9f51bf721248",
+        "rejectedSessionSha256": "f9004c07b8de1f00fdd3ab481734381f96315196d9d700ccc4e21d5edae699fa",
+        "rejectedLedgerRecord": "411d40f66da9c95fbb623eb5e3aff5422e56624c63ad1ad7c2269bd765701c7b",
+        "reworkLedgerRecord": "fdc68a8d0a1cca1ff2d515524f50453c9ca0879c2e37b9c97c92a7a58a06e823",
+        "result": "direct-max-sequential-skills-pass-after-one-rework"
+      }
+    },
+    "codex-luna-max": {
+      "harnessId": "codex-cli-0.148.0",
+      "agentModeId": "codex-cli-readonly",
+      "modelTargetId": "openai-luna-max",
+      "capabilityProfileId": "read-only-worker",
+      "status": "proven",
+      "qualificationEvidence": {
+        "observedAt": "2026-08-29T19:12:22Z",
+        "threadId": "01a04eef-8f0c-7f73-aa24-a1e62af2788a",
+        "rolloutSha256": "96c4fffa4cda68f19ff36aae87475d61e721b00254eb6e2ebb579e4efeb9fe43",
+        "runnerVersion": "orch-native-luna-v2",
+        "result": "max-reasoning-json-readonly-pass"
+      }
+    },
+    "opencode-zen-muse-spark-free-xhigh": {
+      "harnessId": "opencode-cli-1.18.23",
+      "agentModeId": "opencode-cli-public-readonly",
+      "modelTargetId": "opencode-zen-muse-spark-contributor-free-xhigh",
+      "capabilityProfileId": "public-read-only-worker",
+      "status": "proven",
+      "qualificationEvidence": {
+        "observedAt": "2026-08-29T19:17:03Z",
+        "sessionId": "ses_fb10be54affesJirRT4wA5kZAa",
+        "sessionEvidenceSha256": "10c3c4b8b73d65253dc40d1c8dd5e1442f7f2005518a6f6bfc4662d74b5118a5",
+        "providerId": "opencode",
+        "modelId": "muse-spark-1.2-contributor-free",
+        "variant": "xhigh",
+        "harnessRelease": "1.18.23",
+        "catalogApi": "https://opencode.ai/zen/v1",
+        "catalogMaximumVariant": "xhigh",
+        "catalogInputOutputCacheReadCost": 0,
+        "result": "public-readonly-sequential-skills-pass"
+      }
     },
     "opencode-cli-openrouter-ox-alpha-max": {
       "harnessId": "opencode-cli-1.18.21",
@@ -177,6 +313,7 @@
       "modelTargetId": "openrouter-ox-alpha-max",
       "capabilityProfileId": "cell-worker",
       "status": "proven",
+      "selectionEnabled": false,
       "qualificationEvidence": {
         "observedAt": "2026-08-23T20:22:53Z",
         "textSessionId": "ses_fcfb61251ffeZaYNH90MfmAjHf",
@@ -196,6 +333,7 @@
       "modelTargetId": "opencode-go-ox-alpha-free-max",
       "capabilityProfileId": "cell-worker",
       "status": "proven",
+      "selectionEnabled": false,
       "qualificationEvidence": {
         "observedAt": "2026-08-23T20:26:13Z",
         "textSessionId": "ses_fcfb31a2dffehvFmAJU0AuL9m2",
@@ -215,6 +353,7 @@
       "modelTargetId": "openrouter-ox-alpha-max",
       "capabilityProfileId": "cell-worker",
       "status": "proven",
+      "selectionEnabled": false,
       "qualificationEvidence": {
         "observedAt": "2026-08-23T20:12:54Z",
         "sessionId": "d46a0b32-d27b-488d-beec-adb0a1007b98",
@@ -234,6 +373,7 @@
       "modelTargetId": "opencode-go-ox-alpha-free-max",
       "capabilityProfileId": "cell-worker",
       "status": "proven",
+      "selectionEnabled": false,
       "qualificationEvidence": {
         "observedAt": "2026-08-23T20:14:41Z",
         "sessionId": "955948ec-e7bd-4350-bbb0-9d0f5cbbc15b",

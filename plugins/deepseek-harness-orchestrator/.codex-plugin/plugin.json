@@ -1,22 +1,22 @@
 {
   "name": "deepseek-harness-orchestrator",
   "version": "0.1.0",
-  "description": "Orch's canonical orchestration plugin: route bounded engineering work through pinned DeepSeek Harness capability profiles.",
+  "description": "Orch's canonical orchestration plugin: route bounded engineering work through pinned Worker capability profiles.",
   "author": {
     "name": "Orch project"
   },
   "skills": "./skills/",
   "interface": {
-    "displayName": "DeepSeek Harness Orchestrator",
-    "shortDescription": "Orch: DeepSeek-first planning, work and review.",
-    "longDescription": "Orch's current default Worker substrate. Selects bounded, versioned DeepSeek Harness profiles for planning, implementation, criticism and measured Pro-to-Flash experiments.",
+    "displayName": "Orch Worker Orchestrator",
+    "shortDescription": "Sol-led planning, work and evidence-bound review.",
+    "longDescription": "Orch selects bounded, versioned Worker routes, preserves every adjudicated attempt and leaves integration, policy and final acceptance with GPT-5.6 Sol.",
     "developerName": "Orch project",
     "category": "Productivity",
     "capabilities": ["Planning", "Delegation", "Verification"],
     "defaultPrompt": [
-      "Run the next cost-efficient DeepSeek wave.",
-      "Plan this with a DeepSeek Pro coordinator.",
-      "Review this through an independent DeepSeek critic."
+      "Run the next cost-efficient Worker wave.",
+      "Route this through the current proven Worker policy.",
+      "Review this through an independent bounded critic."
     ]
   }
 }

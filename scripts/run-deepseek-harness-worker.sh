@@ -104,9 +104,9 @@ case "$route_id" in
   dsh-pro-code)
     tools_mode=code
     ;;
-  dsh-openrouter-ox-alpha-max|dsh-opencode-go-ox-alpha-free-max)
+  dsh-flash-native|dsh-openrouter-ox-alpha-max|dsh-opencode-go-ox-alpha-free-max)
     [ "$tools_mode" = native ] || {
-      echo "deepseek-worker: Ox DSH routes are flat native Workers" >&2
+      echo "deepseek-worker: flat DSH Worker routes require native tools mode" >&2
       exit 2
     }
     ;;
@@ -157,11 +157,13 @@ opencode_auth_file=/Users/mshkurat/.local/share/opencode/auth.json
 expected_commit=99f6f02fecdb7dff40c3fbc9470f5907c29f74ca
 cli=$harness_root/apps/cli/lib/bin.js
 base_patch=$script_dir/deepseek-harness-pro.patch.yml
+flash_patch=$script_dir/deepseek-harness-flash-flat.patch.yml
 flat_ox_patch=$script_dir/deepseek-harness-ox-flat.patch.yml
 openrouter_patch=$script_dir/deepseek-harness-ox-openrouter.patch.yml
 opencode_go_patch=$script_dir/deepseek-harness-ox-opencode-go.patch.yml
 auth_helper=$script_dir/read-opencode-provider-key.mjs
 base_patch_sha256=026b1139a0ae36d7130b611c9cfc72ff8d3ce22fafefb56c7de8a2b4fc26fa69
+flash_patch_sha256=c69dc9fe13bae7ee1ddb03a585eb78e1332163aec6b28849e63cc373a43c2c17
 flat_ox_patch_sha256=0b2af1f2db28c331234384b17a98089345f32c1a1f6d4089b6442781c9456008
 openrouter_patch_sha256=b6cc084133404de84602e5f12a4a454ae6a7f9ad97836e449ebe6e3ad3890325
 opencode_go_patch_sha256=2a4c5b8ad36e4203894688c2c6fa24cfbe6d7b0aa5ffa7721511d94ec1573b4c
@@ -172,6 +174,7 @@ nono_opencode_go_profile_sha256=9ff7708e1adfc805bef6019d94375a05d0bb84af8e4ac5a9
 
 route_family=deepseek
 provider_patch=$base_patch
+route_overlay=
 model_provider=deepseek-official
 model=deepseek-v4-pro
 credential_source=$deepseek_credential_env
@@ -181,6 +184,10 @@ nono_profile=$source_root/config/nono/deepseek-harness-worker.json
 nono_profile_sha256=$nono_deepseek_profile_sha256
 case "$route_id" in
   dsh-pro-native|dsh-pro-code)
+    ;;
+  dsh-flash-native)
+    route_overlay=$flash_patch
+    model=deepseek-v4-flash
     ;;
   dsh-openrouter-ox-alpha-max)
     route_family=ox
@@ -242,7 +249,7 @@ actual_commit=$(git -C "$harness_root" rev-parse HEAD)
   exit 2
 }
 [ "$(stat -f '%Lp' "$credential_source")" = "600" ] || { echo "deepseek-worker: credential source must have mode 600" >&2; exit 2; }
-for pinned_file in "$base_patch" "$flat_ox_patch" "$openrouter_patch" \
+for pinned_file in "$base_patch" "$flash_patch" "$flat_ox_patch" "$openrouter_patch" \
   "$opencode_go_patch" "$auth_helper"
 do
   [ -f "$pinned_file" ] && [ ! -L "$pinned_file" ] || {
@@ -251,6 +258,7 @@ do
   }
 done
 [ "$(shasum -a 256 "$base_patch" | awk '{print $1}')" = "$base_patch_sha256" ] || { echo "deepseek-worker: base patch changed; evaluate and repin" >&2; exit 2; }
+[ "$(shasum -a 256 "$flash_patch" | awk '{print $1}')" = "$flash_patch_sha256" ] || { echo "deepseek-worker: Flash patch changed; evaluate and repin" >&2; exit 2; }
 [ "$(shasum -a 256 "$flat_ox_patch" | awk '{print $1}')" = "$flat_ox_patch_sha256" ] || { echo "deepseek-worker: flat Ox patch changed; evaluate and repin" >&2; exit 2; }
 [ "$(shasum -a 256 "$openrouter_patch" | awk '{print $1}')" = "$openrouter_patch_sha256" ] || { echo "deepseek-worker: OpenRouter patch changed; evaluate and repin" >&2; exit 2; }
 [ "$(shasum -a 256 "$opencode_go_patch" | awk '{print $1}')" = "$opencode_go_patch_sha256" ] || { echo "deepseek-worker: OpenCode Go patch changed; evaluate and repin" >&2; exit 2; }
@@ -477,6 +485,14 @@ if [ "$check_only" -eq 1 ]; then
     "$node_runtime_root/bin/node" "$cli" \
       --profile headless --patch "$base_patch" --patch "$flat_ox_patch" \
       --patch "$provider_patch" --dump-config >/dev/null
+  elif [ -n "$route_overlay" ]; then
+    DSH_PERMISSION_MODE="$permission" \
+    DSH_OUTER_SANDBOX="$outer_sandbox" \
+    DSH_WORKER_SKILL_DIR="$worker_skill_dir" \
+    DSH_TELEMETRY_MODE=DISABLED \
+    "$node_runtime_root/bin/node" "$cli" \
+      --profile headless --patch "$base_patch" --patch "$route_overlay" \
+      --dump-config >/dev/null
   else
     DSH_PERMISSION_MODE="$permission" \
     DSH_OUTER_SANDBOX="$outer_sandbox" \
@@ -570,6 +586,34 @@ if [ "$local_unsafe" -eq 0 ]; then
           --patch "$flat_ox_patch" --patch "$provider_patch" "$task"
   fi
 
+  if [ -n "$route_overlay" ]; then
+    exec "$nono_bin" --silent run \
+      --profile "$nono_profile" \
+      --workdir "$workspace" \
+      --allow-cwd \
+      "$@" \
+      --read "$harness_root" \
+      --read "$node_runtime_root" \
+      --read "$worker_skill_dir" \
+      --read-file "$base_patch" \
+      --read-file "$route_overlay" \
+      --allow-domain "$allowed_domain" \
+      -- \
+      env \
+        PATH="$worker_path" \
+        DSH_HOME="$DSH_HOME" \
+        DSH_WORKER_SKILL_DIR="$worker_skill_dir" \
+        TMPDIR="$TMPDIR" \
+        RTK_TELEMETRY_DISABLED=1 \
+        RTK_TEE_DIR="$RTK_TEE_DIR" \
+        DSH_PERMISSION_MODE="$permission" \
+        DSH_OUTER_SANDBOX=nono \
+        DSH_TELEMETRY_MODE=DISABLED \
+        DSH_TOOLS_MODE="$tools_env" \
+        node "$cli" --profile headless --patch "$base_patch" \
+          --patch "$route_overlay" "$task"
+  fi
+
   exec "$nono_bin" --silent run \
     --profile "$nono_profile" \
     --workdir "$workspace" \
@@ -603,6 +647,15 @@ if [ "$tools_mode" = code ]; then
     DSH_TOOLS_MODE=code \
     node --env-file="$deepseek_credential_env" "$cli" \
       --profile headless --patch "$base_patch" "$task"
+fi
+
+if [ -n "$route_overlay" ]; then
+  exec env \
+    DSH_PERMISSION_MODE="$permission" \
+    DSH_WORKER_SKILL_DIR="$worker_skill_dir" \
+    DSH_TELEMETRY_MODE=DISABLED \
+    node --env-file="$deepseek_credential_env" "$cli" \
+      --profile headless --patch "$base_patch" --patch "$route_overlay" "$task"
 fi
 
 exec env \

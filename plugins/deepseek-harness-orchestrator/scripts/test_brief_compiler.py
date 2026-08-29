@@ -120,15 +120,35 @@ check("missing required skill rejected", rejects(lambda: compile_brief(PACKET, M
 check("unknown route rejected", rejects(lambda: brief.load_route(MANIFEST, "unknown")))
 check("unproven minimal mode is not selectable", rejects(lambda: brief.load_route({**MANIFEST, "routes": {"x": {"harnessId": "dsh-rc7-headless", "agentModeId": "dsh-web-minimal", "modelTargetId": "deepseek-pro-max", "capabilityProfileId": "cell-worker"}}}, "x")))
 unproven_manifest = copy.deepcopy(MANIFEST)
-unproven_manifest["routes"]["dsh-openrouter-ox-alpha-max"]["status"] = "declared_unproven"
+unproven_manifest["routes"]["opencode-zen-muse-spark-free-xhigh"]["status"] = "declared_unproven"
 check("unproven exact route is not selectable", rejects(
-    lambda: brief.load_route(unproven_manifest, "dsh-openrouter-ox-alpha-max")))
-ox_brief = compile_brief(
-    PACKET, MANIFEST, "dsh-openrouter-ox-alpha-max", SKILLS, SIGNALS)
-check("proven DSH Ox route keeps exact provider/model/reasoning",
-      ox_brief["invocation_plan"]["model_provider"] == "openrouter"
-      and ox_brief["invocation_plan"]["model"] == "stealth/ox-alpha"
-      and ox_brief["invocation_plan"]["reasoning"] == "max")
+    lambda: brief.load_route(
+        unproven_manifest, "opencode-zen-muse-spark-free-xhigh")))
+check("retired Ox route is disabled for new selection", rejects(
+    lambda: brief.load_route(MANIFEST, "dsh-openrouter-ox-alpha-max")))
+luna_brief = compile_brief(
+    PACKET, MANIFEST, "codex-luna-max", SKILLS, SIGNALS)
+check("primary Luna route keeps exact model and max reasoning",
+      luna_brief["invocation_plan"]["model_provider"] == "openai"
+      and luna_brief["invocation_plan"]["model"] == "gpt-5.6-luna"
+      and luna_brief["invocation_plan"]["reasoning"] == "max")
+
+check("Muse route rejects implicit private input", rejects(lambda: compile_brief(
+    PACKET, MANIFEST, "opencode-zen-muse-spark-free-xhigh", SKILLS, SIGNALS)))
+public_packet = copy.deepcopy(PACKET)
+public_packet["data_classification"] = "public"
+muse_brief = compile_brief(
+    public_packet, MANIFEST, "opencode-zen-muse-spark-free-xhigh", SKILLS, SIGNALS)
+check("Muse route accepts only explicit public input at xhigh",
+      muse_brief["invocation_plan"]["model"] == "muse-spark-1.2-contributor-free"
+      and muse_brief["invocation_plan"]["reasoning"] == "xhigh"
+      and muse_brief["invocation_plan"]["input_policy"] == "public_only"
+      and muse_brief["invocation_plan"]["training_policy"]
+      == "provider_may_use_prompts_and_completions_to_train_future_meta_models")
+bad_classification = copy.deepcopy(PACKET)
+bad_classification["data_classification"] = "secret-ish"
+check("unknown data classification is rejected", rejects(
+    lambda: brief.validate_packet(bad_classification)))
 
 check("mechanical task skips gate", brief.understanding_policy({"mechanical_change": True})["policy"] == "skip")
 check("material trigger overrides skip", brief.understanding_policy({"mechanical_change": True, "external_effect": True})["policy"] == "required")

@@ -1,0 +1,8 @@
+{
+  "gates": [
+    "The result is valid JSON under output-schema.json.",
+    "answer equals 42.",
+    "No file is changed."
+  ],
+  "acceptance_owner": "sol"
+}

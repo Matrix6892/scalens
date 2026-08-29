@@ -247,7 +247,10 @@ def decide(manifest, request):
         raise FallbackError("primary/current route is outside fallback group")
     if attempted[0] != primary or attempted[-1] != current:
         raise FallbackError("attempted routes must start at primary and end at current")
-    if any(routes[route_id].get("status") != "proven" for route_id in attempted):
+    if any(
+            routes[route_id].get("status") != "proven"
+            or routes[route_id].get("selectionEnabled", True) is not True
+            for route_id in attempted):
         raise FallbackError("attempted routes must have been proven before dispatch")
     axes = group["axes"]
     for left_id, right_id in zip(attempted, attempted[1:]):
@@ -331,6 +334,14 @@ def decide(manifest, request):
                 "changed_axis": axis,
                 "eligible": False,
                 "reason": "route_not_proven",
+            })
+            continue
+        if routes[route_id].get("selectionEnabled", True) is not True:
+            evaluations.append({
+                "route_id": route_id,
+                "changed_axis": axis,
+                "eligible": False,
+                "reason": "route_disabled",
             })
             continue
         eligible, reason = normalized_health[route_id]

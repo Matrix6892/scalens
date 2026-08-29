@@ -20,6 +20,7 @@ DEFAULT_MANIFEST = ROOT / "assets" / "capability-profiles.json"
 BRIEF_VERSION = "orch-brief-v2"
 PACKET_VERSION = 1
 MAX_SKILL_BYTES = 256 * 1024
+DATA_CLASSIFICATIONS = {"public", "private", "confidential"}
 UNDERSTANDING_STATUSES = {"aligned", "needs_context", "conflict"}
 ATTEMPT_STATUSES = {"accepted_first_pass", "accepted_after_rework", "rejected"}
 BOUNDARY_RELATIONS = {"consumes", "provides", "changes"}
@@ -120,6 +121,10 @@ def validate_packet(packet):
             raise ValueError(f"Work Packet missing {field}")
     for field in ("packet_id", "task_family", "outcome"):
         _packet_text(packet[field], field)
+    data_classification = packet.get("data_classification", "private")
+    if data_classification not in DATA_CLASSIFICATIONS:
+        raise ValueError(
+            "data_classification must be public, private, or confidential")
     for field in ("deliverables", "non_goals", "constraints", "acceptance_oracles", "stop_conditions"):
         _packet_string_list(packet[field], field)
     context = packet["context_plan"]
@@ -178,6 +183,8 @@ def load_route(manifest, route_id):
         raise ValueError(f"unknown or incomplete route: {exc.args[0]}") from exc
     if route.get("status") != "proven":
         raise ValueError(f"route {route_id} is not proven")
+    if route.get("selectionEnabled", True) is not True:
+        raise ValueError(f"route {route_id} is disabled for new selection")
     if mode.get("status") != "proven":
         raise ValueError(f"agent mode {route['agentModeId']} is not proven")
     if mode.get("harnessId") != route["harnessId"]:
@@ -494,6 +501,11 @@ def compile_brief(packet, manifest, route_id, skills, understanding_signals,
                   skills_root=None):
     validate_packet(packet)
     route = load_route(manifest, route_id)
+    data_classification = packet.get("data_classification", "private")
+    input_policy = route["capability_profile"].get("inputPolicy", "standard")
+    if input_policy == "public_only" and data_classification != "public":
+        raise ValueError(
+            f"route {route_id} accepts only explicitly public input")
     policy = understanding_policy(understanding_signals)
     boundaries = packet.get("boundary_contracts", [])
     if boundaries:
@@ -512,6 +524,22 @@ def compile_brief(packet, manifest, route_id, skills, understanding_signals,
             "skill preflight: skills_root is required to bind staged SKILL.md content")
     skill_preflight = preflight_skills(skills, skills_root)
 
+    route_facts = {
+        "harness": route["harness"]["harness"],
+        "harness_release": route["harness"]["release"],
+        "harness_commit": route["harness"]["commit"],
+        "agent_mode": route["agent_mode_id"],
+        "native_preset": route["agent_mode"]["nativePreset"],
+        "model_provider": route["model_target"]["provider"],
+        "model": route["model_target"]["model"],
+        "reasoning": route["model_target"]["reasoning"],
+        "capability_profile": route["capability_profile_id"],
+    }
+    if input_policy != "standard":
+        route_facts["input_policy"] = input_policy
+    training_policy = route["model_target"].get("trainingPolicy")
+    if training_policy is not None:
+        route_facts["training_policy"] = training_policy
     stable = {
         "brief_version": BRIEF_VERSION,
         "protocol": "orch-adaptive-briefing",
@@ -522,17 +550,7 @@ def compile_brief(packet, manifest, route_id, skills, understanding_signals,
             "primary_checkout_write": False,
             "real_credentials": False,
         },
-        "route": {
-            "harness": route["harness"]["harness"],
-            "harness_release": route["harness"]["release"],
-            "harness_commit": route["harness"]["commit"],
-            "agent_mode": route["agent_mode_id"],
-            "native_preset": route["agent_mode"]["nativePreset"],
-            "model_provider": route["model_target"]["provider"],
-            "model": route["model_target"]["model"],
-            "reasoning": route["model_target"]["reasoning"],
-            "capability_profile": route["capability_profile_id"],
-        },
+        "route": route_facts,
         "skills": skills,
         "understanding_policy": policy,
     }
@@ -543,6 +561,13 @@ def compile_brief(packet, manifest, route_id, skills, understanding_signals,
         "schema_version": skill_preflight["schema_version"],
         "skill_documents": skill_preflight["skill_documents"],
     })
+    task_identity = [
+        f"Packet: {packet['packet_id']}",
+        f"Task family: {packet['task_family']}",
+    ]
+    if "data_classification" in packet:
+        task_identity.append(f"Data classification: {data_classification}")
+    task_identity.append(f"Outcome: {packet['outcome']}")
     lines = [
         "# Orch Adaptive Brief",
         "",
@@ -585,9 +610,7 @@ def compile_brief(packet, manifest, route_id, skills, understanding_signals,
         "",
         "## Task-specific tail",
         "",
-        f"Packet: {packet['packet_id']}",
-        f"Task family: {packet['task_family']}",
-        f"Outcome: {packet['outcome']}",
+        *task_identity,
         "",
         "### Deliverables",
         _bullets(packet["deliverables"]),

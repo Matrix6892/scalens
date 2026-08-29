@@ -17,12 +17,22 @@ NONO_PROFILE = REPO_ROOT / "config" / "nono" / "deepseek-harness-worker.json"
 NONO_OPENROUTER_PROFILE = REPO_ROOT / "config" / "nono" / "dsh-openrouter-ox-worker.json"
 NONO_OPENCODE_GO_PROFILE = REPO_ROOT / "config" / "nono" / "dsh-opencode-go-ox-worker.json"
 BASE_PATCH = REPO_ROOT / "scripts" / "deepseek-harness-pro.patch.yml"
+FLASH_PATCH = REPO_ROOT / "scripts" / "deepseek-harness-flash-flat.patch.yml"
 FLAT_OX_PATCH = REPO_ROOT / "scripts" / "deepseek-harness-ox-flat.patch.yml"
 OPENROUTER_PATCH = REPO_ROOT / "scripts" / "deepseek-harness-ox-openrouter.patch.yml"
 OPENCODE_GO_PATCH = REPO_ROOT / "scripts" / "deepseek-harness-ox-opencode-go.patch.yml"
 AUTH_HELPER = REPO_ROOT / "scripts" / "read-opencode-provider-key.mjs"
-REQUIRED_PROFILES = {"orchestration-full", "tool-batched", "cell-worker", "runtime-authoring"}
-PROVEN_MODES = {"dsh-headless-native", "dsh-headless-code", "opencode-cli-durable"}
+CODEX_BIN = Path("/Users/mshkurat/.hermes/node/bin/codex")
+OPENCODE_BIN = Path("/opt/homebrew/bin/opencode")
+LUNA_RUNNER = REPO_ROOT / "scripts" / "run-codex-luna-worker.py"
+REQUIRED_PROFILES = {
+    "orchestration-full", "tool-batched", "cell-worker", "runtime-authoring",
+    "read-only-worker", "public-read-only-worker",
+}
+PROVEN_MODES = {
+    "dsh-headless-native", "dsh-headless-code", "opencode-cli-durable",
+    "codex-cli-readonly", "opencode-cli-public-readonly",
+}
 UNPROVEN_MODES = {"dsh-web-minimal", "dsh-web-cordis"}
 
 
@@ -63,6 +73,15 @@ def main() -> None:
     connector = CONNECTOR.read_text()
     assert data["schemaVersion"] == 2
     assert data["defaultRoute"] in data["routes"]
+    policy = data["workerRoutePolicy"]
+    assert policy == {
+        "primaryRoute": "codex-luna-max",
+        "secondaryRoute": "dsh-flash-native",
+        "tertiaryRoute": "opencode-zen-muse-spark-free-xhigh",
+        "tertiaryInputPolicy": "public_only",
+        "retiredRouteFamily": "ox-alpha-max",
+    }
+    assert data["defaultRoute"] == policy["primaryRoute"]
     assert set(data["capabilityProfiles"]) == REQUIRED_PROFILES
     assert len(data["harnesses"]["dsh-rc7-headless"]["commit"]) == 40
     assert data["harnesses"]["dsh-rc7-headless"]["release"] == "dsh-v0.1.0-rc.7"
@@ -71,6 +90,16 @@ def main() -> None:
     assert re.fullmatch(r"sha256:[0-9a-f]{64}", opencode["commit"])
     assert opencode["capabilities"]["credentialProxyIsolation"] == "unsupported"
     assert opencode["capabilities"]["isolatedWorkspaceRequired"] == "proven"
+    current_opencode = data["harnesses"]["opencode-cli-1.18.23"]
+    assert current_opencode["release"] == "1.18.23"
+    assert current_opencode["commit"] == f"sha256:{sha256(OPENCODE_BIN)}"
+    codex = data["harnesses"]["codex-cli-0.148.0"]
+    assert codex["release"] == "0.148.0"
+    assert codex["commit"] == f"sha256:{sha256(CODEX_BIN)}"
+    assert codex["capabilities"]["workspaceWrite"] == "unsupported"
+    luna_source = LUNA_RUNNER.read_text()
+    assert 'MODEL = "gpt-5.6-luna"' in luna_source
+    assert 'CODEX_VERSION = "0.148.0"' in luna_source
     assert {name for name, mode in data["agentModes"].items() if mode["status"] == "proven"} == PROVEN_MODES
     assert {name for name, mode in data["agentModes"].items() if mode["status"] == "declared_unproven"} == UNPROVEN_MODES
     for name, route in data["routes"].items():
@@ -82,12 +111,39 @@ def main() -> None:
     common_profile = data["capabilityProfiles"]["cell-worker"]
     assert not ({"provider", "model", "harness", "reasoning"} & set(common_profile))
     assert data["capabilityProfiles"]["runtime-authoring"]["primaryCheckoutWrites"] is False
+    assert data["capabilityProfiles"]["read-only-worker"]["primaryCheckoutWrites"] is False
+    public_profile = data["capabilityProfiles"]["public-read-only-worker"]
+    assert public_profile["inputPolicy"] == "public_only"
+    assert data["routes"][policy["primaryRoute"]]["modelTargetId"] == "openai-luna-max"
+    assert data["modelTargets"]["openai-luna-max"]["reasoning"] == "max"
+    assert data["routes"][policy["secondaryRoute"]]["modelTargetId"] == "deepseek-flash-max"
+    flash_evidence = data["routes"][policy["secondaryRoute"]]["qualificationEvidence"]
+    assert flash_evidence["result"] == "direct-max-sequential-skills-pass-after-one-rework"
+    assert re.fullmatch(r"[0-9a-f]{64}", flash_evidence["rejectedLedgerRecord"])
+    assert re.fullmatch(r"[0-9a-f]{64}", flash_evidence["reworkLedgerRecord"])
+    muse_route = data["routes"][policy["tertiaryRoute"]]
+    assert muse_route["status"] == "proven"
+    muse = data["modelTargets"][muse_route["modelTargetId"]]
+    assert muse["model"] == "muse-spark-1.2-contributor-free"
+    assert muse["reasoning"] == "xhigh"
+    assert muse["inputPolicy"] == "public_only"
+    assert muse["trainingPolicy"] == (
+        "provider_may_use_prompts_and_completions_to_train_future_meta_models")
+    muse_evidence = muse_route["qualificationEvidence"]
+    assert muse_evidence["providerId"] == muse["provider"]
+    assert muse_evidence["modelId"] == muse["model"]
+    assert muse_evidence["variant"] == muse["reasoning"]
+    assert muse_evidence["harnessRelease"] == current_opencode["release"]
+    assert muse_evidence["catalogMaximumVariant"] == "xhigh"
+    assert muse_evidence["catalogInputOutputCacheReadCost"] == 0
+    assert re.fullmatch(r"[0-9a-f]{64}", muse_evidence["sessionEvidenceSha256"])
     assert pinned_hex(connector, "expected_commit", 40) == data["harnesses"]["dsh-rc7-headless"]["commit"]
     pinned_files = {
         "nono_deepseek_profile_sha256": NONO_PROFILE,
         "nono_openrouter_profile_sha256": NONO_OPENROUTER_PROFILE,
         "nono_opencode_go_profile_sha256": NONO_OPENCODE_GO_PROFILE,
         "base_patch_sha256": BASE_PATCH,
+        "flash_patch_sha256": FLASH_PATCH,
         "flat_ox_patch_sha256": FLAT_OX_PATCH,
         "openrouter_patch_sha256": OPENROUTER_PATCH,
         "opencode_go_patch_sha256": OPENCODE_GO_PATCH,
@@ -121,6 +177,7 @@ def main() -> None:
     coordinates = set()
     for route_id in group["routeIds"]:
         route = data["routes"][route_id]
+        assert route["selectionEnabled"] is False
         fallback = route["fallback"]
         assert fallback["groupId"] == "ox-alpha-max"
         assert set(fallback["axes"]) == set(group["axes"])

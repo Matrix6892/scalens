@@ -1,0 +1,31 @@
+# Flash is a flat bounded Worker when Sol dispatches it directly. The common
+# DeepSeek patch still owns permissions, skills and max reasoning; this overlay
+# changes the root model and removes every descendant execution surface.
+- id: agent-default-model
+  config:
+    provider: deepseek-official
+    model: deepseek-v4-flash
+
+- id: tool-subagent-control
+  disabled: true
+
+- id: tool-subagent-list-agents
+  disabled: true
+
+- id: tool-subagent
+  disabled: true
+
+- id: tool-subagent-fork
+  disabled: true
+
+- id: tool-subagent-report
+  disabled: true
+
+- id: tool-subagent-flash
+  disabled: true
+
+- id: tool-workflow
+  disabled: true
+
+- id: tool-ralph
+  disabled: true

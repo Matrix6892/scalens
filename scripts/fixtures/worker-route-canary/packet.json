@@ -1,0 +1,5 @@
+{
+  "packet_id": "worker-route-canary-v1",
+  "task": "Return one small, checkable route result without changing files.",
+  "authority": "Read-only route qualification. Sol owns acceptance."
+}

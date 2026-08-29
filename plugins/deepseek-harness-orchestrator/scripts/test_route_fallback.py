@@ -30,7 +30,15 @@ NOW = "2026-08-23T18:00:00+00:00"
 class RouteFallbackTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        cls.manifest = json.loads(MANIFEST_PATH.read_text())
+        cls.production_manifest = json.loads(MANIFEST_PATH.read_text())
+        cls.manifest = copy.deepcopy(cls.production_manifest)
+        for route_id in cls.manifest["fallbackGroups"][GROUP]["routeIds"]:
+            cls.manifest["routes"][route_id]["selectionEnabled"] = True
+
+    def test_retired_ox_family_is_disabled_for_new_attempts(self):
+        with self.assertRaisesRegex(
+                fallback.FallbackError, "proven before dispatch"):
+            fallback.decide(self.production_manifest, self.request())
 
     def request(self, attempted=None, remaining=3, classification="zero_delivery"):
         attempted = attempted or [OC_OR]
