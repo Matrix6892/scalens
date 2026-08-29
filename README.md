@@ -5,10 +5,11 @@
 > планку качества.
 
 **Orch** — оркестрация и приёмка работы агентов: единственный корневой
-оркестратор и владелец финальной приёмки — **Sol (ChatGPT/GPT-5.6)**; текущий
-рабочий субстрат по умолчанию — **DeepSeek Harness** (Pro координирует существенную
-делегированную работу без специального префикса); модели и harness'ы —
-сменяемые адаптеры, а не навсегда закреплённые семантические роли.
+оркестратор и владелец финальной приёмки — **Sol (ChatGPT/GPT-5.6)**. Основной
+текущий Worker — Luna/max через Codex CLI; второй — Flash/max через DeepSeek
+Harness; Muse/xhigh через OpenCode Zen разрешён только для явно публичных
+данных. Модели и harness'ы — сменяемые адаптеры, а не навсегда закреплённые
+семантические роли.
 
 Этот репозиторий содержит реализованные адаптеры **DeepSeek Harness** и
 **Delegate Opus** — последний остаётся опциональным адаптером совместимости
@@ -19,7 +20,7 @@ Claude.ai Max. Его synchronous bridge работает, но H00 durable-job 
 
 Отдельного «обычного нового Delegate Opus» нет: имя относится к legacy
 compatibility adapter. Основной текущий продуктовый маршрут — Orch с Sol и
-DeepSeek Harness; будущая Worker Orchestration platform описана ниже и не
+versioned Worker policy; будущая Worker Orchestration platform описана ниже и не
 получает authority legacy bridge автоматически.
 
 После чтения этой страницы новый участник должен уметь отличить уже работающий
@@ -172,11 +173,10 @@ provider delete блокируется. Ни одна native recursive delete н
   disconnect/reconnect transport всё ещё не доказан.
 - Недорогие модели разных производителей получают роли Builder, Critic,
   исследователя фактов или ремонтника по фактической эффективности, а не
-  навсегда. Сегодня текущий субстрат по умолчанию — DeepSeek Harness: Pro
-  координирует существенную делегированную работу без префикса, Flash —
-  кандидат для механической работы; завтра адаптеры могут выбрать другие
-  модели. Модели и harness'ы — адаптеры, а не навсегда закреплённые
-  семантические роли.
+  навсегда. Сегодня Luna/max — основной Worker, Flash/max — второй, а
+  Muse/xhigh — дешёвый третий маршрут только для публичных данных. Завтра
+  доказательства могут изменить этот порядок. Модели и harness'ы — адаптеры,
+  а не навсегда закреплённые семантические роли.
 - Каждый Worker получает один разрешённый Brief, свежий ограниченный контекст,
   изолированное рабочее место и проверку, которую можно выполнить без автора
   задания. Воркер не угадывает приоритет между противоречивыми указаниями.
@@ -243,9 +243,9 @@ Modernized PDL Approach for Ada Software Development
 
 | Часть | Статус сегодня | Граница |
 | --- | --- | --- |
-| Orch | Sol (ChatGPT/GPT-5.6) — единственный root orchestrator и владелец финальной приёмки; pinned DeepSeek Harness RC7 — основной текущий субстрат, OpenCode CLI `1.18.21` — второй bounded adapter. Работают versioned manifests, cache-friendly Brief compiler, adaptive UnderstandingReceipt, per-actor AttemptReceipt, namespace-bound `record/select/prepare/settle` loop и digest-bound smart fallback между доказанными exact routes | Это обязательный current skill-протокол, а не Rust scheduler hook. Fallback сам ничего не запускает и не расширяет attempt budget. Запись опыта сама не активирует урок и не меняет routing/policy/prompt; H00 durable transport не доказан |
+| Orch | Sol (ChatGPT/GPT-5.6) — единственный root orchestrator и владелец финальной приёмки. Manifest назначает Luna/max основным Worker, Flash/max вторым и Muse/xhigh публичным третьим маршрутом. Работают cache-friendly Brief compiler, adaptive UnderstandingReceipt, per-actor AttemptReceipt и namespace-bound `record/select/prepare/settle` loop | Это обязательный current skill-протокол, а не Rust scheduler hook. Смена Worker остаётся новым Sol-решением, а не скрытым provider fallback. Запись опыта сама не активирует урок и не меняет routing/policy/prompt; H00 durable transport не доказан |
 | Delegate Opus | Реализованный TypeScript/MCP legacy compatibility adapter; bounded exact `claude-opus-5` planning/challenge через Claude.ai Max работает | H00 durable disconnect/reconnect transport не доказан; bridge не является Worker route и не получает auto-merge/push/PR/deploy authority |
-| Worker route adapters | Квалифицирован exact `dsh-v0.1.0-rc.7`: DeepSeek Pro/max и Flash/max, а также flat Ox Alpha/max через OpenRouter и OpenCode Go. Второй Harness — exact OpenCode CLI `1.18.21` с теми же двумя Ox provider routes. Сохранённые live canary receipts связывают exact model/reasoning, последовательные `ponytail`/`orch-worker` и text delivery; DSH receipts дополнительно покрывают phantom-credential containment | Обычный aggregate gate проверяет pins, profiles и fallback logic, но не повторяет live provider calls. `ox-alpha-free` — отдельный exact route, а не молчаливая подмена OpenRouter-модели. OpenCode adapter требует isolated cell и не заявляет DSH credential-proxy isolation. DSH web modes и same-session understanding→execution continuation остаются unproven; это не Job API или deploy-контур |
+| Worker route adapters | Живыми canary подтверждены Codex CLI `0.148.0` → `gpt-5.6-luna`/max, DSH RC7 → `deepseek-v4-flash`/max и OpenCode CLI `1.18.23` → Zen `muse-spark-1.2-contributor-free`/xhigh. Все три сохранили exact identity; Flash и Muse доказали последовательные `ponytail`/`orch-worker`. Ox Alpha сохранён только как историческое evidence и отключён для новых задач | Luna остаётся read-only. Flash — плоский Worker без nested delegation. Muse принимает только явно публичные данные: каталог сейчас показывает нулевую цену, но prompts и completions могут обучать будущие модели Meta, а бесплатность не считается вечной. Live calls не повторяются обычным repository gate |
 | Worker Orchestration | Accepted v4 Product Alignment/IA-0001–0003; Session Command Center Preview; один accepted real P00 repeat с проверенным локальным commit и Closure; повторяемая Rust-команда `orch p00`; Understanding/skill preflight, durable OpenCode success, typed incomplete-output и zero-delivery receipts, trusted local Git-stage provenance и guarded offline Critic corpus | Разрешены только bounded P00 proof components. `orch p00` связывает `plan → prepare → status → finalize`, но не выполняет Product Alignment, model dispatch, Worker/Critic work или Sol adjudication. Node snapshot/source epoch и Python checkpoint/Git stage остаются digest-bound `bootstrap_external` adapters. H00/H1, полный Git Autopilot, deploy и GEPA promotion не реализованы; P00 не удовлетворяет H00/S00–S10 |
 
 ### Что даёт текущий bounded learning loop
@@ -262,11 +262,32 @@ Sol-authored verdict и идемпотентно пишет observation.
 Польза для пользователя — меньше повторяющихся ошибок и меньше тихих подмен:
 урок из другого проекта или Harness release не попадёт в Brief, а изменение
 lesson text, route, packet или receipt остановит settlement. После доказанной
-zero-delivery/no-effect ошибки smart fallback предлагает только одну следующую
-доказанную route-комбинацию и не увеличивает бюджет. Он ничего не запускает
-сам. Текущий `active` означает лишь **допущен к bounded Candidate Lesson
+zero-delivery/no-effect ошибки recovery policy может предложить только одну
+следующую доказанную route-комбинацию и не увеличивает бюджет. Сейчас все его
+прежние Ox routes отключены, поэтому Luna/Flash/Muse заново выбирает Sol.
+Текущий `active` означает лишь **допущен к bounded Candidate Lesson
 trial**; это не H1 Active Policy, не GEPA и не автоматическое изменение
 routing. Authority пока честно ограничена single-user host/skill boundary.
+
+Один успешный trial не делает lesson обязательным: улучшение могло прийти от
+самого Worker или более ясного packet. Для будущего H1 предлагается путь
+`candidate → trial → default → guard → retired`. Только `guard` становится
+обязательным, и лишь когда это правило безопасности или корректности с
+детерминированным контрпримером. Смена связанного model/harness/skill/Brief
+release, expiry или новое контрдоказательство помечает lesson как stale;
+обычный lesson перестаёт выбираться до проверки, а stale safety guard блокирует
+затронутое действие до замены или повторного доказательства.
+
+Лимит три — временная H0-граница для размера prompt, конфликтов и понятной
+атрибуции. Будущий selector должен возвращать динамическое `N`: добавлять
+уроки, пока хватает byte/token budget и ожидаемая добавочная польза выше цены
+контекста и взаимодействия.
+
+Git Autopilot сейчас ничего не ждёт от пользователя. Реализованный P00 умеет
+закончить только проверенным локальным commit. Push, PR, merge и deploy относятся
+к будущим S05/S06: их runtime, effect ledger, credentials и compensation ещё не
+реализованы и не были разрешены, поэтому текущий контур честно останавливается
+до remote-действий.
 
 Нельзя выдавать будущую спецификацию за текущее поведение Orch или Delegate
 Opus. Bounded synchronous Opus call не доказывает H00 reconnect. Ночная
@@ -279,7 +300,7 @@ authority уже была отдельно выдана и использова�
 - Новой LLM: [LLM-INDEX.md](LLM-INDEX.md) — короткий маршрутизатор чтения; не
   загружайте весь архив сразу.
 - Текущий статус и следующий безопасный шаг: [continue.md](continue.md).
-- Канонический навык оркестрации Orch (текущий субстрат DeepSeek Harness):
+- Канонический навык оркестрации Orch (текущая Worker policy):
   [orchestrate-deepseek-harness](plugins/deepseek-harness-orchestrator/skills/orchestrate-deepseek-harness/SKILL.md).
 - Механизм обучения по делегированию:
   [delegation_ledger.py](plugins/deepseek-harness-orchestrator/scripts/delegation_ledger.py)
@@ -296,12 +317,12 @@ authority уже была отдельно выдана и использова�
   project/policy-scoped runtime state и не хранятся в репозитории. Старые
   unnamespaced events остаются отдельным historical cohort до явной
   provenance-preserving migration.
-- Умный fallback exact routes:
+- Механизм typed route recovery:
   [route_fallback.py](plugins/deepseek-harness-orchestrator/scripts/route_fallback.py)
-  выбирает только следующий доказанный single-axis route после уже записанной
-  zero-effect ошибки. Он не повторяет неполный результат, неизвестный effect,
-  validator rejection или missing-skill как provider failover и не хранит
-  отдельного состояния.
+  допускает только следующий доказанный single-axis route после уже записанной
+  zero-effect ошибки. Все его прежние Ox routes отключены для новых задач, так
+  что сейчас смену Luna/Flash/Muse заново решает Sol; это не автоматический
+  provider failover.
 - Обслуживание legacy-адаптера Delegate Opus: [AGENTS.md](AGENTS.md), затем
   [development guide](docs/DEVELOPMENT.md) и [runtime skill
   contract](src/delegate-to-opus/SKILL.md).

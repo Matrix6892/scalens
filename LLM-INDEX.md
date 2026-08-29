@@ -1,6 +1,6 @@
 # LLM reading router
 
-**Snapshot:** 2026-08-24
+**Snapshot:** 2026-08-29
 **Audience:** a model entering without conversation history
 **Goal:** load the smallest authoritative context needed for the current task.
 
@@ -20,7 +20,7 @@ demand, not a default prompt. After the three files above, choose one route.
 
 | Intended work | Load next | Load only if needed |
 | --- | --- | --- |
-| Orchestrate work through Orch's current Worker routes (DeepSeek default; explicit Ox 2×2 pool) | [Canonical orchestration skill](plugins/deepseek-harness-orchestrator/skills/orchestrate-deepseek-harness/SKILL.md), then the pinned capability manifest | [Smart fallback policy](plugins/deepseek-harness-orchestrator/scripts/route_fallback.py), ADR-0039, learning mechanism and exact Worker-cell receipts only when the packet needs them |
+| Orchestrate work through Orch's current Worker routes (Luna/max first; Flash/max second; Muse/xhigh for explicitly public input only) | [Canonical orchestration skill](plugins/deepseek-harness-orchestrator/skills/orchestrate-deepseek-harness/SKILL.md), then the pinned capability manifest | [Route policy](plugins/deepseek-harness-orchestrator/skills/orchestrate-deepseek-harness/references/route-policy.md), learning mechanism and exact Worker-cell receipts only when the packet needs them |
 | Prepare, settle, record, select, activate or evaluate delegation learning evidence | [Prepare/settle cycle](plugins/deepseek-harness-orchestrator/scripts/delegation_cycle.py), [atomic learning ledger/lesson selector](plugins/deepseek-harness-orchestrator/scripts/delegation_ledger.py), their self-checks, then the [confidence mechanism](plugins/deepseek-harness-orchestrator/scripts/delegation_confidence.py) | New events/registry are explicitly namespaced; legacy unnamespaced evidence remains a separate historical cohort. Load only cited runtime handles, never commit runtime state or infer cross-project/H1 authority |
 | Maintain or use the optional Delegate Opus bridge or skill (bounded exact-Opus planning/challenge; H00 durability still blocked) | [Runtime skill contract](src/delegate-to-opus/SKILL.md), [development guide](docs/DEVELOPMENT.md), then the directly relevant runtime reference | Existing FUSE audit or source files named by the contract |
 | Discuss what Worker Orchestration should be | [Product Alignment v4](docs/product/worker-orchestration-product-alignment.md), accepted [IA-0001](docs/product/worker-orchestration-intent-amendment-0001-plain-language-decisions.md), [IA-0002](docs/product/worker-orchestration-intent-amendment-0002-session-aware-local-product.md) and [IA-0003](docs/product/worker-orchestration-intent-amendment-0003-proof-slice-and-economic-delegation.md) | [PRD](docs/product/worker-orchestration-product-spec.md), relevant ADR and research |

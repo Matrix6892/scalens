@@ -79,10 +79,10 @@ plugins/deepseek-harness-orchestrator/  Orch's canonical orchestration plugin, l
    an unknown or contradictory boundary blocks execution instead of being
    guessed by the Worker.
 4. The connector stages only curated cell-local skills and runs an exact
-   manifest route. DSH RC7 uses the pinned `nono` credential proxy; native is
-   standard-equivalent and code is PTC-equivalent. OpenCode CLI `1.18.21` is a
-   second durable adapter for isolated cells, not a claim of equivalent
-   credential containment.
+   manifest route. Current Worker order is Codex Luna/max, flat DSH Flash/max,
+   then OpenCode Zen Muse/xhigh for explicitly public input. DSH RC7 uses the
+   pinned `nono` boundary; OpenCode's isolated cell does not claim equivalent
+   credential-proxy containment.
 5. Sol validates deterministic gates, an independent Critic and a per-actor
    AttemptReceipt from durable session logs. `delegation_cycle.py settle`
    accepts only the matching PreparedDelegation plus Sol event and records
@@ -215,20 +215,29 @@ must prove:
 A denied unnecessary operation is containment evidence, not a reason to widen
 the sandbox. Narrow the brief or supply bounded context instead.
 
-## DSH evidence connector
+## Current Worker connectors
 
-`scripts/run-deepseek-harness-worker.sh` is a separate, current evidence
-connector; it is not part of the Delegate Opus MCP runtime. Its promoted write
-route requires a prepared directory under `~/.dsh/worker-cells/`, an allowlisted
-exact route, pinned Harness/nono/RTK/patch identities, cell-local Ponytail and
-Orch Worker skills, provider-only egress, a supervisor-captured real key with
-only a phantom token inside the cell, and a passing per-dispatch preflight.
-The default remains DeepSeek Pro/max. The two flat Ox routes are
-`dsh-openrouter-ox-alpha-max` and `dsh-opencode-go-ox-alpha-free-max`; their
-provider overlays disable DeepSeek, subdelegation, workflow and web surfaces.
-Workers may not receive this repository as their writable cell.
+The manifest's primary route is `codex-luna-max`. Its runner pins Codex CLI
+`0.148.0`, `gpt-5.6-luna`, max reasoning, ChatGPT authentication, a read-only
+sandbox and durable rollout evidence. It cannot write a checkout.
 
-For those two DSH routes, nono invokes
+The secondary route is `dsh-flash-native`. Its overlay selects exact
+`deepseek-v4-flash` at max reasoning and disables every subagent, workflow and
+Ralph surface. Flash therefore executes one flat packet. The DSH connector
+requires a prepared directory under `~/.dsh/worker-cells/`, pinned
+Harness/nono/RTK/patch identities, cell-local Ponytail and Orch Worker skills
+and a passing per-dispatch preflight. Workers may not receive this repository
+as their writable cell.
+
+The tertiary route is `opencode-zen-muse-spark-free-xhigh`. OpenCode CLI
+`1.18.23` attested provider `opencode`, model
+`muse-spark-1.2-contributor-free`, variant `xhigh` and zero observed catalog and
+session cost. `xhigh` is the largest exposed variant. Because the provider may
+use prompts and completions to train future Meta models, `brief_compiler.py`
+rejects this route unless the packet explicitly says
+`data_classification: public`.
+
+The retired Ox DSH routes used nono to invoke
 `scripts/read-opencode-provider-key.mjs` only as a trusted-parent credential
 capture command. The helper accepts only the `openrouter` or `opencode-go`
 entry from the pinned OpenCode auth file and fails closed on a symlink,
@@ -239,21 +248,14 @@ the Harness and Worker never receive the stored provider key. The helper has
 no broker, routing or fallback authority, and its deterministic tests use only
 synthetic credentials.
 
-OpenRouter `stealth/ox-alpha` and OpenCode Go `ox-alpha-free` are separate exact
-models. Both DSH combinations passed max-reasoning text/skill canaries and
-managed-credential endpoint audits on 2026-08-23. The first OpenRouter probe
-returned a pre-effect 401 because the endpoint rule matched a relative path;
-the preserved nono audit exposed the full request path, and the validator now
-pins full provider paths for both profiles. This repair is a generic contract
-check, not permanent Ox prompt folklore.
+OpenRouter `stealth/ox-alpha` and OpenCode Go `ox-alpha-free` remain separate
+historical identities. Their saved qualification evidence and generic endpoint
+regression checks remain useful, but every Ox manifest route now has
+`selectionEnabled: false`. Neither the Brief compiler nor fallback policy may
+dispatch one for new work.
 
-Both OpenCode CLI combinations also passed separate text and sequential
-`ponytail` then `orch-worker` canaries with provider/model/max identity checked
-against the durable local SQLite session record. This qualifies delivery and
-tool use, not credential-proxy containment; OpenCode still requires an isolated
-cell. These qualification claims are backed by the saved canary/audit receipts;
-the normal aggregate repository gate validates their pinned contracts and
-offline fallback logic but does not repeat live provider calls.
+The normal aggregate repository gate validates saved route identities and
+contracts but does not repeat live provider calls.
 
 Use RTK only for noisy `cargo test` output and keep the raw external gate. A
 credential, Keychain, sibling-cell or unrelated-read probe failure blocks the

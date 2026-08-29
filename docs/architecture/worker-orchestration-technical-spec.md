@@ -120,6 +120,14 @@ Sol-authored event, записывает accepted/rejected/zero-delivery attempt
 только одну уникальную попытку; rework/fallback требует fresh selector,
 prepare и session. Wrapper не предоставляет activation/deactivation.
 
+Три lessons — временный H0 safety cap, который ограничивает размер Brief,
+взаимные конфликты и неоднозначность attribution. Он не является найденным
+оптимумом. S08 заменяет count-константу на Sol-frozen
+`lesson_context_budget_bytes`: selector после scope/freshness/conflict filters
+добавляет lesson только пока его ожидаемая marginal value положительна и
+помещается в budget. Receipt фиксирует budget и причину каждого
+include/exclude; `N` становится результатом selection.
+
 Authority H0 — честная **single-user host/skill authority**. Registry status
 `active` означает только selection-eligible bounded Candidate Lesson trial, а
 не Validated Lesson, Active Policy, routing promotion или GEPA. Legacy
@@ -947,18 +955,21 @@ GEPA может позже оптимизировать текст Harness Usage
 
 ### 10.4 Первые harness candidates
 
-- **Luna:** native Codex — первый candidate. Локальный Hermes 0.20.0 уже
-  настроен на `openai-codex`, Luna и Codex subscription backend, но одновременно
-  содержит fallback providers; это candidate evidence, не product proof.
-  Hermes может конкурировать только в clean run-owned no-fallback profile с
-  effective billing/model receipt. Любой Pi/другой route отдельно доказывает
-  approved OpenAI subscription, exact Luna и reasoning; Luna через OpenCode Go
-  исключена product decision.
-- **Flash:** Hermes, Pi и native OpenCode сравниваются в одном раннем gate на
-  exact `opencode-go/deepseek-v4-flash`, reasoning `max`, одинаковых Brief,
-  Capsule и outer Safety Envelope. Pi уже поддерживает этот route в source, но
-  ещё не установлен и не прошёл local billing/sandbox proof. Локальные версии
-  на 2026-08-08: Codex 0.147.0, Hermes 0.20.0, OpenCode 1.18.15.
+- **Luna:** current H0 уже доказал read-only Codex CLI `0.148.0` → exact
+  `gpt-5.6-luna` → `max` с ChatGPT auth и durable rollout identity. Это основной
+  current Worker route, но не доказательство будущего H1 writable Cell или
+  durable Job transport. Любой Hermes/Pi route отдельно доказывает no-fallback
+  subscription identity и Safety Envelope.
+- **Flash:** current H0 уже доказал flat DSH RC7 → exact
+  `deepseek-v4-flash` → `max`, включая один отклонённый missing-sequence attempt
+  и принятую fresh rework. Это второй current Worker route, но H1 всё ещё
+  сравнивает viable harnesses на одинаковых Brief/Capsule/Cell contracts.
+- **Muse:** OpenCode CLI `1.18.23` → Zen
+  `muse-spark-1.2-contributor-free` → `xhigh` доказан как третий current
+  read-only route. `xhigh` — максимальный exposed variant. Route принимает
+  только явно public input, потому что provider может использовать prompts и
+  completions для обучения будущих Meta models; временная нулевая цена не
+  является постоянной policy.
 - Harness может выиграть для task family или Invocation Plan class, не становясь
   глобальной оболочкой. Rich feature count и minimal core сами по себе не
   являются outcome.
@@ -1828,6 +1839,19 @@ local Archive с export/delete receipts, three-level
 Worker/Planning/Harness Usage Policy, Candidate Lessons, comparable-cohort
 queries, Working Set/Digests/Archive и Sol Promotion Gate. One run не меняет
 live behavior.
+
+Lifecycle policy использует durable states
+`candidate → trial → default → guard → retired` и computed flag `stale`.
+`default` требует независимых accepted attempts и holdout без lesson.
+`guard` допустим только для safety/correctness invariant с deterministic
+counter-probe. Один success не продвигает lesson, а Worker/optimizer не может
+продлить собственный expiry.
+
+Каждый lesson связывает applicability predicate, evidence epoch, dependencies,
+expiry, revalidation oracle и stale behavior. Stale prompt/default перестаёт
+выбираться до revalidation. Stale safety guard fail-closed блокирует
+затронутую operation/route до atomic replacement или повторного доказательства.
+
 Generated namespace/provenance/lifecycle sequences доказывают, что Worker,
 Critic, compactor или optimizer не могут accept/promote, а deletion/expiry не
 оставляют активную policy на потерянном evidence.

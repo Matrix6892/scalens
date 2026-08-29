@@ -1,8 +1,9 @@
 # Orch — development entry point
 
 This repository is the staged development source of **Orch**. GPT-5.6 Sol
-(ChatGPT) is the sole root orchestrator and final acceptance authority, and DeepSeek
-Harness is the current default Worker substrate. The legacy `delegate-to-opus`
+(ChatGPT) is the sole root orchestrator and final acceptance authority. The
+current Worker policy uses Luna/max first, Flash/max second and Muse/xhigh only
+for explicitly public input. The legacy `delegate-to-opus`
 skill and its subscription-only MCP bridge remain here as a
 bounded optional compatibility adapter. H1 Worker Orchestration stays
 planning-only beyond the separately authorized Preview and bounded P00 proof
@@ -14,11 +15,11 @@ components; those P00 components grant no H1 authority.
   integrator, policy promoter and acceptance authority. A bounded delegated
   actor may coordinate children only inside its frozen parent packet; it never
   becomes a second final authority.
-- DeepSeek Harness is the current default Worker substrate: DeepSeek Pro
-  coordinates substantial delegated work by default, with no user prefix. An
-  explicit user request may override routing within safety limits. Models and
-  harnesses are adapters behind replaceable seams, not hardcoded semantic
-  roles.
+- The versioned manifest owns Worker routing: Codex Luna/max is primary,
+  DeepSeek Harness Flash/max is secondary, and OpenCode Zen Muse/xhigh is a
+  public-input-only tertiary route. Ox Alpha is retained as historical evidence
+  but disabled for new selection. Models and harnesses are adapters behind
+  replaceable seams, not hardcoded semantic roles.
 - Delegation learning is recorded in local runtime state and validated through
   `plugins/deepseek-harness-orchestrator/scripts/delegation_confidence.py`
   plus its deterministic pure-stdlib self-check. One anecdote
@@ -82,6 +83,9 @@ OAuth material, worktrees, `node_modules`, or generated `dist` files.
 - Claude access is Claude.ai Max subscription only, exact
   `claude-opus-5`, with no API billing, fallback provider, or usage credits.
 - Unknown billing, model, quota, credential, or sandbox state fails closed.
+- Muse is allowed only when the packet explicitly declares public data; private
+  or implicit classification fails closed because the provider may use inputs
+  to train future Meta models.
 - Opus never edits the primary workspace. Writes require a bridge-owned
   isolated worktree; merge, push, PR creation, and cleanup are never automatic.
 - Public web, fan-out, slash workflows, effort, and filesystem access remain

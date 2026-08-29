@@ -243,6 +243,11 @@ deploy. Пользователь не
 доступ или deploy credentials. Внешние действия выполняются только после
 приёмки Sol и только контроллером.
 
+Это обещание MVP, а не описание текущего H0. Сегодня bounded P00 заканчивает
+только проверенным локальным commit. Он не ждёт ручного подтверждения push:
+remote Git/PR/merge и deploy controllers, effect ledger, credentials и
+compensation появятся лишь в S05/S06 после H00/S00–S04 и отдельной authority.
+
 MVP показывает эти данные в полноценном single-user local application:
 project/session view, effect history и plain-language действие отмены находятся
 в одном пользовательском пути. Exact Rust-native presentation toolkit является
@@ -618,6 +623,25 @@ single-user host/skill protocol, а не H1 scheduler или Rust `AccessContext
 ошибок. Повторяющиеся outcomes могут породить Candidate Lesson. Для него нужны
 область применимости, исходные cases, контрпример, ожидаемая польза и способ
 отката. Sol решает, проверить, принять, сузить или отвергнуть lesson.
+
+Один успешный запуск с lesson не доказывает причинность и не делает его
+обязательным. Предлагаемый S08 lifecycle уточняет путь как
+`candidate → trial → default → guard → retired`. `default` требует нескольких
+независимых принятых попыток и holdout без lesson. `guard` является
+обязательным только для детерминированного правила безопасности или
+корректности с counter-probe; предпочтение по стилю guard-ом быть не может.
+
+`stale` является вычисляемым признаком, а не шестым состоянием. Expiry, новое
+counterevidence или смена зависимого model/harness/skill/Brief/toolchain release
+останавливает выбор обычного lesson до revalidation. Для safety guard stale
+блокирует затронутую операцию до атомарной замены или повторного доказательства,
+поэтому защита не исчезает молча.
+
+Текущий selector ограничен тремя lessons как H0 safety cap. В S08 число должно
+стать динамическим: request задаёт byte/token budget, selector отбрасывает
+conflicts и stale candidates, а затем добавляет lessons, пока ожидаемая
+добавочная польза выше цены контекста и взаимодействия. Поэтому `N` становится
+результатом evidence и budget, а не глобальной константой.
 
 Память имеет три уровня:
 
