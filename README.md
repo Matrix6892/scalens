@@ -243,7 +243,7 @@ Modernized PDL Approach for Ada Software Development
 
 | Часть | Статус сегодня | Граница |
 | --- | --- | --- |
-| Orch | Sol (ChatGPT/GPT-5.6) — единственный root orchestrator и владелец финальной приёмки. Manifest назначает Luna/max основным Worker, Flash/max вторым и Muse/xhigh публичным третьим маршрутом. Работают cache-friendly Brief compiler, adaptive UnderstandingReceipt, per-actor AttemptReceipt и namespace-bound `record/select/prepare/settle` loop | Это обязательный current skill-протокол, а не Rust scheduler hook. Смена Worker остаётся новым Sol-решением, а не скрытым provider fallback. Запись опыта сама не активирует урок и не меняет routing/policy/prompt; H00 durable transport не доказан |
+| Orch | Sol (ChatGPT/GPT-5.6) — единственный root orchestrator и владелец финальной приёмки. Manifest назначает Luna/max основным Worker, Flash/max вторым и Muse/xhigh публичным третьим маршрутом. Работают cache-friendly Brief compiler, adaptive UnderstandingReceipt, per-actor AttemptReceipt и namespace-bound `record/select/prepare/settle/evaluate` loop | Это обязательный current skill-протокол, а не Rust scheduler hook. Смена Worker остаётся новым Sol-решением, а не скрытым provider fallback. Запись опыта сама не активирует урок и не меняет routing/policy/prompt; H00 durable transport не доказан |
 | Delegate Opus | Реализованный TypeScript/MCP legacy compatibility adapter; bounded exact `claude-opus-5` planning/challenge через Claude.ai Max работает | H00 durable disconnect/reconnect transport не доказан; bridge не является Worker route и не получает auto-merge/push/PR/deploy authority |
 | Worker route adapters | Живыми canary подтверждены Codex CLI `0.148.0` → `gpt-5.6-luna`/max, DSH RC7 → `deepseek-v4-flash`/max и OpenCode CLI `1.18.23` → Zen `muse-spark-1.2-contributor-free`/xhigh. Все три сохранили exact identity; Flash и Muse доказали последовательные `ponytail`/`orch-worker`. Ox Alpha сохранён только как историческое evidence и отключён для новых задач | Luna остаётся read-only. Flash — плоский Worker без nested delegation. Muse принимает только явно публичные данные: каталог сейчас показывает нулевую цену, но prompts и completions могут обучать будущие модели Meta, а бесплатность не считается вечной. Live calls не повторяются обычным repository gate |
 | Worker Orchestration | Accepted v4 Product Alignment/IA-0001–0003; Session Command Center Preview; один accepted real P00 repeat с проверенным локальным commit и Closure; повторяемая Rust-команда `orch p00`; Understanding/skill preflight, durable OpenCode success, typed incomplete-output и zero-delivery receipts, trusted local Git-stage provenance и guarded offline Critic corpus | Разрешены только bounded P00 proof components. `orch p00` связывает `plan → prepare → status → finalize`, но не выполняет Product Alignment, model dispatch, Worker/Critic work или Sol adjudication. Node snapshot/source epoch и Python checkpoint/Git stage остаются digest-bound `bootstrap_external` adapters. H00/H1, полный Git Autopilot, deploy и GEPA promotion не реализованы; P00 не удовлетворяет H00/S00–S10 |
@@ -253,11 +253,18 @@ Modernized PDL Approach for Ada Software Development
 Простыми словами, Orch больше не выбрасывает неудачную делегацию из истории.
 Пустой ответ, неверный JSON, потерянный обязательный skill и validator rejection
 становятся отклонённой попыткой с receipt, а не «несостоявшимся агентом».
-Перед похожим заданием selector может вернуть до трёх уже разрешённых Sol
-Candidate Lessons. `delegation_cycle.py prepare` связывает selection, packet,
-exact route, байты staged `SKILL.md` и принятый UnderstandingReceipt в один
-`PreparedDelegation`; `settle` принимает только совпадающий AttemptReceipt и
-Sol-authored verdict и идемпотентно пишет observation.
+Перед похожим заданием selector находит все разрешённые Sol Candidate Lessons
+из точной области задачи. Если их не больше трёх, он включает каждый. Если их
+четыре или больше, `delegation_cycle.py prepare` возвращает проверяемую
+`PreparationBlocked`, не создаёт Brief и не запускает Worker. Так ограничение
+контекста больше не заставляет систему молча повторять известную ошибку.
+
+При готовой подготовке `delegation_cycle.py prepare` связывает selection,
+packet, exact route, байты staged `SKILL.md` и принятый UnderstandingReceipt в
+один `PreparedDelegation`; `settle` принимает только совпадающий AttemptReceipt
+и Sol-authored verdict и идемпотентно пишет observation. Список реально
+применённых lesson ID/version берётся из проверенного `PreparedDelegation`, а
+не из отчёта Worker.
 
 Польза для пользователя — меньше повторяющихся ошибок и меньше тихих подмен:
 урок из другого проекта или Harness release не попадёт в Brief, а изменение
@@ -279,9 +286,19 @@ release, expiry или новое контрдоказательство пом�
 затронутое действие до замены или повторного доказательства.
 
 Лимит три — временная H0-граница для размера prompt, конфликтов и понятной
-атрибуции. Будущий selector должен возвращать динамическое `N`: добавлять
-уроки, пока хватает byte/token budget и ожидаемая добавочная польза выше цены
-контекста и взаимодействия.
+атрибуции. Сейчас превышение лимита останавливает только конкретный packet и
+оставляет Sol три безопасных действия: объединить повторяемое правило в
+машинную проверку, сузить область уроков или разделить задачу.
+
+Будущее динамическое `N` относится только к дополнительным экспериментальным
+улучшениям. Обязательные машинные проверки и уже проверенные обычные правила не
+участвуют в этой экономии контекста. Если они не помещаются или конфликтуют,
+packet останавливается.
+
+Команда `evaluate-lessons` показывает, отделяется ли доказанная исходная ошибка
+от пользы lesson на независимых последующих попытках. Она предлагает Sol
+`keep`, `narrow`, `retire` или `guard_candidate`, но сама ничего не включает,
+не отключает и не продлевает.
 
 Git Autopilot сейчас ничего не ждёт от пользователя. Реализованный P00 умеет
 закончить только проверенным локальным commit. Push, PR, merge и deploy относятся
@@ -305,13 +322,15 @@ authority уже была отдельно выдана и использова�
 - Механизм обучения по делегированию:
   [delegation_ledger.py](plugins/deepseek-harness-orchestrator/scripts/delegation_ledger.py)
   атомарно записывает все рассмотренные Sol попытки, включая пустые и
-  отклонённые, хранит Sol-owned registry и выбирает до трёх
-  selection-eligible Candidate Lesson trials для нового Brief;
+  отклонённые, хранит Sol-owned registry и либо выбирает все (до трёх)
+  применимые Candidate Lesson trials, либо возвращает
+  `lesson_capacity_conflict` без Brief;
   [delegation_cycle.py](plugins/deepseek-harness-orchestrator/scripts/delegation_cycle.py)
   digest-ами связывает selector receipt, packet, staged skills, Understanding,
   exact route и settlement. Только `delegation_ledger.py` предоставляет
-  Sol-only lifecycle CLI `activate/select/deactivate`; cycle wrapper имеет лишь
-  `prepare/settle` и сам не активирует уроки;
+  Sol-only lifecycle CLI `activate/select/deactivate` и read-only
+  `evaluate-lessons`; cycle wrapper имеет лишь `prepare/settle` и сам не
+  активирует уроки;
   [delegation_confidence.py](plugins/deepseek-harness-orchestrator/scripts/delegation_confidence.py)
   валидирует и сравнивает локальный JSONL-журнал. Journal/registry являются
   project/policy-scoped runtime state и не хранятся в репозитории. Старые

@@ -117,16 +117,22 @@ project/session view → user intent → plain-language recognized Product Align
 нормативный H1 `WorkPacket` ниже. Его provider-neutral
 `delegation_cycle.py prepare` вызывает namespaced selector, добавляет только
 выбранные Candidate Lessons, компилирует Brief и создаёт
-`LessonSelectionReceipt` + `PreparedDelegation`. Digests связывают весь
-selection receipt, resolved input, actual staged `SKILL.md` bytes, exact
-route/manifest и принятый UnderstandingReceipt для execution. Optional
+`LessonSelectionReceipt` + `PreparedDelegation`. Selector v2 выбирает все
+применимые lessons при количестве до трёх. Четыре и более возвращают
+`PreparationBlocked`/exit 3 без Brief и AttemptReceipt; silent `cap` exclusion
+запрещён. Digests связывают весь selection receipt, resolved input, actual
+staged `SKILL.md` bytes, exact route/manifest и принятый UnderstandingReceipt
+для execution. Optional
 `boundary_contracts` передают только stable contract ID, relation, evidence
 handle и frozen consumer oracle; internal task их не добавляет.
 
 `settle` проверяет PreparedDelegation, AttemptReceipt и Sol event, сохраняет
 включая rejected/zero-delivery attempt и допускает только идемпотентный replay
-той же попытки. Rework/fallback всегда использует fresh selector, prepare и
-session. Wrapper не активирует lessons и не запускает fallback. Это
+той же попытки. Он сам выводит exact applied lesson ID/version из проверенного
+PreparedDelegation; direct event не может заявить attribution. Read-only
+`evaluate-lessons` предлагает Sol `keep | narrow | retire | guard_candidate`,
+но не меняет registry. Rework/fallback всегда использует fresh selector,
+prepare и session. Wrapper не активирует lessons и не запускает fallback. Это
 single-user host/skill authority: registry `active` означает bounded Candidate
 Lesson trial, не H1 Active Policy/GEPA. H0 JSONL/registry позже импортируются в
 E8/S08 как `bootstrap_external` с исходными digests/namespaces; cutover одной

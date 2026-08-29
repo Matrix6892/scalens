@@ -608,12 +608,15 @@ routes/topologies исследуются отдельно; основную по
 Текущий Orch уже реализует ограниченный предшественник этой цепочки. Его
 локальный skill-протокол явно выполняет `record → select → prepare Brief →
 AttemptReceipt → Sol verdict → settle`: сохраняет и хорошие, и пустые, и
-отклонённые попытки; перед похожей делегацией выбирает до трёх Candidate
-Lessons только из того же deployment/owner/project/policy и exact
-model/harness-release scope; затем digest-ами связывает selection, packet,
-staged skills, принятый UnderstandingReceipt, exact route и AttemptReceipt.
-Это помогает не терять ошибки и не подмешивать чужой опыт. Запись ничего не
-активирует. Статус `active` в текущем JSON registry означает лишь
+отклонённые попытки; перед похожей делегацией находит все Candidate Lessons
+только из того же deployment/owner/project/policy и exact
+model/harness-release scope. До трёх применимых lessons включаются все. При
+четырёх и более подготовка сохраняет `PreparationBlocked`, не создаёт Brief и
+не запускает Worker. Затем готовая ветка digest-ами связывает selection,
+packet, staged skills, принятый UnderstandingReceipt, exact route и
+AttemptReceipt. Это помогает не терять ошибки, не подмешивать чужой опыт и не
+отбрасывать известную ошибку ради лимита. Запись ничего не активирует. Статус
+`active` в текущем JSON registry означает лишь
 selection-eligible bounded Candidate Lesson trial — не Validated Lesson, не
 Active Policy, не routing promotion и не GEPA. Enforcement пока принадлежит
 single-user host/skill protocol, а не H1 scheduler или Rust `AccessContext`.
@@ -631,17 +634,30 @@ single-user host/skill protocol, а не H1 scheduler или Rust `AccessContext
 обязательным только для детерминированного правила безопасности или
 корректности с counter-probe; предпочтение по стилю guard-ом быть не может.
 
+Текущий `settle` добавляет lesson ID/version в observation только из
+проверенного `PreparedDelegation`. Старые observations без такой атрибуции
+остаются историей ошибки, но не доказывают пользу конкретного lesson.
+Read-only `evaluate-lessons` сравнивает независимые атрибутированные попытки,
+counterevidence и staleness и предлагает `keep | narrow | retire |
+guard_candidate`. Только Sol может отдельно изменить lifecycle.
+
 `stale` является вычисляемым признаком, а не шестым состоянием. Expiry, новое
 counterevidence или смена зависимого model/harness/skill/Brief/toolchain release
 останавливает выбор обычного lesson до revalidation. Для safety guard stale
 блокирует затронутую операцию до атомарной замены или повторного доказательства,
 поэтому защита не исчезает молча.
 
-Текущий selector ограничен тремя lessons как H0 safety cap. В S08 число должно
-стать динамическим: request задаёт byte/token budget, selector отбрасывает
-conflicts и stale candidates, а затем добавляет lessons, пока ожидаемая
-добавочная польза выше цены контекста и взаимодействия. Поэтому `N` становится
-результатом evidence и budget, а не глобальной константой.
+Текущий H0 допускает до трёх применимых lessons в одном Brief. Превышение
+лимита блокирует packet с `lesson_capacity_conflict`; четвёртый lesson больше
+не исключается молча. Sol может объединить повторяемое правило в машинный
+guard, сузить scope или разделить задачу.
+
+В S08 динамическое `N` применяется только к экспериментальным улучшениям:
+request задаёт byte/token budget, selector отбрасывает conflicts и stale
+candidates, а затем добавляет optional lessons, пока ожидаемая добавочная
+польза выше цены контекста и взаимодействия. Обязательные guards и проверенные
+обычные правила не входят в `N`; нехватка места или конфликт останавливают
+packet. Поэтому экономия context не отменяет уже доказанное обязательство.
 
 Память имеет три уровня:
 
@@ -1129,7 +1145,7 @@ abstraction или property suite и может удалить ceremony. Для 
 
 | Состояние | Что уже получает пользователь | Что сознательно ещё не обещаем | Почему архитектура не упирается в потолок |
 | --- | --- | --- | --- |
-| **Сейчас: accepted v4 + bounded P00/current-Orch proofs** | Accepted IA-0001–0003, Session Command Center Preview, accepted real repeat через bounded `orch p00` с проверенным локальным commit и Closure, evidence/review/local-Git contracts и namespaced current-Orch `record/select/prepare/settle` seam с explicit Sol activation только для bounded Candidate Lesson trials | Product Alignment/model/Critic/Sol stages остаются внешними; Rust scheduler enforcement, H00/H1 runtime, полный S08 lifecycle `Validated Lesson → Active Policy`, GEPA/routing promotion, Git Autopilot и deploy не реализованы; P00/current seam не удовлетворяют S00–S10 | Current bootstrap receipts сохраняют digest/namespace provenance для будущего import; H1 заменяет, а не дублирует H0 activation authority |
+| **Сейчас: accepted v4 + bounded P00/current-Orch proofs** | Accepted IA-0001–0003, Session Command Center Preview, accepted real repeat через bounded `orch p00` с проверенным локальным commit и Closure, evidence/review/local-Git contracts и namespaced current-Orch `record/select/prepare/settle/evaluate` seam с explicit Sol activation только для bounded Candidate Lesson trials | Product Alignment/model/Critic/Sol stages остаются внешними; Rust scheduler enforcement, H00/H1 runtime, полный S08 lifecycle `Validated Lesson → Active Policy`, GEPA/routing promotion, Git Autopilot и deploy не реализованы; P00/current seam не удовлетворяют S00–S10 | Current bootstrap receipts сохраняют digest/namespace provenance для будущего import; H1 заменяет, а не дублирует H0 activation authority |
 | **MVP: session-aware local closed loop** | Один local user/project получает session/workstream command center → deliberate alignment → plan → walking skeleton/contracts → project baseline/Context Capsule → Workers → critique/Sol → Git/preview/undo → closure/learning evidence | Cloud/team/mobile sync, production deploy, cross-project learning, автоматический rewrite frameworks | Project, Session, Intent, Context, model, harness, Cell, Skill, EvidenceStore, Effect и Policy Laboratory seams сменны; session registry не зависит от одного provider |
 | **Надёжный self-service local product** | Самостоятельные установка/обновление/recovery, несколько изолированных проектов, incremental audits, richer activity/economics/search UI, больше доказанных routes | Общая память команды и скрытая отправка evidence в cloud | Project/tenant/policy namespaces уже существуют; новые adapters/candidates не меняют Plan/Brief/Acceptance |
 | **Team product** | Авторизованная общая работа, tenant isolation, encryption/keys, роли, audit, retention/delete/export, optional явное cross-project learning | Автоматический обмен приватными уроками и authority у optimizer | Local backend заменяется deployment/storage adapter; старые artifacts мигрируются versioned, а local mode остаётся поддержан |

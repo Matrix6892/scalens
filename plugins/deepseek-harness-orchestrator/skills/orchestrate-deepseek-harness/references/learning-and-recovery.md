@@ -16,6 +16,18 @@ holdout, version, expiry and rollback. Recording an attempt never activates a
 lesson. Expired, inactive, cross-namespace or scope-mismatched lessons are not
 selected.
 
+Selection first computes every applicable active lesson. Zero to three are all
+included. Four or more return a schema-v2 `LessonSelectionReceipt` with
+`status: blocked`, the complete ordered applicable identity/evidence list and
+`lesson_capacity_conflict`. `prepare` then emits `PreparationBlocked`, creates
+no Brief or AttemptReceipt, and exits with code 3. The block is pre-dispatch
+evidence, not a rejected Worker attempt.
+
+`settle` derives the applied lesson IDs and versions from the validated
+`PreparedDelegation`; a Worker or direct ledger writer cannot claim them.
+Historical events without this attribution remain readable, but do not count
+as evidence for or against a particular lesson's benefit.
+
 H0 has only `active` and `inactive`. Here `active` means a Sol-approved trial,
 not a mandatory rule. The stronger lifecycle below belongs to future S08/H1
 and must not be inferred as implemented runtime behavior.
@@ -60,15 +72,33 @@ Sol records `keep | narrow | retire`; no lesson extends its own expiry.
 
 ## Dynamic lesson selection
 
-Replace a fixed count only after a comparable holdout shows value. The request
-should carry a `lesson_context_budget_bytes` and optional hard emergency cap.
-The selector filters exact scope and freshness, removes conflicts, ranks by
+Dynamic `N` is only for optional experimental improvements. Mandatory machine
+guards are outside `N`. A validated ordinary rule also cannot be discarded to
+save context. When mandatory rules do not fit or conflict, the selector stops
+the packet and proposes consolidation, scope narrowing or task splitting.
+
+Replace the current fixed experimental count only after a comparable holdout
+shows value. The request should carry a `lesson_context_budget_bytes` and
+optional hard emergency cap. After mandatory coverage, the selector filters
+experimental lessons by exact scope and freshness, removes conflicts, ranks by
 expected downstream benefit minus context/interaction cost, and greedily adds
-lessons while marginal value stays positive and the byte budget remains.
+them while marginal value stays positive and the byte budget remains.
 
 The receipt records the budget, each inclusion/exclusion reason and the ordered
 set digest. The result may contain zero, one or several lessons. Count is an
 output of the budget and evidence, not a routing constant.
+
+## Evaluation report
+
+`delegation_ledger.py evaluate-lessons` is a read-only decision aid. For each
+registry lesson it reports the Sol-owned source-error evidence, distinct
+attributed attempts, outcomes with and without the lesson, counterevidence,
+expiry/dependency drift and a possible deterministic-guard replacement.
+
+The recommendation vocabulary is `keep | narrow | retire | guard_candidate`.
+The command cannot activate, deactivate or extend a lesson, and an expired or
+dependency-stale lesson cannot receive `guard_candidate`. Sol reviews the
+evidence and performs any lifecycle change separately.
 
 ## Rework
 

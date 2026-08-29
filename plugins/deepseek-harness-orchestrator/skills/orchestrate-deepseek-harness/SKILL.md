@@ -31,9 +31,12 @@ the versioned manifest, not model folklore, owns their current role.
 3. **Prepare the delegation.** Call `../../scripts/delegation_cycle.py prepare`
    with the source packet, four semantic namespaces, exact runtime route,
    frozen manifest and staged skills root. The command calls the selector,
-   copies only selected Candidate Lessons and compiles the Brief. This step is
-   complete when the `PreparedDelegation` digest validates against the exact
-   packet, route, selection receipt and staged `SKILL.md` bytes.
+   copies every applicable active Candidate Lesson and compiles the Brief. If
+   more than three apply, it emits `PreparationBlocked`, returns exit code 3
+   and creates neither Brief nor AttemptReceipt. This step is complete when a
+   `PreparedDelegation` digest validates against the exact packet, route,
+   selection receipt and staged `SKILL.md` bytes, or the typed block is handed
+   back to Sol for narrowing, merging a guard or splitting the packet.
 4. **Check understanding when risk requires it.** A new task family, prior
    misunderstanding, interdisciplinary work, medical or business meaning,
    external effect, or supplied boundary needs an `UnderstandingReceipt`.
@@ -120,11 +123,22 @@ Lesson trial.” It does not mean validated, mandatory, routing-changing or H1
 Active Policy. Activation and deactivation are explicit Sol-only operations;
 `prepare` and `settle` expose neither.
 
-The current selector returns at most three lessons. Three is a conservative H0
-cap for prompt size, conflicts and causal attribution, not a proven optimum.
-The future selector should choose a dynamic number under a byte/token budget
-and stop when the next lesson's expected marginal value no longer pays for its
-context and interaction cost.
+The current selector never silently drops an applicable active lesson. It
+selects all when zero to three apply. Four or more produce
+`lesson_capacity_conflict` before dispatch because a known applicable failure
+must be covered by its lesson, a machine guard, or a stopped packet.
+
+`evaluate-lessons` reads the exact scoped registry and ledger without changing
+either. It reports source-error evidence, independent attributed attempts,
+outcomes with and without each lesson, counterevidence, staleness and whether a
+deterministic guard may replace prose. Its `keep | narrow | retire |
+guard_candidate` output is advice to Sol, never activation or expiry extension.
+
+Future dynamic `N` applies only to optional experimental improvements. A
+validated ordinary rule and a deterministic safety/correctness guard do not
+compete for that budget and cannot be omitted to save context. If mandatory
+coverage does not fit or conflicts, selection stops the packet and asks Sol to
+merge rules, narrow their scope or split the work.
 
 One fresh rebrief is allowed for the same packet. A second mismatch stops only
 that packet because repeated prompt repair is evidence that the packet, route

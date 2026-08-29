@@ -99,12 +99,21 @@ Route/Packet/Capsule/Request/Attempt/Value records, а не новым серв�
 
 Текущий enforceable цикл использует два bootstrap artifacts:
 
-- **LessonSelectionReceipt** связывает normalized deployment/owner/project/
+- **LessonSelectionReceipt v2** связывает normalized deployment/owner/project/
   policy namespace, task family и exact provider/model/harness release/
-  reasoning/agent-mode/runtime-host route request с максимум тремя Candidate
-  Lessons, их IDs/evidence handles, exclusions, bounded-mechanism flags,
-  `request_digest` и digest всего receipt. Lesson prose в resolved input обязан
-  совпадать с receipt байт-в-байт.
+  reasoning/agent-mode/runtime-host route request со `status: ready | blocked`,
+  полным ordered `applicable` list, selected IDs/versions/evidence handles,
+  exclusions, optional blocking reason, bounded-mechanism flags,
+  `request_digest` и digest всего receipt. При `ready` каждый применимый lesson
+  выбран; lesson prose в resolved input совпадает с receipt байт-в-байт. При
+  количестве больше трёх receipt имеет `status: blocked`, пустые selected/prose
+  lists и `lesson_capacity_conflict`; причина `cap` в exclusions запрещена.
+  Новые `prepare` создают только v2; settlement продолжает dual-read старых v1
+  receipts и PreparedDelegation без переписывания runtime history.
+- **PreparationBlocked** связывает source input ID/digest, blocked
+  LessonSelectionReceipt, exact route identity и route-manifest digest. Он
+  создаётся до Brief/AttemptReceipt, печатается CLI и завершает `prepare` кодом
+  3; это не Worker attempt и не ledger event.
 - **PreparedDelegation** связывает resolved input, полный selection receipt,
   compiled `orch-brief-v2`, exact route/manifest identity, SHA-256 фактических
   staged `SKILL.md` bytes и, для execution, digest принятого
@@ -120,13 +129,22 @@ Sol-authored event, записывает accepted/rejected/zero-delivery attempt
 только одну уникальную попытку; rework/fallback требует fresh selector,
 prepare и session. Wrapper не предоставляет activation/deactivation.
 
-Три lessons — временный H0 safety cap, который ограничивает размер Brief,
-взаимные конфликты и неоднозначность attribution. Он не является найденным
-оптимумом. S08 заменяет count-константу на Sol-frozen
-`lesson_context_budget_bytes`: selector после scope/freshness/conflict filters
-добавляет lesson только пока его ожидаемая marginal value положительна и
-помещается в budget. Receipt фиксирует budget и причину каждого
-include/exclude; `N` становится результатом selection.
+Во время `settle` bootstrap event получает `lesson_application` с exact
+selection digest и lesson ID/version, выведенными только из проверенного
+PreparedDelegation. Direct `record` отвергает caller-supplied attribution.
+Historical events без `lesson_application` читаются, но evaluator не использует
+их как causal evidence конкретного lesson. `evaluate-lessons` читает exact
+registry/ledger scope и возвращает non-mutating `keep | narrow | retire |
+guard_candidate`; stale lesson не может получить guard recommendation.
+
+Три lessons — временная H0 вместимость Brief, а не основание отбросить
+четвёртое известное правило. До трёх применимых active trials включаются все;
+превышение блокирует packet. S08 вводит Sol-frozen
+`lesson_context_budget_bytes` только для optional experimental improvements.
+Mandatory guards и validated ordinary rules находятся вне `N`. Если их
+невозможно совместить, selector возвращает typed block и предлагает merge,
+scope narrowing или packet split. Receipt фиксирует budget и причину каждого
+include/exclude; динамическое `N` никогда не ослабляет обязательное покрытие.
 
 Authority H0 — честная **single-user host/skill authority**. Registry status
 `active` означает только selection-eligible bounded Candidate Lesson trial, а
@@ -1501,7 +1519,7 @@ distribution и затем неизменяемы внутри experiment versio
 
 | Horizon | Что реально работает | Что остаётся выключено | Exit evidence |
 | --- | --- | --- | --- |
-| **H0 — Accepted spine + current Preview/P00/learning proofs (сейчас)** | Accepted v4/IA-0001–0003, ADR, current Orch substrate, Session Command Center Preview, accepted real repeat через bounded `orch p00`, P00 evidence/review/local-Git contracts и namespaced current-Orch `record/select/prepare/settle` seam с bounded Candidate Lesson trials | Durable H00 transport, autonomous model/Worker execution inside `orch p00`, Rust scheduler/AccessContext, full S08 lifecycle/Active Policy/GEPA/routing promotion, full Git Autopilot and deploy | P00 repeat и current learning gates приняты; Product Alignment/model/Critic/Sol stages остаются внешними, H1 требует отдельной authority, а bootstrap proofs не заменяют H00/S00–S10 |
+| **H0 — Accepted spine + current Preview/P00/learning proofs (сейчас)** | Accepted v4/IA-0001–0003, ADR, current Orch substrate, Session Command Center Preview, accepted real repeat через bounded `orch p00`, P00 evidence/review/local-Git contracts и namespaced current-Orch `record/select/prepare/settle/evaluate` seam с bounded Candidate Lesson trials | Durable H00 transport, autonomous model/Worker execution inside `orch p00`, Rust scheduler/AccessContext, full S08 lifecycle/Active Policy/GEPA/routing promotion, full Git Autopilot and deploy | P00 repeat и current learning gates приняты; Product Alignment/model/Critic/Sol stages остаются внешними, H1 требует отдельной authority, а bootstrap proofs не заменяют H00/S00–S10 |
 | **H1 — Session-aware local closed-loop MVP** | Ранний Delegate Opus hardening; один local user/project with Workstream/Session command center; две exact heterogeneous E0-proven routes без навечно закреплённых model roles; accepted plan; Context Capsule; Shell + Cell; tests + heterogeneous Critic + Sol; journal; integration; Git/PR + disposable preview; closure/project memory; namespaced Archive; terminal GEPA decision | Cloud/team/mobile sync, cross-project learning, production deploy, automatic Sol rotation, universal harness, automatic framework ports | E3 + H00, E10 + S00, S01–S10 and required E0–E2/E4–E9; Battleship external pilot; Quality/fitness/session lifecycle contracts pass; no zero-tolerance event; one complete Economics/Architecture Return Review |
 | **H2 — Reliable local product** | Installer/upgrades/migrations; several project namespaces without shared learning; richer search/activity/economics UI; proven additional adapters/task families; adaptive but bounded policies and recovery | Organization tenancy and implicit cross-project learning; unproven production effects | Repeated real-user cohorts, archive/delete/recovery drills, release revalidation, positive mechanism records and support burden within budget |
 | **H3 — Team product** | Authenticated multi-user deployment adapter, tenant-isolated storage/keys, roles/audit/export/deletion, policy namespaces, optional explicit cross-project cohorts, multi-host scheduling and separately approved production effect adapters | Default sharing of private evidence, optimizer authority, automatic unsafe convergence | Threat model, tenant isolation and deletion proofs, migration rehearsal, admin/user product decisions and per-adapter compensation gates |

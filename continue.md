@@ -48,11 +48,17 @@ evidence instead of staying in this always-read handoff.
 
 ## Current learning boundary
 
-- `delegation_cycle.py prepare` selects up to three active scoped Candidate
-  Lessons and binds selection, packet, exact route, staged skill bytes and the
-  accepted UnderstandingReceipt.
+- `delegation_cycle.py prepare` selects every active scoped Candidate Lesson
+  when at most three apply and binds selection, packet, exact route, staged
+  skill bytes and the accepted UnderstandingReceipt.
+- Four or more applicable lessons produce `PreparationBlocked` with
+  `lesson_capacity_conflict`, no Brief/AttemptReceipt and CLI exit code 3.
 - `settle` records every considered attempt, including empty output, invalid
-  machine data, missing skills and validator rejection.
+  machine data, missing skills and validator rejection. It derives exact
+  lesson ID/version attribution from the validated PreparedDelegation.
+- `evaluate-lessons` is read-only. It reports source evidence, independent
+  attributed outcomes, counterevidence, staleness and guard candidates without
+  changing activation, expiry, routing or policy.
 - Current registry `active` means only “eligible for a bounded trial.” It does
   not mean validated, mandatory, routing-changing or H1 Active Policy.
 - Activation needs two distinct logical packet/final receipt identities, exact
@@ -73,9 +79,9 @@ evidence instead of staying in this always-read handoff.
 - `stale` is a computed flag. Release drift, expiry, counterevidence or
   quality/cost degradation stops an ordinary lesson until revalidation; a stale
   safety guard blocks the affected operation until replacement or re-proof.
-- The current fixed cap of three is a bounded H0 choice. Future selection uses
-  a byte/token budget and positive marginal value, so `N` is an output rather
-  than a global constant.
+- The current capacity of three never silently excludes a fourth applicable
+  lesson. Future dynamic `N` applies only to optional experiments; mandatory
+  guards and validated ordinary rules stay outside the context economy.
 
 ## Git Autopilot boundary
 
@@ -90,8 +96,8 @@ Passed on 2026-08-29:
 
 - active skill link check;
 - 47 confidence checks;
-- 33 ledger/selector tests;
-- 11 prepare/settle flow tests;
+- 36 ledger/selector/evaluator tests;
+- 14 prepare/blocked/settle flow tests;
 - 78 Brief/Understanding/Attempt checks;
 - 10 route fallback tests;
 - profile and skill validators;
