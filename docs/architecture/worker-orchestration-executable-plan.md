@@ -1363,7 +1363,7 @@ is not value.
 | **Hermes / Pi / native OpenCode / native Codex** | Competing exact execution harnesses and capability fixtures | E0, E1, E6 | No universal harness winner or silent fallback |
 | **nono / Apple container / Lima / Tart** | Tiered Shell/Cell backends selected by proven properties | E1, S02, T12 | No label-as-proof or bearer credential in Cell |
 | **Agent Skills / SkillSpec family** | Portable authoring/validation inputs behind immutable Skill Capsule | S07 | No mutable global skill install in Worker run |
-| **GSD / Spec Kit / OpenSpec / Aider architect-editor** | Planning/checking/slicing behavior references | S01, S08, T13 | No universal ceremony or second policy authority |
+| **Phase-based research/plan/check workflows / Spec Kit / OpenSpec / Aider architect-editor** | Planning/checking/slicing behavior references | S01, S08, T13 | No universal ceremony or second policy authority |
 | **proptest / QuickCheck / Bolero / cargo-mutants ecosystem** | Candidate Rust generators, shrinking, fuzz/model and selective mutation fixtures; exact combination chosen by compatibility and defect-yield evidence | E2, S00–S10 | No required framework stack, generated-case quota or mutation score as outcome |
 
 ## 14. Definition of a grabbable next task

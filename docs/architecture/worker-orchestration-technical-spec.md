@@ -750,8 +750,8 @@ published contracts соседних contexts и писать explicitly named m
 Identity/State Kernel artifacts. Semantic write во второй business context
 требует отдельный ordered slice. Это не разрешение создавать crate на каждый
 context: physical boundary появляется только по Architecture Return.
-Принципы GSD plan/checker и Decompose into Slices используются как reference
-для research → plan → independent check, coverage, DAG и demoability. Их
+Принципы research → plan → independent check и dependency-aware slicing
+используются как reference для coverage, DAG и demoability. Их
 фиксированные microsteps, обязательные частые commits и пользовательский quiz
 не копируются как universal ceremony.
 
@@ -1010,7 +1010,7 @@ active Capsules, а receipt доказывает activation.
 | **RTK** | Shell/evidence edge после successful benchmark конкретного filter class | Не Skill Capsule и не prompt. Это default-on `EvidenceCompressionAdapter` только для promoted command classes; raw output/exit stay canonical and failure returns raw. До S03 real heterogeneous quality loop любые S02/E4 records только shadow/fixture evidence и не могут promote. |
 | **Planning Intent diagnostics** | Всегда до Sol planning | Нативная versioned Planning Policy, seeded идеями Prompt Master; не дополнительный каталоговый skill в каждом run. |
 | **Adaptive grilling** | Planning Intent Builder до acceptance Plan Artifact | Выявляет только настоящие unresolved product choices и заканчивается user-readable development-ready document. Не спрашивает то, что можно доказать из repository/capability evidence, и не превращает простой task в обязательное интервью. |
-| **Plan checker и slicing discipline** | Всегда в Planning Gate; дополнительный model checker адаптивно | Borrowed behavior из GSD и Decompose into Slices, а не обязательная внешняя runtime dependency. |
+| **Plan checker и slicing discipline** | Всегда в Planning Gate; дополнительный model checker адаптивно | Borrowed behavior из phase-based research/plan/check и dependency-aware slicing, а не обязательная внешняя runtime dependency. |
 | **Delegate Opus** | Опциональный strong planning/challenge module | Host-bound skill, доступен только Sol-compatible surface; правильно отклоняется для Luna/Flash Builder и Peer Critic. |
 | **Guardrail skills из davidondrej/skills** | Fixture/evidence layer | Dangerous-command corpus, handoff fields, read-only audit discipline и weakest-model testing входят в conformance suite. Regex hook никогда не считается sandbox или authorization. |
 
@@ -1308,7 +1308,7 @@ capability просто отсутствует.
 | Native Codex | First Luna candidate | Structured output, JSONL, sessions, skills, subagents и sandbox controls; subscription/model/safety attestation остаётся E0/E1 gate |
 | AOrchestra / LLMRouter / OpenFugu / MTRouter | Complete-plan, decomposition, routing и benchmark fixtures | Borrow `Instruction × Context × Tools × Model`, oracle-headroom и budget-aware evaluation; не импортировать API-oriented planner/router stack или его authority |
 | ParetoBandit | Pinned offline/shadow slice-route ranker after frozen all-arm evidence | Useful budget pacing, forgetting и hot registry; API-dollar live exploration не моделирует subscription quota и не получает live authority |
-| GSD / Spec Kit / OpenSpec / Aider architect-editor | Planning behavior references | Borrow artifact/checker/split patterns, не импортировать fixed ceremony |
+| Phase-based research/plan/check workflows / Spec Kit / OpenSpec / Aider architect-editor | Planning behavior references | Borrow artifact/checker/split patterns, не импортировать fixed ceremony |
 | GEPA | Pinned Python offline sidecar | Максимальная prompt/policy optimization value без Python live authority |
 | ACE | Memory semantics и optional later offline experiment | Useful Generator/Reflector/Curator deltas; online curator слишком авторитетен |
 | RTK | Pinned adapter benchmark, затем promoted filter classes | Богатый Rust filter/test corpus; global hooks, fail-open и lossy raw retention не подходят |
