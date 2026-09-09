@@ -299,7 +299,8 @@ needed. Optional `--cache-bytes N`, `--disk-reserve-bytes N` and
 `--job-headroom-bytes N` set an explicit operation budget. Both print accounting
 and exit 3 when blocked. Logical cache bytes and measured free disk stay
 separate. An in-scope entry whose size cannot be read blocks admission on its
-own, independently of its cache class, because an unmeasured directory is never
+own, independently of its cache class, except a refused symlink whose target
+is deliberately not followed. An unmeasured ordinary directory is never
 counted as zero, while an absent one is a known zero and unreadable free space
 blocks the same way. Blocking is not a statement about ownership: an already
 owned cell may report an unknown size and still stay owned, preserved and
@@ -325,8 +326,16 @@ scalens storage cells enforce --store-root DIR --source-root DIR
 
 Optional `--cell-root DIR` protects the requesting cell. The same three byte
 budget flags are supported. New cells record ownership before any Cargo command
-or qualification build. Cargo may not mark a precreated target, so the controller
-tags only an empty proven build surface after recording ownership. Existing
+is dispatched. Marker initialization precedes publication of that ownership:
+a failed start rolls back only its own markers and preserves the previous
+terminal record or its absence. A marker-only legacy directory is still
+nonempty and cannot be adopted. Unreadable subtrees become named unknown plan
+entries and block admission plus cleanup. Collection preserves the directory;
+for nonstandard cache names it also retains the existing exact marker so later
+build payload remains discoverable and accounted for.
+
+Cargo may not mark a precreated target, so the controller initializes only empty,
+proven build surfaces before dispatching Cargo or qualification builds. Existing
 unmarked content is never adopted. DSH launch plans and Luna write environments
 set `CARGO_INCREMENTAL=0`, `CARGO_PROFILE_DEV_DEBUG=0` and
 `CARGO_PROFILE_TEST_DEBUG=0`.

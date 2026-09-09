@@ -51,8 +51,16 @@ fn atomic(path: &Path, value: &Value) -> Result<()> {
         .sync_all()
         .map_err(io)
 }
+/// Read one durable record, naming the exact local file when it cannot be read.
+///
+/// A corrupt record is reported with its path and left exactly as it is: it is
+/// never deleted, repaired, adopted or retried here, and the caller that hit it
+/// keeps refusing the work it was asked to admit.
 fn read(path: &Path) -> Result<Value> {
-    serde_json::from_slice(&fs::read(path).map_err(io)?).map_err(io)
+    let bytes =
+        fs::read(path).map_err(|cause| io(format!("{} is unreadable: {cause}", path.display())))?;
+    serde_json::from_slice(&bytes)
+        .map_err(|cause| io(format!("{} is not readable JSON: {cause}", path.display())))
 }
 fn lock(path: &Path) -> Result<File> {
     let f = OpenOptions::new()

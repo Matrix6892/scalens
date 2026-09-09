@@ -259,7 +259,7 @@ the file to edit once Root verifies each:
 - clean pinned Harness qualification for the exact beta Flash route —
   `references/route-policy.md`, section "Cheap route admission", and the
   manifest entry `dsh-flash-beta-native`;
-- release gate rerun and desktop refresh — Root-owned `../../../../continue.md`;
+- desktop session refresh — Root-owned `../../../../continue.md`;
 
 Do not overlap waves. Stop on unknown authority or effects, quality regression,
 unsafe machine load, a growing review backlog, two no-value waves or fourteen

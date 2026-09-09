@@ -28,7 +28,7 @@
 //! collection.
 
 use std::fs::{self, File, OpenOptions};
-use std::io::Read;
+use std::io::{Read, Write};
 use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -91,6 +91,9 @@ const TERMINAL: &str = "terminal";
 /// Cargo's own directory name. A directory with this name is reported even when
 /// it carries no marker, so an unknown build location stays visible.
 const BUILD_DIR: &str = "target";
+/// Cargo's own cache tag file. It is the *only* evidence that makes a build
+/// location outside [`BUILD_DIR`] discoverable at all.
+const CACHE_TAG: &str = "CACHEDIR.TAG";
 
 /// One admission request for one cell store.
 ///
@@ -119,6 +122,15 @@ pub struct CellActivity {
     session: String,
     // The lock is released when this guard is dropped.
     _lock: File,
+}
+
+impl Drop for CellActivity {
+    fn drop(&mut self) {
+        // Closing only this descriptor can leave flock held by a concurrent
+        // fork until its child reaches exec. Release this completed dispatch's
+        // lease explicitly; never unlink the shared lock inode.
+        let _ = FileExt::unlock(&self._lock);
+    }
 }
 
 fn unavailable(message: String) -> BridgeError {
@@ -185,6 +197,12 @@ pub fn hold_activity(cell_root: &Path) -> Result<CellActivity> {
 /// a record of another owner or another checkout, and any build content that
 /// already existed before this controller had ever recorded the cell. A foreign
 /// record is left byte for byte as it was.
+///
+/// Nothing is published until the whole start has succeeded. An initialization
+/// that fails leaves no running ownership behind, leaves a previous terminal
+/// record with its own usage byte for byte as it was, and undoes exactly the
+/// markers this attempt created, so the very same cell starts normally once the
+/// cause is repaired.
 pub fn record_started(
     activity: &CellActivity,
     source_root: Option<&Path>,
@@ -203,6 +221,15 @@ pub fn record_started(
         })?),
         None => None,
     };
+    // One reading of the cell's build surfaces serves both the emptiness proof
+    // below and the initialization that follows it.
+    let discovered = discover(root);
+    if let Some(unreadable) = discovered.unreadable.first() {
+        return Err(not_adoptable(format!(
+            "{} cannot be read, so this cell's build content is unknown",
+            unreadable.display()
+        )));
+    }
     match read_record(&activity.anchor, root) {
         Record::Malformed(reason) => return Err(not_adoptable(reason)),
         Record::Present(previous) => {
@@ -228,9 +255,10 @@ pub fn record_started(
             // A cell this controller has never recorded may enter the lifecycle
             // only while it is genuinely empty. Any existing build content -
             // marked, unmarked, or a link - was produced by something else, and
-            // adopting it here is exactly the legacy adoption this refuses.
-            for found in discover(root)? {
-                if !is_empty_directory(&found) {
+            // adopting it here is exactly the legacy adoption this refuses. A
+            // lone Cargo marker is content too, and never an empty directory.
+            for found in &discovered.caches {
+                if !is_empty_directory(found) {
                     return Err(not_adoptable(format!(
                         "{} already held build content before this controller recorded the cell",
                         found.display()
@@ -239,12 +267,22 @@ pub fn record_started(
             }
         }
     }
+    // Cargo may not write its cache tag when the sandbox required the target
+    // directory to exist beforehand. Initialize only genuinely empty build
+    // surfaces, and do it *before* any ownership is published: a failure here
+    // must manufacture no running state and must not overwrite the previous
+    // terminal record or its usage. Preexisting content is never marked or
+    // adopted. The activity lease spans the whole transition.
+    // Resolve every fallible record input before creating markers, so an
+    // identity-read failure cannot bypass the initialization rollback.
+    let identity = cell_identity(root).map_err(io)?;
+    let created = initialize_markers(&discovered.caches)?;
     write_record(
         &activity.anchor,
         &json!({
             "schema_version": STATE_SCHEMA,
             "cell_root": root.display().to_string(),
-            "cell_identity": cell_identity(root).map_err(io)?,
+            "cell_identity": identity,
             "owner": owner,
             "source_root": source.as_deref().map(|path| path.display().to_string()),
             "state": RUNNING,
@@ -253,24 +291,73 @@ pub fn record_started(
             "finished_at": Value::Null,
             "usage": Value::Null,
         }),
-    )?;
-    // Cargo may not write its cache tag when the sandbox required the target
-    // directory to exist beforehand. Initialize only genuinely empty build
-    // surfaces after controller provenance has been recorded; never mark or
-    // adopt preexisting content. The activity lease spans this transition.
-    for path in discover(root)? {
-        if is_empty_directory(&path) {
-            use std::io::Write;
-            let mut tag = OpenOptions::new()
-                .write(true)
-                .create_new(true)
-                .custom_flags(libc::O_NOFOLLOW)
-                .open(path.join("CACHEDIR.TAG"))
-                .map_err(io)?;
-            writeln!(tag, "{}", super::CARGO_MARKER).map_err(io)?;
+    )
+    .map_err(|cause| rolled_back(created, cause))
+}
+
+/// Give every genuinely empty build surface Cargo's own cache tag, and report
+/// the markers this attempt created so a later failure can undo them.
+///
+/// A surface that already holds anything keeps whatever it holds: this writes a
+/// marker, it never rewrites or replaces one, so a marker still proves nothing
+/// about who owns the content beside it.
+fn initialize_markers(caches: &[PathBuf]) -> Result<Vec<PathBuf>> {
+    let mut created = Vec::new();
+    for path in caches {
+        if !is_empty_directory(path) {
+            continue;
         }
+        let marker = path.join(CACHE_TAG);
+        let opened = OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .custom_flags(libc::O_NOFOLLOW)
+            .open(&marker);
+        let failure = match opened {
+            Ok(mut tag) => {
+                created.push(marker.clone());
+                match writeln!(tag, "{}", super::CARGO_MARKER) {
+                    Ok(()) => continue,
+                    Err(cause) => cause,
+                }
+            }
+            Err(cause) => cause,
+        };
+        return Err(rolled_back(
+            created,
+            not_adoptable(format!(
+                "{} could not be initialized: {failure}",
+                marker.display()
+            )),
+        ));
     }
-    Ok(())
+    Ok(created)
+}
+
+/// Undo exactly what this attempt created, and never hide a partial rollback.
+///
+/// Only the markers this call wrote are removed. Preexisting content, a running
+/// record and a foreign record are never touched to recover, and a rollback that
+/// itself fails is reported on the original failure instead of being swallowed.
+fn rolled_back(created: Vec<PathBuf>, cause: BridgeError) -> BridgeError {
+    let retained: Vec<String> = created
+        .iter()
+        .filter_map(|marker| {
+            fs::remove_file(marker)
+                .err()
+                .map(|failure| format!("{} ({failure})", marker.display()))
+        })
+        .collect();
+    if retained.is_empty() {
+        return cause;
+    }
+    let mut cause = cause;
+    cause.message = format!(
+        "{}. This attempt could not remove the markers it created: {}",
+        cause.message,
+        retained.join(", ")
+    );
+    cause
 }
 
 /// Record that this dispatch left no live work in the cell.
@@ -331,8 +418,11 @@ pub fn record_unmanaged(activity: &CellActivity) -> Result<()> {
     write_record(&activity.anchor, &record)
 }
 
-/// Read-only accounting for one cell store. Nothing is created, locked or
-/// changed, so a plan can be taken while any dispatch is live.
+/// Read-only accounting for one cell store. Nothing is created, removed or
+/// rewritten and no cell or store lease is taken, so a plan can be taken while
+/// any dispatch is live. Classification does briefly take the Cargo build locks
+/// that already exist inside a candidate, which is how an in-progress build is
+/// observed at all: such a lock is opened and released, never created.
 pub fn plan(request: &CellAdmission) -> Result<CachePlan> {
     let store = store_root(&request.store_root)?;
     build(&store, request)
@@ -480,9 +570,22 @@ fn recheck(
 /// declared build surface when it opens the cell, and a missing directory would
 /// refuse the next dispatch. Nothing outside this directory is touched, and no
 /// link is ever followed.
+///
+/// A cache directory named [`BUILD_DIR`] is found again by that name, so it is
+/// emptied completely. Any other managed cache is discoverable *only* by the
+/// exact Cargo marker it already carries, and removing that marker would delete
+/// the directory from the accounting instead of emptying it: its own preexisting
+/// marker is therefore left exactly as it is. It is never rewritten, and never
+/// created where there was none, so this confers no ownership on anything.
 fn empty_cache(path: &Path) -> Result<()> {
+    let named_build_dir = path
+        .file_name()
+        .is_some_and(|name| name.to_string_lossy() == BUILD_DIR);
     for entry in fs::read_dir(path).map_err(io)? {
         let entry = entry.map_err(io)?;
+        if !named_build_dir && entry.file_name() == CACHE_TAG {
+            continue;
+        }
         let kind = entry.file_type().map_err(io)?;
         if kind.is_dir() {
             fs::remove_dir_all(entry.path()).map_err(io)?;
@@ -524,7 +627,34 @@ fn build(store: &Path, request: &CellAdmission) -> Result<CachePlan> {
         };
         let own_cell = own.as_deref() == Some(cell.as_path());
         let live = activity_live(&anchor);
-        for found in discover(&cell)? {
+        let discovered = discover(&cell);
+        // A subtree that cannot be read is a named unknown of this exact path.
+        // It weighs an unknown number of bytes rather than zero, which blocks
+        // admission and collection, and it never aborts the accounting of the
+        // whole store with one generic permission error.
+        for path in discovered.unreadable {
+            entries.push(match &foreign {
+                Some(reason) => CacheEntry {
+                    path,
+                    class: CacheClass::OtherProject,
+                    reason: reason.clone(),
+                    measured_bytes: None,
+                    newest_modified: None,
+                    in_scope: false,
+                },
+                None => CacheEntry {
+                    path,
+                    class: CacheClass::UnknownBytes,
+                    reason:
+                        "this subtree could not be read, so its size is unknown instead of zero"
+                            .to_owned(),
+                    measured_bytes: None,
+                    newest_modified: None,
+                    in_scope: true,
+                },
+            });
+        }
+        for found in discovered.caches {
             let Ok(location) = found.strip_prefix(&cell) else {
                 continue;
             };
@@ -665,6 +795,14 @@ fn classify(found: &Probe, record: &Record, own_cell: bool, live: bool) -> (Cach
     )
 }
 
+/// What one cell holds: its build locations, and whatever could not be read.
+struct Discovered {
+    caches: Vec<PathBuf>,
+    /// Exact paths whose content is unknown. An unknown is named and reported,
+    /// never resolved into an empty directory or a zero-byte cache.
+    unreadable: Vec<PathBuf>,
+}
+
 /// Every build location of one cell, wherever the adapter actually put it.
 ///
 /// A DeepSeek workspace is any strict descendant of its cell, so no fixed
@@ -674,25 +812,36 @@ fn classify(found: &Probe, record: &Record, own_cell: bool, live: bool) -> (Cach
 /// nothing. It never descends into a reported directory, which is what keeps a
 /// nested target from being counted twice, never follows a link, and skips
 /// Git object data. Hidden workspaces and dependency subtrees are not assumed
-/// empty. Any unreadable subtree blocks admission instead of weighing zero.
-fn discover(cell: &Path) -> Result<Vec<PathBuf>> {
-    let mut found = Vec::new();
+/// empty: a subtree that cannot be read is reported by name as an unknown, so
+/// it blocks admission and collection instead of weighing zero or aborting the
+/// accounting of every other cell in the store.
+fn discover(cell: &Path) -> Discovered {
+    let mut caches = Vec::new();
+    let mut unreadable = Vec::new();
     let mut pending = vec![cell.to_path_buf()];
     while let Some(directory) = pending.pop() {
-        let entries = fs::read_dir(&directory).map_err(io)?;
+        let Ok(entries) = fs::read_dir(&directory) else {
+            unreadable.push(directory);
+            continue;
+        };
         for entry in entries {
-            let entry = entry.map_err(io)?;
+            let Ok(entry) = entry else {
+                unreadable.push(directory.clone());
+                continue;
+            };
             let name = entry.file_name();
-            let text = name.to_string_lossy();
-            if text == ".git" {
+            if name == ".git" {
                 continue;
             }
-            let kind = entry.file_type().map_err(io)?;
             let path = entry.path();
+            let Ok(kind) = entry.file_type() else {
+                unreadable.push(path);
+                continue;
+            };
             if kind.is_symlink() {
                 // Reported so it is visible, never followed and never removed.
                 if name == BUILD_DIR {
-                    found.push(path);
+                    caches.push(path);
                 }
                 continue;
             }
@@ -700,14 +849,16 @@ fn discover(cell: &Path) -> Result<Vec<PathBuf>> {
                 continue;
             }
             if name == BUILD_DIR || has_cargo_marker(&path) {
-                found.push(path);
+                caches.push(path);
                 continue;
             }
             pending.push(path);
         }
     }
-    found.sort();
-    Ok(found)
+    caches.sort();
+    unreadable.sort();
+    unreadable.dedup();
+    Discovered { caches, unreadable }
 }
 
 /// Whether a discovered build location is a plain, genuinely empty directory.

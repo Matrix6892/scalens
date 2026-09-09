@@ -1,8 +1,9 @@
 # Current handoff — Scalens
 
-**Checkpoint: 2026-09-09, release preparation.** The prior bounded wave is
-integrated. Git lineage and documentation are reconciled; an Opus/xhigh packet
-is repairing Root-reproduced storage release defects before the final gate.
+**Checkpoint: 2026-09-09, local release acceptance.** Git lineage and
+documentation are reconciled. The storage repair is integrated; 398 repository
+tests and six independent Root regressions pass. All release Worker jobs are
+terminal; no packet awaits another repair turn.
 The accumulated in-flight handoff that
 used to live here is preserved verbatim in
 [wave handoff history](docs/audits/scalens-wave-handoff-history-20260909.md);
@@ -16,9 +17,11 @@ Read this file for the current state, then
 
 - Canonical repository and skill are Scalens. The `delegate-to-opus`
   compatibility symlink, stable state paths and MCP identifiers stay unchanged.
-- All 41 main-repository worktrees remain readable and all originally retained
-  additional worktrees are preserved. No Git history or index reset, no worktree
-  deletion, no remote effect. There is no configured remote.
+- All 41 preexisting worktrees remain readable, with three release Worker
+  snapshots added (44 total). No history/index reset or worktree deletion.
+  Four already-applied historical branches were reconciled without changing the
+  source tree; see the [Git audit](docs/audits/scalens-git-reconciliation-20260909.md).
+  There is no configured remote and no remote effect.
 - Local commit and integration are Root's, and the user has authorized Root to
   perform them. The earlier "no primary commit" wording was a prior-wave scope,
   not a permanent prohibition. Workers still never commit, merge or push.
@@ -66,8 +69,10 @@ covered by the repository gate.
   unreadable subtree confers no deletion authority.
 - Dispatch leases are exclusive per cell: a same-cell concurrent run is refused,
   and collection re-checks state under the actual lease.
-- A proven-empty build surface is marked only after ownership is recorded, the
-  target directory itself is preserved for reopen and rebuild, and an unmanaged
+- A start validates authority and initializes proven-empty build surfaces before
+  publishing running ownership. Failure removes only its new markers and keeps
+  previous terminal evidence. The target directory survives collection; an
+  unconventional cache name retains its marker for discovery. Unmanaged
   dispatch invalidates prior terminal eligibility while preserving usage.
 - An unreadable size blocks admission on its own, independently of the cache
   class: unmeasured is never read as zero. `plan` and `enforce` print the
@@ -75,12 +80,17 @@ covered by the repository gate.
 
 ## Validation
 
-- Root's final wave gate `/tmp/scalens-wave-final-gate4.log` passed: 390 Rust
+- Root's release gate `/tmp/scalens-release-final-gate2.log` passed: 398 Rust
   tests, Clippy, release build, activation and 77 XML eval definitions. The XML
   check validates definitions, not model behavior.
 - A separate release preflight is recorded by Root in
   `/tmp/scalens-release-preflight.log`. Gate logs are Root-owned evidence; a path
   quoted here is not a reading grant for a Worker.
+- Six independent Root checks went red before repair and green after it.
+  A fresh CLI MCP process advertises the corrected effort/session descriptions
+  and retrieves completed job `c446631f-45ac-4e8d-b4d9-3649d9794ea4` unchanged,
+  with observed `claude-opus-5` / `xhigh`. This is not a fresh GUI-session proof.
+  Mechanisms and evidence: [release verification](docs/audits/scalens-release-verification-20260909.md).
 - Always quote fresh gate output. Do not copy these numbers into a later
   completion claim after changing code.
 - Model evidence stays separate from gate evidence. The shared-meaning practice
@@ -94,7 +104,7 @@ covered by the repository gate.
 - Documentation packet `scalens-release-docs-20260909` (Opus/high, isolated
   worktree) produced the current documentation reconciliation and
   [the drift inventory](docs/audits/scalens-documentation-drift-20260909.md).
-  Root runs the full Cargo suite, host checks and integration for it.
+  Root corrected its inaccurate lesson-limit/review claims and reran verification.
 
 ## Remaining limitations, with the action each needs
 
@@ -103,7 +113,6 @@ covered by the repository gate.
 | Fresh GUI session and tool refresh | Unverified: CUA app access was denied. Do not bypass the denial or claim a restart happened | Ask the user to restart `/Applications/ChatGPT.app`, then re-check tools and skills |
 | Beta Flash production route | Disabled, `selectionEnabled: false`, dirty Harness observation is not qualification | Produce a clean pinned Harness artifact and overlay digest, or let the admission window lapse |
 | D and G unknown-cause investigations | Open history, not closed defects; `scalens opus failures` lists the durable backlog | Close only with a matching `verified_prevention` review |
-| Full release gate for the current documentation change | Not run inside this prose packet by design | Run `./scripts/check.sh` plus `scalens activate --check` from the primary checkout |
 | Session Manager, H00/H1, Git automation, GEPA promotion | Roadmap. Local bounded jobs and prepared calls grant no broader authority | Separate explicit user authorization per scope |
 
 Overnight automation is off. Proving delegation ROI is not a completion
@@ -112,7 +121,6 @@ user can decide, and unknown stays `unknown` rather than zero.
 
 ## Next safe action
 
-1. Review the documentation reconciliation and the drift inventory.
-2. Run the full gate and activation check from the primary checkout.
-3. Integrate locally as Root, keeping every worktree and provenance intact.
-4. Handle the desktop refresh with the user, since app access is denied here.
+Use `$scalens` for bounded work on the qualified routes. Run the full gate after
+any later source or skill change. Handle the desktop refresh with the user,
+since app access was denied here; retain the beta and roadmap boundaries above.
