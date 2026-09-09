@@ -1,5 +1,9 @@
 # Codex Desktop E3 — bounded disconnect/reconnect observation protocol
 
+**Root model update (2026-09-05):** [IA-0004](../product/worker-orchestration-intent-amendment-0004-root-model-compatibility.md)
+allows host-selected Sol or Astra as the single Root. References to Sol below
+follow this prospective amendment; historical evidence keeps its actual author.
+
 **Статус:** протокол подготовлен; live observation не выполнен.
 **Требует:** отдельного явного разрешения на изменение временной MCP fixture
 configuration, закрытие/перезапуск ChatGPT.app и запуск credential-free

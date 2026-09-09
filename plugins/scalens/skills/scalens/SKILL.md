@@ -106,10 +106,10 @@ manifest `../../assets/capability-profiles.json` is the identity source of truth
    the `PreparedDelegation` digest validates, or the typed block returns to Root.
 6. **Take the Opus understanding turn.** Dispatch the `understanding` phase with
    `claude_workflow: "none"` and `fanout: "none"`. A prepared call runs in
-   `isolated-worktree` mode: understanding is a runtime-enforced **no-edit
-   phase**, not a `read-only` filesystem mode, which the bridge rejects for a
-   prepared call. Done when every deliverable, supplied boundary and oracle has
-   an indexed mapping and the worktree is unchanged.
+   `isolated-worktree` mode. Runtime rejects changes to tracked and nonignored
+   sources; ignored build/scratch files are outside that fingerprint. Prepared
+   calls reject filesystem mode `read-only`. Done when every deliverable,
+   boundary and oracle has a mapping and the inspected source diff is empty.
 7. **Seal and execute Opus in the same envelope.** Run
    `scalens learning accept-understanding --prepared FILE --receipt FILE
    [--prior-conflicts N]`; it validates the receipt, preserves the envelope and
@@ -251,15 +251,15 @@ third repair turn and no silent effort increase.
 This is current single-user host and skill authority. Local bounded jobs and
 prepared calls are implemented and establish no broader H00 or H1 authority, Git
 automation, remote PR, merge, deploy or GEPA promotion. Session Manager and broad
-H1 stay roadmap work, and overnight automation is off. Pending at this
-checkpoint, with the file to edit once Root verifies each:
+H1 stay roadmap work, and overnight automation is off. Opus and DSH/Luna cache
+admission are integrated: budgets, provenance and lifecycle limits live in
+`references/learning-and-recovery.md`, "Storage admission". Still pending, with
+the file to edit once Root verifies each:
 
 - clean pinned Harness qualification for the exact beta Flash route —
   `references/route-policy.md`, section "Cheap route admission", and the
   manifest entry `dsh-flash-beta-native`;
-- Opus and DSH/Luna cache admission are integrated; budgets, provenance and
-  lifecycle limits are in `references/learning-and-recovery.md`, "Storage admission";
-- final release full gate and desktop refresh — Root-owned `../../../../continue.md`;
+- release gate rerun and desktop refresh — Root-owned `../../../../continue.md`;
 
 Do not overlap waves. Stop on unknown authority or effects, quality regression,
 unsafe machine load, a growing review backlog, two no-value waves or fourteen

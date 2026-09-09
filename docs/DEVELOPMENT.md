@@ -236,6 +236,7 @@ or self-review is not an enforcement mechanism.
 | Public skill behavior or arguments | Runtime contract, UI metadata, MCP schema/description, evals and tests |
 | Boundary contract schema, terminology or receipt mapping | Boundary and terminology reference, canonical internal Worker skill, `brief.rs` packet validation, evals |
 | Cheap route price, admission window or write qualification | Route policy reference only, plus the capability manifest and the routing/admission Rust modules |
+| Storage budget, cache class or cell lifecycle | `storage.rs` and `storage/cells.rs`, their tests, the storage admission reference and this guide's build cache section |
 | Future Worker Orchestration decision only | Product Alignment or Intent Amendment, ADR with motivation/outcome, technical/product spec and executable plan as affected; no current runtime edit |
 
 For current collaboration work, read the orchestration router. For Claude Code
@@ -267,10 +268,14 @@ For a normal change:
 6. run `apps/session-command-center-preview/target/release/scalens activate --check`;
 7. restart ChatGPT before a live MCP smoke test if MCP source changed.
 
+The last Root-run wave gate finished green with 390 Rust tests, Clippy, the
+release build, activation and 77 XML eval definitions. Treat that as the current
+baseline to compare against, never as a substitute for your own fresh run.
+
 `check.sh` validates Orch learning, guarded Critic corpus, Brief, Luna,
 OpenCode-receipt, P00 checkpoint/Git, identity and profile contracts; runs Rust
-fmt/test/clippy for the Preview and the `orch` binary; audits dependencies,
-skills and evals. After formatting checks and before tests, it runs
+fmt/test/clippy and release builds; validates skills, profiles and eval XML.
+It does not run a dependency vulnerability audit. Before tests, it runs
 `scalens doctor --repository-root "$repo_root"` through Cargo, so missing host
 prerequisites stop the gate early with repair guidance. Always use fresh gate
 output rather than copying old test counts into a completion claim.
@@ -351,9 +356,17 @@ versioned manifest.
 
 OpenRouter `stealth/ox-alpha` and OpenCode Go `ox-alpha-free` remain separate
 historical identities. Their saved qualification evidence and generic endpoint
-regression checks remain useful, but every Ox manifest route now has
-`selectionEnabled: false`. Neither the Brief compiler nor fallback policy may
-dispatch one for new work.
+regression checks remain useful, and the manifest preserves each retired route
+under `retiredRouteEvidence` with its `retiredOn`, `retiredReason`, model and
+digests. The profile validator refuses a retired id that is still an active
+route and refuses a fallback group that contains one, so those ids are absent
+from the active catalog rather than switched off inside it.
+`routing::retired_model_identity` is the single dispatch decision point, applied
+by the manifest validator, the fallback policy and the DeepSeek adapter, so
+neither the Brief compiler nor the fallback policy may dispatch one for new
+work. `Route::parse_historical` still resolves historical DSH route ids for
+reading receipts and ledger records, while `Route::parse` adds the retirement
+check for anything about to run.
 
 The normal aggregate repository gate validates saved route identities and
 contracts but does not repeat live provider calls.
@@ -364,6 +377,35 @@ route; it is never converted into an adaptive permission. Legitimate friction
 such as the observed ambient-PATH `spawn EPERM` may be fixed only with the
 smallest counter-probed configuration change. Full provenance and lifecycle
 boundaries are in ADR-0039 and the linked research record.
+
+## Build cache and Worker cell storage
+
+Two admission surfaces share one Rust core:
+
+```bash
+apps/session-command-center-preview/target/release/scalens storage plan --state-dir DIR --source-root DIR
+apps/session-command-center-preview/target/release/scalens storage enforce --state-dir DIR --source-root DIR
+apps/session-command-center-preview/target/release/scalens storage cells plan --store-root DIR --source-root DIR [--cell-root DIR]
+apps/session-command-center-preview/target/release/scalens storage cells enforce --store-root DIR --source-root DIR [--cell-root DIR]
+```
+
+`storage` covers durable Opus job caches, `storage cells` covers the DSH and
+Luna cell store. `plan` is read-only, `enforce` evicts only eligible terminal
+caches, both print the accounting, and both exit `3` when blocked. Optional
+`--cache-bytes`, `--disk-reserve-bytes` and `--job-headroom-bytes` set an
+explicit operation budget over the 8 GiB cache, 12 GiB disk reserve and 1 GiB
+headroom defaults. The 8 GiB accounting is independent per project within each
+Opus state or cell store, not an aggregate host cap. Free space is observed on
+the real volume. These checkpoints do not continuously limit a running process.
+
+An entry whose size cannot be read blocks admission by itself, independently of
+its cache class: an unmeasured directory is never counted as zero bytes, while an
+absent one is a known zero. Ownership is a separate decision, so an already owned
+cell can legitimately report an unknown size and still stay owned, preserved and
+uncollected. Unknown, foreign and active caches, source checkouts, worktrees,
+jobs and receipts are preserved, and the semantics of leases, schema 2 identity
+and unmanaged invalidation live in the skill reference
+[storage admission](../plugins/scalens/skills/scalens/references/learning-and-recovery.md#storage-admission).
 
 ## Pinned local host dependencies
 

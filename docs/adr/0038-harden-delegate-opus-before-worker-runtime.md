@@ -1,5 +1,11 @@
 # Harden Delegate Opus before Worker Orchestration runtime
 
+> Implementation update, 2026-09-09: the TypeScript bridge described below is
+> historical. Commit `4a489bf` moved the executable control plane to Rust;
+> the [Scalens wave](../product/scalens-wave-20260909.md) implements bounded
+> durable subscription jobs. This preserves the decision's recovery intent
+> without claiming the broader H00/H1 roadmap is complete.
+
 ## Context and motivation
 
 The first strong-planner/challenger module already exists, but a complex Opus

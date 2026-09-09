@@ -138,6 +138,9 @@ The same release binary exposes the current orchestration surfaces:
 ```text
 scalens learning ...
 scalens brief ...
+scalens route select ...
+scalens storage plan|enforce ...
+scalens storage cells plan|enforce ...
 scalens doctor --json
 scalens worker luna ...
 scalens worker opencode ...
@@ -148,8 +151,13 @@ scalens opus mcp
 `scalens worker deepseek` is the Rust controller of the pinned DSH route. The
 `opus mcp` command starts the bounded MCP (протокол вызова инструментов)
 adapter for exact Claude.ai Max `claude-opus-5`; it does not add remote Git,
-merge, deploy or H00 durable-job authority.
+merge, deploy or H00 durable-job authority. `scalens storage` and
+`scalens storage cells` report and enforce the local cache admission budgets;
+both exit `3` when an admission check blocks.
 
-This is not complete S00, H00 or an orchestration MVP. Durable reconnectable
-jobs, provider mutation, remote Git effects, network service, vector database
-and transcript editing remain absent.
+This is not complete S00, H00 or an orchestration MVP. The bridge does keep
+local durable jobs: `start_claude_job` returns a persistent `job_id` and
+`get_claude_job` retrieves the result across MCP reconnects, which is a bounded
+local capability and not the H00 durable lifecycle. Provider mutation, remote
+Git effects, a network service, a vector database and transcript editing remain
+absent.

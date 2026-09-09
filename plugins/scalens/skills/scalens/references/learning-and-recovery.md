@@ -298,9 +298,19 @@ scalens storage enforce --state-dir DIR --source-root DIR
 needed. Optional `--cache-bytes N`, `--disk-reserve-bytes N` and
 `--job-headroom-bytes N` set an explicit operation budget. Both print accounting
 and exit 3 when blocked. Logical cache bytes and measured free disk stay
-separate. Unknown/foreign/active caches, source, worktrees, jobs and receipts are
+separate. An in-scope entry whose size cannot be read blocks admission on its
+own, independently of its cache class, because an unmeasured directory is never
+counted as zero, while an absent one is a known zero and unreadable free space
+blocks the same way. Blocking is not a statement about ownership: an already
+owned cell may report an unknown size and still stay owned, preserved and
+uncollected. Unknown/foreign/active caches, source, worktrees, jobs and receipts are
 preserved; Root checkout targets are measured but never automatically removed.
 Do not sweep targets by age alone or delete worktrees to reclaim build caches.
+
+The Opus state and each cell store account separately for their project's
+caches. Their default 8 GiB budgets are not summed into a global host cap;
+several stores can retain more. Each admission still observes free space on the
+actual volume with its disk reserve and next-job headroom.
 
 Primary dev/test profiles use `debug=0`, `incremental=false`. Reuse the primary
 target for Root verification; preserve the release and needed helper binaries.

@@ -7,8 +7,10 @@ for root identity, legacy field compatibility and historical evidence.
 This repository is the staged development source of **Scalens**. Root
 (ChatGPT) is the sole root orchestrator and final acceptance authority. The
 current Worker policy uses exact Opus 5/high for substantive implementation,
-xhigh for consequential or complex code, and qualified Luna/max or exact
-Flash 4.1/max for simple objectively checkable work. The product runtime is a single Rust release
+xhigh for consequential or complex code, and qualified Luna/max for simple
+objectively checkable work. The exact Flash 4.1/max cheap secondary is defined
+but not selectable for production until its Harness qualifies, so cheap work
+lands on Luna today. The product runtime is a single Rust release
 runtime, `apps/session-command-center-preview/target/release/scalens`, with
 `orch` as a compatible command alias; it keeps the
 legacy `delegate-to-opus` subscription bridge as a bounded optional adapter.
@@ -21,7 +23,10 @@ A–E implementation, extended by the user's automatic improvement and native
 environment repair requests (F/G). Its routing policy is Opus 5/high
 for substantive implementation, xhigh for financial/recovery/complex work;
 qualified Luna/max or exact DeepSeek 4.1/max for simple work. V4 and Ox remain
-historical only. The active manifest records exact route qualification.
+historical only. That is the wave's authorized intent; the exact Flash route is
+still not selectable for production, so read the active manifest and
+`continue.md` for what may actually be dispatched today. The active manifest
+records exact route qualification.
 Max requires an explicit request. No nested fan-out; at most two Workers.
 
 ## Scalens
@@ -31,9 +36,14 @@ Max requires an explicit request. No nested fan-out; at most two Workers.
   actor may coordinate children only inside its frozen parent packet; it never
   becomes a second final authority.
 - The versioned manifest owns Worker routing: Opus/high is primary with
-  consequential xhigh; qualified Luna/max and Flash 4.1/max serve simple work.
+  consequential xhigh; qualified Luna/max serves simple work, and the exact
+  Flash 4.1/max entry `dsh-flash-beta-native` keeps `selectionEnabled: false`
+  pending a clean pinned Harness artifact and overlay digest.
   OpenCode Zen Muse/xhigh remains explicitly public-input-only. Ox Alpha and
-  V4 are retained as historical evidence outside active selection. Models and harnesses are adapters behind
+  V4 are outside the active catalog: their evidence stays readable through
+  `retiredRouteEvidence` and `Route::parse_historical`, while
+  `routing::retired_model_identity` refuses any new dispatch naming them.
+  Models and harnesses are adapters behind
   replaceable seams, not hardcoded semantic roles.
 - Delegation learning is recorded in local runtime state and validated through
   `orch learning score|record|select|prepare|settle|evaluate-lessons`. One
@@ -95,19 +105,24 @@ OAuth material, worktrees, or untracked build artifacts.
 
 ## Product runtime entry point
 
-Use the release binary after building it:
+Use the release binary after building it. `scalens` is the canonical command
+name and `orch` remains a compatibility alias of the same implementation, so
+either spelling works in existing scripts and receipts:
 
 ```text
-apps/session-command-center-preview/target/release/orch learning ...
-apps/session-command-center-preview/target/release/orch brief ...
-apps/session-command-center-preview/target/release/orch worker luna ...
-apps/session-command-center-preview/target/release/orch worker opencode ...
-apps/session-command-center-preview/target/release/orch worker deepseek ...
-apps/session-command-center-preview/target/release/orch opus mcp
+apps/session-command-center-preview/target/release/scalens learning ...
+apps/session-command-center-preview/target/release/scalens brief ...
+apps/session-command-center-preview/target/release/scalens route select ...
+apps/session-command-center-preview/target/release/scalens storage plan ...
+apps/session-command-center-preview/target/release/scalens storage cells plan ...
+apps/session-command-center-preview/target/release/scalens worker luna ...
+apps/session-command-center-preview/target/release/scalens worker opencode ...
+apps/session-command-center-preview/target/release/scalens worker deepseek ...
+apps/session-command-center-preview/target/release/scalens opus mcp
 ```
 
-`orch worker deepseek` is the Rust controller for the pinned DSH route.
-`orch learning prepare` must call the selector before every Brief;
+`scalens worker deepseek` is the Rust controller for the pinned DSH route.
+`scalens learning prepare` must call the selector before every Brief;
 lessons are never inserted by a provider-specific branch. Invalid output,
 missing skills and validator rejection remain durable rejected attempts.
 
@@ -133,8 +148,15 @@ including the running release, require a separate Root-owned cleanup decision.
 Retain warm eligible caches while below budget. Do not delete worktrees, prune
 Git registrations, or treat an arbitrary target-like directory as disposable.
 Use the primary build target for Root checks and dev/test `debug=0`,
-`incremental=false`; keep required release/helper binaries. DSH/Luna lifecycle
-integration status is recorded in `continue.md`, not inferred from Opus support.
+`incremental=false`; keep required release/helper binaries.
+
+The DSH/Luna cell lifecycle is integrated and uses its own store-scoped
+commands, `scalens storage cells plan|enforce --store-root DIR --source-root DIR
+[--cell-root DIR]`, with the same optional byte-budget flags. Store-owned
+`.orch-cells/<cell-name>` keeps the activity lease and lifecycle record outside
+Worker-writable paths, schema 2 binds the actual filesystem incarnation, and an
+unreadable size blocks admission on its own regardless of the cache class,
+because an unmeasured directory is never counted as zero.
 
 ## Non-negotiable invariants
 
@@ -276,11 +298,13 @@ Run:
 ```bash
 ./scripts/bootstrap.sh   # first checkout or dependency change
 ./scripts/check.sh       # normal full gate
-apps/session-command-center-preview/target/release/orch activate --check
-apps/session-command-center-preview/target/release/orch activate --apply # only when absent
+apps/session-command-center-preview/target/release/scalens activate --check
+apps/session-command-center-preview/target/release/scalens activate --apply # only when absent
 ```
 
-The full gate must finish green before claiming completion.
+The full gate must finish green before claiming completion. The last Root-run
+wave gate passed 390 Rust tests, Clippy, release, activation and 77 XML eval
+definitions; quote your own fresh output instead of reusing that count.
 
 ## Explicit bridge extension — 2026-09-07
 

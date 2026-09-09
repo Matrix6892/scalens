@@ -287,9 +287,10 @@ Modernized PDL Approach for Ada Software Development
 
 | Часть | Статус сегодня | Граница |
 | --- | --- | --- |
-| Scalens | Root — единственный root orchestrator и владелец финальной приёмки. Manifest назначает основным маршрутом изолированный Opus 5/high, для последствий — Opus 5/xhigh, публичным третьим — Muse/xhigh; дешёвые слоты занимают Luna/max и exact beta Flash/max, а выбор между ними делает admission по подтверждённому ценовому окну на каждой отправке. Работают cache-friendly Brief compiler, adaptive UnderstandingReceipt с запечатанным `accept-understanding`, компилируемые preparation controls по `task_role`, per-actor AttemptReceipt и namespace-bound `record/select/prepare/settle/evaluate` loop | Это обязательный current skill-протокол, а не Rust scheduler hook. Смена Worker остаётся новым Root-решением, а не скрытым provider fallback. Запись опыта сама не активирует урок и не меняет routing/policy/prompt; `max` не повышается автоматически |
+| Scalens | Root — единственный root orchestrator и владелец финальной приёмки. Manifest назначает основным маршрутом изолированный Opus 5/high, для последствий — Opus 5/xhigh, публичным третьим — Muse/xhigh; дешёвые слоты занимают Luna/max и exact beta Flash/max, а выбор между ними делает admission по подтверждённому ценовому окну на каждой отправке; сегодня Flash не допущен к production, поэтому дешёвая работа фактически идёт на Luna. Работают cache-friendly Brief compiler, adaptive UnderstandingReceipt с запечатанным `accept-understanding`, компилируемые preparation controls по `task_role`, per-actor AttemptReceipt и namespace-bound `record/select/prepare/settle/evaluate` loop | Это обязательный current skill-протокол, а не Rust scheduler hook. Смена Worker остаётся новым Root-решением, а не скрытым provider fallback. Запись опыта сама не активирует урок и не меняет routing/policy/prompt; `max` не повышается автоматически |
 | Мост к подписке Opus (legacy-имя Delegate Opus) | Rust/MCP (протокол вызова инструментов) adapter; bounded exact `claude-opus-5` и локальные durable-задания работают через `scalens opus mcp`, а незакрытые сбои видны через `scalens opus failures` | Локальные durable-задания не доказывают широкий H00/H1 transport; bridge не получает auto-merge/push/PR/deploy authority |
 | Worker route adapters | Живыми canary подтверждены Codex CLI `0.153.4` → `gpt-5.6-luna`/max (read-only и изолированная запись) и OpenCode CLI `1.18.23` → Zen `muse-spark-1.2-contributor-free`/xhigh. Все сохранили exact identity; Muse доказал последовательные `ponytail`/`orch-worker`. Ox Alpha и всё поколение `deepseek-v4-` сохранены только как историческое evidence и отключены для новых задач | Каждая запись Luna дополнительно требует совпадающей exact-cell `WriteQualification` и именованного managed-профиля прав; blanket workspace-write нет. Маршрут exact beta Flash остаётся отключённым до чистой квалификации Harness. Muse принимает только явно публичные данные: каталог сейчас показывает нулевую цену, но prompts и completions могут обучать будущие модели Meta, а бесплатность не считается вечной. Live calls не повторяются обычным repository gate |
+| Хранилище сборок и ячеек Worker | Общий Rust-контур admission: `scalens storage plan\|enforce` для кэшей Opus-заданий и `scalens storage cells plan\|enforce` для ячеек DSH/Luna. Store-owned `.orch-cells/<cell-name>` держит lease и запись жизненного цикла вне путей Worker, schema 2 связывает фактическую файловую инкарнацию, dispatch-lease исключительный, каталог target сохраняется для reopen | Бюджеты 8/12/1 GiB — это admission-checkpoint, а не непрерывная квота работающего процесса. Неизмеренный размер блокирует admission независимо от класса кэша, а неуправляемый dispatch аннулирует прежний допуск к очистке, сохраняя usage |
 | Worker Orchestration | Accepted v4 Product Alignment/IA-0001–0003; Session Command Center Preview; один accepted real P00 repeat с проверенным локальным commit и Closure; повторяемая Rust-команда `scalens p00`; Understanding/skill preflight, durable OpenCode success, typed incomplete-output и zero-delivery receipts, trusted local Git provenance и guarded offline Critic corpus | Разрешены только bounded P00 proof components. `scalens p00` связывает `plan → prepare → status → finalize`, но не выполняет Product Alignment, model dispatch, Worker/Critic work или Root adjudication. P00 полностью rust_native. H00/H1, полный Git Autopilot, deploy и GEPA promotion не реализованы; P00 не удовлетворяет H00/S00–S10 |
 
 Rust здесь означает весь продуктовый управляющий контур, а не замену каждой
@@ -370,6 +371,11 @@ authority уже была отдельно выдана и использова�
 - Новой LLM: [LLM-INDEX.md](LLM-INDEX.md) — короткий маршрутизатор чтения; не
   загружайте весь архив сразу.
 - Текущий статус и следующий безопасный шаг: [continue.md](continue.md).
+- Что именно готово к локальному релизу, а что осталось дорожной картой:
+  [статус локального релиза](docs/product/scalens-release-status-20260909.md).
+  Прежние checkpoint'ы сохранены как датированное свидетельство в
+  [истории handoff](docs/audits/scalens-wave-handoff-history-20260909.md) и не
+  являются текущей инструкцией.
 - Канонический навык оркестрации Scalens (текущая Worker policy, контракты
   границ и bounded Opus-проходы):
   [scalens](plugins/scalens/skills/scalens/SKILL.md). Условные детали лежат за
@@ -388,7 +394,9 @@ authority уже была отдельно выдана и использова�
   исторической группой до миграции с сохранением происхождения.
 - Все команды продукта находятся в одном бинарнике
   `apps/session-command-center-preview/target/release/scalens`. Основные точки
-  входа: `scalens learning ...`, `scalens brief ...`, `scalens worker luna`,
+  входа: `scalens learning ...`, `scalens brief ...`, `scalens route select`,
+  `scalens storage plan|enforce`, `scalens storage cells plan|enforce`,
+  `scalens doctor`, `scalens p00 ...`, `scalens worker luna`,
   `scalens worker opencode`, `scalens opus mcp`, `scalens worker deepseek` — текущий Rust-контроллер DSH.
   Бинарник `orch` остаётся совместимым псевдонимом той же реализации.
 - Обслуживание моста к подписке Opus (legacy-имя Delegate Opus):

@@ -1,5 +1,12 @@
 # ADR writing standard
 
+Current implementation and routing are tracked in the
+[Scalens wave](../product/scalens-wave-20260909.md) and [handoff](../../continue.md).
+The decisions below preserve their original context and model names. References
+to Luna/Flash as the principal Workers or to a TypeScript bridge do not override
+today's Rust runtime and Opus-first substantive route. Conditional peer review
+and retained cost telemetry do not impose an ROI-proof gate on ordinary work.
+
 **Root model update:** [IA-0004](../product/worker-orchestration-intent-amendment-0004-root-model-compatibility.md)
 prospectively replaces Sol-exclusive model binding with one host-selected Root
 (Sol or Astra). Original ADR text and historical acceptance evidence are retained.

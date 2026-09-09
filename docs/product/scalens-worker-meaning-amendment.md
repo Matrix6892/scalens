@@ -76,6 +76,12 @@ least one plausible bad implementation it catches.", with:
 
 ## After applying
 
+Both insertions are present in the canonical Worker skill
+`src/deepseek-worker-skills/orch-worker/SKILL.md`: insertion 1 as the subsection
+"Shared meaning inside the existing fields" and insertion 2 as the extended last
+bullet of "Outcome and correctness rules". This document stays the dated record
+of the amendment, not a pending request.
+
 Root applies both insertions, updates the versioned automatic implementation
 control text separately once live old-envelope jobs finish, and runs the release
 skill validator, `xmllint` over `references/evals.xml` and `git diff --check`

@@ -1,5 +1,14 @@
 # Worker Orchestration — Product Requirements Document (PRD)
 
+> Уточнение текущего среза, 2026-09-09: текст ниже сохраняет принятый v4
+> и его дорожную карту. Текущая реализация описана в [волне Scalens](scalens-wave-20260909.md)
+> и [операторском handoff](../../continue.md): runtime уже Rust, Opus/high
+> основной Worker, xhigh — для сложных и значимых задач. Peer review выбирается
+> под конкретную угрозу; доказательство окупаемости не является условием обычного
+> делегирования. Старые формулировки о TypeScript, составе Workers и обязательной
+> критике не задают действующий маршрут. Bounded durable jobs реализованы;
+> это не объявляет завершёнными широкий H00, Session Manager или H1.
+
 **Root model update (2026-09-05):** [IA-0004](worker-orchestration-intent-amendment-0004-root-model-compatibility.md)
 allows host-selected Sol or Astra as the single Root. Sol-exclusive role wording
 below follows that prospective amendment; historical evidence keeps its author.

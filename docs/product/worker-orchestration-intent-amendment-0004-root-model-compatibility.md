@@ -1,5 +1,11 @@
 # Intent Amendment 0004 — Root model compatibility
 
+> Current-scope annotation, 2026-09-09: this amendment preserves Root identity
+> and legacy field compatibility. Its September 5 Worker-selection statement
+> is historical; [the accepted Scalens wave](scalens-wave-20260909.md) now assigns
+> Opus/high or consequential xhigh, with qualified cheap routes for simple work.
+> Consult the active manifest and [handoff](../../continue.md) for eligibility.
+
 **Status:** accepted for the model compatibility scope explicitly requested below.
 **Date:** 2026-09-05
 **External authority:** Product Owner message in the current repository task:

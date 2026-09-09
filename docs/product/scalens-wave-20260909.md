@@ -4,6 +4,14 @@ Status: accepted by the Product Owner on 2026-09-09 through the explicit
 "PLEASE IMPLEMENT THIS PLAN" instruction containing the complete Scalens plan.
 This is authorization for packets A–E below, not the remaining H1 platform.
 
+> **Execution note added 2026-09-09 (does not change the authorization above).**
+> Packets A–E plus the later owner amendments F and G, the storage common core
+> and the DSH/Luna cell lifecycle are integrated. What this wave authorized and
+> what is actually dispatchable are separate questions: the exact beta Flash
+> route below stays disabled for production until its Harness qualifies. For the
+> delivered state read [the release
+> status](scalens-release-status-20260909.md) and [`continue.md`](../../continue.md).
+
 ## Decision card and recognition
 
 Scalens concentrates expensive intelligence on decisions and acceptance while
