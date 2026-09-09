@@ -115,24 +115,32 @@ execute its own final acceptance gate.
    ([`stop-hook.mjs`, lines 26–50](https://github.com/Leonxlnx/unlazy/blob/ed9e8d2b5919698cf2c54bda270d507e10b69617/scripts/stop-hook.mjs#L26-L50),
    [`stop-hook.mjs`, lines 59–107](https://github.com/Leonxlnx/unlazy/blob/ed9e8d2b5919698cf2c54bda270d507e10b69617/scripts/stop-hook.mjs#L59-L107)).
 
-## Existing Orch coverage
+## Existing Orch coverage (historical snapshot, 2026-08-20)
 
-The relevant capability is already present and executable:
+The following records the implementation inspected on 2026-08-20. Historical
+source is retained in commit `a9ffdee191061d23b5ddb469f056f2bf75628514` and can
+be read with `git show COMMIT:PATH`. The Python compiler and the old skill path
+below were subsequently retired. Current counterparts are the
+[Rust Brief implementation](../../apps/session-command-center-preview/src/brief.rs)
+and the [Scalens skill](../../plugins/scalens/skills/scalens/SKILL.md);
+their present behavior must not be attributed to the historical source.
+
+At that snapshot the relevant capability was already executable:
 
 - Work Packets already freeze outcome, deliverables, non-goals, constraints,
   acceptance oracles, authority and stop conditions; provider/model facts are
   excluded from the host-neutral packet
-  ([`brief_compiler.py`, lines 23–109](../../plugins/deepseek-harness-orchestrator/scripts/brief_compiler.py)).
+  (`plugins/deepseek-harness-orchestrator/scripts/brief_compiler.py`, lines 23–109 at the commit above).
 - `UnderstandingReceipt` already carries `restated_outcome`, deliverables,
   non-goals, constraints, assumptions, conflicts, verification plan and first
   action; the validator rejects unknown shape, numeric scores, false
   `aligned + conflicts`, and non-aligned receipts without a mismatch
-  ([`brief_compiler.py`, lines 31–34 and 157–179](../../plugins/deepseek-harness-orchestrator/scripts/brief_compiler.py)).
+  (`plugins/deepseek-harness-orchestrator/scripts/brief_compiler.py`, lines 31–34 and 157–179 at that commit).
 - The policy already chooses `required` for material or unproven task classes,
   permits a narrow skip, allows at most one rebrief, and requires a separate
   execution attempt bound to the accepted receipt digest
-  ([`brief_compiler.py`, lines 48–52 and 141–179](../../plugins/deepseek-harness-orchestrator/scripts/brief_compiler.py),
-  [`orchestrator SKILL.md`, lines 57–71](../../plugins/deepseek-harness-orchestrator/skills/orchestrate-deepseek-harness/SKILL.md)).
+  (`plugins/deepseek-harness-orchestrator/scripts/brief_compiler.py`, lines 48–52 and 141–179,
+  and `plugins/deepseek-harness-orchestrator/skills/orchestrate-deepseek-harness/SKILL.md`, lines 57–71 at that commit).
 - The Worker is already told that the Brief does not grant new authority, that
   understanding is read-only, and that a self-review is not acceptance
   ([`orch-worker/SKILL.md`, lines 8–42](../../src/deepseek-worker-skills/orch-worker/SKILL.md)).
