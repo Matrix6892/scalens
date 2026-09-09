@@ -1,4 +1,4 @@
-//! Local activation for the two repository-backed Codex skills.
+//! Local activation for the canonical repository-backed Codex skill.
 //!
 //! Activation is deliberately conservative: it creates only missing symlinks,
 //! verifies every target before changing any of them, and never replaces an
@@ -119,23 +119,14 @@ pub fn activate(request: &ActivationRequest) -> Result<ActivationReport, Activat
     })
 }
 
-fn skill_paths(request: &ActivationRequest) -> [SkillPath; 2] {
-    [
-        SkillPath {
-            name: "orchestrate-deepseek-harness",
-            source: request
-                .repository_root
-                .join("plugins/deepseek-harness-orchestrator/skills/orchestrate-deepseek-harness"),
-            target: request
-                .codex_root
-                .join("skills/orchestrate-deepseek-harness"),
-        },
-        SkillPath {
-            name: "delegate-to-opus",
-            source: request.repository_root.join("src/delegate-to-opus"),
-            target: request.codex_root.join("skills/delegate-to-opus"),
-        },
-    ]
+fn skill_paths(request: &ActivationRequest) -> [SkillPath; 1] {
+    [SkillPath {
+        name: "scalens",
+        source: request
+            .repository_root
+            .join("plugins/scalens/skills/scalens"),
+        target: request.codex_root.join("skills/scalens"),
+    }]
 }
 
 fn canonical_source(path: &Path) -> Result<PathBuf, ActivationError> {

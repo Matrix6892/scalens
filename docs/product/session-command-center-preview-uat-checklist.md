@@ -1,8 +1,17 @@
 # Product Owner UAT — Session Command Center Preview
 
+**Root model update (2026-09-05):** [IA-0004](worker-orchestration-intent-amendment-0004-root-model-compatibility.md)
+allows host-selected Sol or Astra as the single Root. Sol-exclusive role wording
+below follows that prospective amendment; historical evidence keeps its author.
+
 **Статус:** подготовленный checklist; UAT ещё не выполнен.
-**Объект проверки:** уже существующий локальный Preview, без нового UI-кода.
+**Объект проверки:** локальный Preview после исправлений аудита 2026-09-05.
 **Результат:** наблюдения Product Owner, а не автоматическая приёмка продукта.
+
+Автоматические регрессии отдельно проверяют поиск фразы в свежем registry,
+неизменность источника, сохранение Closure после повторного открытия,
+archive/draft и отзывчивость фоновой загрузки/refresh. Эти проверки и
+read-only измерение импорта реального архива не заполняют пункты UAT за человека.
 
 ## Что хотим узнать
 

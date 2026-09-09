@@ -1,5 +1,9 @@
 # Worker Orchestration — техническая архитектура, спецификация и evidence-based MVP roadmap
 
+**Root model update (2026-09-05):** [IA-0004](../product/worker-orchestration-intent-amendment-0004-root-model-compatibility.md)
+allows host-selected Sol or Astra as the single Root. Sol-exclusive role wording
+below follows that prospective amendment; historical evidence keeps its author.
+
 **Статус:** согласованная архитектурная основа accepted v4; Session Command
 Center Preview и bounded P00 proof components реализованы, H1 production
 implementation остаётся planning-only

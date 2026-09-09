@@ -8,7 +8,7 @@ use tempfile::TempDir;
 const NOW: &str = "2026-08-23T12:00:00Z";
 const ACTIVATED_AT: &str = "2026-08-23T11:00:00Z";
 const EXPIRES_AT: &str = "2026-09-23T00:00:00Z";
-const ROUTE: &str = "dsh-pro-native";
+const ROUTE: &str = "claude-code-opus-high";
 
 fn temporary() -> TempDir {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("target");
@@ -18,7 +18,7 @@ fn temporary() -> TempDir {
 
 fn manifest() -> Value {
     serde_json::from_slice(include_bytes!(
-        "../../../plugins/deepseek-harness-orchestrator/assets/capability-profiles.json"
+        "../../../plugins/scalens/assets/capability-profiles.json"
     ))
     .expect("manifest fixture")
 }
@@ -55,19 +55,31 @@ fn request(project: &str, task_family: &str) -> Value {
         "project_namespace": project,
         "policy_namespace": "fixture-policy-v1",
         "task_family": task_family,
-        "provider": "deepseek-official",
-        "model": "deepseek-v4-pro",
-        "harness": "deepseek-harness",
-        "profile": "orchestration-full",
-        "reasoning": "max",
-        "harness_release": "dsh-v0.1.0-rc.7",
-        "agent_mode": "dsh-headless-native",
+        "provider": "anthropic",
+        "model": "claude-opus-5",
+        "harness": "claude-code",
+        "profile": "scalens-worker",
+        "reasoning": "high",
+        "harness_release": "2.1.266",
+        "agent_mode": "claude-subscription-isolated",
         "brief_version": "orch-brief-v2",
         "understanding_policy": "required",
         "toolchain_epoch": "fixture-epoch-1",
         "task_role": "implementation",
         "runtime_host_route_id": ROUTE,
     })
+}
+
+/// The same selection request, plus the input identity of the packet being
+/// prepared right now. Coverage is only credible against this.
+fn request_for_input(project: &str, task_family: &str, context_digest: &str) -> Value {
+    let mut request = request(project, task_family);
+    request["source_epoch"] = json!("source-snapshot-1");
+    request
+        .as_object_mut()
+        .expect("request object")
+        .insert("context_digest".to_owned(), json!(context_digest));
+    request
 }
 
 fn observation(index: u8, project: &str) -> Value {
@@ -301,6 +313,551 @@ fn settled_event(prepared: &Value, attempt: &Value) -> Value {
     })
 }
 
+/// A recorded attempt that can serve as coverage evidence: it has a named gate,
+/// a deterministic counter-probe and an accepted UnderstandingReceipt.
+fn covered_observation(index: u8, project: &str) -> Value {
+    let mut event = observation(index, project);
+    event["source_epoch"] = json!("source-snapshot-1");
+    event["outcome"] = Value::String("accepted_first_pass".to_owned());
+    event["gate_covered"] = Value::Bool(true);
+    event["gate_name"] = Value::String("scalens coverage gate".to_owned());
+    event["critic_covered"] = Value::Bool(true);
+    event["critic_name"] = Value::String("scalens critic".to_owned());
+    event["security_lesson"] = json!({
+        "invariant": "The worker cannot write outside the bridge-owned worktree.",
+        "counter_probe": "A write to the primary checkout is denied by the sandbox.",
+    });
+    event
+}
+
+fn digest_of(value: &Value) -> String {
+    session_command_center_preview::brief::digest(value).expect("digest")
+}
+
+/// The relevant source/context snapshot and epoch the fixture observations ran
+/// on. Coverage only counts for a request that names this same input.
+const COVERED_INPUT: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+const COVERED_EPOCH: &str = "source-snapshot-1";
+const GATE_ORACLE: &str = "scalens coverage gate";
+const PROBE_ORACLE: &str = "A write to the primary checkout is denied by the sandbox.";
+
+/// The oracle each coverage kind is enforced by in the fixture ledger.
+fn oracle_for(kind: &str, evidence_digest: &str) -> String {
+    match kind {
+        "enforced_environment" => PROBE_ORACLE.to_owned(),
+        "understood_instruction" => evidence_digest.to_owned(),
+        _ => GATE_ORACLE.to_owned(),
+    }
+}
+
+fn coverage(kind: &str, version: &str, scope: &Value, evidence_digest: &str) -> Value {
+    json!({
+        "kind": kind,
+        "lesson_version": version,
+        "scope_digest": digest_of(scope),
+        // The input snapshot the coverage was proven against.
+        "input_digest": COVERED_INPUT,
+        "source_epoch": COVERED_EPOCH,
+        "oracle": oracle_for(kind, evidence_digest),
+        "evidence_digest": evidence_digest,
+    })
+}
+
+/// Seed five applicable lessons and let the caller choose each one's coverage.
+fn seed_covered(
+    cycle: &LearningCycle,
+    project: &str,
+    count: usize,
+    mut coverage_for: impl FnMut(usize, &Value, &str, &str) -> Option<Value>,
+) -> Value {
+    let events = [
+        covered_observation(1, project),
+        covered_observation(2, project),
+    ];
+    let digests = events
+        .iter()
+        .map(|event| {
+            cycle.record(event).expect("record evidence")["record_digest"]
+                .as_str()
+                .expect("record digest")
+                .to_owned()
+        })
+        .collect::<Vec<_>>();
+    let scope = activation_scope(&events[0]);
+    for index in 0..count {
+        let version = format!("v{}", index + 1);
+        let mut activation = json!({
+            "schema_version": 1,
+            "lesson_id": format!("coverage-lesson-{}", index + 1),
+            "lesson": lesson(&version),
+            "scope": scope,
+            "evidence_record_digests": digests,
+            "expires_at": EXPIRES_AT,
+            "decision_reason": "Sol accepted two comparable fixture observations.",
+            "activated_by": "sol",
+        });
+        if let Some(coverage) = coverage_for(index, &scope, &version, &digests[0]) {
+            activation
+                .as_object_mut()
+                .expect("activation object")
+                .insert("coverage".to_owned(), coverage);
+        }
+        cycle
+            .activate(&activation, Some(ACTIVATED_AT))
+            .expect("activate lesson");
+    }
+    scope
+}
+
+#[test]
+fn five_applicable_lessons_are_all_covered_without_an_unbounded_prompt() {
+    let temporary = temporary();
+    let cycle = LearningCycle::new(temporary.path().join("state"));
+    // The accepted final UnderstandingReceipt digest of the first observation.
+    let accepted_receipt = format!("{value:064x}", value = 12);
+    // Three lessons are machine-checked, two travel as instruction text.
+    seed_covered(
+        &cycle,
+        "project-a",
+        5,
+        |index, scope, version, evidence| match index {
+            0 | 1 => Some(coverage("test", version, scope, evidence)),
+            2 => Some(coverage("enforced_environment", version, scope, evidence)),
+            3 => Some(coverage(
+                "understood_instruction",
+                version,
+                scope,
+                &accepted_receipt,
+            )),
+            _ => None,
+        },
+    );
+    let receipt = cycle
+        .select(
+            &request_for_input("project-a", "flow-family", COVERED_INPUT),
+            Some(NOW),
+        )
+        .expect("selection");
+
+    assert_eq!(receipt["status"], "ready");
+    assert_eq!(receipt["applicable"].as_array().unwrap().len(), 5);
+    // Every applicable lesson is classified: nothing is silently dropped.
+    let coverage_list = receipt["coverage"].as_array().unwrap();
+    assert_eq!(coverage_list.len(), 5);
+    let machine = coverage_list
+        .iter()
+        .filter(|item| item["state"] == "machine_covered")
+        .count();
+    assert_eq!(machine, 3);
+    assert_eq!(receipt["selected"].as_array().unwrap().len(), 2);
+    assert_eq!(receipt["candidate_lessons"].as_array().unwrap().len(), 2);
+    // The instruction lesson whose accepted understanding is in the ledger is
+    // still injected, but it is recorded as verified instruction coverage.
+    let instruction_verified = coverage_list
+        .iter()
+        .filter(|item| item["state"] == "instruction_required" && item["evidence_verified"] == true)
+        .count();
+    assert_eq!(instruction_verified, 1);
+    let budget = &receipt["context_budget"];
+    assert!(budget["used_bytes"].as_u64().unwrap() > 0);
+    assert!(budget["used_bytes"].as_u64().unwrap() <= budget["limit_bytes"].as_u64().unwrap());
+    assert_eq!(budget["instruction_lessons"], 2);
+}
+
+#[test]
+fn coverage_without_matching_ledger_evidence_never_counts() {
+    let temporary = temporary();
+    let cycle = LearningCycle::new(temporary.path().join("state"));
+    let absent = "0000000000000000000000000000000000000000000000000000000000000099";
+    // Five lessons claim machine coverage, but each claim is unprovable.
+    seed_covered(&cycle, "project-a", 5, |index, scope, version, evidence| {
+        match index {
+            // The named record is not in the ledger at all.
+            0 => Some(coverage("test", version, scope, absent)),
+            // A real record, but the claim is about an unaccepted understanding.
+            1 => Some(coverage("understood_instruction", version, scope, evidence)),
+            // Real evidence, but proven against a different input snapshot.
+            2 => {
+                let mut value = coverage("test", version, scope, evidence);
+                value["input_digest"] = Value::String("b".repeat(64));
+                Some(value)
+            }
+            _ => None,
+        }
+    });
+    let receipt = cycle
+        .select(
+            &request_for_input("project-a", "flow-family", COVERED_INPUT),
+            Some(NOW),
+        )
+        .expect("selection");
+
+    assert_eq!(receipt["status"], "blocked");
+    assert_eq!(receipt["blocking"]["reason"], "lesson_capacity_conflict");
+    assert_eq!(receipt["blocking"]["instruction_count"], 5);
+    assert_eq!(receipt["candidate_lessons"].as_array().unwrap().len(), 0);
+    assert_eq!(receipt["context_budget"]["used_bytes"], 0);
+    let coverage_list = receipt["coverage"].as_array().unwrap();
+    assert!(
+        coverage_list
+            .iter()
+            .all(|item| item["state"] == "instruction_required")
+    );
+    // Each refusal names the check that produced it.
+    let reasons = coverage_list
+        .iter()
+        .map(|item| item["reason"].as_str().unwrap())
+        .collect::<Vec<_>>();
+    assert_eq!(
+        reasons,
+        vec![
+            "not_declared",
+            "not_declared",
+            "stale_input",
+            "evidence_missing",
+            "evidence_missing",
+        ]
+    );
+}
+
+#[test]
+fn coverage_proven_on_an_earlier_input_never_covers_the_current_one() {
+    let temporary = temporary();
+    let cycle = LearningCycle::new(temporary.path().join("state"));
+    // Five lessons, three of them machine-checked against the recorded input.
+    seed_covered(
+        &cycle,
+        "project-a",
+        5,
+        |index, scope, version, evidence| match index {
+            0 | 1 => Some(coverage("test", version, scope, evidence)),
+            2 => Some(coverage("enforced_environment", version, scope, evidence)),
+            _ => None,
+        },
+    );
+    let machine_covered = |receipt: &Value| {
+        receipt["coverage"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|item| item["state"] == "machine_covered")
+            .count()
+    };
+    // The reasons of the three lessons that declared coverage, in whatever
+    // order the receipt sorts them.
+    let declared = |receipt: &Value| {
+        receipt["coverage"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|item| item["declared_kind"] != "none")
+            .map(|item| item["reason"].as_str().unwrap().to_owned())
+            .collect::<Vec<_>>()
+    };
+
+    // Positive control: on the input the gates actually ran on, they hold.
+    let current = cycle
+        .select(
+            &request_for_input("project-a", "flow-family", COVERED_INPUT),
+            Some(NOW),
+        )
+        .expect("selection");
+    assert_eq!(current["status"], "ready");
+    assert_eq!(machine_covered(&current), 3);
+
+    // A new source snapshot: the same historical passing gates prove nothing
+    // about it, so every lesson must travel as instruction text and the
+    // capacity conflict blocks preparation instead of silently dropping four.
+    let moved = cycle
+        .select(
+            &request_for_input("project-a", "flow-family", &"c".repeat(64)),
+            Some(NOW),
+        )
+        .expect("selection");
+    assert_eq!(machine_covered(&moved), 0);
+    assert_eq!(moved["status"], "blocked");
+    assert_eq!(moved["blocking"]["reason"], "lesson_capacity_conflict");
+    assert_eq!(moved["blocking"]["instruction_count"], 5);
+    assert_eq!(declared(&moved), vec!["stale_input"; 3]);
+
+    // A new toolchain epoch on the same source snapshot is equally uncovered.
+    let mut newer_epoch = request_for_input("project-a", "flow-family", COVERED_INPUT);
+    newer_epoch["toolchain_epoch"] = Value::String("fixture-epoch-2".to_owned());
+    let newer_epoch = cycle.select(&newer_epoch, Some(NOW)).expect("selection");
+    assert_eq!(machine_covered(&newer_epoch), 0);
+    assert_eq!(declared(&newer_epoch), vec!["evidence_missing"; 3]);
+
+    // A request that names no current input at all cannot verify anything.
+    let unbound = cycle
+        .select(&request("project-a", "flow-family"), Some(NOW))
+        .expect("selection");
+    assert_eq!(machine_covered(&unbound), 0);
+    assert_eq!(declared(&unbound), vec!["unbound_input"; 3]);
+    assert_eq!(unbound["status"], "blocked");
+}
+
+#[test]
+fn coverage_must_name_the_oracle_that_actually_enforces_it() {
+    let temporary = temporary();
+    let cycle = LearningCycle::new(temporary.path().join("state"));
+    // Two lessons point at real, current records but name the wrong enforcer.
+    seed_covered(&cycle, "project-a", 2, |index, scope, version, evidence| {
+        let kind = if index == 0 {
+            "test"
+        } else {
+            "enforced_environment"
+        };
+        let mut value = coverage(kind, version, scope, evidence);
+        value["oracle"] = Value::String("a gate that never ran".to_owned());
+        Some(value)
+    });
+    let receipt = cycle
+        .select(
+            &request_for_input("project-a", "flow-family", COVERED_INPUT),
+            Some(NOW),
+        )
+        .expect("selection");
+
+    let coverage_list = receipt["coverage"].as_array().unwrap();
+    assert!(
+        coverage_list
+            .iter()
+            .all(|item| item["reason"] == "oracle_mismatch"
+                && item["evidence_verified"] == false
+                && item["state"] == "instruction_required"),
+        "{coverage_list:?}"
+    );
+    // The lessons are still honoured, as instruction text.
+    assert_eq!(receipt["status"], "ready");
+    assert_eq!(receipt["selected"].as_array().unwrap().len(), 2);
+}
+
+#[test]
+fn coverage_cannot_be_copied_from_another_lesson_or_scope() {
+    let temporary = temporary();
+    let cycle = LearningCycle::new(temporary.path().join("state"));
+    let events = [
+        covered_observation(1, "project-a"),
+        covered_observation(2, "project-a"),
+    ];
+    let digests = events
+        .iter()
+        .map(|event| {
+            cycle.record(event).expect("record")["record_digest"]
+                .as_str()
+                .expect("digest")
+                .to_owned()
+        })
+        .collect::<Vec<_>>();
+    let scope = activation_scope(&events[0]);
+    let mut foreign_scope = scope.clone();
+    foreign_scope["project_namespace"] = Value::String("project-b".to_owned());
+
+    for (label, coverage) in [
+        ("wrong version", coverage("test", "v9", &scope, &digests[0])),
+        (
+            "wrong scope",
+            coverage("test", "v1", &foreign_scope, &digests[0]),
+        ),
+        (
+            "unknown kind",
+            coverage("worker_says_so", "v1", &scope, &digests[0]),
+        ),
+    ] {
+        let activation = json!({
+            "schema_version": 1,
+            "lesson_id": "bound-lesson",
+            "lesson": lesson("v1"),
+            "scope": scope,
+            "evidence_record_digests": digests,
+            "expires_at": EXPIRES_AT,
+            "decision_reason": "Sol accepted two comparable fixture observations.",
+            "activated_by": "sol",
+            "coverage": coverage,
+        });
+        assert!(
+            cycle.activate(&activation, Some(ACTIVATED_AT)).is_err(),
+            "{label}"
+        );
+    }
+}
+
+#[test]
+fn a_single_oversized_lesson_blocks_on_the_context_budget() {
+    let temporary = temporary();
+    let cycle = LearningCycle::new(temporary.path().join("state"));
+    let events = [
+        covered_observation(1, "project-a"),
+        covered_observation(2, "project-a"),
+    ];
+    let digests = events
+        .iter()
+        .map(|event| {
+            cycle.record(event).expect("record")["record_digest"]
+                .as_str()
+                .expect("digest")
+                .to_owned()
+        })
+        .collect::<Vec<_>>();
+    let mut long_lesson = lesson("v1");
+    for field in ["cause", "falsifier", "holdout"] {
+        long_lesson[field] = Value::String("x".repeat(1_800));
+    }
+    cycle
+        .activate(
+            &json!({
+                "schema_version": 1,
+                "lesson_id": "oversized-lesson",
+                "lesson": long_lesson,
+                "scope": activation_scope(&events[0]),
+                "evidence_record_digests": digests,
+                "expires_at": EXPIRES_AT,
+                "decision_reason": "Sol accepted two comparable fixture observations.",
+                "activated_by": "sol",
+            }),
+            Some(ACTIVATED_AT),
+        )
+        .expect("activate lesson");
+
+    let receipt = cycle
+        .select(&request("project-a", "flow-family"), Some(NOW))
+        .expect("selection");
+    // One lesson is inside the count limit but outside the byte budget.
+    assert_eq!(receipt["blocking"]["instruction_count"], 1);
+    assert_eq!(
+        receipt["blocking"]["reason"],
+        "lesson_context_budget_conflict"
+    );
+    assert!(
+        receipt["blocking"]["required_bytes"].as_u64().unwrap()
+            > receipt["blocking"]["budget_bytes"].as_u64().unwrap()
+    );
+
+    let outcome = cycle
+        .prepare(
+            &packet("flow-packet-1", "flow-family"),
+            &request("project-a", "flow-family"),
+            &manifest(),
+            ROUTE,
+            &["ponytail".to_owned(), "orch-worker".to_owned()],
+            &json!({}),
+            &staged_skills(temporary.path()),
+            None,
+            Some(NOW),
+        )
+        .expect("blocked preparation receipt");
+    let PrepareOutcome::Blocked(blocked) = outcome else {
+        panic!("expected a typed preparation block");
+    };
+    assert_eq!(blocked["reason"], "lesson_context_budget_conflict");
+    assert!(blocked.get("compiled_brief").is_none());
+}
+
+#[test]
+fn money_stays_classified_and_unknown_totals_stay_unknown() {
+    let mut records = Vec::new();
+    for index in 1..=3 {
+        let mut event = covered_observation(index, "project-a");
+        // Only one attempt carries a local list-price estimate, and no attempt
+        // observed an API charge on this subscription route.
+        if index == 1 {
+            event["cost"] = json!({
+                "input_tokens": 100,
+                "output_tokens": 20,
+                "rejected_output_tokens": 7,
+                "correction_turns": 1,
+                "wall_s": 12.5,
+                "sol_review_s": 30.0,
+                "list_price_estimate_usd": 4.25,
+                "preflight_account_utilization_percent": 41.0,
+            });
+        }
+        if index == 2 {
+            // The older name means the same preflight reading.
+            event["cost"] = json!({"subscription_quota_percent": 38.0});
+        }
+        records.push(event);
+    }
+    let now = chrono::DateTime::parse_from_rfc3339(NOW)
+        .expect("fixture time")
+        .with_timezone(&chrono::Utc);
+    let report = session_command_center_preview::learning::score_records(&records, now, None, 21)
+        .expect("confidence report");
+    let money = &report["families"][0]["money"];
+
+    // Unknown money stays unknown instead of becoming a zero charge.
+    assert!(money["observed_api_charge_usd"]["total"].is_null());
+    assert_eq!(money["observed_api_charge_usd"]["records_with_value"], 0);
+    // The estimate is reported separately, with its evidence coverage.
+    assert_eq!(money["list_price_estimate_usd"]["total"], 4.25);
+    assert_eq!(money["list_price_estimate_usd"]["records_with_value"], 1);
+    assert_eq!(money["list_price_estimate_usd"]["records_without_value"], 2);
+    assert!(money["unclassified_legacy_provider_cost_usd"]["total"].is_null());
+    // The account utilization readings are preflight observations of the whole
+    // account. They are counted, never added up into a cost for this family.
+    let utilization = &money["preflight_account_utilization_percent"];
+    assert_eq!(utilization["records_with_value"], 1);
+    assert!(utilization["total"].is_null());
+    assert_eq!(utilization["total_state"], "percentages_are_never_summed");
+    assert_eq!(utilization["maximum_observed_percent"], 41.0);
+    assert_eq!(
+        money["subscription_quota_percent"]["maximum_observed_percent"],
+        38.0
+    );
+    assert!(money["subscription_quota_percent"]["total"].is_null());
+
+    // An estimate never leaks into the mixed non-money totals.
+    let totals = &report["families"][0]["cost_totals"];
+    assert!(totals.get("list_price_estimate_usd").is_none());
+    assert!(totals.get("observed_api_charge_usd").is_none());
+    assert!(
+        totals
+            .get("preflight_account_utilization_percent")
+            .is_none(),
+        "an account reading is not a cost total"
+    );
+    assert!(totals.get("subscription_quota_percent").is_none());
+    // Rejected output and correction turns are preserved as real cost.
+    assert_eq!(totals["rejected_output_tokens"], 7);
+    assert_eq!(totals["correction_turns"], 1);
+    assert_eq!(totals["sol_review_s"], 30.0);
+}
+
+#[test]
+fn ambiguous_and_impossible_money_is_refused() {
+    let temporary = temporary();
+    let cycle = LearningCycle::new(temporary.path().join("state"));
+    let mut mixed = covered_observation(1, "project-a");
+    mixed["cost"] = json!({"provider_cost_usd": 1.0, "observed_api_charge_usd": 1.0});
+    assert!(
+        cycle.record(&mixed).is_err(),
+        "an unclassified legacy amount cannot stand next to a classified one"
+    );
+
+    let mut impossible = covered_observation(2, "project-a");
+    impossible["cost"] = json!({"preflight_account_utilization_percent": 140.0});
+    assert!(cycle.record(&impossible).is_err());
+
+    let mut legacy_impossible = covered_observation(2, "project-a");
+    legacy_impossible["cost"] = json!({"subscription_quota_percent": 140.0});
+    assert!(cycle.record(&legacy_impossible).is_err());
+
+    // The same reading under both names invites adding one to the other.
+    let mut doubled = covered_observation(2, "project-a");
+    doubled["cost"] = json!({
+        "preflight_account_utilization_percent": 41.0,
+        "subscription_quota_percent": 41.0,
+    });
+    assert!(
+        cycle.record(&doubled).is_err(),
+        "one preflight reading is recorded once, under one name"
+    );
+
+    let mut negative = covered_observation(3, "project-a");
+    negative["cost"] = json!({"observed_api_charge_usd": -1.0});
+    assert!(cycle.record(&negative).is_err());
+}
+
 #[test]
 fn four_applicable_lessons_block_before_brief_or_attempt() {
     let temporary = temporary();
@@ -368,6 +925,69 @@ fn projects_and_harness_releases_never_share_lessons() {
             .len(),
         0
     );
+}
+
+#[test]
+fn the_prepared_object_carries_an_input_identity_it_cannot_fake() {
+    let temporary = temporary();
+    let cycle = LearningCycle::new(temporary.path().join("state"));
+    seed(&cycle, "project-a", 1);
+    let mut packet = packet("flow-packet-1", "flow-family");
+    packet["execution_binding"] =
+        json!({"source_epoch":"source-snapshot-1", "skills":[], "writable_paths":["src/lib.rs"]});
+    let context = session_command_center_preview::brief::packet_context_digest(&packet)
+        .expect("packet context digest");
+    let prepare_with = |request: &Value| {
+        cycle.prepare(
+            &packet,
+            request,
+            &manifest(),
+            ROUTE,
+            &["ponytail".to_owned(), "orch-worker".to_owned()],
+            &json!({}),
+            &staged_skills(temporary.path()),
+            Some("cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"),
+            Some(NOW),
+        )
+    };
+
+    // The prepared object carries the input coverage was decided against.
+    let outcome = prepare_with(&request_for_input("project-a", "flow-family", &context))
+        .expect("prepare with the current input");
+    let prepared = match outcome {
+        PrepareOutcome::Ready(prepared) => prepared,
+        PrepareOutcome::Blocked(_) => panic!("unexpected block"),
+    };
+    let receipt = &prepared.value()["lesson_selection_receipt"];
+    assert_eq!(receipt["request"]["source_epoch"], "source-snapshot-1");
+    let derived = prepare_with(&request("project-a", "flow-family")).unwrap();
+    assert_eq!(
+        derived.value()["lesson_selection_receipt"]["request"]["source_epoch"],
+        "source-snapshot-1"
+    );
+    let mut wrong_source = request_for_input("project-a", "flow-family", &context);
+    wrong_source["source_epoch"] = json!("another-snapshot");
+    assert!(
+        prepare_with(&wrong_source)
+            .unwrap_err()
+            .to_string()
+            .contains("source_epoch")
+    );
+    assert_eq!(receipt["request"]["context_digest"], json!(context));
+    assert_eq!(
+        prepared.value()["compiled_brief"]["context_digest"],
+        json!(context)
+    );
+
+    // A request that claims some other input is refused, so old evidence can
+    // never be pointed at a packet it was not proven on.
+    let error = prepare_with(&request_for_input(
+        "project-a",
+        "flow-family",
+        &"d".repeat(64),
+    ))
+    .expect_err("a borrowed input identity is refused");
+    assert!(error.to_string().contains("context_digest"), "{error}");
 }
 
 #[test]
@@ -505,6 +1125,42 @@ fn legacy_event_cannot_hide_a_malformed_lesson_application() {
             )
             .is_err()
     );
+}
+
+#[test]
+fn a_prepared_delegation_written_before_coverage_still_validates() {
+    let temporary = temporary();
+    let cycle = LearningCycle::new(temporary.path().join("state"));
+    seed(&cycle, "project-a", 1);
+    let current = prepare(&cycle, temporary.path()).into_value();
+    assert_eq!(current["lesson_selection_receipt"]["schema_version"], 3);
+
+    // Rebuild the same object in the shape the previous binary persisted: a
+    // schema-2 receipt with no coverage list and no context budget.
+    let mut legacy = current.clone();
+    let receipt = &mut legacy["lesson_selection_receipt"];
+    let receipt_object = receipt.as_object_mut().expect("receipt object");
+    receipt_object.insert("schema_version".to_owned(), Value::from(2));
+    receipt_object.remove("coverage");
+    receipt_object.remove("context_budget");
+    receipt_object.remove("selection_digest");
+    receipt_object.insert(
+        "blocking".to_owned(),
+        current["lesson_selection_receipt"]["blocking"].clone(),
+    );
+    let selection_digest = digest_of(receipt);
+    receipt["selection_digest"] = Value::String(selection_digest);
+    let unsigned = {
+        let mut value = legacy.clone();
+        value
+            .as_object_mut()
+            .expect("prepared object")
+            .remove("prepared_delegation_digest");
+        value
+    };
+    legacy["prepared_delegation_digest"] = Value::String(digest_of(&unsigned));
+
+    PreparedDelegation::parse(legacy).expect("a pre-coverage PreparedDelegation stays valid");
 }
 
 #[test]

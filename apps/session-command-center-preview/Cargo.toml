@@ -7,7 +7,7 @@ default-run = "session-command-center-preview"
 
 [dependencies]
 anyhow = "1.0"
-chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
+chrono = { version = "0.4", default-features = false, features = ["clock", "std", "serde"] }
 eframe = "0.36.1"
 fs2 = "0.4"
 hex = "0.4"
@@ -22,7 +22,15 @@ tempfile = "3.23"
 thiserror = "2.0"
 uuid = { version = "1.18", features = ["v4", "serde"] }
 walkdir = "2.5"
-wait-timeout = "0.2"
 zstd = "0.13.3"
 
 [dev-dependencies]
+
+# Bounded agent builds favor disk headroom over reusable incremental/debug data.
+[profile.dev]
+debug = 0
+incremental = false
+
+[profile.test]
+debug = 0
+incremental = false

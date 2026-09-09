@@ -1,12 +1,12 @@
 use std::collections::{BTreeSet, HashSet};
 use std::path::Path;
 
-use serde_json::{Value, json};
+use serde_json::{Map, Value, json};
 
 use super::{
     LEDGER_NAME, LearningCycle, MAX_SELECTED_LESSONS, MAX_TEXT_CHARS, Result, contract,
-    digest_text, exact_fields, lesson_id, object, text, timestamp_text, validate_event,
-    validate_request,
+    digest_text, exact_fields, lesson_id, object, optional_fields, text, timestamp_text,
+    validate_event, validate_request,
 };
 use crate::brief::{self, RouteIdentity};
 
@@ -120,7 +120,7 @@ impl LearningCycle {
             ));
         }
         self.require_existing_ledger()?;
-        let request = validate_request(selection_request)?;
+        let mut request = validate_request(selection_request)?;
         if request.get("runtime_host_route_id").and_then(Value::as_str) != Some(route_id) {
             return Err(contract(
                 "selection request must bind the exact runtime_host_route_id",
@@ -137,6 +137,31 @@ impl LearningCycle {
             return Err(contract(
                 "selection request task_family does not match the packet",
             ));
+        }
+        // The coverage input identity is checked against the packet itself, not
+        // taken on trust. A request that claims another context cannot let old
+        // evidence cover this one.
+        if let Some(context_digest) = request.get("context_digest")
+            && *context_digest != Value::String(brief::packet_context_digest(packet)?)
+        {
+            return Err(contract(
+                "selection request context_digest does not match the packet context",
+            ));
+        }
+        request["context_digest"] = json!(brief::packet_context_digest(packet)?);
+        let source_epoch = packet["execution_binding"].get("source_epoch");
+        if request.get("source_epoch").is_some() && request.get("source_epoch") != source_epoch {
+            return Err(contract(
+                "selection request source_epoch does not match the packet snapshot",
+            ));
+        }
+        if let Some(source_epoch) = source_epoch {
+            text(
+                source_epoch,
+                "execution_binding.source_epoch",
+                MAX_TEXT_CHARS,
+            )?;
+            request["source_epoch"] = source_epoch.clone();
         }
         if request["brief_version"] != brief::BRIEF_VERSION {
             return Err(contract(
@@ -179,8 +204,21 @@ impl LearningCycle {
             "candidate_lessons".to_owned(),
             selection["candidate_lessons"].clone(),
         );
-        let compiled =
-            brief::compile_brief(&resolved, manifest, route_id, skills, signals, skills_root)?;
+        // The declared selection role decides who pays for the coding controls.
+        // An implementation Brief always carries the Root-approved set, any other
+        // declared role carries an explicit empty set, and a request without a
+        // role records that absence instead of borrowing implementation controls.
+        let task_role = request.get("task_role").and_then(Value::as_str);
+        let preparation_controls = brief::preparation_controls(task_role);
+        let compiled = brief::compile_brief_for_role(
+            &resolved,
+            manifest,
+            route_id,
+            skills,
+            signals,
+            skills_root,
+            task_role,
+        )?;
         if brief::invocation_identity(&compiled)? != route {
             return Err(contract(
                 "compiled Brief route identity does not match the manifest preflight",
@@ -200,6 +238,7 @@ impl LearningCycle {
             "lesson_selection_receipt": selection,
             "compiled_brief": compiled,
             "compiled_brief_digest": brief::digest(&compiled)?,
+            "preparation_controls": preparation_controls,
             "route_identity": route_json,
             "route_manifest_digest": brief::digest(manifest)?,
             "accepted_understanding_receipt_digest": accepted_understanding_receipt_digest,
@@ -314,6 +353,11 @@ impl LearningCycle {
         if event["context_digest"] != compiled["context_digest"] {
             return Err(contract("Sol event context_digest mismatch"));
         }
+        if event.get("source_epoch") != request.get("source_epoch") {
+            return Err(contract(
+                "Sol event source_epoch does not match the prepared snapshot",
+            ));
+        }
         if event["skill_digest"] != compiled["skill_digest"] {
             return Err(contract("Sol event skill_digest mismatch"));
         }
@@ -370,12 +414,15 @@ fn validate_selection(value: &Value) -> Result<()> {
         "mechanism",
         "selection_digest",
     ];
-    if version == 2 {
+    if version == 2 || version == 3 {
         expected.extend(["status", "applicable", "blocking"]);
     } else if version != 1 {
         return Err(contract(
             "LessonSelectionReceipt schema_version is unsupported",
         ));
+    }
+    if version == 3 {
+        expected.extend(["coverage", "context_budget"]);
     }
     exact_fields(receipt, &expected, "LessonSelectionReceipt")?;
     let request = validate_request(&receipt["request"])?;
@@ -446,7 +493,7 @@ fn validate_selection(value: &Value) -> Result<()> {
     {
         return Err(contract("LessonSelectionReceipt mechanism is not bounded"));
     }
-    if version == 2 {
+    if version == 2 || version == 3 {
         let applicable = receipt["applicable"]
             .as_array()
             .ok_or_else(|| contract("LessonSelectionReceipt applicable must be a list"))?;
@@ -489,16 +536,24 @@ fn validate_selection(value: &Value) -> Result<()> {
                 "LessonSelectionReceipt lesson lists overlap or duplicate",
             ));
         }
+        // A v2 receipt selects every applicable lesson. A v3 receipt selects the
+        // lessons that still need instruction text, and records why each other
+        // lesson needed none.
+        let instruction = if version == 3 {
+            validate_coverage_list(receipt, &applicable)?
+        } else {
+            applicable.clone()
+        };
         match receipt["status"].as_str() {
             Some("ready")
                 if receipt["blocking"].is_null()
-                    && receipt["selected"] == receipt["applicable"] => {}
+                    && receipt["selected"] == Value::Array(instruction.clone()) => {}
             Some("ready") => {
                 return Err(contract(
-                    "ready LessonSelectionReceipt must select every applicable lesson",
+                    "ready LessonSelectionReceipt must select every lesson that needs instruction text",
                 ));
             }
-            Some("blocked") => {
+            Some("blocked") if version == 2 => {
                 let blocking = object(&receipt["blocking"], "LessonSelectionReceipt blocking")?;
                 exact_fields(
                     blocking,
@@ -515,11 +570,50 @@ fn validate_selection(value: &Value) -> Result<()> {
                     return Err(contract("blocked LessonSelectionReceipt is inconsistent"));
                 }
             }
+            Some("blocked") => {
+                let blocking = object(&receipt["blocking"], "LessonSelectionReceipt blocking")?;
+                exact_fields(
+                    blocking,
+                    &[
+                        "reason",
+                        "applicable_count",
+                        "instruction_count",
+                        "limit",
+                        "budget_bytes",
+                        "required_bytes",
+                    ],
+                    "LessonSelectionReceipt blocking",
+                )?;
+                let required = blocking["required_bytes"]
+                    .as_u64()
+                    .ok_or_else(|| contract("blocked LessonSelectionReceipt is inconsistent"))?;
+                let budget = blocking["budget_bytes"]
+                    .as_u64()
+                    .ok_or_else(|| contract("blocked LessonSelectionReceipt is inconsistent"))?;
+                let over_capacity = instruction.len() > MAX_SELECTED_LESSONS;
+                let reason_holds = match blocking["reason"].as_str() {
+                    Some("lesson_capacity_conflict") => over_capacity,
+                    Some("lesson_context_budget_conflict") => required > budget,
+                    _ => false,
+                };
+                if !lessons.is_empty()
+                    || !selected.is_empty()
+                    || !reason_holds
+                    || blocking["applicable_count"].as_u64() != Some(applicable.len() as u64)
+                    || blocking["instruction_count"].as_u64() != Some(instruction.len() as u64)
+                    || blocking["limit"].as_u64() != Some(MAX_SELECTED_LESSONS as u64)
+                {
+                    return Err(contract("blocked LessonSelectionReceipt is inconsistent"));
+                }
+            }
             _ => {
                 return Err(contract(
                     "LessonSelectionReceipt status must be ready or blocked",
                 ));
             }
+        }
+        if version == 3 {
+            validate_context_budget(receipt, instruction.len())?;
         }
     }
     timestamp_text(&receipt["now"], "LessonSelectionReceipt.now")?;
@@ -532,6 +626,135 @@ fn validate_selection(value: &Value) -> Result<()> {
         &receipt["selection_digest"],
         "LessonSelectionReceipt.selection_digest",
     )?;
+    Ok(())
+}
+
+/// Check that every applicable lesson is classified exactly once, and return
+/// the ordered lessons that still need instruction text.
+///
+/// A silent omission is impossible: the coverage list must match the applicable
+/// list one for one, in the same order.
+fn validate_coverage_list(
+    receipt: &Map<String, Value>,
+    applicable: &[Value],
+) -> Result<Vec<Value>> {
+    let coverage = receipt["coverage"]
+        .as_array()
+        .ok_or_else(|| contract("LessonSelectionReceipt coverage must be a list"))?;
+    if coverage.len() != applicable.len() {
+        return Err(contract(
+            "LessonSelectionReceipt coverage must classify every applicable lesson",
+        ));
+    }
+    let mut instruction = Vec::new();
+    for (index, (item, lesson)) in coverage.iter().zip(applicable).enumerate() {
+        let label = format!("coverage[{index}]");
+        let item = object(item, &label)?;
+        exact_fields(
+            item,
+            &[
+                "lesson_id",
+                "version",
+                "declared_kind",
+                "evidence_verified",
+                "reason",
+                "state",
+            ],
+            &label,
+        )?;
+        if item["lesson_id"] != lesson["lesson_id"] || item["version"] != lesson["version"] {
+            return Err(contract(format!(
+                "{label} does not match the applicable lesson at the same position"
+            )));
+        }
+        if !matches!(
+            item["declared_kind"].as_str(),
+            Some("test" | "enforced_environment" | "understood_instruction" | "none")
+        ) {
+            return Err(contract(format!("{label}.declared_kind is invalid")));
+        }
+        if !item["evidence_verified"].is_boolean() {
+            return Err(contract(format!(
+                "{label}.evidence_verified must be a boolean"
+            )));
+        }
+        // The verdict must be the named binding result, so a receipt cannot
+        // assert verified coverage without saying which check produced it.
+        let reason = item["reason"]
+            .as_str()
+            .filter(|reason| super::COVERAGE_REASONS.contains(reason))
+            .ok_or_else(|| contract(format!("{label}.reason is invalid")))?;
+        if (reason == "verified") != (item["evidence_verified"] == true) {
+            return Err(contract(format!(
+                "{label}.evidence_verified does not match its stated reason"
+            )));
+        }
+        match item["state"].as_str() {
+            // Only verified machine coverage may skip the prompt.
+            Some("machine_covered")
+                if item["evidence_verified"] == true
+                    && matches!(
+                        item["declared_kind"].as_str(),
+                        Some("test" | "enforced_environment")
+                    ) => {}
+            Some("machine_covered") => {
+                return Err(contract(format!(
+                    "{label} claims machine coverage without verified test or environment evidence"
+                )));
+            }
+            Some("instruction_required") => instruction.push(lesson.clone()),
+            _ => return Err(contract(format!("{label}.state is invalid"))),
+        }
+    }
+    Ok(instruction)
+}
+
+/// The prompt cost of the selected lesson text is bounded and self-consistent.
+fn validate_context_budget(receipt: &Map<String, Value>, instruction_count: usize) -> Result<()> {
+    let budget = object(
+        &receipt["context_budget"],
+        "LessonSelectionReceipt context_budget",
+    )?;
+    exact_fields(
+        budget,
+        &[
+            "limit_bytes",
+            "required_bytes",
+            "used_bytes",
+            "instruction_lessons",
+            "limit_lessons",
+        ],
+        "LessonSelectionReceipt context_budget",
+    )?;
+    let number = |field: &str| {
+        budget[field]
+            .as_u64()
+            .ok_or_else(|| contract(format!("context_budget.{field} must be a whole number")))
+    };
+    let limit_bytes = number("limit_bytes")?;
+    let required_bytes = number("required_bytes")?;
+    let used_bytes = number("used_bytes")?;
+    if number("instruction_lessons")? != instruction_count as u64
+        || number("limit_lessons")? != MAX_SELECTED_LESSONS as u64
+    {
+        return Err(contract("context_budget does not match the coverage list"));
+    }
+    // The recorded cost must be the real byte cost of the injected lesson text.
+    let actual = brief::canonical_json(&receipt["candidate_lessons"])?.len() as u64;
+    let ready = receipt["status"] == "ready";
+    if ready {
+        if used_bytes != required_bytes || used_bytes > limit_bytes || actual != required_bytes {
+            return Err(contract(
+                "context_budget does not bound the injected lesson text",
+            ));
+        }
+    } else if used_bytes != 0
+        || (required_bytes <= limit_bytes && instruction_count <= MAX_SELECTED_LESSONS)
+    {
+        return Err(contract(
+            "a blocked LessonSelectionReceipt must inject no lesson text",
+        ));
+    }
     Ok(())
 }
 
@@ -679,7 +902,15 @@ fn validate_compiled(compiled: &Value, packet: &Value, route: &RouteIdentity) ->
 
 fn validate_prepared(value: &Value) -> Result<()> {
     let prepared = object(value, "PreparedDelegation")?;
-    exact_fields(prepared, PREPARED_FIELDS, "PreparedDelegation")?;
+    // `preparation_controls` is optional here only so historical envelopes stay
+    // decodable. Whether a given envelope may omit it is decided by its own
+    // compiled Brief, not by this field list.
+    optional_fields(
+        prepared,
+        PREPARED_FIELDS,
+        &["preparation_controls"],
+        "PreparedDelegation",
+    )?;
     if prepared["schema_version"].as_u64() != Some(1) {
         return Err(contract("PreparedDelegation schema_version is unsupported"));
     }
@@ -729,7 +960,15 @@ fn validate_prepared(value: &Value) -> Result<()> {
         .unwrap_or_default()
         .to_owned();
     validate_compiled(compiled, packet, &route)?;
+    brief::assert_preparation_controls(compiled, prepared.get("preparation_controls"))?;
     let request = &selection["request"];
+    if request.get("source_epoch").is_some()
+        && request.get("source_epoch") != packet["execution_binding"].get("source_epoch")
+    {
+        return Err(contract(
+            "LessonSelectionReceipt source_epoch does not match the packet snapshot",
+        ));
+    }
     if request["task_family"] != packet["task_family"] {
         return Err(contract(
             "LessonSelectionReceipt task_family does not match the packet",
@@ -748,6 +987,15 @@ fn validate_prepared(value: &Value) -> Result<()> {
     if request["understanding_policy"] != compiled["understanding_policy"]["policy"] {
         return Err(contract(
             "LessonSelectionReceipt understanding_policy does not match the Brief",
+        ));
+    }
+    // Coverage was decided against this input, so the input the receipt names
+    // must be the input the Brief was compiled from.
+    if let Some(context_digest) = request.get("context_digest")
+        && *context_digest != compiled["context_digest"]
+    {
+        return Err(contract(
+            "LessonSelectionReceipt context_digest does not match the Brief",
         ));
     }
     digest_text(
@@ -780,7 +1028,10 @@ fn validate_blocked(value: &Value) -> Result<()> {
             "PreparationBlocked version or status is unsupported",
         ));
     }
-    if blocked["reason"] != "lesson_capacity_conflict" {
+    if !matches!(
+        blocked["reason"].as_str(),
+        Some("lesson_capacity_conflict" | "lesson_context_budget_conflict")
+    ) {
         return Err(contract("PreparationBlocked reason is unsupported"));
     }
     timestamp_text(&blocked["blocked_at"], "PreparationBlocked.blocked_at")?;

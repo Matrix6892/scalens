@@ -1,11 +1,10 @@
 //! Source epoch and immutable dirty-worktree snapshot implemented in Rust.
 
-use std::env;
 use std::fs::{self, OpenOptions};
 use std::io::{Read, Write};
 use std::os::unix::fs::{MetadataExt, PermissionsExt, symlink};
 use std::path::{Component, Path, PathBuf};
-use std::process::{Command, Output, Stdio};
+use std::process::{Output, Stdio};
 
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -46,7 +45,18 @@ pub fn source_epoch(source: &Path) -> Result<String> {
         ))
     })?;
     let head = git_text(&source, &["rev-parse", "HEAD"])?;
-    let tracked = git_bytes(&source, &["diff", "--binary", "HEAD", "--"], None)?;
+    let tracked = git_bytes(
+        &source,
+        &[
+            "diff",
+            "--no-ext-diff",
+            "--no-textconv",
+            "--binary",
+            "HEAD",
+            "--",
+        ],
+        None,
+    )?;
     let untracked = git_bytes(
         &source,
         &["ls-files", "--others", "--exclude-standard", "-z"],
@@ -146,15 +156,25 @@ pub fn create_snapshot(
             "worktree",
             "add",
             "--detach",
+            "--no-checkout",
             workspace.to_string_lossy().as_ref(),
             "HEAD",
         ],
         None,
     )?;
     let result = (|| {
+        git_bytes(&workspace, &["reset", "--hard", "HEAD"], None)?;
         let staged = git_bytes(
             &source_root,
-            &["diff", "--binary", "--cached", "HEAD", "--"],
+            &[
+                "diff",
+                "--no-ext-diff",
+                "--no-textconv",
+                "--binary",
+                "--cached",
+                "HEAD",
+                "--",
+            ],
             None,
         )?;
         if !staged.is_empty() {
@@ -164,7 +184,11 @@ pub fn create_snapshot(
                 Some(&staged),
             )?;
         }
-        let unstaged = git_bytes(&source_root, &["diff", "--binary", "--"], None)?;
+        let unstaged = git_bytes(
+            &source_root,
+            &["diff", "--no-ext-diff", "--no-textconv", "--binary", "--"],
+            None,
+        )?;
         if !unstaged.is_empty() {
             git_bytes(
                 &workspace,
@@ -394,21 +418,8 @@ fn git_text(cwd: &Path, args: &[&str]) -> Result<String> {
 }
 
 fn git_bytes(cwd: &Path, args: &[&str], input: Option<&[u8]>) -> Result<Vec<u8>> {
-    let mut command = Command::new("git");
-    clean_environment(&mut command);
+    let mut command = crate::trusted_git::command(cwd).map_err(error)?;
     command
-        .args([
-            "-c",
-            "core.hooksPath=/dev/null",
-            "-c",
-            "core.fsmonitor=false",
-            "-c",
-            "core.pager=cat",
-            "-c",
-            "credential.helper=",
-        ])
-        .arg("-C")
-        .arg(cwd)
         .args(args)
         .stdin(if input.is_some() {
             Stdio::piped()
@@ -451,28 +462,6 @@ fn check_output(output: Output, args: &[&str]) -> Result<Vec<u8>> {
         )));
     }
     Ok(output.stdout)
-}
-
-fn clean_environment(command: &mut Command) {
-    let keep = ["HOME", "PATH", "TMPDIR", "LANG", "LC_ALL", "LC_CTYPE"];
-    let values = keep
-        .into_iter()
-        .filter_map(|key| env::var_os(key).map(|value| (key, value)))
-        .collect::<Vec<_>>();
-    command.env_clear();
-    for (key, value) in values {
-        command.env(key, value);
-    }
-    command.envs([
-        ("GIT_OPTIONAL_LOCKS", "0"),
-        ("GIT_TERMINAL_PROMPT", "0"),
-        ("GIT_ASKPASS", "/usr/bin/false"),
-        ("SSH_ASKPASS", "/usr/bin/false"),
-        ("GIT_CONFIG_NOSYSTEM", "1"),
-        ("GIT_CONFIG_GLOBAL", "/dev/null"),
-        ("GIT_LFS_SKIP_SMUDGE", "1"),
-        ("GCM_INTERACTIVE", "Never"),
-    ]);
 }
 
 fn is_uuid_v4(value: &str) -> bool {

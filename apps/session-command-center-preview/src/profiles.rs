@@ -1,4 +1,13 @@
-//! Structural validation for versioned Harness route manifests.
+//! Structural validation for the active Harness route manifest.
+//!
+//! There is exactly one validator.  It accepts only a catalog that can be
+//! dispatched today: every active route resolves to a live identity, no route
+//! targets a retired family, every capability profile forbids primary checkout
+//! writes, and the dedicated Opus profile requires only its applicable skills.
+//!
+//! Retired evidence is preserved under `retiredRouteEvidence`, which keeps
+//! historical receipts, session identifiers and hash-domain digests readable
+//! without making any of them dispatchable again.
 
 use std::collections::BTreeSet;
 use std::path::Path;
@@ -6,6 +15,10 @@ use std::path::Path;
 use serde_json::{Map, Value};
 use thiserror::Error;
 
+use crate::routing::{
+    self, EXACT_BETA_MODEL, LUNA_MODEL, OPUS_CONSEQUENTIAL_REASONING, OPUS_MODEL,
+    OPUS_SUBSTANTIVE_REASONING,
+};
 use crate::worker::read_file;
 
 #[derive(Debug, Error)]
@@ -16,6 +29,7 @@ fn error(message: impl Into<String>) -> ProfileError {
     ProfileError(message.into())
 }
 
+/// Read and validate the manifest file at `path`.
 pub fn validate(path: &Path) -> Result<(), ProfileError> {
     let bytes = read_file(path, 16 * 1024 * 1024, "capability profile registry").map_err(error)?;
     let document: Value = serde_json::from_slice(&bytes).map_err(|cause| {
@@ -23,7 +37,13 @@ pub fn validate(path: &Path) -> Result<(), ProfileError> {
             "capability profile registry is invalid JSON: {cause}"
         ))
     })?;
-    let root = object(&document, "registry")?;
+    validate_document(&document)
+}
+
+/// Validate an already-parsed manifest.  This is the deterministic seam used
+/// by tests and by any caller that already holds the document.
+pub fn validate_document(document: &Value) -> Result<(), ProfileError> {
+    let root = object(document, "registry")?;
     if integer(root, "schemaVersion")? != 2 {
         return Err(error("profile registry schemaVersion must be 2"));
     }
@@ -42,62 +62,70 @@ pub fn validate(path: &Path) -> Result<(), ProfileError> {
             "defaultRoute must equal workerRoutePolicy.primaryRoute",
         ));
     }
-    for name in ["primaryRoute", "secondaryRoute", "tertiaryRoute"] {
-        if !routes.contains_key(string(policy, name)?) {
-            return Err(error(format!(
-                "worker route policy references unknown {name}"
-            )));
-        }
-    }
-    if string(policy, "retiredRouteFamily")? != "ox-alpha-max" {
-        return Err(error(
-            "Ox Alpha route family must remain explicitly retired",
-        ));
-    }
-    let required_profiles = [
-        "orchestration-full",
-        "tool-batched",
-        "cell-worker",
-        "runtime-authoring",
-        "read-only-worker",
-        "public-read-only-worker",
-    ]
-    .into_iter()
-    .collect::<BTreeSet<_>>();
-    if profiles.keys().map(String::as_str).collect::<BTreeSet<_>>() != required_profiles {
-        return Err(error("capability profile set is incomplete or unexpected"));
-    }
-    for profile in [
-        "runtime-authoring",
-        "read-only-worker",
-        "public-read-only-worker",
-    ] {
-        if field(
-            object(field(profiles, profile)?, profile)?,
-            "primaryCheckoutWrites",
-        )? != &Value::Bool(false)
-        {
-            return Err(error(format!(
-                "{profile} must forbid primary checkout writes"
-            )));
-        }
-    }
-    if string(
-        object(
-            field(profiles, "public-read-only-worker")?,
-            "public profile",
-        )?,
-        "inputPolicy",
-    )? != "public_only"
-    {
-        return Err(error("public worker profile must accept only public input"));
-    }
 
-    let proven_modes = modes
-        .iter()
-        .filter(|(_, mode)| mode["status"] == "proven")
-        .map(|(name, _)| name.as_str())
-        .collect::<BTreeSet<_>>();
+    // Route identity first: a retired target is the most useful diagnostic.
+    validate_routes(routes, harnesses, modes, targets, profiles)?;
+    let catalog = string_list(field(root, "skillCatalog")?, "skillCatalog")?;
+    validate_profiles(profiles, &catalog)?;
+    validate_policy(policy, routes, targets, profiles)?;
+    validate_harness_connectors(harnesses)?;
+    validate_retired_evidence(root, routes)?;
+    validate_fallback_groups(root, routes, targets)?;
+    Ok(())
+}
+
+/// Every profile is finite, skill-bounded and forbids primary checkout writes.
+/// Task-specific profiles beyond the legacy set are allowed.
+fn validate_profiles(
+    profiles: &Map<String, Value>,
+    catalog: &BTreeSet<String>,
+) -> Result<(), ProfileError> {
+    if profiles.is_empty() {
+        return Err(error("capability profile set must not be empty"));
+    }
+    for (name, value) in profiles {
+        let profile = object(value, name)?;
+        string(profile, "purpose")?;
+        string(profile, "permissions")?;
+        let tools = string_list(field(profile, "requiredTools")?, "requiredTools")?;
+        if tools.is_empty() {
+            return Err(error(format!("profile {name} must require a tool surface")));
+        }
+        let skills = string_list(field(profile, "requiredSkills")?, "requiredSkills")?;
+        if skills.is_empty() {
+            return Err(error(format!("profile {name} must require a skill")));
+        }
+        // A profile may require fewer skills than another profile, but never a
+        // skill this repository does not publish.
+        if let Some(unknown) = skills.difference(catalog).next() {
+            return Err(error(format!(
+                "profile {name} requires unknown skill {unknown}"
+            )));
+        }
+        if integer(profile, "maximumParallelism")? == 0 {
+            return Err(error(format!(
+                "profile {name} must allow at least one Worker"
+            )));
+        }
+        integer(profile, "maximumDepth")?;
+        if field(profile, "primaryCheckoutWrites")? != &Value::Bool(false) {
+            return Err(error(format!(
+                "profile {name} must forbid primary checkout writes"
+            )));
+        }
+    }
+    Ok(())
+}
+
+/// Every active route resolves to one live identity and never to a retired
+/// model family.
+fn validate_routes(
+    routes: &Map<String, Value>,
+    harnesses: &Map<String, Value>,
+    modes: &Map<String, Value>,
+    targets: &Map<String, Value>,
+    profiles: &Map<String, Value>,
+) -> Result<(), ProfileError> {
     for (route_name, route_value) in routes {
         let route = object(route_value, route_name)?;
         let harness_id = string(route, "harnessId")?;
@@ -105,7 +133,7 @@ pub fn validate(path: &Path) -> Result<(), ProfileError> {
         let target_id = string(route, "modelTargetId")?;
         let profile_id = string(route, "capabilityProfileId")?;
         if !harnesses.contains_key(harness_id)
-            || !proven_modes.contains(mode_id)
+            || !modes.contains_key(mode_id)
             || !targets.contains_key(target_id)
             || !profiles.contains_key(profile_id)
         {
@@ -113,31 +141,67 @@ pub fn validate(path: &Path) -> Result<(), ProfileError> {
                 "route {route_name} has an unresolved identity"
             )));
         }
-        if !matches!(string(route, "status")?, "proven" | "declared_unproven") {
+        // Redundant bindings must agree: an agent mode names its Harness and
+        // the route names both.
+        let mode = object(field(modes, mode_id)?, mode_id)?;
+        if string(mode, "harnessId")? != harness_id {
+            return Err(error(format!(
+                "route {route_name} agent mode belongs to another Harness"
+            )));
+        }
+        let mode_status = string(mode, "status")?;
+        if !matches!(mode_status, "proven" | "declared_unproven") {
+            return Err(error(format!("agent mode {mode_id} has an invalid status")));
+        }
+        let status = string(route, "status")?;
+        if !matches!(status, "proven" | "declared_unproven") {
             return Err(error(format!("route {route_name} has an invalid status")));
         }
-        let target = object(field(targets, target_id)?, target_id)?;
-        let ox = string(target, "model")?.contains("ox-alpha");
-        if ox && route.get("selectionEnabled") != Some(&Value::Bool(false)) {
+        let Some(&Value::Bool(selectable)) = route.get("selectionEnabled") else {
             return Err(error(format!(
-                "retired Ox Alpha route {route_name} must be selection-disabled"
+                "route {route_name} must declare a boolean selectionEnabled"
+            )));
+        };
+        if selectable && (status != "proven" || mode_status != "proven") {
+            return Err(error(format!(
+                "route {route_name} is selectable without qualification"
+            )));
+        }
+        let target = object(field(targets, target_id)?, target_id)?;
+        let model = string(target, "model")?;
+        if let Some(reason) = routing::retired_model_identity(model) {
+            return Err(error(format!(
+                "route {route_name} targets a retired model identity: {reason}"
             )));
         }
     }
-    validate_primary_routes(policy, routes, targets)?;
-    validate_harness_connectors(harnesses)?;
-    validate_retired_fallback(root, routes, targets)?;
     Ok(())
 }
 
-fn validate_primary_routes(
+/// The route policy binds exactly the identities the selection policy uses.
+///
+/// The approved product primary is the substantive Opus Worker at `high`, so
+/// `primaryRoute` and `defaultRoute` name it.  The cheap Luna and exact beta
+/// identities keep their own explicitly named branch instead of occupying the
+/// primary slot, and consequential work keeps Opus at `xhigh`.
+fn validate_policy(
     policy: &Map<String, Value>,
     routes: &Map<String, Value>,
     targets: &Map<String, Value>,
+    profiles: &Map<String, Value>,
 ) -> Result<(), ProfileError> {
     let expected = [
-        ("primaryRoute", "gpt-5.6-luna", "max"),
-        ("secondaryRoute", "deepseek-v4-flash", "max"),
+        ("primaryRoute", OPUS_MODEL, OPUS_SUBSTANTIVE_REASONING),
+        (
+            "opusSubstantiveRoute",
+            OPUS_MODEL,
+            OPUS_SUBSTANTIVE_REASONING,
+        ),
+        (
+            "opusConsequentialRoute",
+            OPUS_MODEL,
+            OPUS_CONSEQUENTIAL_REASONING,
+        ),
         ("tertiaryRoute", "muse-spark-1.2-contributor-free", "xhigh"),
     ];
     for (policy_field, model, reasoning) in expected {
@@ -151,16 +215,137 @@ fn validate_primary_routes(
             )));
         }
     }
+    if string(policy, "primaryRoute")? != string(policy, "opusSubstantiveRoute")? {
+        return Err(error(
+            "primaryRoute must be the substantive Opus Worker route",
+        ));
+    }
+    if string(policy, "rootModel")? != routing::ROOT_MODEL {
+        return Err(error(
+            "workerRoutePolicy.rootModel must be the exact Root model",
+        ));
+    }
+    validate_cheap_branch(policy, routes, targets)?;
     let tertiary = object(
         field(routes, string(policy, "tertiaryRoute")?)?,
         "tertiary route",
     )?;
-    let target = object(
+    let tertiary_target = object(
         field(targets, string(tertiary, "modelTargetId")?)?,
         "tertiary target",
     )?;
-    if string(target, "inputPolicy")? != "public_only" {
+    if string(tertiary_target, "inputPolicy")? != "public_only" {
         return Err(error("tertiary model must remain public-input-only"));
+    }
+    if string(
+        object(
+            field(profiles, string(tertiary, "capabilityProfileId")?)?,
+            "public profile",
+        )?,
+        "inputPolicy",
+    )? != "public_only"
+    {
+        return Err(error("public worker profile must accept only public input"));
+    }
+    validate_dedicated_opus_profile(policy, routes, targets, profiles)
+}
+
+/// The cheap branch is named in the policy instead of being inferred from the
+/// primary slot.
+///
+/// A named slot must resolve to a route that carries one of the two exact
+/// cheap identities at `max`.  The only other value a slot may hold is the
+/// substantive Opus primary itself, because raising a cheap slot to the
+/// approved primary costs money but never lowers quality, while pointing it at
+/// any other identity would silently invent a third cheap route.
+///
+/// Whether a named route may be selected today is a separate question, decided
+/// by its own qualification status, so an unproven cheap route may be named
+/// here while staying unselectable.
+fn validate_cheap_branch(
+    policy: &Map<String, Value>,
+    routes: &Map<String, Value>,
+    targets: &Map<String, Value>,
+) -> Result<(), ProfileError> {
+    const CHEAP_BRANCH_FIELDS: [&str; 2] = ["cheapPrimaryRoute", "cheapSecondaryRoute"];
+    if !CHEAP_BRANCH_FIELDS
+        .iter()
+        .any(|name| policy.contains_key(*name))
+    {
+        return Err(error(
+            "workerRoutePolicy must name the cheap branch explicitly",
+        ));
+    }
+    let substantive = string(policy, "opusSubstantiveRoute")?;
+    for policy_field in CHEAP_BRANCH_FIELDS {
+        let Some(value) = policy.get(policy_field) else {
+            continue;
+        };
+        if value.is_null() {
+            continue;
+        }
+        let route_id = value
+            .as_str()
+            .ok_or_else(|| error(format!("{policy_field} must name a route")))?;
+        let route = object(field(routes, route_id)?, route_id)?;
+        let target = object(field(targets, string(route, "modelTargetId")?)?, route_id)?;
+        let model = string(target, "model")?;
+        let cheap = matches!(model, LUNA_MODEL | EXACT_BETA_MODEL)
+            && string(target, "reasoning")? == routing::CHEAP_REASONING;
+        if !cheap && route_id != substantive {
+            return Err(error(format!(
+                "{policy_field} binds neither an exact cheap identity nor the substantive primary"
+            )));
+        }
+    }
+    Ok(())
+}
+
+/// The Opus routes share one profile, and no other model may borrow it.  That
+/// is what lets the profile require only its applicable skills.
+fn validate_dedicated_opus_profile(
+    policy: &Map<String, Value>,
+    routes: &Map<String, Value>,
+    targets: &Map<String, Value>,
+    profiles: &Map<String, Value>,
+) -> Result<(), ProfileError> {
+    let opus_route_id = string(policy, "opusConsequentialRoute")?;
+    let opus_route = object(field(routes, opus_route_id)?, opus_route_id)?;
+    let opus_profile_id = string(opus_route, "capabilityProfileId")?;
+    if string(
+        object(
+            field(routes, string(policy, "opusSubstantiveRoute")?)?,
+            "opus route",
+        )?,
+        "capabilityProfileId",
+    )? != opus_profile_id
+    {
+        return Err(error("both Opus routes must share the dedicated profile"));
+    }
+    for (route_name, route_value) in routes {
+        let route = object(route_value, route_name)?;
+        if string(route, "capabilityProfileId")? != opus_profile_id {
+            continue;
+        }
+        let target = object(
+            field(targets, string(route, "modelTargetId")?)?,
+            "opus target",
+        )?;
+        if string(target, "model")? != OPUS_MODEL {
+            return Err(error(format!(
+                "route {route_name} borrows the dedicated Opus profile"
+            )));
+        }
+    }
+    let profile = object(field(profiles, opus_profile_id)?, opus_profile_id)?;
+    // The dedicated profile is not forced into the legacy skill pair.  It must
+    // name the skills its own packets assign and nothing else.
+    let skills = string_list(field(profile, "requiredSkills")?, "requiredSkills")?;
+    let applicable = string_list(field(profile, "applicableSkills")?, "applicableSkills")?;
+    if skills != applicable {
+        return Err(error(
+            "dedicated Opus profile must require exactly its applicable skills",
+        ));
     }
     Ok(())
 }
@@ -179,43 +364,121 @@ fn validate_harness_connectors(harnesses: &Map<String, Value>) -> Result<(), Pro
             "deepseek-harness" if connector != "orch worker deepseek" => {
                 return Err(error("DeepSeek Harness must use the Rust runner"));
             }
+            "claude-code" if connector != "orch opus" => {
+                return Err(error("Claude Code bridge must use the Rust Opus runner"));
+            }
             _ => {}
         }
     }
     Ok(())
 }
 
-fn validate_retired_fallback(
+/// Retired evidence stays readable but never dispatchable.
+fn validate_retired_evidence(
+    root: &Map<String, Value>,
+    routes: &Map<String, Value>,
+) -> Result<(), ProfileError> {
+    let Some(retired) = root.get("retiredRouteEvidence") else {
+        return Ok(());
+    };
+    let retired = object(retired, "retiredRouteEvidence")?;
+    for (route_id, value) in retired {
+        let record = object(value, route_id)?;
+        if routes.contains_key(route_id) {
+            return Err(error(format!(
+                "retired route {route_id} is still an active route"
+            )));
+        }
+        string(record, "retiredOn")?;
+        string(record, "retiredReason")?;
+        let model = string(record, "model")?;
+        if routing::retired_model_identity(model).is_none() {
+            return Err(error(format!(
+                "retired evidence {route_id} does not name a retired identity"
+            )));
+        }
+        let evidence = object(field(record, "qualificationEvidence")?, "evidence")?;
+        if evidence.is_empty() {
+            return Err(error(format!(
+                "retired evidence {route_id} must preserve its receipts"
+            )));
+        }
+        for (key, value) in evidence {
+            let Some(text) = value.as_str() else {
+                return Err(error(format!(
+                    "retired evidence {route_id}.{key} must be a string"
+                )));
+            };
+            if text.is_empty() {
+                return Err(error(format!(
+                    "retired evidence {route_id}.{key} must be preserved"
+                )));
+            }
+            if (key.ends_with("Sha256") || key.ends_with("LedgerRecord"))
+                && (text.len() != 64 || !text.bytes().all(|byte| byte.is_ascii_hexdigit()))
+            {
+                return Err(error(format!(
+                    "retired evidence {route_id}.{key} must stay a SHA-256 digest"
+                )));
+            }
+        }
+    }
+    Ok(())
+}
+
+/// A fallback group is optional.  When present it may only contain live,
+/// non-retired routes: a group is a dispatch surface, not an archive.
+fn validate_fallback_groups(
     root: &Map<String, Value>,
     routes: &Map<String, Value>,
     targets: &Map<String, Value>,
 ) -> Result<(), ProfileError> {
-    let groups = object(field(root, "fallbackGroups")?, "fallbackGroups")?;
-    let group = object(field(groups, "ox-alpha-max")?, "ox-alpha-max")?;
-    let route_ids = field(group, "routeIds")?
-        .as_array()
-        .ok_or_else(|| error("retired routeIds must be an array"))?;
-    let mut coordinates = BTreeSet::new();
-    for route_id in route_ids {
-        let route_id = route_id
-            .as_str()
-            .ok_or_else(|| error("retired route id must be a string"))?;
-        let route = object(field(routes, route_id)?, route_id)?;
-        if route.get("selectionEnabled") != Some(&Value::Bool(false)) {
-            return Err(error("retired fallback route is selectable"));
-        }
-        let fallback = object(field(route, "fallback")?, "fallback")?;
-        let axes = object(field(fallback, "axes")?, "axes")?;
-        let coordinate = (string(axes, "provider")?, string(axes, "harness")?);
-        if !coordinates.insert(coordinate) {
-            return Err(error("retired fallback has duplicate route coordinates"));
-        }
-        let target = object(
-            field(targets, string(route, "modelTargetId")?)?,
-            "retired target",
-        )?;
-        if string(target, "reasoning")? != "max" {
-            return Err(error("retired Ox Alpha evidence must remain exact Max"));
+    let Some(groups) = root.get("fallbackGroups") else {
+        return Ok(());
+    };
+    let groups = object(groups, "fallbackGroups")?;
+    for (group_id, value) in groups {
+        let group = object(value, group_id)?;
+        let route_ids = field(group, "routeIds")?
+            .as_array()
+            .filter(|values| values.len() >= 2)
+            .ok_or_else(|| error(format!("fallback group {group_id} needs two routes")))?;
+        let mut coordinates = BTreeSet::new();
+        for route_id in route_ids {
+            let route_id = route_id
+                .as_str()
+                .ok_or_else(|| error("fallback route id must be a string"))?;
+            let route = object(field(routes, route_id)?, route_id)?;
+            let target = object(
+                field(targets, string(route, "modelTargetId")?)?,
+                "fallback target",
+            )?;
+            if let Some(reason) = routing::retired_model_identity(string(target, "model")?) {
+                return Err(error(format!(
+                    "fallback group {group_id} contains a retired route: {reason}"
+                )));
+            }
+            let fallback = object(field(route, "fallback")?, "fallback")?;
+            let axes = object(field(fallback, "axes")?, "axes")?;
+            if string(fallback, "groupId")? != group_id {
+                return Err(error(format!(
+                    "route {route_id} belongs to another fallback group"
+                )));
+            }
+            let coordinate = axes
+                .iter()
+                .map(|(axis, value)| {
+                    value
+                        .as_str()
+                        .map(|value| format!("{axis}={value}"))
+                        .ok_or_else(|| error("fallback axis must be a string"))
+                })
+                .collect::<Result<Vec<_>, ProfileError>>()?;
+            if !coordinates.insert(coordinate) {
+                return Err(error(format!(
+                    "fallback group {group_id} has duplicate route coordinates"
+                )));
+            }
         }
     }
     Ok(())
@@ -246,14 +509,65 @@ fn integer(object: &Map<String, Value>, name: &str) -> Result<u64, ProfileError>
         .ok_or_else(|| error(format!("profile field {name} must be an integer")))
 }
 
+fn string_list(value: &Value, label: &str) -> Result<BTreeSet<String>, ProfileError> {
+    let values = value
+        .as_array()
+        .ok_or_else(|| error(format!("{label} must be a unique list of strings")))?;
+    let mut unique = BTreeSet::new();
+    for value in values {
+        let value = value
+            .as_str()
+            .filter(|value| !value.is_empty())
+            .ok_or_else(|| error(format!("{label} must be a unique list of strings")))?;
+        if !unique.insert(value.to_owned()) {
+            return Err(error(format!("{label} must be a unique list of strings")));
+        }
+    }
+    Ok(unique)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    use serde_json::json;
 
     #[test]
-    fn canonical_registry_is_structurally_valid() {
-        let path = Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("../../plugins/deepseek-harness-orchestrator/assets/capability-profiles.json");
-        validate(&path).unwrap();
+    fn a_profile_that_allows_primary_checkout_writes_is_rejected() {
+        let profiles = json!({
+            "scalens-worker": {
+                "purpose": "Bounded packet execution in an isolated worktree.",
+                "requiredTools": ["native"],
+                "requiredSkills": ["orch-worker"],
+                "applicableSkills": ["orch-worker"],
+                "permissions": "packet-bounded",
+                "maximumParallelism": 1,
+                "maximumDepth": 0,
+                "primaryCheckoutWrites": true
+            }
+        });
+        let catalog = ["orch-worker".to_owned()].into_iter().collect();
+        let error = validate_profiles(profiles.as_object().expect("profiles"), &catalog)
+            .expect_err("primary writes must be refused");
+        assert!(error.to_string().contains("primary checkout writes"));
+    }
+
+    #[test]
+    fn a_profile_may_not_require_a_skill_outside_the_catalog() {
+        let profiles = json!({
+            "scalens-worker": {
+                "purpose": "Bounded packet execution in an isolated worktree.",
+                "requiredTools": ["native"],
+                "requiredSkills": ["orch-worker", "cordis-authoring"],
+                "applicableSkills": ["orch-worker"],
+                "permissions": "packet-bounded",
+                "maximumParallelism": 1,
+                "maximumDepth": 0,
+                "primaryCheckoutWrites": false
+            }
+        });
+        let catalog = ["orch-worker".to_owned()].into_iter().collect();
+        let error = validate_profiles(profiles.as_object().expect("profiles"), &catalog)
+            .expect_err("unknown skill must be refused");
+        assert!(error.to_string().contains("unknown skill"));
     }
 }

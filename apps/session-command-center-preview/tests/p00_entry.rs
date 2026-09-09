@@ -26,13 +26,17 @@ struct PrimaryFingerprint {
 
 impl Fixture {
     fn dirty() -> Self {
+        Self::dirty_with_object_format("sha1")
+    }
+
+    fn dirty_with_object_format(format: &str) -> Self {
         let temp = tempdir().unwrap();
         let project = temp.path().join("project");
         let state_root = temp.path().join("state");
         fs::create_dir(&project).unwrap();
         command_ok(
             Command::new("git")
-                .args(["init", "-q"])
+                .args(["init", "-q", &format!("--object-format={format}")])
                 .current_dir(&project),
         );
         git_ok(&project, ["config", "user.name", "P00 Test"]);
@@ -808,4 +812,142 @@ fn finalize_rejects_invalid_inputs_before_git_then_commits_once_and_closes() {
     fs::remove_file(run_dir.join("git-receipt.json")).unwrap();
     orch_fails(&finalize_args(&run_dir, &request_path, &manifest, &message));
     assert_eq!(codex_refs(&fixture.project), refs_after);
+}
+
+#[test]
+fn finalize_rejects_a_manifest_from_another_baseline_before_any_git_intent() {
+    let fixture = Fixture::dirty();
+    let primary_before = primary_fingerprint(&fixture.project);
+    let result = fixture.phase_one();
+    let (run_dir, workspace, frozen_baseline) = phase_one_paths(&result);
+    let parent_baseline = trimmed(&git_output(
+        &fixture.project,
+        ["rev-parse", &format!("{frozen_baseline}^")],
+    ))
+    .to_owned();
+    assert_ne!(parent_baseline, frozen_baseline);
+    assert_eq!(
+        fs::read(workspace.join("tracked.txt")).unwrap(),
+        b"dirty unstaged\n"
+    );
+    assert_eq!(
+        fs::read(workspace.join("staged.txt")).unwrap(),
+        b"dirty staged\n"
+    );
+    assert_eq!(
+        fs::read(workspace.join("untracked.txt")).unwrap(),
+        b"untracked input\n"
+    );
+    let route = fixture.route_manifest("audit-wrong-baseline");
+    phase_two(&run_dir, &route);
+    fs::write(workspace.join("result.txt"), b"accepted useful result\n").unwrap();
+    let manifest = fixture._temp.path().join("artifact-manifest.json");
+    write_json(
+        &manifest,
+        &json!({
+            "schema_version": 1,
+            "baseline_commit": parent_baseline,
+            "entries": [{
+                "operation": "upsert",
+                "path": "result.txt",
+                "sha256": hex::encode(Sha256::digest(b"accepted useful result\n")),
+                "mode": "100644"
+            }]
+        }),
+    );
+    let epoch = sha256_file(&manifest);
+    let message = fixture._temp.path().join("message.txt");
+    fs::write(&message, b"P00 audit wrong-baseline reproduction\n").unwrap();
+    let request_path = fixture._temp.path().join("request.json");
+    advance_to_accepted(
+        &run_dir.join("checkpoint.json"),
+        &fixture._temp.path().join("acceptance-evidence"),
+        &epoch,
+        &request_path,
+    );
+    for _ in 0..2 {
+        let output = command_output(&mut orch_command(&finalize_args(
+            &run_dir,
+            &request_path,
+            &manifest,
+            &message,
+        )));
+        assert!(
+            !output.status.success(),
+            "wrong frozen baseline must be rejected before delivery"
+        );
+        assert!(String::from_utf8_lossy(&output.stderr).contains("baseline"));
+        for file in [
+            "git-intent.json",
+            "git-receipt.json",
+            "git-adapter.json",
+            "closure.json",
+        ] {
+            assert!(
+                !run_dir.join(file).exists(),
+                "created {file} for a rejected baseline"
+            );
+        }
+        assert!(codex_refs(&fixture.project).is_empty());
+        assert_eq!(primary_fingerprint(&fixture.project), primary_before);
+        assert_eq!(
+            fs::read(workspace.join("untracked.txt")).unwrap(),
+            b"untracked input\n"
+        );
+    }
+}
+
+#[test]
+fn sha256_repository_delivers_a_complete_closure_and_replays_without_new_effects() {
+    let fixture = Fixture::dirty_with_object_format("sha256");
+    let primary_before = primary_fingerprint(&fixture.project);
+    let prepared = fixture.phase_one();
+    let (run_dir, workspace, baseline) = phase_one_paths(&prepared);
+    assert_eq!(baseline.len(), 64);
+    phase_two(&run_dir, &fixture.route_manifest("sha256"));
+    fs::write(workspace.join("result.txt"), b"sha256 result\n").unwrap();
+    let manifest = fixture._temp.path().join("artifact-manifest.json");
+    write_json(
+        &manifest,
+        &json!({
+            "schema_version": 1,
+            "baseline_commit": baseline,
+            "entries": [{"operation": "upsert", "path": "result.txt",
+                "sha256": hex::encode(Sha256::digest(b"sha256 result\n")), "mode": "100644"}]
+        }),
+    );
+    let message = fixture._temp.path().join("message.txt");
+    fs::write(&message, b"SHA256 fixture\n").unwrap();
+    let request_path = fixture._temp.path().join("request.json");
+    advance_to_accepted(
+        &run_dir.join("checkpoint.json"),
+        &fixture._temp.path().join("acceptance-evidence"),
+        &sha256_file(&manifest),
+        &request_path,
+    );
+    let closure = orch_ok(&finalize_args(&run_dir, &request_path, &manifest, &message));
+    let committed = closure["git"]["commit"].as_str().unwrap();
+    assert_eq!(committed.len(), 64);
+    assert_eq!(closure["git"]["baseline_commit"], baseline);
+    assert_eq!(
+        git_output(
+            &fixture.project,
+            ["show", &format!("{committed}:untracked.txt")]
+        ),
+        b"untracked input\n"
+    );
+    assert_eq!(
+        git_output(
+            &fixture.project,
+            ["show", &format!("{committed}:result.txt")]
+        ),
+        b"sha256 result\n"
+    );
+    let refs = codex_refs(&fixture.project);
+    assert_eq!(
+        orch_ok(&finalize_args(&run_dir, &request_path, &manifest, &message)),
+        closure
+    );
+    assert_eq!(codex_refs(&fixture.project), refs);
+    assert_eq!(primary_fingerprint(&fixture.project), primary_before);
 }

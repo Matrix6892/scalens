@@ -1,19 +1,42 @@
 use std::path::PathBuf;
 use std::process::Command;
 
+use session_command_center_preview::routing;
 use session_command_center_preview::worker::deepseek::{
-    CommandPlan, ContainmentProbeRequest, DispatchRequest, HARNESS_COMMIT, Permission,
-    PreflightReport, Route, StagedSkills, build_check_command, build_command,
-    execute_containment_probe, preflight_static, render_check_output,
+    CommandPlan, ContainmentProbeRequest, DispatchRequest, HARNESS_COMMIT, HarnessRecord, NONO_BIN,
+    Permission, PreflightReport, Route, StagedSkills, build_check_command, build_command,
+    current_beta_harness, execute_containment_probe, preflight_static, render_check_output,
 };
 
 fn request(route: Route) -> DispatchRequest {
     let mut request = DispatchRequest::with_defaults(
         "/Users/mshkurat/.dsh/worker-cells/test/workspace",
-        "/Users/mshkurat/repos/delegate-to-opus",
+        "/Users/mshkurat/repos/scalens",
     );
     request.route = route;
     request.task = Some("inspect the bounded packet".to_owned());
+    request
+}
+
+/// A beta request with the pinned artifacts a future qualification supplies.
+fn qualified_beta_request() -> DispatchRequest {
+    let mut request = request(Route::FlashBeta);
+    request.harness_qualification = Some(HarnessRecord {
+        release: "dsh-v0.1.0-rc.8".to_owned(),
+        commit: "0f6ac3c1d4f8e2a7b6c5d4e3f2a1b0c9d8e7f6a5".to_owned(),
+        dirty: false,
+        qualified_routes: vec![routing::EXACT_BETA_ROUTE_ID.to_owned()],
+    });
+    request.expected_harness_commit = request
+        .harness_qualification
+        .as_ref()
+        .unwrap()
+        .commit
+        .clone();
+    request.beta_patch = Some(PathBuf::from(
+        "/Users/mshkurat/repos/scalens/scripts/deepseek-harness-beta-flat.patch.yml",
+    ));
+    request.beta_patch_sha256 = Some("c".repeat(64));
     request
 }
 
@@ -58,40 +81,117 @@ fn strings(plan: &CommandPlan) -> Vec<String> {
 }
 
 #[test]
-fn exact_routes_have_no_ox_or_provider_alias() {
-    assert_eq!(Route::parse("dsh-pro-native").unwrap(), Route::ProNative);
-    assert_eq!(Route::parse("dsh-pro-code").unwrap(), Route::ProCode);
+fn only_the_exact_beta_route_may_be_dispatched_now() {
     assert_eq!(
-        Route::parse("dsh-flash-native").unwrap(),
-        Route::FlashNative
+        Route::parse(routing::EXACT_BETA_ROUTE_ID).unwrap(),
+        Route::FlashBeta
     );
+    for retired in ["dsh-pro-native", "dsh-pro-code", "dsh-flash-native"] {
+        let error = Route::parse(retired).unwrap_err();
+        assert!(
+            error.message().contains("retired for new dispatch"),
+            "{retired}: {error}"
+        );
+        // Historical receipts and ledger records still parse.
+        assert!(Route::parse_historical(retired).is_ok());
+    }
     assert!(Route::parse("dsh-openrouter-ox-alpha-max").is_err());
-    assert!(Route::parse("dsh-opencode-go-ox-alpha-free-max").is_err());
+    assert!(Route::parse_historical("dsh-openrouter-ox-alpha-max").is_err());
     assert!(Route::parse("dsh-pro-native-extra").is_err());
 }
 
 #[test]
-fn pro_code_is_code_mode_and_flash_is_the_only_overlay_route() {
+fn pro_code_is_code_mode_and_the_flat_routes_carry_an_overlay() {
     assert_eq!(Route::ProCode.tools_mode(), "code");
     assert!(!Route::ProCode.has_overlay());
-    assert_eq!(Route::FlashNative.tools_mode(), "native");
-    assert!(Route::FlashNative.has_overlay());
+    assert!(Route::ProCode.is_retired_for_dispatch());
     assert_eq!(Route::FlashNative.model(), "deepseek-v4-flash");
+    assert!(Route::FlashNative.is_retired_for_dispatch());
+    assert_eq!(Route::FlashBeta.tools_mode(), "native");
+    assert!(Route::FlashBeta.has_overlay());
+    assert!(!Route::FlashBeta.is_retired_for_dispatch());
+    assert_eq!(Route::FlashBeta.model(), routing::EXACT_BETA_MODEL);
+    assert_eq!(Route::FlashBeta.id(), routing::EXACT_BETA_ROUTE_ID);
 }
 
 #[test]
-fn secure_flash_command_is_direct_and_contains_pinned_boundary_arguments() {
-    let request = request(Route::FlashNative);
+fn a_retired_route_never_reaches_preflight_even_when_constructed_directly() {
+    for retired in [Route::ProNative, Route::ProCode, Route::FlashNative] {
+        let error = preflight_static(&request(retired)).unwrap_err();
+        assert!(
+            error.message().contains("retired for new dispatch"),
+            "{retired}: {error}"
+        );
+    }
+}
+
+#[test]
+fn the_exact_beta_stays_unavailable_until_its_harness_and_overlay_are_pinned() {
+    // The current dirty working tree carries beta support but no proof.
+    let mut dirty = request(Route::FlashBeta);
+    dirty.harness_qualification = Some(current_beta_harness());
+    assert!(
+        preflight_static(&dirty)
+            .unwrap_err()
+            .message()
+            .contains("harness_source_is_dirty")
+    );
+
+    // The RC7 proof does not transfer to the beta identity.
+    let mut rc7 = request(Route::FlashBeta);
+    rc7.harness_qualification = Some(HarnessRecord {
+        release: "dsh-v0.1.0-rc.7".to_owned(),
+        commit: HARNESS_COMMIT.to_owned(),
+        dirty: false,
+        qualified_routes: vec![routing::EXACT_BETA_ROUTE_ID.to_owned()],
+    });
+    assert!(
+        preflight_static(&rc7)
+            .unwrap_err()
+            .message()
+            .contains("rc7_qualification_does_not_cover_the_exact_beta")
+    );
+
+    // Without any record the route is simply unavailable.
+    assert!(
+        preflight_static(&request(Route::FlashBeta))
+            .unwrap_err()
+            .message()
+            .contains("route_is_not_qualified_on_this_harness")
+    );
+
+    // A qualified Harness without a pinned overlay never borrows the V4 patch.
+    let mut unpinned = qualified_beta_request();
+    unpinned.beta_patch = None;
+    unpinned.beta_patch_sha256 = None;
+    assert!(
+        preflight_static(&unpinned)
+            .unwrap_err()
+            .message()
+            .contains("pinned flat overlay patch")
+    );
+    preflight_static(&qualified_beta_request()).expect("a fully pinned beta route passes");
+}
+
+#[test]
+fn secure_beta_command_is_direct_and_contains_pinned_boundary_arguments() {
+    let request = qualified_beta_request();
     let report = report(&request);
     let plan = build_command(&request, &report, &staged()).unwrap();
     let argv = strings(&plan);
 
-    assert_eq!(plan.program, PathBuf::from("/opt/homebrew/bin/nono"));
+    assert_eq!(plan.program, PathBuf::from(NONO_BIN));
     assert!(argv.iter().any(|arg| arg == "--profile"));
     assert!(argv.iter().any(|arg| arg == "--read-file"));
     assert!(
         argv.iter()
-            .any(|arg| arg.ends_with("deepseek-harness-flash-flat.patch.yml"))
+            .any(|arg| arg.ends_with("deepseek-harness-beta-flat.patch.yml"))
+    );
+    assert!(
+        !argv
+            .iter()
+            .any(|arg| arg.ends_with("deepseek-harness-flash-flat.patch.yml")),
+        "the beta must never reuse the V4 Flash overlay"
     );
     assert!(argv.iter().any(|arg| arg == "--allow-domain"));
     assert!(argv.iter().any(|arg| arg == "api.deepseek.com"));
@@ -106,7 +206,7 @@ fn secure_flash_command_is_direct_and_contains_pinned_boundary_arguments() {
 
 #[test]
 fn local_unsafe_command_still_uses_exact_node_and_credential_file() {
-    let mut request = request(Route::ProCode);
+    let mut request = qualified_beta_request();
     request.local_unsafe = true;
     let mut report = report(&request);
     report.sandbox_backend = "local-unsafe".to_owned();
@@ -117,14 +217,14 @@ fn local_unsafe_command_still_uses_exact_node_and_credential_file() {
     assert!(argv.iter().any(|arg| arg.starts_with("--env-file=")));
     assert_eq!(
         plan.environment.get("DSH_TOOLS_MODE"),
-        Some(&"code".to_owned())
+        Some(&"native".to_owned())
     );
     assert!(!argv.iter().any(|arg| arg == "/opt/homebrew/bin/nono"));
 }
 
 #[test]
 fn check_command_is_a_non_provider_dump_config_probe() {
-    let request = request(Route::ProNative);
+    let request = qualified_beta_request();
     let report = report(&request);
     let plan = build_check_command(&request, &report, &staged()).unwrap();
     let argv = strings(&plan);
@@ -142,24 +242,44 @@ fn check_command_is_a_non_provider_dump_config_probe() {
 
 #[test]
 fn static_preflight_rejects_ambiguous_input_and_missing_task() {
-    let mut ambiguous = request(Route::ProNative);
+    let mut ambiguous = qualified_beta_request();
     ambiguous.brief_file = Some(PathBuf::from("brief.json"));
     assert!(preflight_static(&ambiguous).is_err());
 
-    let mut missing_task = request(Route::ProNative);
+    let mut missing_task = qualified_beta_request();
     missing_task.task = None;
     assert!(preflight_static(&missing_task).is_err());
+
+    let mut malformed_digest = qualified_beta_request();
+    malformed_digest.beta_patch_sha256 = Some("not-a-digest".to_owned());
+    assert!(preflight_static(&malformed_digest).is_err());
 }
 
 #[test]
 fn check_output_is_stable_and_exposes_route_identity() {
-    let request = request(Route::FlashNative);
-    let report = report(&request);
-    let output = render_check_output(&report, &request);
-    assert!(output.starts_with("deepseek-worker: ready\nroute_id=dsh-flash-native\n"));
-    assert!(output.contains("model=deepseek-v4-flash\n"));
+    // A qualified Harness and a pinned overlay are not a price: the check
+    // report names the missing billing admission instead of claiming ready.
+    let beta = qualified_beta_request();
+    let output = render_check_output(&report(&beta), &beta);
+    assert!(output.starts_with(&format!(
+        "deepseek-worker: ready\nroute_id={}\nroute_status=exact beta route needs current \
+         endpoint tariff and expiry evidence: billing_admission_is_missing\n",
+        routing::EXACT_BETA_ROUTE_ID
+    )));
+    assert!(output.contains(&format!("model={}\n", routing::EXACT_BETA_MODEL)));
     assert!(output.contains("sandbox_backend=nono\n"));
     assert!(output.contains("skills=ponytail,rtk-evidence,orch-worker\n"));
+
+    // A historical route may still be inspected, and the report says so.
+    let mut historical = request(Route::ProNative);
+    historical.check_only = true;
+    preflight_static(&historical).expect("a check is not a dispatch");
+    let historical_output = render_check_output(&report(&historical), &historical);
+    assert!(historical_output.contains("route_status=route dsh-pro-native is retired"));
+    assert!(
+        build_command(&historical, &report(&historical), &staged()).is_err(),
+        "a retired route must never build a launch command"
+    );
 }
 
 #[test]

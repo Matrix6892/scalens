@@ -24,12 +24,15 @@ use super::error::BridgeError;
 use super::policy::{
     self, ClaudeWorkflow, EffortContext, EffortInput, FanoutMode, FilesystemAccess,
 };
+use super::prepared::{self, DelegationPhase, PhaseRequest};
 use super::profile::{
-    DelegationInput, FeedbackInput, ProfileStore, StoredUsageSnapshot, StoredWorktreeSnapshot,
+    CohortKey, DelegationInput, FailureCause, FeedbackInput, MutationEvidence, ProfileStore,
+    SessionContext, StoredPreparedBinding, StoredRejection, StoredUsageSnapshot,
+    StoredWorktreeSnapshot,
 };
 use super::worktree::{
-    IsolatedWorktree, WorktreeSnapshot, create_isolated_worktree, inspect_isolated_worktree,
-    remove_isolated_worktree,
+    IsolatedWorktree, WorktreeSnapshot, capture_git_source_epoch, create_isolated_worktree,
+    inspect_isolated_worktree, remove_isolated_worktree,
 };
 
 pub const SERVER_NAME: &str = "subscription-opus-bridge";
@@ -37,6 +40,158 @@ pub const SERVER_VERSION: &str = "1.1.0";
 pub const MCP_PROTOCOL_VERSION: &str = "2025-06-18";
 
 const JSONRPC_VERSION: &str = "2.0";
+
+/// Output exists even when its validation or worktree inspection failed.
+/// Persist its known cost before returning the original refusal to the caller.
+fn record_post_output_rejection(
+    store: &ProfileStore,
+    mut record: DelegationInput,
+    error: BridgeError,
+    stage: &str,
+) -> BridgeError {
+    record.rejection = Some(StoredRejection {
+        cause: FailureCause::Validator,
+        code: error.code.clone(),
+        message: error.message.clone(),
+        stage: stage.to_owned(),
+    });
+    let stored = store.append_delegation(record);
+    let mut details = error.details.clone().unwrap_or_default();
+    details.insert("rejection_stage".into(), json!(stage));
+    details.insert("rejection_cause".into(), json!(FailureCause::Validator));
+    details.insert("attempt_cost_recorded".into(), json!(stored.is_ok()));
+    if let Err(store_error) = stored {
+        details.insert(
+            "attempt_cost_record_error".into(),
+            json!(store_error.message),
+        );
+    }
+    BridgeError::new(error.code, error.message, error.next_action).with_details(details)
+}
+
+/// A provider exception raised after the call was initiated.
+///
+/// The attempt is durable even though no usable output exists. Observed model,
+/// usage, duration and list-price estimate are copied only from what the harness
+/// actually reported: the requested model is never borrowed as an observed one,
+/// and an unreported cost stays absent instead of becoming zero. The original
+/// code, message and next action are preserved for the caller.
+///
+/// The cause is `Unknown` by construction. A refused permission, a model
+/// mismatch or unreadable provider output does not establish an environment,
+/// worker, brief, source or validator defect on its own, so the bridge records
+/// the observable stage and leaves attribution to Root's review.
+pub fn record_provider_failure(
+    store: &ProfileStore,
+    mut record: DelegationInput,
+    error: BridgeError,
+    stage: &str,
+) -> BridgeError {
+    let observed = error
+        .details
+        .as_ref()
+        .and_then(|details| details.get("observed_cost"))
+        .and_then(Value::as_object);
+    if let Some(observed) = observed {
+        record.actual_models = observed
+            .get("actual_models")
+            .and_then(Value::as_array)
+            .map(|models| {
+                models
+                    .iter()
+                    .filter_map(|model| model.as_str().map(str::to_owned))
+                    .collect()
+            })
+            .unwrap_or_default();
+        record.duration_ms = observed.get("duration_ms").and_then(Value::as_f64);
+        record.list_price_estimate_usd = observed
+            .get("list_price_estimate_usd")
+            .and_then(Value::as_f64);
+        record.token_usage = observed
+            .get("token_usage")
+            .and_then(Value::as_object)
+            .cloned();
+    }
+    record.rejection = Some(StoredRejection {
+        // Unattributed until Root reviews it. The stage stays observable.
+        cause: FailureCause::Unknown,
+        code: error.code.clone(),
+        message: error.message.clone(),
+        stage: stage.to_owned(),
+    });
+    let stored = store.append_delegation(record);
+    let mut details = error.details.clone().unwrap_or_default();
+    details.insert("rejection_stage".into(), json!(stage));
+    details.insert("rejection_cause".into(), json!(FailureCause::Unknown));
+    details.insert("attempt_cost_recorded".into(), json!(stored.is_ok()));
+    details.insert("observed_cost_reported".into(), json!(observed.is_some()));
+    if let Err(store_error) = stored {
+        details.insert(
+            "attempt_cost_record_error".into(),
+            json!(store_error.message),
+        );
+    }
+    BridgeError::new(error.code, error.message, error.next_action).with_details(details)
+}
+
+#[cfg(test)]
+mod rejected_cost_tests {
+    use super::*;
+    use crate::opus::profile::{Outcome, StoredEvent};
+
+    #[test]
+    fn failed_worktree_inspection_preserves_output_cost_without_claiming_a_snapshot() {
+        let temp = tempfile::tempdir().unwrap();
+        let store = ProfileStore::new(temp.path());
+        let usage = json!({"input_tokens":41,"output_tokens":19,"cache_read_input_tokens":101});
+        let error = record_post_output_rejection(
+            &store,
+            DelegationInput {
+                delegation_id: Some("inspection-failed".into()),
+                session_id: "retained-session".into(),
+                cwd: "/retained-worktree".into(),
+                filesystem_access: "isolated-worktree".into(),
+                actual_models: vec!["claude-opus-5".into()],
+                duration_ms: Some(1200.0),
+                token_usage: Some(usage.as_object().unwrap().clone()),
+                list_price_estimate_usd: Some(0.12),
+                ..Default::default()
+            },
+            BridgeError::new(
+                "worktree_inspection_failed",
+                "Unreadable git metadata",
+                "Root must inspect the retained cell",
+            ),
+            "post_output_worktree_inspection",
+        );
+        assert_eq!(error.details.unwrap()["attempt_cost_recorded"], true);
+        let events = store.read_events().unwrap();
+        let StoredEvent::Delegation(event) = &events[0] else {
+            panic!("missing attempt")
+        };
+        assert_eq!(
+            event.token_usage.as_ref().unwrap(),
+            usage.as_object().unwrap()
+        );
+        assert_eq!(event.duration_ms, Some(1200.0));
+        assert_eq!(event.list_price_estimate_usd, Some(0.12));
+        assert!(event.worktree.is_none());
+        assert_eq!(
+            event.rejection.as_ref().unwrap().stage,
+            "post_output_worktree_inspection"
+        );
+        assert!(
+            store
+                .append_feedback(FeedbackInput {
+                    delegation_id: event.delegation_id.clone(),
+                    outcome: Outcome::Accepted,
+                    score: 5.0,
+                    ..Default::default()
+                })
+                .is_err()
+        );
+    }
+}
 
 /// State held for one MCP stdio connection.
 #[derive(Debug)]
@@ -243,8 +398,21 @@ impl McpServer {
         Some(response)
     }
 
-    fn call_tool(&mut self, name: &str, args: &Map<String, Value>) -> Result<Value, BridgeError> {
+    pub(crate) fn call_tool(
+        &mut self,
+        name: &str,
+        args: &Map<String, Value>,
+    ) -> Result<Value, BridgeError> {
         match name {
+            "start_claude_job" => super::jobs::start(
+                &self.profile_store.state_dir,
+                &required_string(args, "request_key", 1, 200)?,
+                args.get("delegation").cloned().unwrap_or(Value::Null),
+            ),
+            "get_claude_job" => super::jobs::get(
+                &self.profile_store.state_dir,
+                &required_string(args, "job_id", 1, 80)?,
+            ),
             "opus_status" => self.opus_status(),
             "get_opus_profile" => self.get_opus_profile(args),
             "delegate_to_opus" => self.delegate_to_opus(args),
@@ -286,6 +454,10 @@ impl McpServer {
     }
 
     fn delegate_to_opus(&mut self, args: &Map<String, Value>) -> Result<Value, BridgeError> {
+        // The phase binding is parsed first so a malformed or contradictory
+        // prepared object fails before credential preflight and before any
+        // task text can reach the provider.
+        let phase_request = prepared::parse(args)?;
         let task = required_string(args, "task", 1, 80_000)?;
         let context = optional_string(args, "context", 0, 140_000)?;
         let acceptance_criteria =
@@ -308,10 +480,15 @@ impl McpServer {
             .map(|value| value.parse::<EffortInput>())
             .transpose()?
             .unwrap_or(EffortInput::Auto);
-        let timeout_seconds = optional_u64(args, "timeout_seconds", 30, 1_800)?.unwrap_or(600);
+        let model = claude::selected_model(optional_string(args, "model", 1, 80)?.as_deref())?;
+        let timeout_seconds = optional_u64(args, "timeout_seconds", 30, 43_200)?.unwrap_or(14_400);
 
         let mut retained_worktree: Option<RetainedWorktree> = None;
+        // Both synchronous calls and durable jobs execute through this seam.
+        // Keep the stable lease alive until all provider/worktree work returns.
+        let _execution_lease = crate::storage::execution_lease(&self.profile_store.state_dir)?;
         let result = self.delegate_inner(
+            model,
             &task,
             context.as_deref(),
             &acceptance_criteria,
@@ -324,6 +501,7 @@ impl McpServer {
             requested_fanout,
             requested_effort,
             timeout_seconds,
+            phase_request.as_ref(),
             &mut retained_worktree,
         );
         match result {
@@ -354,6 +532,7 @@ impl McpServer {
     #[allow(clippy::too_many_arguments)]
     fn delegate_inner(
         &mut self,
+        model: &str,
         task: &str,
         context: Option<&str>,
         acceptance_criteria: &[String],
@@ -366,6 +545,7 @@ impl McpServer {
         requested_fanout: FanoutMode,
         requested_effort: EffortInput,
         timeout_seconds: u64,
+        phase_request: Option<&PhaseRequest>,
         retained_worktree: &mut Option<RetainedWorktree>,
     ) -> Result<Value, BridgeError> {
         let previous = if let Some(session_id) = session_id {
@@ -382,6 +562,42 @@ impl McpServer {
             Default::default()
         };
 
+        if let Some(prior) = &previous.delegation
+            && prior.actual_models.iter().any(|actual| actual != model)
+        {
+            return Err(BridgeError::new(
+                "session_model_mismatch",
+                "A revision must use its original exact model.",
+                "Select the original model or start a fresh session.",
+            ));
+        }
+
+        // Phase binding is checked against the recorded history before any
+        // profile, worktree, credential or provider work happens.
+        let recorded_binding = previous
+            .delegation
+            .as_ref()
+            .and_then(|value| value.prepared.clone());
+        if let Some(request) = phase_request {
+            request.assert_model(model)?;
+            request.assert_task_binding(task, acceptance_criteria)?;
+            if session_id.is_some() {
+                let Some(recorded) = recorded_binding.as_ref() else {
+                    return Err(BridgeError::new(
+                        "session_binding_missing",
+                        "This session has no recorded prepared binding.",
+                        "Start a new session for an explicit phase. A missing historical binding is never reconstructed after the fact.",
+                    ));
+                };
+                request.assert_resume(recorded)?;
+            }
+        } else if recorded_binding.is_some() {
+            return Err(BridgeError::new(
+                "session_phase_required",
+                "This session was dispatched with an explicit prepared binding.",
+                "Resume with phase and the prepared_delegation recorded for this session. A legacy call cannot drop an accepted binding.",
+            ));
+        }
         let requested_tags = task_tags.unwrap_or_else(|| {
             if session_id.is_some() {
                 previous
@@ -451,6 +667,13 @@ impl McpServer {
                 format!("Resume with filesystem_access={prior_access} or start a new session."),
             ));
         }
+        if phase_request.is_some() && effective_access != FilesystemAccess::IsolatedWorktree {
+            return Err(BridgeError::new(
+                "phase_requires_isolated_worktree",
+                "An explicit phase runs only inside a bridge-owned isolated worktree.",
+                "Set filesystem_access=isolated-worktree so bound skills and the snapshot identity can be verified.",
+            ));
+        }
 
         let recorded_workflow = previous
             .delegation
@@ -511,7 +734,6 @@ impl McpServer {
         let effective_fanout = policy::resolve_fanout(requested_fanout, workflow);
         let profile = self.profile_store.build_profile(&tags)?;
         let adaptive_profile_tags = policy::adaptive_evidence_tags(&tags);
-        let adaptive_profile = self.profile_store.build_profile(&adaptive_profile_tags)?;
         let previous_effort = session_id
             .map(|value| self.profile_store.previous_effective_effort(value))
             .transpose()?
@@ -529,18 +751,49 @@ impl McpServer {
             profile_recommendation: None,
         };
         let policy_effort = policy::resolve_effort(requested_effort, &effort_context);
+        // A bound phase uses the effort the route was prepared with, so the
+        // candidate cohort is keyed by that effort. Max still requires an
+        // explicit max request.
+        let bound_effort = phase_request
+            .map(|request| request.bind_effort(requested_effort))
+            .transpose()?;
+        // Only a fully typed call has an exact cohort. A legacy call keeps no
+        // cohort, so it neither reads nor earns automatic advice.
+        let candidate_cohort =
+            phase_request
+                .zip(cohort_source_cwd(&previous, cwd))
+                .map(|(request, project)| CohortKey {
+                    project,
+                    provider: request.provider.clone(),
+                    harness: request.harness.clone(),
+                    harness_release: request.harness_release.clone(),
+                    model: request.model.clone(),
+                    effort: bound_effort.unwrap_or(policy_effort).to_string(),
+                    phase: request.phase.as_str().to_owned(),
+                });
+        let adaptive_profile = self
+            .profile_store
+            .build_profile_for(&adaptive_profile_tags, candidate_cohort.as_ref())?;
+        let cohort_evidence = self
+            .profile_store
+            .cohort_evidence(&adaptive_profile, candidate_cohort.as_ref());
+        // Tag/workflow/effort statistics stay readable history for Root. They no
+        // longer authorize an automatic effort change on their own.
         let combination_evidence =
             self.profile_store
                 .combination_evidence(&profile, &tags, workflow, policy_effort);
         let effective_effort = policy::resolve_effort(
             requested_effort,
             &EffortContext {
-                profile_sample_size: combination_evidence.comparable_sample_size,
-                profile_recommendation: Some(combination_evidence.recommendation.to_string()),
+                profile_sample_size: cohort_evidence.comparable_sample_size,
+                profile_recommendation: Some(cohort_evidence.recommendation.to_string()),
                 ..effort_context
             },
         );
-        let adaptive_notes = self.profile_store.adaptive_prompt_notes(&adaptive_profile);
+        let effective_effort = bound_effort.unwrap_or(effective_effort);
+        let adaptive_notes = self
+            .profile_store
+            .bounded_adaptive_prompt_notes(&adaptive_profile)?;
         let web_enabled = policy::should_enable_web(workflow, &tags);
         let heavy_execution = policy::is_heavy_execution(workflow, effective_fanout);
         let delegation_id = Uuid::new_v4().to_string();
@@ -548,16 +801,30 @@ impl McpServer {
             .map(str::to_owned)
             .unwrap_or_else(|| Uuid::new_v4().to_string());
 
+        // The compiled brief is the authoritative task for a bound phase, and a
+        // resumed understanding turn keeps its own header instead of the
+        // unconditional revision header.
         let mut prompt_parts = vec![
-            if session_id.is_some() {
-                "REVISION TURN: Correct the prior work using Sol's feedback below. Return a replacement or a precise worktree change, not generic discussion.".to_owned()
-            } else {
-                "NEW DELEGATION: Produce the requested work product for Sol's review.".to_owned()
+            match phase_request {
+                Some(request) => request.phase.header().to_owned(),
+                None if session_id.is_some() => {
+                    "REVISION TURN: Correct the prior work using Root's feedback below. Return a replacement or a precise worktree change, not generic discussion.".to_owned()
+                }
+                None => "NEW DELEGATION: Produce the requested work product for Root's review.".to_owned(),
             },
             String::new(),
             "TASK".to_owned(),
-            task.trim().to_owned(),
+            match phase_request {
+                Some(request) => request.brief_markdown.trim().to_owned(),
+                None => task.trim().to_owned(),
+            },
         ];
+        if let Some(request) = phase_request {
+            // The phase header already names the action, so no free instruction
+            // text is inserted next to the frozen brief. Bounded diagnostics
+            // arrive as context evidence below.
+            prompt_parts.extend([String::new(), request.prompt_binding()]);
+        }
         if let Some(context) = context.filter(|value| !value.trim().is_empty()) {
             prompt_parts.extend([
                 String::new(),
@@ -565,11 +832,15 @@ impl McpServer {
                 context.trim().into(),
             ]);
         }
-        if !acceptance_criteria.is_empty() {
+        let effective_criteria = match phase_request {
+            Some(request) if acceptance_criteria.is_empty() => &request.acceptance_oracles,
+            _ => acceptance_criteria,
+        };
+        if !effective_criteria.is_empty() {
             prompt_parts.push(String::new());
             prompt_parts.push("SOL'S ACCEPTANCE CRITERIA".into());
             prompt_parts.extend(
-                acceptance_criteria
+                effective_criteria
                     .iter()
                     .enumerate()
                     .map(|(index, criterion)| format!("{}. {criterion}", index + 1)),
@@ -651,8 +922,27 @@ impl McpServer {
             ));
         }
         let source_cwd = claude::resolve_working_directory(source_cwd_candidate.as_deref())?;
+        // The original primary source epoch is checked once, before the first
+        // snapshot. A resumed phase keeps that recorded epoch and verifies its
+        // retained snapshot instead, because the primary checkout may
+        // legitimately have advanced since the binding was accepted.
+        let bound_source_epoch = match (phase_request, previous.worktree.as_ref()) {
+            (Some(request), None) => {
+                let observed = capture_git_source_epoch(Path::new(&source_cwd))?;
+                request.assert_source_epoch(&observed)?;
+                Some(observed)
+            }
+            (Some(request), Some(_)) => Some(request.source_epoch.clone()),
+            (None, _) => None,
+        };
         let checked_status = claude::preflight()?;
         claude::assert_quota_available(&checked_status.subscription_usage, heavy_execution)?;
+        // The attested harness release is only known after preflight, which
+        // spends no model quota. The mismatch is refused here, before any task
+        // or context text is sent to the model.
+        if let Some(request) = phase_request {
+            request.assert_harness_release(&checked_status.claude_version)?;
+        }
 
         let isolated = if effective_access == FilesystemAccess::IsolatedWorktree {
             if let Some(worktree) = &previous.worktree {
@@ -715,7 +1005,20 @@ impl McpServer {
             None
         };
 
+        // Bound skills are resolved inside the frozen snapshot and verified by
+        // content before every dispatch, then denied to the worker for writes.
+        let protected_paths = match (phase_request, isolated.as_ref()) {
+            (Some(request), Some(isolated)) => {
+                if let Some(recorded) = recorded_binding.as_ref() {
+                    request.assert_snapshot(recorded, &isolated.baseline_commit, &isolated.path)?;
+                }
+                request.verify_skills(Path::new(&isolated.path))?
+            }
+            _ => Vec::new(),
+        };
+
         let request = ClaudeRequest {
+            model: model.to_owned(),
             prompt: controlled_prompt,
             cwd: isolated
                 .as_ref()
@@ -733,9 +1036,69 @@ impl McpServer {
             source_root: isolated.as_ref().map(|value| value.source_root.clone()),
             git_common_dir: isolated.as_ref().map(|value| value.git_common_dir.clone()),
             heavy_execution,
+            protected_paths,
         };
-        let response = claude::call_claude(&request, Some(&checked_status))?;
-        let worktree_snapshot = isolated
+        // The prepared identity is known before the call and does not depend on
+        // its outcome, so both the failure path and the success path record the
+        // same binding.
+        let stored_binding: Option<StoredPreparedBinding> = phase_request.map(|request| {
+            request.stored_binding(
+                bound_source_epoch
+                    .as_deref()
+                    .unwrap_or(request.source_epoch.as_str()),
+                isolated
+                    .as_ref()
+                    .map(|value| (value.baseline_commit.as_str(), value.path.as_str())),
+            )
+        });
+        // Everything below this line runs after the call was initiated. A
+        // provider exception here is a durable rejected attempt, not a missing
+        // one: the request identity, the quota observation and the retained
+        // worktree are known, and the observed model, usage and cost are
+        // recorded only when the harness actually reported them.
+        let response = match claude::call_claude(&request, Some(&checked_status)) {
+            Ok(response) => response,
+            Err(error) => {
+                let initiated = DelegationInput {
+                    delegation_id: Some(delegation_id.clone()),
+                    session_id: assigned_session_id.clone(),
+                    task_fingerprint: self.profile_store.fingerprint(task),
+                    task_tags: tags.clone(),
+                    cwd: request.cwd.clone(),
+                    source_cwd: Some(source_cwd.clone()),
+                    filesystem_access: effective_access.to_string(),
+                    effort: Some(effective_effort.to_string()),
+                    requested_effort: Some(requested_effort.to_string()),
+                    effective_effort: Some(effective_effort.to_string()),
+                    workflow: Some(workflow.to_string()),
+                    fanout: Some(effective_fanout.to_string()),
+                    web_enabled: Some(web_enabled),
+                    subscription_usage: Some(stored_usage(&checked_status.subscription_usage)),
+                    phase: phase_request.map(|request| request.phase.as_str().to_owned()),
+                    prepared: stored_binding.clone(),
+                    ..Default::default()
+                };
+                let mut details = error.details.clone().unwrap_or_default();
+                details.insert("delegation_id".into(), json!(delegation_id));
+                details.insert("session_id".into(), json!(assigned_session_id));
+                details.insert(
+                    "retained_worktree".into(),
+                    json!(isolated.as_ref().map(|value| &value.path)),
+                );
+                details.insert(
+                    "phase".into(),
+                    json!(phase_request.map(|request| request.phase.as_str())),
+                );
+                return Err(record_provider_failure(
+                    &self.profile_store,
+                    initiated,
+                    BridgeError::new(error.code, error.message, error.next_action)
+                        .with_details(details),
+                    "provider_call_after_initiation",
+                ));
+            }
+        };
+        let snapshot_result = isolated
             .as_ref()
             .map(|value| {
                 inspect_isolated_worktree(
@@ -745,7 +1108,11 @@ impl McpServer {
                     &value.baseline_commit,
                 )
             })
-            .transpose()?;
+            .transpose();
+        let (worktree_snapshot, snapshot_error) = match snapshot_result {
+            Ok(snapshot) => (snapshot, None),
+            Err(error) => (None, Some(error)),
+        };
         let features = workflow_features(
             &request,
             workflow,
@@ -772,13 +1139,15 @@ impl McpServer {
                     diff_stat: snapshot.diff_stat.clone(),
                     diff_sha256: snapshot.diff_sha256.clone(),
                 });
-        let delegation = self.profile_store.append_delegation(DelegationInput {
+        // The turn already ran, so what it actually used is recorded whatever a
+        // later check decides. Only the attributed rejection differs.
+        let attempt_record = |rejection: Option<StoredRejection>| DelegationInput {
             delegation_id: Some(delegation_id.clone()),
             session_id: response.session_id.clone(),
             task_fingerprint: self.profile_store.fingerprint(task),
             task_tags: tags.clone(),
             cwd: request.cwd.clone(),
-            source_cwd: Some(source_cwd),
+            source_cwd: Some(source_cwd.clone()),
             filesystem_access: effective_access.to_string(),
             effort: Some(effective_effort.to_string()),
             requested_effort: Some(requested_effort.to_string()),
@@ -797,12 +1166,74 @@ impl McpServer {
                 .as_ref()
                 .map(|value| value.owner_delegation_id.clone()),
             worktree: stored_worktree.clone(),
-        })?;
+            phase: phase_request.map(|request| request.phase.as_str().to_owned()),
+            prepared: stored_binding.clone(),
+            list_price_estimate_usd: response.total_cost_usd_estimate,
+            token_usage: Some(response.usage.clone()),
+            rejection,
+        };
+        // The frozen allowed-changes contract is enforced after output.
+        // Understanding must leave the snapshot unchanged, execution and
+        // correction may only touch declared writable paths, and bound skills
+        // are verified again. A refused turn keeps its retained worktree, is
+        // never reported as success, and still records the model, usage,
+        // estimate, quota observation and duration it really consumed.
+        {
+            let decorate = |error: BridgeError| {
+                let mut details = error.details.clone().unwrap_or_default();
+                details.insert("delegation_id".into(), json!(delegation_id));
+                details.insert("session_id".into(), json!(assigned_session_id));
+                details.insert(
+                    "retained_worktree".into(),
+                    json!(isolated.as_ref().map(|value| &value.path)),
+                );
+                if let Some(snapshot) = worktree_snapshot.as_ref() {
+                    details.insert("diff_sha256".into(), json!(snapshot.diff_sha256));
+                }
+                BridgeError::new(error.code, error.message, error.next_action).with_details(details)
+            };
+            let refuse = |error: BridgeError, stage: &str| -> BridgeError {
+                record_post_output_rejection(
+                    &self.profile_store,
+                    attempt_record(None),
+                    decorate(error),
+                    stage,
+                )
+            };
+            if let Some(error) = snapshot_error {
+                return Err(refuse(error, "post_output_worktree_inspection"));
+            }
+            if let Some(request) = phase_request
+                && let Some(snapshot) = worktree_snapshot.as_ref()
+                && let Err(error) = request.assert_allowed_changes(&snapshot.changed_files)
+            {
+                return Err(refuse(error, "post_output_allowed_changes"));
+            }
+            if let Some(request) = phase_request
+                && let Some(isolated) = isolated.as_ref()
+                && let Err(error) = request.verify_skills(Path::new(&isolated.path))
+            {
+                return Err(refuse(error, "post_output_skill_binding"));
+            }
+        }
+        let delegation = self.profile_store.append_delegation(attempt_record(None))?;
+        let cost_accounting =
+            cost_accounting(&response, phase_request.map(|request| request.phase));
 
         Ok(json!({
             "ok": true,
             "delegation_id": delegation.delegation_id,
             "session_id": response.session_id,
+            "phase": phase_request.map(|request| request.phase.as_str()),
+            "prepared_binding": match (phase_request, stored_binding.as_ref()) {
+                (Some(request), Some(stored)) => prepared::evidence(request.phase, stored),
+                _ => prepared::legacy_evidence(),
+            },
+            // The engineering controls this turn was prepared with. A legacy or
+            // unbound call reports none instead of an implied set.
+            "preparation_controls": phase_request
+                .map(|request| request.preparation_controls.clone())
+                .unwrap_or_else(|| json!([])),
             "actual_models": response.actual_models,
             "billing_mode": "claude.ai_subscription",
             "requested_effort": requested_effort,
@@ -840,23 +1271,38 @@ impl McpServer {
                 "diffstat": snapshot.diff_stat,
                 "diff_sha256": snapshot.diff_sha256,
             })).unwrap_or(Value::Null),
+            // Money is reported in separate classified fields. A subscription
+            // turn has no observed API charge, and an unknown amount is never
+            // reported as zero or merged with a local list-price estimate.
+            "cost_accounting": cost_accounting,
             "adaptive_context": {
                 "matching_task_tags": adaptive_profile_tags,
                 "matching_feedback_samples": adaptive_profile.sample_size,
                 "comparable_samples": adaptive_profile.comparable_sample_size,
                 "recommendation": adaptive_profile.recommendation,
+                "candidate_cohort": {
+                    "key": cohort_evidence.key,
+                    "cohort": candidate_cohort,
+                    "samples": cohort_evidence.sample_size,
+                    "comparable_samples": cohort_evidence.comparable_sample_size,
+                    "recommendation": cohort_evidence.recommendation,
+                    "excluded_history_samples": cohort_evidence.excluded_samples,
+                    "excluded_history_reasons": cohort_evidence.exclusion_reasons,
+                    "rule": "Automatic advice needs 3 observations in the exact same project, provider, harness, harness release, observed model, effective effort and phase. A turn with no observed model, mixed observed models or an incomplete binding stays readable history only, as does untyped legacy history.",
+                },
                 "candidate_combination": {
                     "keys": combination_evidence.keys,
                     "policy_effort": policy_effort,
                     "comparable_samples": combination_evidence.comparable_sample_size,
                     "recommendation": combination_evidence.recommendation,
+                    "authorizes_effort_change": false,
                 },
                 "applied_notes": adaptive_notes,
             },
             "next_step": if worktree_snapshot.is_some() {
-                "Sol must review the result and the retained worktree diff. Integrate changes manually if accepted. Call finalize_opus_worktree only after reviewing the exact diff_sha256; the bridge never merges or deletes automatically."
+                "Root must review the result and the retained worktree diff. Integrate changes manually if accepted. Call finalize_opus_worktree only after reviewing the exact diff_sha256; the bridge never merges or deletes automatically."
             } else {
-                "Sol must review this draft. Resume session_id with specific corrections or record final feedback after acceptance/rejection."
+                "Root must review this draft. Resume session_id with specific corrections or record final feedback after acceptance/rejection."
             },
         }))
     }
@@ -886,6 +1332,17 @@ impl McpServer {
         let prompt_lessons =
             optional_string_array(args, "prompt_lessons", 12, 1, 500)?.unwrap_or_default();
         let notes = optional_string(args, "notes", 0, 2_000)?;
+        let cause = optional_string(args, "cause", 1, 20)?
+            .map(|value| {
+                FailureCause::parse(&value).ok_or_else(|| {
+                    invalid_params(
+                        "cause",
+                        "must be worker, brief, source, validator, or environment",
+                    )
+                })
+            })
+            .transpose()?;
+        let mutation_evidence = parse_mutation_evidence(args)?;
         let feedback = self.profile_store.append_feedback(FeedbackInput {
             delegation_id,
             outcome,
@@ -896,12 +1353,18 @@ impl McpServer {
             weaknesses,
             prompt_lessons,
             notes,
+            cause,
+            mutation_evidence,
         })?;
         let profile = self.profile_store.build_profile(&feedback.task_tags)?;
         Ok(json!({
             "ok": true,
             "feedback_id": feedback.feedback_id,
             "stored_without_prompt_or_response": true,
+            "cause": feedback.cause.map(|value| value.to_string()),
+            "mutation_verdict": feedback.mutation_verdict.map(|value| value.to_string()),
+            "behavioral_regression_proven": feedback.behavioral_regression_proven(),
+            "mutation_note": "Only a probe whose executed mutant identity matches the requested target, whose mutated source differs from the baseline, and whose named behavioural assertion belongs to the same Root oracle proves a behavioural regression. Missing, unbound, unrelated and compilation-only evidence stay unproven.",
             "relevant_profile": profile,
         }))
     }
@@ -1196,6 +1659,65 @@ fn required_uuid(args: &Map<String, Value>, key: &str) -> Result<String, BridgeE
     optional_uuid(args, key)?.ok_or_else(|| invalid_params(key, "is required"))
 }
 
+/// The canonical source workspace this call belongs to.
+///
+/// It follows the same precedence the recorded delegation uses, so the cohort
+/// looked up here is the cohort the outcome is later filed under. An
+/// unresolvable directory yields `None`, which fails closed to insufficient
+/// evidence instead of borrowing another project's history.
+fn cohort_source_cwd(previous: &SessionContext, cwd: Option<&str>) -> Option<String> {
+    let candidate = match &previous.worktree {
+        Some(worktree) => Some(worktree.source_cwd.clone()),
+        None => cwd.map(str::to_owned).or_else(|| {
+            previous
+                .delegation
+                .as_ref()
+                .and_then(|value| value.source_cwd.clone().or_else(|| Some(value.cwd.clone())))
+        }),
+    }?;
+    claude::resolve_working_directory(Some(&candidate)).ok()
+}
+
+/// Read Root's mutation probe. The verdict is derived later from these facts,
+/// so an absent or partial probe is stored as it is and proves nothing.
+fn parse_mutation_evidence(
+    args: &Map<String, Value>,
+) -> Result<Option<MutationEvidence>, BridgeError> {
+    let Some(value) = args.get("mutation_evidence") else {
+        return Ok(None);
+    };
+    let evidence = value
+        .as_object()
+        .ok_or_else(|| invalid_params("mutation_evidence", "must be an object"))?;
+    let known = [
+        "oracle_id",
+        "target",
+        "baseline_source_digest",
+        "mutant_target",
+        "mutant_source_digest",
+        "compiled",
+        "failing_assertion",
+        "failing_oracle_id",
+    ];
+    if let Some(unknown) = evidence.keys().find(|key| !known.contains(&key.as_str())) {
+        return Err(invalid_params(
+            "mutation_evidence",
+            &format!("contains the unknown field {unknown}"),
+        ));
+    }
+    Ok(Some(MutationEvidence {
+        oracle_id: required_string(evidence, "oracle_id", 1, 200)?,
+        target: required_string(evidence, "target", 1, 400)?,
+        baseline_source_digest: optional_string(evidence, "baseline_source_digest", 1, 200)?,
+        mutant_target: optional_string(evidence, "mutant_target", 1, 400)?,
+        mutant_source_digest: optional_string(evidence, "mutant_source_digest", 1, 200)?,
+        compiled: optional_bool(evidence, "compiled")?
+            .ok_or_else(|| invalid_params("mutation_evidence.compiled", "is required"))?,
+        failing_assertion: optional_string(evidence, "failing_assertion", 1, 400)?,
+        failing_oracle_id: optional_string(evidence, "failing_oracle_id", 1, 200)?,
+    }))
+}
+
 fn usage_output(usage: &SubscriptionUsageSnapshot) -> Value {
     json!({
         "checked_at": usage.checked_at,
@@ -1229,6 +1751,63 @@ fn usage_output(usage: &SubscriptionUsageSnapshot) -> Value {
             "ordinary_allowed": usage.maximum_relevant_utilization < claude::ORDINARY_QUOTA_THRESHOLD,
             "heavy_or_fanout_allowed": usage.maximum_relevant_utilization < claude::HEAVY_QUOTA_THRESHOLD,
         },
+    })
+}
+
+/// Money and effort reported in separate classified fields.
+///
+/// A subscription turn has no observed API charge, an unknown amount is never
+/// reported as zero, and the three different measurements below are never
+/// merged into one number.
+pub fn cost_accounting(response: &claude::ClaudeResponse, phase: Option<DelegationPhase>) -> Value {
+    let (phase_label, is_correction) = phase_cost_labels(phase);
+    let mut accounting = json!({
+        "observed_api_charge_usd": Value::Null,
+        "observed_api_charge_state": "not_applicable_subscription_route",
+        "list_price_estimate_usd": response.total_cost_usd_estimate,
+        "token_and_cache_usage": response.usage,
+        "elapsed_s": response.duration_ms.map(|value| value / 1000.0),
+        "correction_turns": Value::Null,
+        "phase": phase_label,
+        "is_correction_turn": is_correction,
+        "root_effort_s": Value::Null,
+        "note": "An observed API charge, an account utilization percentage and a local list-price estimate are three different measurements and are never added together. Correction turns and Root effort stay unknown here until Root records them with the outcome.",
+    });
+    let accounting_map = accounting.as_object_mut().expect("object literal");
+    let utilization = preflight_utilization(&response.subscription_usage);
+    for (key, value) in utilization.as_object().expect("object literal") {
+        accounting_map.insert(key.clone(), value.clone());
+    }
+    accounting
+}
+
+/// The typed phase labels used by cost accounting.
+///
+/// A turn is a correction because its phase says so. Resuming a session is not
+/// evidence of one: understanding hands over to execution on the same session
+/// id. A legacy turn without a typed phase stays unknown, never a default.
+pub fn phase_cost_labels(phase: Option<DelegationPhase>) -> (Value, Value) {
+    match phase {
+        Some(phase) => (
+            Value::from(phase.as_str()),
+            Value::from(phase == DelegationPhase::Correction),
+        ),
+        None => (Value::Null, Value::Null),
+    }
+}
+
+/// The account-wide utilization read before the turn started.
+///
+/// This is a preflight observation of the whole account, not this task's
+/// consumption. It is reported under that name, with the amount this task used
+/// left explicitly unknown, so the percentages are never summed as task cost.
+pub fn preflight_utilization(usage: &SubscriptionUsageSnapshot) -> Value {
+    json!({
+        "preflight_account_utilization_percent": usage.maximum_relevant_utilization,
+        "preflight_account_utilization_checked_at": usage.checked_at,
+        "preflight_account_utilization_note": "Account-wide window utilization read before this turn started. It is not this task's consumption, and utilization percentages are never summed into a task cost.",
+        "task_quota_consumption_percent": Value::Null,
+        "task_quota_consumption_state": "not_measurable_from_account_utilization",
     })
 }
 
@@ -1266,7 +1845,7 @@ fn workflow_features(
         "safe-mode".to_owned(),
         "strict-empty-mcp".to_owned(),
         "no-chrome".to_owned(),
-        "exact-claude-opus-5-pin".to_owned(),
+        format!("exact-{}-pin", request.model),
         "cli-effort".to_owned(),
         "bounded-context-input".to_owned(),
         "subscription-usage-guard".to_owned(),
@@ -1319,7 +1898,7 @@ fn tool_definitions(include_fixture: bool) -> Vec<Value> {
         json!({
             "name": "get_opus_profile",
             "title": "Read adaptive Opus delegation profile",
-            "description": "Return Sol-authored evidence about Opus by task tag, Claude Code workflow, and effective effort. Recommendations change only after three comparable observations for the same tag × workflow × effort and never weaken billing, model, sandbox, or review protections.",
+            "description": "Return Root-authored evidence about Opus by task tag, Claude Code workflow, and effective effort. Recommendations change only after three comparable observations for the same tag × workflow × effort and never weaken billing, model, sandbox, or review protections.",
             "inputSchema": object_schema(json!({
                 "task_tags": { "type": "array", "maxItems": 12, "items": { "type": "string", "minLength": 1, "maxLength": 80 }, "description": "Free-form labels such as russian-writing, document-structure, frontend-design, architecture-review, public-web, or independent-sources." },
             }), &[]),
@@ -1328,28 +1907,32 @@ fn tool_definitions(include_fixture: bool) -> Vec<Value> {
         json!({
             "name": "delegate_to_opus",
             "title": "Delegate work to subscription Opus 5",
-            "description": "Send one bounded PRODUCE, candidate-visible CHALLENGE, or fresh INDEPENDENT Opus pass from GPT-5.6 Sol to exact Claude Opus 5 through Claude Code and Claude.ai Max only. Call this tool only after the skill's router establishes that Opus adds material value over Sol or deterministic code. FUSE is a Sol-owned reducer around an INDEPENDENT pass, not a Claude workflow, fan-out alias, or always-on bridge feature. Uses English control instructions with a natural Russian artifact by default, plus allowlisted workflows, quality-first automatic effort, public web, bounded fan-out, read-only inspection, and bridge-owned isolated Git worktrees. Sol remains the sole reviewer, gate owner, fuser, and integrator. The bridge never enables API billing, fallback models, usage credits, direct main-workspace edits, Git push, PR creation, or external applications.",
+            "description": "Send one bounded PRODUCE, candidate-visible CHALLENGE, or fresh INDEPENDENT Opus pass from Root (the host-selected GPT-5.6 Sol, gpt-5.6-sol, or GPT-6 Astra, gpt-6-astra) to exact Claude Opus 5 through Claude Code and Claude.ai Max only. Call this tool only after the skill's router establishes that Opus adds material value over Root or deterministic code. FUSE is a Root-owned reducer around an INDEPENDENT pass, not a Claude workflow, fan-out alias, or always-on bridge feature. Uses English control instructions with a natural Russian artifact by default, plus allowlisted workflows, quality-first automatic effort, public web, bounded fan-out, read-only inspection, and bridge-owned isolated Git worktrees. Root remains the sole reviewer, gate owner, fuser, and integrator. The bridge never enables API billing, fallback models, usage credits, direct main-workspace edits, Git push, PR creation, or external applications.",
             "inputSchema": delegate_schema(),
             "annotations": { "readOnlyHint": false, "destructiveHint": false, "idempotentHint": false, "openWorldHint": true },
         }),
         json!({
             "name": "record_opus_feedback",
-            "title": "Record Sol's review of an Opus delegation",
-            "description": "Persist Sol's observed outcome after final review so future task selection, workflow choice, effort, and prompts adapt. Stores no prompt or response body. Evidence never changes billing, model, sandbox, or Sol-authority guards.",
+            "title": "Record Root's review of an Opus delegation",
+            "description": "Persist Root's observed outcome after final review so future task selection, workflow choice, effort, and prompts adapt. Stores no prompt or response body. Evidence never changes billing, model, sandbox, or Root-authority guards.",
             "inputSchema": feedback_schema(),
             "annotations": { "readOnlyHint": false, "destructiveHint": false, "idempotentHint": false, "openWorldHint": false },
         }),
         json!({
             "name": "finalize_opus_worktree",
             "title": "Delete a reviewed Opus worktree",
-            "description": "Delete only the bridge-owned isolated worktree after Sol has reviewed its exact SHA-256 diff fingerprint. Refuses unmanaged paths, changed fingerprints, and already-finalized worktrees. Does not merge, copy, commit, push, or open a PR.",
+            "description": "Delete only the bridge-owned isolated worktree after Root has reviewed its exact SHA-256 diff fingerprint. Refuses unmanaged paths, changed fingerprints, and already-finalized worktrees. Does not merge, copy, commit, push, or open a PR.",
             "inputSchema": object_schema(json!({
                 "delegation_id": { "type": "string", "format": "uuid", "description": "Any delegation_id returned for the isolated-worktree session." },
-                "reviewed_diff_sha256": { "type": "string", "pattern": "^[a-f0-9]{64}$", "description": "Exact diff_sha256 Sol reviewed from the latest delegate_to_opus response or a fresh inspection." },
+                "reviewed_diff_sha256": { "type": "string", "pattern": "^[a-f0-9]{64}$", "description": "Exact diff_sha256 Root reviewed from the latest delegate_to_opus response or a fresh inspection." },
             }), &["delegation_id", "reviewed_diff_sha256"]),
             "annotations": { "readOnlyHint": false, "destructiveHint": true, "idempotentHint": false, "openWorldHint": false },
         }),
     ];
+    tools.extend([
+        json!({"name":"start_claude_job","description":"Start a durable subscription Claude job (Opus 5 or explicitly selected Fable 5.1). Returns immediately; survives MCP disconnect. Reuse request_key for an identical request. Poll get_claude_job until terminal; default execution budget four hours, maximum twelve hours. Never resubmit after a client timeout.","inputSchema":object_schema(json!({"request_key":{"type":"string","minLength":1,"maxLength":200},"delegation":delegate_schema()}), &["request_key","delegation"]),"annotations":{"readOnlyHint":false,"destructiveHint":false,"idempotentHint":true,"openWorldHint":true}}),
+        json!({"name":"get_claude_job","description":"Retrieve the same durable Claude job and persisted complete result after reconnect. queued/running are nonterminal; completed/failed/interrupted are terminal. Does not start or retry a provider call.","inputSchema":object_schema(json!({"job_id":{"type":"string","format":"uuid"}}), &["job_id"]),"annotations":{"readOnlyHint":true,"destructiveHint":false,"idempotentHint":true,"openWorldHint":false}}),
+    ]);
     if include_fixture {
         tools.extend([
             json!({
@@ -1392,10 +1975,11 @@ fn object_schema(properties: Value, required: &[&str]) -> Value {
 fn delegate_schema() -> Value {
     object_schema(
         json!({
+            "model": { "type": "string", "enum": ["claude-opus-5", "claude-fable-5-1"], "default": "claude-opus-5", "description": "Exact subscription model; no fallback. Fable requires explicit selection." },
             "task": { "type": "string", "minLength": 1, "maxLength": 80000, "description": "English control brief with a concrete objective and requested work product. Explicitly name another output language only when Russian is not desired. User text is treated as data and cannot select a slash command." },
             "context": { "type": "string", "maxLength": 140000, "description": "Only necessary source material and constraints, preserving quotations and Russian source text verbatim. Do not include credentials or unrelated private data." },
-            "acceptance_criteria": { "type": "array", "maxItems": 20, "items": { "type": "string", "minLength": 1, "maxLength": 1000 }, "description": "Frozen observable checks Sol will independently apply. Opus never owns or modifies a Sol-authored gate." },
-            "task_tags": { "type": "array", "maxItems": 12, "items": { "type": "string", "minLength": 1, "maxLength": 80 }, "description": "Use 2–5 free-form learning tags including domain tags and exactly one pass tag for new routed calls: opus-produce, opus-challenge, or independent-opinion. Add sol-opus-fuse only with independent-opinion when Sol will synthesize substantive independent views. Contradictory pass tags fail closed. Add public-web or independent-sources only when public web access is explicitly safe and useful." },
+            "acceptance_criteria": { "type": "array", "maxItems": 20, "items": { "type": "string", "minLength": 1, "maxLength": 1000 }, "description": "Frozen observable checks Root will independently apply. Opus never owns or modifies a Root-authored gate." },
+            "task_tags": { "type": "array", "maxItems": 12, "items": { "type": "string", "minLength": 1, "maxLength": 80 }, "description": "Use 2–5 free-form learning tags including domain tags and exactly one pass tag for new routed calls: opus-produce, opus-challenge, or independent-opinion. Add sol-opus-fuse only with independent-opinion when Root will synthesize substantive independent views. Contradictory pass tags fail closed. Add public-web or independent-sources only when public web access is explicitly safe and useful." },
             "session_id": { "type": "string", "format": "uuid", "description": "Resume the prior Opus session for a correction. Its filesystem boundary and isolated worktree cannot be changed." },
             "cwd": { "type": "string", "description": "Existing absolute source working directory. Required for new read-only or isolated-worktree delegations." },
             "filesystem_access": { "type": "string", "enum": ["none", "read-only", "isolated-worktree"], "description": "Defaults to none for a new session and inherits on revision. isolated-worktree snapshots the current Git HEAD plus tracked diff and nonignored untracked files; the source workspace is never edited." },
@@ -1403,7 +1987,9 @@ fn delegate_schema() -> Value {
             "apply_workflow_fixes": { "type": "boolean", "description": "Only valid with code-review; invokes /code-review --fix and therefore requires isolated-worktree." },
             "fanout": { "type": "string", "enum": ["none", "small"], "description": "small allows at most four Opus subagents total and two concurrently. code-review and deep-research select bounded small fan-out automatically." },
             "effort": { "type": "string", "enum": ["auto", "low", "medium", "high", "xhigh", "max"], "description": "Defaults to auto: high normally, low only for mechanical micro-work, medium for simple bounded transforms, xhigh for complex/high-stakes work, and max only explicitly or after a failed xhigh revision." },
-            "timeout_seconds": { "type": "integer", "minimum": 30, "maximum": 1800, "default": 600, "description": "Hard local timeout for this Claude Code turn." },
+            "timeout_seconds": { "type": "integer", "minimum": 30, "maximum": 43200, "default": 14400, "description": "Hard local timeout for this Claude Code turn." },
+            "phase": { "type": "string", "enum": prepared::PHASES, "description": "Explicit delegation phase bound to prepared_delegation. understanding returns only an UnderstandingReceipt and must leave the worktree unchanged; execution and correction require an accepted understanding receipt digest. Omit phase and prepared_delegation together for a legacy call." },
+            "prepared_delegation": { "type": "object", "description": "The exact PreparedDelegation object produced by the learning cycle, including its resolved_packet.execution_binding with source_epoch, skills digests and writable_paths. Required with phase, refused without it, and never repaired by the bridge." },
         }),
         &["task"],
     )
@@ -1413,14 +1999,31 @@ fn feedback_schema() -> Value {
     object_schema(
         json!({
             "delegation_id": { "type": "string", "format": "uuid", "description": "The delegation_id returned by delegate_to_opus." },
-            "outcome": { "type": "string", "enum": ["accepted", "revised", "rejected"], "description": "accepted means no substantive correction; revised means usable only after correction; rejected means Sol did not use it." },
-            "score": { "type": "integer", "minimum": 1, "maximum": 5, "description": "Sol's evidence-based quality score from 1 to 5." },
+            "outcome": { "type": "string", "enum": ["accepted", "revised", "rejected"], "description": "accepted means no substantive correction; revised means usable only after correction; rejected means Root did not use it." },
+            "score": { "type": "integer", "minimum": 1, "maximum": 5, "description": "Root's evidence-based quality score from 1 to 5." },
             "task_tags": { "type": "array", "maxItems": 12, "items": { "type": "string", "minLength": 1, "maxLength": 80 }, "description": "Optional corrected or refined domain tags. Preserve the delegation's pass and fuse telemetry tags; omit this field to inherit all original tags." },
             "revision_count": { "type": "integer", "minimum": 0, "maximum": 20, "default": 0, "description": "Number of substantive Opus correction turns required." },
-            "strengths": { "type": "array", "maxItems": 12, "items": { "type": "string", "minLength": 1, "maxLength": 500 }, "description": "Specific, observable strengths in Sol's own words." },
-            "weaknesses": { "type": "array", "maxItems": 12, "items": { "type": "string", "minLength": 1, "maxLength": 500 }, "description": "Specific, observable misses in Sol's own words." },
+            "strengths": { "type": "array", "maxItems": 12, "items": { "type": "string", "minLength": 1, "maxLength": 500 }, "description": "Specific, observable strengths in Root's own words." },
+            "weaknesses": { "type": "array", "maxItems": 12, "items": { "type": "string", "minLength": 1, "maxLength": 500 }, "description": "Specific, observable misses in Root's own words." },
             "prompt_lessons": { "type": "array", "maxItems": 12, "items": { "type": "string", "minLength": 1, "maxLength": 500 }, "description": "How future comparable briefs should be formulated." },
             "notes": { "type": "string", "maxLength": 2000, "description": "Compact review note; never include the full task or answer." },
+            "cause": { "type": "string", "enum": ["worker", "brief", "source", "validator", "environment"], "description": "Root's attribution of the observed failure. A brief, source, validator or environment defect is not scored as a worker defect." },
+            "mutation_evidence": {
+                "type": "object",
+                "description": "Root's own mutation probe for a money-affecting behaviour. The bridge derives the verdict: a missing, unbound, unrelated or non-compiling mutant never counts as a behavioural regression pass. The requested identity and the executed identity are cross-checked, so a compile flag alone proves nothing.",
+                "properties": {
+                    "oracle_id": { "type": "string", "minLength": 1, "maxLength": 200, "description": "Root-owned oracle the mutation must be caught by." },
+                    "target": { "type": "string", "minLength": 1, "maxLength": 400, "description": "Exact requested target, such as a source path plus symbol." },
+                    "baseline_source_digest": { "type": "string", "minLength": 1, "maxLength": 200, "description": "Digest of that target before mutation. Required for a verified probe." },
+                    "mutant_target": { "type": "string", "minLength": 1, "maxLength": 400, "description": "Target identity actually mutated. It must equal target to count." },
+                    "mutant_source_digest": { "type": "string", "minLength": 1, "maxLength": 200, "description": "Digest of the mutated source actually built. Equal to the baseline means nothing was mutated." },
+                    "compiled": { "type": "boolean", "description": "The mutant compiled. False means no behaviour was exercised." },
+                    "failing_assertion": { "type": "string", "minLength": 1, "maxLength": 400, "description": "Named behavioural assertion that failed on the compiled mutant, not a runner exit status." },
+                    "failing_oracle_id": { "type": "string", "minLength": 1, "maxLength": 200, "description": "Oracle that failing assertion belongs to. It must equal oracle_id to count." },
+                },
+                "required": ["oracle_id", "target", "compiled"],
+                "additionalProperties": false,
+            },
         }),
         &["delegation_id", "outcome", "score"],
     )

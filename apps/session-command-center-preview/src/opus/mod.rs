@@ -8,5 +8,8 @@ pub mod e3;
 pub mod error;
 pub mod mcp;
 pub mod policy;
+pub mod prepared;
 pub mod profile;
 pub mod worktree;
+
+pub mod jobs;

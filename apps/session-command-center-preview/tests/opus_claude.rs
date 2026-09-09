@@ -1,18 +1,157 @@
 use std::collections::BTreeMap;
+use std::env;
+use std::ffi::OsString;
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::process::Command;
+use std::sync::{Mutex, OnceLock};
 
 use serde_json::{Value, json};
 use session_command_center_preview::opus::claude::{
-    AuthStatus, ClaudeRequest, ClaudeStreamGuard, ExtraUsage, MAX_CONCURRENT_SUBAGENTS,
-    MAX_CONTROLLED_PROMPT_BYTES, MAX_SUBAGENTS, REQUIRED_MODEL, SubscriptionUsageSnapshot,
-    UsageWindow, assert_prompt_within_context_budget, assert_quota_available,
-    blocked_billing_environment, build_claude_args, build_claude_settings, build_claude_usage_args,
+    AuthStatus, ClaudePreflight, ClaudeRequest, ClaudeStreamGuard, ExtraUsage,
+    MAX_CONCURRENT_SUBAGENTS, MAX_CONTROLLED_PROMPT_BYTES, MAX_SUBAGENTS,
+    NATIVE_TMPDIR_BUDGET_BYTES, REQUIRED_MODEL, SubscriptionUsageSnapshot, UsageWindow,
+    assert_prompt_within_context_budget, assert_quota_available, blocked_billing_environment,
+    build_claude_args, build_claude_settings, build_claude_usage_args, call_claude,
     combine_subscription_usage, credential_store_for_platform, enabled_claude_tools,
-    parse_claude_usage_command, parse_subscription_usage, parse_version, sanitized_environment,
-    validate_runtime_models, validate_subscription_auth, version_at_least,
+    native_tmpdir_is_honored, parse_claude_usage_command, parse_subscription_usage, parse_version,
+    sanitized_environment, validate_runtime_models, validate_subscription_auth, version_at_least,
 };
 use session_command_center_preview::opus::policy::{
     ClaudeWorkflow, EffortLevel, FanoutMode, FilesystemAccess,
 };
+
+static CLAUDE_ENV_LOCK: OnceLock<Mutex<()>> = OnceLock::new();
+
+struct ScopedEnvironment {
+    previous: Vec<(String, Option<OsString>)>,
+}
+
+impl ScopedEnvironment {
+    fn new(values: &[(&str, &Path)]) -> Self {
+        let mut previous = Vec::with_capacity(values.len());
+        for (key, value) in values {
+            previous.push(((*key).to_owned(), env::var_os(key)));
+            // Environment mutation is process-global; the test-level lock below
+            // serializes these fixtures, and Drop restores every prior value.
+            unsafe { env::set_var(key, value.as_os_str()) };
+        }
+        Self { previous }
+    }
+}
+
+impl Drop for ScopedEnvironment {
+    fn drop(&mut self) {
+        for (key, value) in self.previous.drain(..).rev() {
+            unsafe {
+                if let Some(value) = value {
+                    env::set_var(key, value);
+                } else {
+                    env::remove_var(key);
+                }
+            }
+        }
+    }
+}
+
+fn claude_environment_lock() -> std::sync::MutexGuard<'static, ()> {
+    CLAUDE_ENV_LOCK
+        .get_or_init(|| Mutex::new(()))
+        .lock()
+        // A panic in one fixture must not mask every later fixture's result.
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+
+fn compile_claude_fixture(root: &Path) -> PathBuf {
+    // This is a local Rust process fixture, not a provider invocation. It
+    // records the environment that the public call_claude seam supplies and
+    // emits the smallest valid stream-json response for the requested case.
+    let source = root.join("claude_fixture.rs");
+    let binary = root.join("claude-fixture");
+    fs::write(
+        &source,
+        r##"
+use std::env;
+use std::fs;
+use std::io::{self, Read};
+
+fn main() {
+    let mut prompt = String::new();
+    io::stdin().read_to_string(&mut prompt).expect("prompt");
+    let cwd = env::current_dir().expect("cwd");
+    let tmpdir = env::var("TMPDIR").unwrap_or_default();
+    let claude_tmpdir = env::var("CLAUDE_CODE_TMPDIR").unwrap_or_default();
+    let scratch = if tmpdir.is_empty() {
+        String::new()
+    } else {
+        let scratch = std::path::Path::new(&tmpdir).join("fixture-scratch");
+        fs::create_dir_all(&scratch).expect("fixture scratch");
+        scratch.display().to_string()
+    };
+    fs::write(
+        cwd.join("provider-environment.txt"),
+        format!(
+            "TMPDIR={}\nCLAUDE_CODE_TMPDIR={}\nSCRATCH={}\n",
+            tmpdir, claude_tmpdir, scratch
+        ),
+    ).expect("environment observation");
+
+    let denial = prompt.contains("permission-denial");
+    println!(r#"{{"type":"system","subtype":"init","model":"claude-opus-5"}}"#);
+    if denial {
+        println!(r#"{{"type":"result","subtype":"success","is_error":false,"result":"reasoning-secret","session_id":"00000000-0000-4000-8000-000000000001","modelUsage":{{"claude-opus-5":{{"inputTokens":11,"outputTokens":7}}}},"duration_ms":123.0,"duration_api_ms":101.0,"total_cost_usd":0.42,"usage":{{"input_tokens":11,"output_tokens":7}},"permission_denials":[{{"reasoning":"reasoning-secret"}}]}}"#);
+    } else {
+        println!(r#"{{"type":"result","subtype":"success","is_error":false,"result":"fixture-result","session_id":"00000000-0000-4000-8000-000000000001","modelUsage":{{"claude-opus-5":{{"inputTokens":11,"outputTokens":7}}}},"duration_ms":123.0,"duration_api_ms":101.0,"total_cost_usd":0.42,"usage":{{"input_tokens":11,"output_tokens":7}},"permission_denials":[]}}"#);
+    }
+}
+"##,
+    )
+    .expect("write Claude fixture source");
+    let result = Command::new("rustc")
+        .args(["--edition=2024"])
+        .arg(&source)
+        .arg("-o")
+        .arg(&binary)
+        .output()
+        .expect("compile Claude fixture");
+    assert!(
+        result.status.success(),
+        "Claude fixture compilation failed: {}",
+        String::from_utf8_lossy(&result.stderr)
+    );
+    binary
+}
+
+fn fresh_preflight() -> ClaudePreflight {
+    ClaudePreflight {
+        ok: true,
+        claude_path: "test-fixture".to_owned(),
+        claude_version: "2.1.220".to_owned(),
+        auth: AuthStatus {
+            logged_in: true,
+            auth_method: "claude.ai".to_owned(),
+            api_provider: "firstParty".to_owned(),
+            subscription_type: "Max".to_owned(),
+        },
+        required_model: REQUIRED_MODEL.to_owned(),
+        billing_mode: "claude.ai_subscription".to_owned(),
+        subscription_usage: parse_subscription_usage(
+            usage_payload(json!({})),
+            "max",
+            chrono::Utc::now().to_rfc3339(),
+        )
+        .expect("fresh subscription usage fixture"),
+    }
+}
+
+fn observed_environment(cwd: &Path) -> BTreeMap<String, String> {
+    fs::read_to_string(cwd.join("provider-environment.txt"))
+        .expect("Claude fixture environment observation")
+        .lines()
+        .filter_map(|line| line.split_once('='))
+        .map(|(key, value)| (key.to_owned(), value.to_owned()))
+        .collect()
+}
 
 fn usage_payload(overrides: Value) -> Value {
     let mut payload = json!({
@@ -54,6 +193,7 @@ fn usage_command_payload(result: &str) -> Value {
 
 fn request(overrides: impl FnOnce(&mut ClaudeRequest)) -> ClaudeRequest {
     let mut request = ClaudeRequest {
+        model: "claude-opus-5".into(),
         prompt: "Review the supplied project.".to_owned(),
         cwd: "/bridge/worktree".to_owned(),
         session_id: "00000000-0000-4000-8000-000000000001".to_owned(),
@@ -68,6 +208,7 @@ fn request(overrides: impl FnOnce(&mut ClaudeRequest)) -> ClaudeRequest {
         source_root: Some("/source/repository".to_owned()),
         git_common_dir: Some("/source/repository/.git".to_owned()),
         heavy_execution: false,
+        protected_paths: Vec::new(),
     };
     overrides(&mut request);
     request
@@ -381,7 +522,7 @@ fn builds_zero_tool_usage_command_and_sandboxed_request() {
         request.resume_session = true;
         request.heavy_execution = true;
     });
-    let args = build_claude_args(&delegated);
+    let args = build_claude_args(&delegated, None);
     assert_eq!(
         args.iter().find_map(|arg| (arg == "--model")
             .then(|| args[args.iter().position(|value| value == "--model").unwrap() + 1].clone())),
@@ -402,6 +543,11 @@ fn builds_zero_tool_usage_command_and_sandboxed_request() {
     assert!(system_prompt.contains("Do not reveal chain-of-thought"));
     assert!(system_prompt.contains("natural, idiomatic Russian"));
     assert!(system_prompt.contains("Every subagent must use claude-opus-5"));
+    assert!(system_prompt.contains("gpt-5.6-sol"));
+    assert!(system_prompt.contains("gpt-6-astra"));
+    assert!(system_prompt.contains("Exactly one Root owns this task"));
+    assert!(system_prompt.contains("A delegated actor never becomes Root"));
+    assert!(!system_prompt.contains("reporting only to GPT-5.6 Sol"));
 
     let settings = build_claude_settings(&delegated);
     assert_eq!(settings["sandbox"]["enabled"], json!(true));
@@ -553,4 +699,357 @@ fn platform_and_request_shapes_remain_explicit() {
     assert_eq!(credential_store_for_platform("win32"), "credentials-file");
     assert_eq!(MAX_CONCURRENT_SUBAGENTS, 2);
     assert_eq!(request(|_| {}).effort, EffortLevel::High);
+}
+
+#[test]
+fn fable_is_explicit_exact_and_never_an_opus_fallback() {
+    use session_command_center_preview::opus::claude::{
+        FABLE_MODEL, selected_model, validate_models_for,
+    };
+    assert_eq!(selected_model(None).unwrap(), "claude-opus-5");
+    assert_eq!(selected_model(Some(FABLE_MODEL)).unwrap(), FABLE_MODEL);
+    assert!(selected_model(Some("fable")).is_err());
+    assert!(selected_model(Some("claude-sonnet-5")).is_err());
+    let req = request(|r| {
+        r.model = FABLE_MODEL.into();
+        r.timeout_seconds = 14400;
+    });
+    let args = build_claude_args(&req, None);
+    assert!(args.windows(2).any(|pair| pair == ["--model", FABLE_MODEL]));
+    let model_usage = json!({"claude-fable-5-1":{}}).as_object().unwrap().clone();
+    assert!(validate_models_for(&model_usage, FABLE_MODEL).is_ok());
+    assert!(validate_runtime_models(&model_usage).is_err());
+    assert!(
+        validate_models_for(
+            json!({"claude-fable-5-1-extra":{}}).as_object().unwrap(),
+            FABLE_MODEL
+        )
+        .is_err()
+    );
+    let mut guard = ClaudeStreamGuard::with_model(FanoutMode::None, FABLE_MODEL);
+    assert!(
+        guard
+            .consume(json!({"type":"system","subtype":"init","model":FABLE_MODEL}))
+            .is_ok()
+    );
+    assert!(
+        guard
+            .consume(json!({"type":"assistant","message":{"model":"claude-opus-5"}}))
+            .is_err()
+    );
+}
+
+#[test]
+fn model_specific_usage_is_included_in_reserve_guard() {
+    let mut payload = usage_payload(json!({"seven_day_fable":{"utilization":96,"resets_at":null}}));
+    let usage = parse_subscription_usage(&payload, "max", "now").unwrap();
+    assert_eq!(usage.maximum_relevant_utilization, 96.0);
+    assert!(assert_quota_available(&usage, false).is_err());
+    payload["seven_day_fable"]["utilization"] = json!("unknown");
+    assert!(parse_subscription_usage(&payload, "max", "now").is_err());
+}
+
+#[test]
+fn native_temp_budget_rejects_an_in_cell_scratch_and_accepts_a_short_home() {
+    // The consumer, not the variable: Claude Code 2.1.266 measures the temp
+    // root it was handed joined with claude-<uid>, and quietly substitutes the
+    // shared host temp root once that exceeds NATIVE_TMPDIR_BUDGET_BYTES. A
+    // scratch directory inside a bridge worktree can never fit, which is why
+    // injecting CLAUDE_CODE_TMPDIR alone left every Bash call reporting the
+    // denied /tmp/claude-<uid>/cwd-<id> write instead of its own exit status.
+    let in_cell = Path::new(
+        "/Users/example/state/delegate-to-opus/worktrees/\
+         9072fdff-5be5-45e2-9178-b4cd5fc2de79/.scalens-provider-mH56mY",
+    );
+    assert!(
+        !native_tmpdir_is_honored(in_cell),
+        "an in-cell scratch cannot fit the {NATIVE_TMPDIR_BUDGET_BYTES} byte native budget"
+    );
+    assert!(
+        native_tmpdir_is_honored(Path::new("/Users/example/.scl-a1b2c3")),
+        "a short home scratch must stay within the {NATIVE_TMPDIR_BUDGET_BYTES} byte native budget"
+    );
+}
+
+#[test]
+fn isolated_settings_allow_the_exact_scratch_and_keep_every_denied_root() {
+    // The builder reads the host temp directory, so hold the fixture lock that
+    // serializes the tests which rebind TMPDIR.
+    let _lock = claude_environment_lock();
+    let delegated = request(|request| {
+        request.protected_paths = vec!["/bridge/worktree/skills".to_owned()];
+    });
+    let scratch = PathBuf::from("/Users/example/.scl-a1b2c3");
+    let settings_of = |args: &[String]| -> Value {
+        let index = args
+            .iter()
+            .position(|arg| arg == "--settings")
+            .expect("settings argument");
+        serde_json::from_str(&args[index + 1]).expect("settings payload")
+    };
+
+    let settings = settings_of(&build_claude_args(&delegated, Some(&scratch)));
+    let filesystem = &settings["sandbox"]["filesystem"];
+    assert_eq!(
+        filesystem["allowWrite"],
+        json!(["/bridge/worktree", "/Users/example/.scl-a1b2c3"]),
+        "the scratch must be writable by exact path and nothing wider"
+    );
+    let deny_write = filesystem["denyWrite"].as_array().expect("denyWrite");
+    for denied in [
+        "/source/repository",
+        "/tmp",
+        "/private/tmp",
+        "/bridge/worktree/skills",
+    ] {
+        assert!(
+            deny_write.iter().any(|value| value == denied),
+            "{denied} must stay denied for writing"
+        );
+    }
+    assert!(
+        deny_write
+            .iter()
+            .any(|value| value == &json!(env::temp_dir().display().to_string())),
+        "the host temp directory must stay denied for writing"
+    );
+    assert!(
+        !deny_write.iter().any(|value| value
+            .as_str()
+            .is_some_and(|denied| scratch.starts_with(denied))),
+        "the scratch must not depend on winning a precedence contest with a denied root"
+    );
+    assert_eq!(settings["sandbox"]["enabled"], json!(true));
+    assert!(
+        settings["permissions"]["deny"]
+            .as_array()
+            .expect("deny rules")
+            .iter()
+            .any(|value| value == "Bash(git push *)")
+    );
+
+    // Without a scratch the payload is byte-identical to the public builder the
+    // prepared-phase seam calls, so that signature stays compatible.
+    assert_eq!(
+        settings_of(&build_claude_args(&delegated, None)),
+        build_claude_settings(&delegated)
+    );
+    assert_eq!(
+        build_claude_settings(&delegated)["sandbox"]["filesystem"]["allowWrite"],
+        json!(["/bridge/worktree"])
+    );
+}
+
+#[test]
+fn isolated_call_refuses_a_scratch_base_that_would_lose_the_native_override() {
+    // Fail closed rather than hand Claude Code a root it silently discards.
+    let root = tempfile::tempdir().expect("fixture root");
+    let cwd = root.path().join("isolated-cell");
+    let long_home = root
+        .path()
+        .join("a-home-path-far-past-the-native-temp-budget");
+    fs::create_dir_all(&cwd).expect("isolated cwd");
+    fs::create_dir(&long_home).expect("long home");
+    let request = request(|request| {
+        request.cwd = cwd.display().to_string();
+        request.worktree_root = Some(cwd.display().to_string());
+        request.prompt = "isolated-budget-guard".to_owned();
+    });
+    let status = fresh_preflight();
+
+    let _lock = claude_environment_lock();
+    let _environment = ScopedEnvironment::new(&[
+        (
+            "OPUS_BRIDGE_CLAUDE_PATH",
+            &root.path().join("absent-claude"),
+        ),
+        ("HOME", &long_home),
+        ("TMPDIR", root.path()),
+    ]);
+    let error = call_claude(&request, Some(&status)).expect_err("over-budget scratch base");
+    assert_eq!(error.code, "internal_error");
+    assert!(
+        error.message.contains(&format!(
+            "{NATIVE_TMPDIR_BUDGET_BYTES} byte native temp budget"
+        )),
+        "the failure must name the native budget, got: {}",
+        error.message
+    );
+    assert!(
+        fs::read_dir(&long_home)
+            .expect("home entries")
+            .filter_map(Result::ok)
+            .all(|entry| !entry.file_name().to_string_lossy().starts_with(".scl-")),
+        "the rejected scratch was not removed"
+    );
+}
+
+#[test]
+fn isolated_calls_use_a_honored_private_scratch_across_resume_and_clean_it_up() {
+    let root = tempfile::tempdir().expect("fixture root");
+    let cwd = root.path().join("isolated-cell");
+    let host_tmp = root.path().join("host-tmp");
+    fs::create_dir_all(&cwd).expect("isolated cwd");
+    fs::create_dir(&host_tmp).expect("host tmp");
+    let executable = compile_claude_fixture(root.path());
+    let status = fresh_preflight();
+
+    let _lock = claude_environment_lock();
+    let _environment = ScopedEnvironment::new(&[
+        ("OPUS_BRIDGE_CLAUDE_PATH", &executable),
+        ("TMPDIR", &host_tmp),
+    ]);
+    // The scratch lives under the real home the controller owns, because that
+    // is the only root short enough for the native budget above.
+    let home = PathBuf::from(env::var("HOME").expect("HOME"))
+        .canonicalize()
+        .expect("canonical home");
+
+    let mut scratches = Vec::new();
+    // Both phases of one session: the initial turn and the resumed turn share
+    // this seam, so each has to get its own honored scratch.
+    for resume in [false, true] {
+        let request = request(|request| {
+            request.cwd = cwd.display().to_string();
+            request.worktree_root = Some(cwd.display().to_string());
+            request.resume_session = resume;
+            request.prompt = "isolated-temp-lifetime".to_owned();
+        });
+        let response = call_claude(&request, Some(&status)).expect("isolated fixture call");
+        assert_eq!(response.result, "fixture-result");
+
+        let observed = observed_environment(&cwd);
+        let scratch = PathBuf::from(
+            observed
+                .get("CLAUDE_CODE_TMPDIR")
+                .expect("isolated request must expose its private scratch to the child"),
+        );
+        assert_eq!(observed.get("TMPDIR"), observed.get("CLAUDE_CODE_TMPDIR"));
+        assert!(
+            native_tmpdir_is_honored(&scratch),
+            "Claude Code would discard {} and fall back to the denied host temp root",
+            scratch.display()
+        );
+        assert!(scratch.starts_with(&home), "scratch escaped the user home");
+        assert!(
+            !scratch.starts_with(&cwd),
+            "scratch fell back into the cell"
+        );
+        // The child really wrote inside the scratch it was handed.
+        assert_eq!(
+            observed.get("SCRATCH"),
+            Some(&scratch.join("fixture-scratch").display().to_string())
+        );
+        assert!(
+            !scratch.exists(),
+            "the private scratch survived call_claude"
+        );
+        scratches.push(scratch);
+    }
+    assert_ne!(scratches[0], scratches[1], "resume reused a stale scratch");
+    assert!(
+        fs::read_dir(&cwd)
+            .expect("isolated cwd entries")
+            .filter_map(Result::ok)
+            .all(|entry| !entry
+                .file_name()
+                .to_string_lossy()
+                .starts_with(".scalens-provider-")),
+        "a provider temp directory was left inside the cell"
+    );
+}
+
+#[test]
+fn nonisolated_call_keeps_host_tmpdir_without_creating_cell_private_state() {
+    let root = tempfile::tempdir().expect("fixture root");
+    let cwd = root.path().join("nonisolated-cell");
+    let host_tmp = root.path().join("host-tmp");
+    fs::create_dir_all(&cwd).expect("nonisolated cwd");
+    fs::create_dir(&host_tmp).expect("host tmp");
+    let executable = compile_claude_fixture(root.path());
+    let request = request(|request| {
+        request.cwd = cwd.display().to_string();
+        request.worktree_root = None;
+        request.filesystem_access = FilesystemAccess::None;
+        request.prompt = "nonisolated-temp-lifetime".to_owned();
+    });
+    let status = fresh_preflight();
+
+    let _lock = claude_environment_lock();
+    let _environment = ScopedEnvironment::new(&[
+        ("OPUS_BRIDGE_CLAUDE_PATH", &executable),
+        ("TMPDIR", &host_tmp),
+    ]);
+    let response = call_claude(&request, Some(&status)).expect("nonisolated fixture call");
+    assert_eq!(response.result, "fixture-result");
+
+    let observed = observed_environment(&cwd);
+    assert_eq!(
+        observed.get("TMPDIR"),
+        Some(&host_tmp.display().to_string())
+    );
+    assert_eq!(observed.get("CLAUDE_CODE_TMPDIR"), Some(&String::new()));
+    assert_eq!(
+        observed.get("SCRATCH"),
+        Some(&host_tmp.join("fixture-scratch").display().to_string())
+    );
+    assert!(host_tmp.join("fixture-scratch").is_dir());
+    assert!(
+        fs::read_dir(&cwd)
+            .expect("nonisolated cwd entries")
+            .filter_map(Result::ok)
+            .all(|entry| !entry
+                .file_name()
+                .to_string_lossy()
+                .starts_with(".scalens-provider-")),
+        "nonisolated call created an in-cell provider temp directory"
+    );
+}
+
+#[test]
+fn permission_denial_preserves_observed_cost_without_returning_reasoning() {
+    let root = tempfile::tempdir().expect("fixture root");
+    let cwd = root.path().join("denial-cell");
+    let host_tmp = root.path().join("host-tmp");
+    fs::create_dir_all(&cwd).expect("denial cwd");
+    fs::create_dir(&host_tmp).expect("host tmp");
+    let executable = compile_claude_fixture(root.path());
+    let request = request(|request| {
+        request.cwd = cwd.display().to_string();
+        request.worktree_root = None;
+        request.filesystem_access = FilesystemAccess::None;
+        request.prompt = "permission-denial".to_owned();
+    });
+    let status = fresh_preflight();
+
+    let _lock = claude_environment_lock();
+    let _environment = ScopedEnvironment::new(&[
+        ("OPUS_BRIDGE_CLAUDE_PATH", &executable),
+        ("TMPDIR", &host_tmp),
+    ]);
+    let error = call_claude(&request, Some(&status)).expect_err("permission denial");
+    assert_eq!(error.code, "claude_permission_denied");
+    let details = error.details.as_ref().expect("permission denial details");
+    assert_eq!(details["permission_denial_count"], json!(1));
+    let observed_cost = &details["observed_cost"];
+    assert_eq!(observed_cost["actual_models"], json!([REQUIRED_MODEL]));
+    assert_eq!(observed_cost["session_id"], json!(request.session_id));
+    assert_eq!(observed_cost["duration_ms"], json!(123.0));
+    assert_eq!(observed_cost["duration_api_ms"], json!(101.0));
+    assert_eq!(observed_cost["list_price_estimate_usd"], json!(0.42));
+    assert_eq!(
+        observed_cost["token_usage"],
+        json!({"input_tokens": 11, "output_tokens": 7})
+    );
+    assert_eq!(observed_cost["observed_api_charge_usd"], Value::Null);
+    assert_eq!(
+        observed_cost["billing_mode"],
+        json!("claude.ai_subscription")
+    );
+
+    let rendered = error.as_json().to_string();
+    assert!(
+        !rendered.contains("reasoning-secret"),
+        "permission-denial response exposed provider reasoning"
+    );
 }

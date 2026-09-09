@@ -4,12 +4,11 @@
 //! temporary index. It never mutates the isolated checkout or any remote ref.
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::env;
 use std::fs::{self, OpenOptions};
 use std::io::Write;
 use std::os::unix::fs::{MetadataExt, OpenOptionsExt, PermissionsExt};
 use std::path::{Component, Path, PathBuf};
-use std::process::{Command, Output, Stdio};
+use std::process::{Output, Stdio};
 use std::thread;
 use std::time::Duration;
 
@@ -755,21 +754,8 @@ fn git_unchecked(
     extra: Option<&[(&str, &std::ffi::OsStr)]>,
     input: &[u8],
 ) -> Result<Output> {
-    let mut command = Command::new("git");
-    clean_environment(&mut command);
+    let mut command = crate::trusted_git::command(repo).map_err(error)?;
     command
-        .args([
-            "-c",
-            "core.hooksPath=/dev/null",
-            "-c",
-            "core.fsmonitor=false",
-            "-c",
-            "core.pager=cat",
-            "-c",
-            "credential.helper=",
-        ])
-        .arg("-C")
-        .arg(repo)
         .args(args)
         .env("GIT_LITERAL_PATHSPECS", "1")
         .stdin(if input.is_empty() {
@@ -804,26 +790,6 @@ fn git_unchecked(
         return Err(error("Git output exceeded the 64 MiB limit"));
     }
     Ok(output)
-}
-
-fn clean_environment(command: &mut Command) {
-    let keep = ["HOME", "PATH", "TMPDIR", "LANG", "LC_ALL", "LC_CTYPE"];
-    let values = keep
-        .into_iter()
-        .filter_map(|key| env::var_os(key).map(|value| (key, value)))
-        .collect::<Vec<_>>();
-    command.env_clear();
-    command.envs(values);
-    command.envs([
-        ("GIT_OPTIONAL_LOCKS", "0"),
-        ("GIT_TERMINAL_PROMPT", "0"),
-        ("GIT_ASKPASS", "/usr/bin/false"),
-        ("SSH_ASKPASS", "/usr/bin/false"),
-        ("GIT_CONFIG_NOSYSTEM", "1"),
-        ("GIT_CONFIG_GLOBAL", "/dev/null"),
-        ("GIT_LFS_SKIP_SMUDGE", "1"),
-        ("GCM_INTERACTIVE", "Never"),
-    ]);
 }
 
 fn bounded_read(path: &Path, maximum: u64, label: &str) -> Result<Vec<u8>> {
@@ -905,5 +871,64 @@ mod tests {
             || byte.is_ascii_digit()
             || b"._-".contains(&byte)));
         assert!("../bad".contains(".."));
+    }
+}
+
+#[cfg(test)]
+mod git_extension_tests {
+    use super::*;
+    use std::process::Command;
+
+    #[test]
+    fn local_tree_rejects_clean_filter_before_accepted_bytes_are_transformed() {
+        let root = tempfile::tempdir().unwrap();
+        let repo = root.path().join("repo");
+        fs::create_dir(&repo).unwrap();
+        let run = |args: &[&str]| {
+            let output = Command::new("git")
+                .arg("-C")
+                .arg(&repo)
+                .args(args)
+                .output()
+                .unwrap();
+            assert!(
+                output.status.success(),
+                "{}",
+                String::from_utf8_lossy(&output.stderr)
+            );
+            String::from_utf8(output.stdout).unwrap().trim().to_owned()
+        };
+        run(&["init", "-q"]);
+        run(&["config", "user.name", "Git delivery test"]);
+        run(&["config", "user.email", "delivery@invalid"]);
+        fs::write(repo.join(".gitattributes"), b"accepted.txt filter=attack\n").unwrap();
+        fs::write(repo.join("accepted.txt"), b"baseline\n").unwrap();
+        run(&["add", "."]);
+        run(&["commit", "-qm", "baseline"]);
+        let baseline_commit = run(&["rev-parse", "HEAD"]);
+        let marker = root.path().join("outside-marker");
+        run(&[
+            "config",
+            "filter.attack.clean",
+            &format!("touch '{}'; cat", marker.display()),
+        ]);
+        fs::write(repo.join("accepted.txt"), b"accepted bytes\n").unwrap();
+        let result = build_tree(
+            &repo,
+            &ArtifactManifest {
+                schema_version: 1,
+                baseline_commit,
+                entries: vec![ArtifactEntry::Upsert {
+                    path: "accepted.txt".into(),
+                    sha256: digest(b"accepted bytes\n"),
+                    mode: "100644".into(),
+                }],
+            },
+        );
+        assert!(
+            !marker.exists(),
+            "local delivery executed a clean filter: {result:?}"
+        );
+        assert!(result.unwrap_err().to_string().contains("content filters"));
     }
 }

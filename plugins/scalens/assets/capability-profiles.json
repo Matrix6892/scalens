@@ -1,0 +1,527 @@
+{
+  "agentModes": {
+    "claude-subscription-isolated": {
+      "cacheFootprint": "stable-brief-prefix",
+      "compaction": "available",
+      "harnessId": "claude-code-2.1.266",
+      "nativePreset": "bridge-isolated-worktree",
+      "status": "proven",
+      "toolsMode": "native",
+      "trust": "isolated-worktree-worker"
+    },
+    "codex-cli-permission-profile-write": {
+      "cacheFootprint": "codex-session-dependent",
+      "compaction": "available",
+      "harnessId": "codex-cli-0.153.4",
+      "nativePreset": "exec-json-permission-profile",
+      "status": "proven",
+      "toolsMode": "native",
+      "trust": "isolated-write-cell"
+    },
+    "codex-cli-readonly": {
+      "cacheFootprint": "codex-session-dependent",
+      "compaction": "available",
+      "harnessId": "codex-cli-0.153.4",
+      "nativePreset": "exec-json-readonly",
+      "status": "proven",
+      "toolsMode": "native",
+      "trust": "read-only-disposable-cell"
+    },
+    "dsh-beta-headless-native": {
+      "cacheFootprint": "stable-system-and-tool-prefix",
+      "compaction": "available",
+      "harnessId": "dsh-beta-working-tree",
+      "nativePreset": "standard-equivalent",
+      "status": "declared_unproven",
+      "toolsMode": "native",
+      "trust": "worker-cell"
+    },
+    "opencode-cli-public-readonly": {
+      "cacheFootprint": "provider-and-session-dependent",
+      "compaction": "available",
+      "harnessId": "opencode-cli-1.18.23",
+      "nativePreset": "run-json-durable",
+      "status": "proven",
+      "toolsMode": "native",
+      "trust": "public-input-isolated-cell"
+    }
+  },
+  "capabilityProfiles": {
+    "cell-worker": {
+      "maximumDepth": 0,
+      "maximumParallelism": 1,
+      "permissions": "packet-bounded",
+      "primaryCheckoutWrites": false,
+      "purpose": "Execute one bounded packet in a disposable secret-free cell.",
+      "requiredSkills": [
+        "rtk-evidence",
+        "orch-worker"
+      ],
+      "requiredTools": [
+        "native-or-code"
+      ],
+      "applicableSkills": [
+        "ponytail"
+      ],
+      "skillSelectionPolicy": "Select Ponytail/full for implementation, root-cause debugging and code simplification; bind staged skill bytes before understanding. Do not add it to unrelated research or prose."
+    },
+    "isolated-write-worker": {
+      "maximumDepth": 0,
+      "maximumParallelism": 1,
+      "permissions": "isolated-cell-write",
+      "primaryCheckoutWrites": false,
+      "purpose": "Build and document Rust inside one isolated cell with four declared writable surfaces.",
+      "requiredSkills": [
+        "orch-worker"
+      ],
+      "requiredTools": [
+        "native"
+      ],
+      "writableSurfaces": [
+        "src",
+        "target",
+        "scratch",
+        "tmp"
+      ],
+      "applicableSkills": [
+        "ponytail"
+      ],
+      "skillSelectionPolicy": "Select Ponytail/full for implementation, root-cause debugging and code simplification; bind staged skill bytes before understanding. Do not add it to unrelated research or prose."
+    },
+    "public-read-only-worker": {
+      "inputPolicy": "public_only",
+      "maximumDepth": 0,
+      "maximumParallelism": 1,
+      "permissions": "public-read-only",
+      "primaryCheckoutWrites": false,
+      "purpose": "Handle only explicitly public, non-sensitive bounded work in an isolated cell.",
+      "requiredSkills": [
+        "orch-worker"
+      ],
+      "requiredTools": [
+        "native"
+      ],
+      "applicableSkills": [
+        "ponytail"
+      ],
+      "skillSelectionPolicy": "Select Ponytail/full for implementation, root-cause debugging and code simplification; bind staged skill bytes before understanding. Do not add it to unrelated research or prose."
+    },
+    "read-only-worker": {
+      "maximumDepth": 0,
+      "maximumParallelism": 1,
+      "permissions": "read-only",
+      "primaryCheckoutWrites": false,
+      "purpose": "Produce bounded analysis, review or a change artifact without editing a checkout.",
+      "requiredSkills": [
+        "orch-worker"
+      ],
+      "requiredTools": [
+        "native"
+      ],
+      "applicableSkills": [
+        "ponytail"
+      ],
+      "skillSelectionPolicy": "Select Ponytail/full for implementation, root-cause debugging and code simplification; bind staged skill bytes before understanding. Do not add it to unrelated research or prose."
+    },
+    "scalens-worker": {
+      "applicableSkills": [
+        "orch-worker"
+      ],
+      "optionalSkills": ["ponytail"],
+      "maximumDepth": 0,
+      "maximumParallelism": 1,
+      "permissions": "packet-bounded",
+      "primaryCheckoutWrites": false,
+      "purpose": "Execute one Scalens Work Packet in a bridge-owned isolated worktree.",
+      "requiredSkills": [
+        "orch-worker"
+      ],
+      "requiredTools": [
+        "native"
+      ],
+      "skillSelectionPolicy": "Select Ponytail/full for implementation, root-cause debugging and code simplification; bind staged skill bytes before understanding. Do not add it to unrelated research or prose."
+    }
+  },
+  "curatedMattSkills": {
+    "code-review": "adapt",
+    "codebase-design": "benchmark",
+    "diagnosing-bugs": "benchmark",
+    "wayfinder": "no_change"
+  },
+  "defaultRoute": "claude-code-opus-high",
+  "harnesses": {
+    "claude-code-2.1.266": {
+      "capabilities": {
+        "firstPartyAuth": "proven",
+        "isolatedWorktreeBridge": "proven",
+        "preparedDelegationBinding": "proven",
+        "primaryCheckoutWrites": "unsupported"
+      },
+      "commit": "sha256:553d1b9e9e7068b275c0a783c7e139ff6503096f286e674c8c919379fb0eca62",
+      "connector": "orch opus",
+      "harness": "claude-code",
+      "release": "2.1.266"
+    },
+    "codex-cli-0.148.0": {
+      "capabilities": {
+        "chatgptAuth": "proven",
+        "durableRolloutAttestation": "proven",
+        "freshPersistedSession": "proven",
+        "primaryCheckoutWrites": "unsupported",
+        "readOnlySandbox": "proven",
+        "workspaceWrite": "unsupported"
+      },
+      "commit": "sha256:134063e133f0b4244fa3b251acf973d4fe4b4aeeacbdc135211bf480f59f1477",
+      "connector": "orch worker luna",
+      "harness": "codex-cli",
+      "release": "0.148.0"
+    },
+    "codex-cli-0.153.4": {
+      "capabilities": {
+        "chatgptAuth": "proven",
+        "durableRolloutAttestation": "proven",
+        "externalSentinelWriteRefused": "proven",
+        "freshPersistedSession": "proven",
+        "isolatedCellRustBuild": "proven",
+        "legacyWorkspaceWriteComposition": "unsupported",
+        "namedPermissionProfileSandbox": "proven",
+        "primaryCheckoutWrites": "unsupported",
+        "readOnlySandbox": "proven",
+        "liveIsolatedRustDelivery": "proven"
+      },
+      "commit": "sha256:61b0194f3bb6534439c8d26a3ed57d0805f84b884588b761795323eeb92fcf70",
+      "connector": "orch worker luna",
+      "environmentEvidence": {
+        "note": "deterministic environment probe, not a live Worker qualification",
+        "observedAt": "2026-09-09",
+        "probe": "codex sandbox with a named permission profile",
+        "result": "local-write-rustc-rustdoc-pass-external-sentinel-refused",
+        "rustToolchain": "1.98.0-aarch64-apple-darwin"
+      },
+      "harness": "codex-cli",
+      "release": "0.153.4"
+    },
+    "dsh-beta-working-tree": {
+      "capabilities": {
+        "cleanPinnedSource": "unsupported",
+        "codeWriteQualification": "unsupported",
+        "exactBetaModelSupport": "declared_unproven"
+      },
+      "commit": "1331fa87a1fefd273f5c0390961d13e0e49538d7",
+      "connector": "orch worker deepseek",
+      "dirty": true,
+      "harness": "deepseek-harness",
+      "release": "dsh-working-tree"
+    },
+    "opencode-cli-1.18.23": {
+      "capabilities": {
+        "continuableHeadlessSession": "proven",
+        "credentialProxyIsolation": "unsupported",
+        "durableTerminalRecovery": "proven",
+        "freshPersistedSession": "proven",
+        "isolatedWorkspaceRequired": "proven",
+        "typedZeroDeliveryReceipt": "proven"
+      },
+      "commit": "sha256:f7c45939a895e5a9febf141ab16307418bc41da31879aa0b2e65223190ca1c1a",
+      "connector": "orch worker opencode",
+      "harness": "opencode-cli",
+      "release": "1.18.23"
+    }
+  },
+  "manifestRelease": "2026-09-09",
+  "modelTargets": {
+    "anthropic-opus-5-high": {
+      "billingClass": "claude-max-subscription-extra-usage-disabled",
+      "cacheEvidence": "cacheReadInputTokens",
+      "contextCapacity": 1000000,
+      "model": "claude-opus-5",
+      "provider": "anthropic",
+      "reasoning": "high",
+      "usageEvidence": "bridge-job-usage"
+    },
+    "anthropic-opus-5-xhigh": {
+      "billingClass": "claude-max-subscription-extra-usage-disabled",
+      "cacheEvidence": "cacheReadInputTokens",
+      "contextCapacity": 1000000,
+      "model": "claude-opus-5",
+      "provider": "anthropic",
+      "reasoning": "xhigh",
+      "usageEvidence": "bridge-job-usage"
+    },
+    "deepseek-beta-flash-max": {
+      "billingClass": "beta-admission-expires-2026-09-09T21:00:00Z",
+      "cacheEvidence": "cacheReadTokens",
+      "contextCapacity": 1000000,
+      "model": "deepseek-v4.1-flash-expires-on-0910",
+      "priceEvidence": {
+        "cacheReadMicroUsdPerMillion": 7000,
+        "deprecatedAt": "2026-09-10T00:00:00Z",
+        "directEndpointTariff": "unverified",
+        "documentSha256": "b198cd3263ec6a89bbac4cc6ec6dd80f45248e1abae3d2e9eab3a31682760e78",
+        "endpoint": "https://ai-gateway.vercel.sh/v1",
+        "inputMicroUsdPerMillion": 220000,
+        "observedAt": "2026-09-09",
+        "outputMicroUsdPerMillion": 660000,
+        "peakMultiplier": 2,
+        "peakWindowsUtc": [
+          "Mon-Fri 01:00-04:00",
+          "Mon-Fri 06:00-10:00"
+        ],
+        "provenance": "vendor_gateway_evidence",
+        "source": "https://ai-gateway.vercel.sh/v1/models/deepseek/deepseek-v4.1-flash-beta/endpoints",
+        "userAttestation": "Superseded operating assumption: temporarily use V4 parity including cache, separately labelled user_authorized_assumption."
+      },
+      "provider": "deepseek-official",
+      "reasoning": "max",
+      "temporaryOperatingPrice": {
+        "cache_read_is_upper_estimate": false,
+        "cache_read_micro_usd_per_million": 7000,
+        "deprecated_at": "2026-09-09T21:00:00Z",
+        "document_sha256": "029a3ca2e6dfeacc17a4343066d6abbe7baecbc336a1441dd7b29f16e203f254",
+        "endpoint": "https://api.deepseek.com",
+        "input_micro_usd_per_million": 220000,
+        "model": "deepseek-v4.1-flash-expires-on-0910",
+        "observed_at": "2026-09-09T13:58:12Z",
+        "output_micro_usd_per_million": 660000,
+        "peak_multiplier": 2,
+        "peak_windows": [
+          {
+            "end_hour": 4,
+            "start_hour": 1,
+            "weekdays_only": true
+          },
+          {
+            "end_hour": 10,
+            "start_hour": 6,
+            "weekdays_only": true
+          }
+        ],
+        "provenance": "user_authorized_assumption",
+        "source": "user:2026-09-09:temporary-v4-flash-price-parity"
+      },
+      "usageEvidence": "durable-session"
+    },
+    "openai-luna-max": {
+      "billingClass": "chatgpt-auth-no-usage-credits",
+      "cacheEvidence": "cachedInputTokens",
+      "contextCapacity": 272000,
+      "model": "gpt-5.6-luna",
+      "provider": "openai",
+      "reasoning": "max",
+      "usageEvidence": "durable-rollout"
+    },
+    "opencode-zen-muse-spark-contributor-free-xhigh": {
+      "billingClass": "temporary-free-as-of-2026-08-29",
+      "cacheEvidence": "provider-dependent",
+      "contextCapacity": 1048576,
+      "inputPolicy": "public_only",
+      "model": "muse-spark-1.2-contributor-free",
+      "provider": "opencode",
+      "reasoning": "xhigh",
+      "trainingPolicy": "provider_may_use_prompts_and_completions_to_train_future_meta_models",
+      "usageEvidence": "durable-session"
+    }
+  },
+  "retiredRouteEvidence": {
+    "dsh-flash-native": {
+      "model": "deepseek-v4-flash",
+      "qualificationEvidence": {
+        "acceptedSessionId": "d1af3a8d-97e5-4828-81cc-bc21b9580e10",
+        "acceptedSessionSha256": "85fa7e94efc684ce24ca328bd3a75f3235429621239ce4e4f80c901b0dfc584b",
+        "observedAt": "2026-08-29T19:15:00Z",
+        "rejectedLedgerRecord": "411d40f66da9c95fbb623eb5e3aff5422e56624c63ad1ad7c2269bd765701c7b",
+        "rejectedSessionId": "eff5ad59-8957-4048-bcd3-9f51bf721248",
+        "rejectedSessionSha256": "f9004c07b8de1f00fdd3ab481734381f96315196d9d700ccc4e21d5edae699fa",
+        "result": "direct-max-sequential-skills-pass-after-one-rework",
+        "reworkLedgerRecord": "fdc68a8d0a1cca1ff2d515524f50453c9ca0879c2e37b9c97c92a7a58a06e823"
+      },
+      "retiredOn": "2026-09-09",
+      "retiredReason": "v4_generation_is_not_a_successor_of_the_exact_beta"
+    },
+    "dsh-opencode-go-ox-alpha-free-max": {
+      "model": "ox-alpha-free",
+      "qualificationEvidence": {
+        "containmentAuditId": "361530c909bdd0a0",
+        "fallbackAxes": "provider=opencode-go,harness=deepseek-harness",
+        "observedAt": "2026-08-23T20:14:41Z",
+        "sessionId": "955948ec-e7bd-4350-bbb0-9d0f5cbbc15b"
+      },
+      "retiredOn": "2026-08-29",
+      "retiredReason": "ox_alpha_family_is_retired"
+    },
+    "dsh-openrouter-ox-alpha-max": {
+      "model": "stealth/ox-alpha",
+      "qualificationEvidence": {
+        "containmentAuditId": "38999aea635a5c8e",
+        "fallbackAxes": "provider=openrouter,harness=deepseek-harness",
+        "observedAt": "2026-08-23T20:12:54Z",
+        "sessionId": "d46a0b32-d27b-488d-beec-adb0a1007b98"
+      },
+      "retiredOn": "2026-08-29",
+      "retiredReason": "ox_alpha_family_is_retired"
+    },
+    "dsh-pro-code": {
+      "model": "deepseek-v4-pro",
+      "qualificationEvidence": {
+        "harnessCommit": "99f6f02fecdb7dff40c3fbc9470f5907c29f74ca",
+        "harnessRelease": "dsh-v0.1.0-rc.7",
+        "result": "historical-code-route"
+      },
+      "retiredOn": "2026-09-09",
+      "retiredReason": "v4_generation_is_not_a_successor_of_the_exact_beta"
+    },
+    "dsh-pro-native": {
+      "model": "deepseek-v4-pro",
+      "qualificationEvidence": {
+        "harnessCommit": "99f6f02fecdb7dff40c3fbc9470f5907c29f74ca",
+        "harnessRelease": "dsh-v0.1.0-rc.7",
+        "result": "historical-native-route"
+      },
+      "retiredOn": "2026-09-09",
+      "retiredReason": "v4_generation_is_not_a_successor_of_the_exact_beta"
+    },
+    "opencode-cli-opencode-go-ox-alpha-free-max": {
+      "model": "ox-alpha-free",
+      "qualificationEvidence": {
+        "fallbackAxes": "provider=opencode-go,harness=opencode-cli",
+        "observedAt": "2026-08-23T20:26:13Z",
+        "textSessionId": "ses_fcfb31a2dffehvFmAJU0AuL9m2",
+        "toolSessionId": "ses_fcfb2db5bffeHVGJSMWj9ryN7Q"
+      },
+      "retiredOn": "2026-08-29",
+      "retiredReason": "ox_alpha_family_is_retired"
+    },
+    "opencode-cli-openrouter-ox-alpha-max": {
+      "model": "stealth/ox-alpha",
+      "qualificationEvidence": {
+        "fallbackAxes": "provider=openrouter,harness=opencode-cli",
+        "observedAt": "2026-08-23T20:22:53Z",
+        "textSessionId": "ses_fcfb61251ffeZaYNH90MfmAjHf",
+        "toolSessionId": "ses_fcfb5d5d0ffeWYbx1GSGONKeKS"
+      },
+      "retiredOn": "2026-08-29",
+      "retiredReason": "ox_alpha_family_is_retired"
+    }
+  },
+  "routes": {
+    "claude-code-opus-high": {
+      "agentModeId": "claude-subscription-isolated",
+      "capabilityProfileId": "scalens-worker",
+      "harnessId": "claude-code-2.1.266",
+      "modelTargetId": "anthropic-opus-5-high",
+      "qualificationEvidence": {
+        "observedAt": "2026-09-09",
+        "packet": "scalens-a",
+        "result": "accepted-isolated-implementation-at-exact-high",
+        "scope": "bounded bridge capability only"
+      },
+      "selectionEnabled": true,
+      "status": "proven"
+    },
+    "claude-code-opus-xhigh": {
+      "agentModeId": "claude-subscription-isolated",
+      "capabilityProfileId": "scalens-worker",
+      "harnessId": "claude-code-2.1.266",
+      "modelTargetId": "anthropic-opus-5-xhigh",
+      "qualificationEvidence": {
+        "observedAt": "2026-09-09",
+        "packet": "scalens-b",
+        "result": "understanding-and-rebrief-preserved-exact-xhigh",
+        "scope": "bounded bridge capability only"
+      },
+      "selectionEnabled": true,
+      "status": "proven"
+    },
+    "codex-luna-isolated-write": {
+      "agentModeId": "codex-cli-permission-profile-write",
+      "capabilityProfileId": "isolated-write-worker",
+      "harnessId": "codex-cli-0.153.4",
+      "modelTargetId": "openai-luna-max",
+      "selectionEnabled": true,
+      "status": "proven",
+      "qualificationEvidence": {
+        "observedAt": "2026-09-09",
+        "result": "two-production-isolated-rust-deliveries-passed-independent-root-oracles",
+        "scope": "0.153.4 named managed permission profile; every dispatch still requires matching exact-cell WriteQualification",
+        "environmentSession": "01a0864e-c981-73b1-8857-66519db5432a",
+        "deliveries": [
+          {
+            "family": "duration",
+            "threadId": "01a0868b-ac70-7e23-a3d1-71bc78496c1d",
+            "rolloutSha256": "0c729816fbc8702760fde2aa44d0c635734d7d19a1321717f8ab82c1a091799f"
+          },
+          {
+            "family": "ranges",
+            "threadId": "01a08694-40fd-7450-9a74-e2e1c8d8aade",
+            "rolloutSha256": "0481f7c952f33a2d0aa780a733db81c37e4865db3c38f8e16d9f7f241b2271c6"
+          }
+        ]
+      }
+    },
+    "codex-luna-max": {
+      "agentModeId": "codex-cli-readonly",
+      "capabilityProfileId": "read-only-worker",
+      "harnessId": "codex-cli-0.153.4",
+      "modelTargetId": "openai-luna-max",
+      "qualificationEvidence": {
+        "observedAt": "2026-09-09",
+        "result": "max-reasoning-json-readonly-pass",
+        "rolloutSha256": "b1a9ffdd55ee251e6933e6905de8f26442cf1a55a4384b2e510f2adc6e932498",
+        "runnerVersion": "orch-native-luna-rust-v1",
+        "threadId": "01a0867f-281d-76e2-8e44-6e3ff6ac2c4e"
+      },
+      "selectionEnabled": true,
+      "status": "proven"
+    },
+    "dsh-flash-beta-native": {
+      "agentModeId": "dsh-beta-headless-native",
+      "capabilityProfileId": "cell-worker",
+      "harnessId": "dsh-beta-working-tree",
+      "modelTargetId": "deepseek-beta-flash-max",
+      "pendingQualification": {
+        "note": "the RC7 proof does not cover this identity and V4 is not a successor",
+        "readOnlyObservation": "exact beta at max returned research in a read-only nono cell on 2026-09-09",
+        "requires": "clean pinned Harness artifact and exact beta overlay digest; temporary direct endpoint price parity authorized separately"
+      },
+      "selectionEnabled": false,
+      "status": "declared_unproven"
+    },
+    "opencode-zen-muse-spark-free-xhigh": {
+      "agentModeId": "opencode-cli-public-readonly",
+      "capabilityProfileId": "public-read-only-worker",
+      "harnessId": "opencode-cli-1.18.23",
+      "modelTargetId": "opencode-zen-muse-spark-contributor-free-xhigh",
+      "qualificationEvidence": {
+        "catalogApi": "https://opencode.ai/zen/v1",
+        "catalogInputOutputCacheReadCost": 0,
+        "catalogMaximumVariant": "xhigh",
+        "harnessRelease": "1.18.23",
+        "modelId": "muse-spark-1.2-contributor-free",
+        "observedAt": "2026-08-29T19:17:03Z",
+        "providerId": "opencode",
+        "result": "public-readonly-sequential-skills-pass",
+        "sessionEvidenceSha256": "10c3c4b8b73d65253dc40d1c8dd5e1442f7f2005518a6f6bfc4662d74b5118a5",
+        "sessionId": "ses_fb10be54affesJirRT4wA5kZAa",
+        "variant": "xhigh"
+      },
+      "selectionEnabled": true,
+      "status": "proven"
+    }
+  },
+  "schemaVersion": 2,
+  "skillCatalog": [
+    "ponytail",
+    "rtk-evidence",
+    "orch-worker"
+  ],
+  "workerRoutePolicy": {
+    "cheapPrimaryRoute": "codex-luna-max",
+    "cheapSecondaryRoute": "dsh-flash-beta-native",
+    "opusConsequentialRoute": "claude-code-opus-xhigh",
+    "opusSubstantiveRoute": "claude-code-opus-high",
+    "primaryRoute": "claude-code-opus-high",
+    "rootModel": "gpt-6-astra",
+    "tertiaryInputPolicy": "public_only",
+    "tertiaryRoute": "opencode-zen-muse-spark-free-xhigh"
+  }
+}

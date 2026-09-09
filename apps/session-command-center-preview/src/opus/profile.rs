@@ -22,6 +22,11 @@ use super::policy::{ClaudeWorkflow, EffortLevel, normalized_task_tags};
 
 pub const MAX_EVENTS: usize = 2_000;
 pub const COMPACT_AT_BYTES: u64 = 2_000_000;
+/// The typed delegation phases a cohort may be formed from.
+///
+/// This mirrors `prepared::PHASES`, which this module cannot depend on. A test
+/// compares the two lists so they cannot drift apart.
+pub const COHORT_PHASES: &[&str] = &["understanding", "execution", "correction"];
 
 /// The outcome recorded by Sol after reviewing a delegation.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
@@ -114,6 +119,286 @@ pub struct DelegationEvent {
     pub worktree_owner_delegation_id: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub worktree: Option<StoredWorktreeSnapshot>,
+    /// Explicit delegation phase. Absent means a legacy call whose phase is
+    /// unknown, not an execution.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub phase: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub prepared: Option<StoredPreparedBinding>,
+    /// The harness list-price estimate for this turn. Telemetry, never an
+    /// observed API charge. Absent in older records.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub list_price_estimate_usd: Option<f64>,
+    /// Token and cache counters observed for this turn.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub token_usage: Option<serde_json::Map<String, serde_json::Value>>,
+    /// Attributed refusal recorded when a post-output contract check rejected
+    /// this turn. Its presence means the turn is not an accepted execution,
+    /// while the observed model, usage, estimate, quota and duration above stay
+    /// durable: a rejection must not erase what the attempt actually cost.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rejection: Option<StoredRejection>,
+}
+
+impl DelegationEvent {
+    /// A turn a validator refused. Never reportable as accepted execution.
+    pub const fn is_rejected(&self) -> bool {
+        self.rejection.is_some()
+    }
+}
+
+/// One attributed refusal of a turn that already produced output.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct StoredRejection {
+    /// Who the refusal is attributed to. A post-output contract check is a
+    /// validator finding by construction, never a scored worker defect.
+    pub cause: FailureCause,
+    /// Stable machine code of the failing check.
+    pub code: String,
+    pub message: String,
+    /// The stage the refusal happened at, after the model had answered.
+    pub stage: String,
+}
+
+/// One skill file bound by content digest inside the frozen snapshot.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct StoredSkillBinding {
+    pub relative_path: String,
+    pub sha256: String,
+}
+
+/// The prepared identity a bound turn ran under.
+///
+/// `source_epoch` is the original primary source epoch checked before the first
+/// snapshot. `snapshot_baseline_commit` is the separate immutable identity of
+/// the isolated worktree, which a legitimate execution keeps while its files
+/// change.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct StoredPreparedBinding {
+    pub packet_id: String,
+    pub route_id: String,
+    /// Exact provider, harness and immutable envelope digest. Absent in a
+    /// binding recorded before envelope binding existed, which fails closed on
+    /// resume instead of being reconstructed.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub provider: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub harness: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub envelope_digest: Option<String>,
+    pub model: String,
+    pub reasoning: String,
+    pub harness_release: String,
+    pub resolved_packet_digest: String,
+    pub compiled_brief_digest: String,
+    pub prepared_delegation_digest: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub accepted_understanding_receipt_digest: Option<String>,
+    pub source_epoch: String,
+    #[serde(default)]
+    pub skills: Vec<StoredSkillBinding>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub snapshot_baseline_commit: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub snapshot_path: Option<String>,
+}
+
+/// Where Root attributes the observed failure of one delegation.
+///
+/// The cause is Root-authored evidence, never inferred from the artifact: a
+/// brief, source, validator or environment defect must not be scored as a
+/// worker defect. `Unknown` is the honest state of a failure nothing has
+/// attributed yet: a refused permission, a model mismatch or unreadable
+/// provider output establishes none of the other causes on its own, so the
+/// bridge records the observed stage and leaves the cause open for Root.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum FailureCause {
+    Worker,
+    Brief,
+    Source,
+    Validator,
+    Environment,
+    Unknown,
+}
+
+impl FailureCause {
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Worker => "worker",
+            Self::Brief => "brief",
+            Self::Source => "source",
+            Self::Validator => "validator",
+            Self::Environment => "environment",
+            Self::Unknown => "unknown",
+        }
+    }
+
+    /// Parse a Root-attributed cause.
+    ///
+    /// `unknown` is deliberately absent here: recording attribution feedback
+    /// means Root has attributed the failure. The legacy wire values keep their
+    /// exact meaning.
+    pub fn parse(value: &str) -> Option<Self> {
+        match value {
+            "worker" => Some(Self::Worker),
+            "brief" => Some(Self::Brief),
+            "source" => Some(Self::Source),
+            "validator" => Some(Self::Validator),
+            "environment" => Some(Self::Environment),
+            _ => None,
+        }
+    }
+
+    /// Parse any recorded cause, including the unattributed `unknown` a failure
+    /// carries until Root reviews it.
+    pub fn parse_any(value: &str) -> Option<Self> {
+        match value {
+            "unknown" => Some(Self::Unknown),
+            other => Self::parse(other),
+        }
+    }
+}
+
+impl std::fmt::Display for FailureCause {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(self.as_str())
+    }
+}
+
+/// One mutation probe Root ran against a money-affecting behaviour.
+///
+/// The identities are mandatory: a probe that cannot name the Root oracle it
+/// defends and the exact mutated target proves nothing, and a failure produced
+/// by an unrelated test is not evidence for this oracle.
+///
+/// The requested identity and the executed identity are recorded separately so
+/// they can be cross-checked instead of trusted. `target` and
+/// `baseline_source_digest` are what Root asked to be mutated; `mutant_target`
+/// and `mutant_source_digest` are what the probe reports it actually built. A
+/// record that carries only the requested half stays readable and unverified.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MutationEvidence {
+    /// Root-owned oracle the mutation must be caught by.
+    pub oracle_id: String,
+    /// Exact requested target, such as a source path plus symbol.
+    pub target: String,
+    /// Digest of that target before mutation. Absent in legacy records.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub baseline_source_digest: Option<String>,
+    /// Target identity the probe reports it actually mutated.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mutant_target: Option<String>,
+    /// Digest of the mutated source that was actually built.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mutant_source_digest: Option<String>,
+    /// The mutant compiled. A mutant that never compiled tests nothing.
+    pub compiled: bool,
+    /// Named behavioural assertion that failed on the compiled mutant.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub failing_assertion: Option<String>,
+    /// The oracle that failing assertion belongs to.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub failing_oracle_id: Option<String>,
+}
+
+/// The derived reading of [`MutationEvidence`]. Only one variant is a pass, and
+/// the bridge derives it instead of accepting a caller's claim.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum MutationVerdict {
+    /// No probe was supplied, or it did not name its oracle and target.
+    NotSupplied,
+    /// The probe named no executed mutant identity, so nothing can be
+    /// cross-checked. Legacy records land here: readable, never a pass.
+    IdentityUnbound,
+    /// The mutant that was built is not the target that was requested.
+    TargetMismatch,
+    /// The mutated source digest equals the baseline, so nothing was mutated.
+    MutantNotApplied,
+    /// The mutant failed to compile, so no behaviour was exercised.
+    DidNotCompile,
+    /// The mutant compiled but no named behavioural assertion failed.
+    NoBehavioralAssertion,
+    /// A test failed, but it belongs to a different oracle.
+    UnrelatedAssertion,
+    /// A named behavioural assertion of this oracle failed on a compiling mutant.
+    BehavioralRegressionProven,
+}
+
+impl MutationVerdict {
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::NotSupplied => "not_supplied",
+            Self::IdentityUnbound => "identity_unbound",
+            Self::TargetMismatch => "target_mismatch",
+            Self::MutantNotApplied => "mutant_not_applied",
+            Self::DidNotCompile => "did_not_compile",
+            Self::NoBehavioralAssertion => "no_behavioral_assertion",
+            Self::UnrelatedAssertion => "unrelated_assertion",
+            Self::BehavioralRegressionProven => "behavioral_regression_proven",
+        }
+    }
+
+    /// Only a compiling mutant with a named behavioural assertion mapped to the
+    /// same Root oracle counts as a behavioural financial regression pass.
+    pub const fn proves_behavioral_regression(self) -> bool {
+        matches!(self, Self::BehavioralRegressionProven)
+    }
+}
+
+impl std::fmt::Display for MutationVerdict {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(self.as_str())
+    }
+}
+
+/// Classify a mutation probe. Missing, unbound, wrong and compilation-only
+/// evidence all stay outside [`MutationVerdict::BehavioralRegressionProven`].
+///
+/// The executed identity is cross-checked against the requested identity before
+/// anything the probe says about compiling or failing is believed: a compile
+/// flag and a same-named oracle assertion do not show which mutant ran.
+pub fn classify_mutation_evidence(evidence: Option<&MutationEvidence>) -> MutationVerdict {
+    let Some(evidence) = evidence else {
+        return MutationVerdict::NotSupplied;
+    };
+    let text = |value: &str| {
+        let value = value.trim();
+        (!value.is_empty()).then(|| value.to_owned())
+    };
+    let optional = |value: &Option<String>| value.as_deref().and_then(text);
+    let (Some(oracle_id), Some(target)) = (text(&evidence.oracle_id), text(&evidence.target))
+    else {
+        return MutationVerdict::NotSupplied;
+    };
+    let (Some(baseline_digest), Some(mutant_target), Some(mutant_digest)) = (
+        optional(&evidence.baseline_source_digest),
+        optional(&evidence.mutant_target),
+        optional(&evidence.mutant_source_digest),
+    ) else {
+        return MutationVerdict::IdentityUnbound;
+    };
+    if mutant_target != target {
+        return MutationVerdict::TargetMismatch;
+    }
+    if mutant_digest == baseline_digest {
+        return MutationVerdict::MutantNotApplied;
+    }
+    if !evidence.compiled {
+        return MutationVerdict::DidNotCompile;
+    }
+    if optional(&evidence.failing_assertion).is_none() {
+        return MutationVerdict::NoBehavioralAssertion;
+    }
+    if optional(&evidence.failing_oracle_id) != Some(oracle_id) {
+        return MutationVerdict::UnrelatedAssertion;
+    }
+    MutationVerdict::BehavioralRegressionProven
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -131,6 +416,23 @@ pub struct FeedbackEvent {
     pub prompt_lessons: Vec<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub notes: Option<String>,
+    /// Root's attribution of the observed failure. Absent in older records.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cause: Option<FailureCause>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mutation_evidence: Option<MutationEvidence>,
+    /// Derived from `mutation_evidence` when the record is written. A caller
+    /// cannot assert this field.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mutation_verdict: Option<MutationVerdict>,
+}
+
+impl FeedbackEvent {
+    /// True only when Root's own probe proved the behaviour, not the build.
+    pub fn behavioral_regression_proven(&self) -> bool {
+        self.mutation_verdict
+            .is_some_and(MutationVerdict::proves_behavioral_regression)
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -233,6 +535,11 @@ pub struct DelegationInput {
     pub subscription_usage: Option<StoredUsageSnapshot>,
     pub worktree_owner_delegation_id: Option<String>,
     pub worktree: Option<StoredWorktreeSnapshot>,
+    pub phase: Option<String>,
+    pub prepared: Option<StoredPreparedBinding>,
+    pub list_price_estimate_usd: Option<f64>,
+    pub token_usage: Option<serde_json::Map<String, serde_json::Value>>,
+    pub rejection: Option<StoredRejection>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -246,6 +553,8 @@ pub struct FeedbackInput {
     pub weaknesses: Vec<String>,
     pub prompt_lessons: Vec<String>,
     pub notes: Option<String>,
+    pub cause: Option<FailureCause>,
+    pub mutation_evidence: Option<MutationEvidence>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -305,9 +614,197 @@ pub struct EvidenceStats {
     pub average_revisions: f64,
 }
 
+/// The exact cohort one delegation belongs to.
+///
+/// Two delegations are comparable only when every dimension matches, so a
+/// different project, provider, harness, harness release, model, effort or
+/// phase can never lend its evidence to another cohort. Provider and harness
+/// are carried as their own identities: a release string alone cannot tell one
+/// harness from another.
+#[derive(Clone, Debug, Default, Eq, Ord, PartialEq, PartialOrd, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct CohortKey {
+    pub project: String,
+    pub provider: String,
+    pub harness: String,
+    pub harness_release: String,
+    pub model: String,
+    pub effort: String,
+    pub phase: String,
+}
+
+impl CohortKey {
+    pub fn key(&self) -> String {
+        format!(
+            "{}|{}|{}|{}|{}|{}|{}",
+            self.project,
+            self.provider,
+            self.harness,
+            self.harness_release,
+            self.model,
+            self.effort,
+            self.phase
+        )
+    }
+}
+
+/// Why a stored delegation cannot supply comparable evidence.
+///
+/// Every reason is fail-closed: an ambiguous record stays readable history and
+/// contributes nothing automatic.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
+pub enum IncomparableReason {
+    /// No explicit phase and no prepared binding: a legacy call.
+    UntypedLegacy,
+    /// Only one half of the phase and prepared binding pair is present, or a
+    /// stored binding lacks a dimension the cohort is made of.
+    IncompleteBinding,
+    UnknownProject,
+    UnknownEffort,
+    UnknownHarnessRelease,
+    /// The binding names no provider identity.
+    UnknownProvider,
+    /// The binding names no harness identity.
+    UnknownHarness,
+    /// The phase string is not one of the typed delegation phases.
+    UnknownPhase,
+    /// No model was observed answering, so the cohort model is unknown. The
+    /// requested model is a request, never an observation.
+    UnobservedModel,
+    /// More than one distinct model answered, so no single cohort applies.
+    MixedObservedModels,
+    /// The prepared model disagrees with the model that actually answered.
+    ModelBindingMismatch,
+    /// The binding carries no effective reasoning to cross-check the effort.
+    UnknownReasoning,
+    /// The prepared route reasoning disagrees with the recorded effort.
+    ReasoningEffortMismatch,
+    /// Feedback whose delegation is not in the readable window.
+    UnknownDelegation,
+}
+
+impl IncomparableReason {
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::UntypedLegacy => "untyped_legacy",
+            Self::IncompleteBinding => "incomplete_binding",
+            Self::UnknownProject => "unknown_project",
+            Self::UnknownEffort => "unknown_effort",
+            Self::UnknownHarnessRelease => "unknown_harness_release",
+            Self::UnknownProvider => "unknown_provider",
+            Self::UnknownHarness => "unknown_harness",
+            Self::UnknownPhase => "unknown_phase",
+            Self::UnobservedModel => "unobserved_model",
+            Self::MixedObservedModels => "mixed_observed_models",
+            Self::ModelBindingMismatch => "model_binding_mismatch",
+            Self::UnknownReasoning => "unknown_reasoning",
+            Self::ReasoningEffortMismatch => "reasoning_effort_mismatch",
+            Self::UnknownDelegation => "unknown_delegation",
+        }
+    }
+}
+
+impl std::fmt::Display for IncomparableReason {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(self.as_str())
+    }
+}
+
+/// Resolve the comparable cohort of one stored delegation.
+///
+/// Every dimension has to be observed or explicitly bound; nothing is borrowed
+/// from the request. The model is the model that actually answered, and the
+/// requested model only has to agree with it. Provider and harness identity are
+/// read from the binding rather than inferred from a release string, and the
+/// prepared reasoning must be present and equal to the effective effort.
+pub fn comparable_cohort(
+    event: &DelegationEvent,
+) -> std::result::Result<CohortKey, IncomparableReason> {
+    let phase = event.phase.as_deref().map(str::trim).filter(nonempty);
+    let prepared = event.prepared.as_ref();
+    let (phase, prepared) = match (phase, prepared) {
+        (None, None) => return Err(IncomparableReason::UntypedLegacy),
+        (Some(phase), Some(prepared)) => (phase, prepared),
+        _ => return Err(IncomparableReason::IncompleteBinding),
+    };
+    if !COHORT_PHASES.contains(&phase) {
+        return Err(IncomparableReason::UnknownPhase);
+    }
+    let project = event
+        .source_cwd
+        .as_deref()
+        .map(str::trim)
+        .filter(nonempty)
+        .or_else(|| Some(event.cwd.trim()).filter(nonempty))
+        .ok_or(IncomparableReason::UnknownProject)?;
+    // The observed model is the cohort model. A turn with no observation is
+    // history, not evidence: it must never inherit the model it asked for.
+    let observed: BTreeSet<&str> = event
+        .actual_models
+        .iter()
+        .map(|actual| actual.trim())
+        .filter(nonempty)
+        .collect();
+    let mut observed = observed.into_iter();
+    let model = observed.next().ok_or(IncomparableReason::UnobservedModel)?;
+    if observed.next().is_some() {
+        return Err(IncomparableReason::MixedObservedModels);
+    }
+    let requested_model = Some(prepared.model.trim())
+        .filter(nonempty)
+        .ok_or(IncomparableReason::IncompleteBinding)?;
+    if requested_model != model {
+        return Err(IncomparableReason::ModelBindingMismatch);
+    }
+    let provider = prepared
+        .provider
+        .as_deref()
+        .map(str::trim)
+        .filter(nonempty)
+        .ok_or(IncomparableReason::UnknownProvider)?;
+    let harness = prepared
+        .harness
+        .as_deref()
+        .map(str::trim)
+        .filter(nonempty)
+        .ok_or(IncomparableReason::UnknownHarness)?;
+    let harness_release = Some(prepared.harness_release.trim())
+        .filter(nonempty)
+        .ok_or(IncomparableReason::UnknownHarnessRelease)?;
+    // Only the recorded effective effort counts. A record that kept just the
+    // requested effort cannot say what the turn actually ran at.
+    let effort = event
+        .effective_effort
+        .as_deref()
+        .map(str::trim)
+        .filter(nonempty)
+        .ok_or(IncomparableReason::UnknownEffort)?;
+    let reasoning = Some(prepared.reasoning.trim())
+        .filter(nonempty)
+        .ok_or(IncomparableReason::UnknownReasoning)?;
+    if reasoning != effort {
+        return Err(IncomparableReason::ReasoningEffortMismatch);
+    }
+    Ok(CohortKey {
+        project: project.to_owned(),
+        provider: provider.to_owned(),
+        harness: harness.to_owned(),
+        harness_release: harness_release.to_owned(),
+        model: model.to_owned(),
+        effort: effort.to_owned(),
+        phase: phase.to_owned(),
+    })
+}
+
+fn nonempty(value: &&str) -> bool {
+    !value.is_empty()
+}
+
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum Recommendation {
+    #[default]
     InsufficientEvidence,
     DelegateConfidently,
     DelegateWithStrictCriteria,
@@ -360,6 +857,44 @@ pub struct ProfileSnapshot {
     pub observed_weaknesses: Vec<RankedObservation>,
     pub prompt_lessons: Vec<RankedObservation>,
     pub evidence_rule: String,
+    /// Comparable statistics per exact project, model, harness release, effort
+    /// and phase cohort. Older snapshots simply lack the field.
+    #[serde(default)]
+    pub by_cohort: BTreeMap<String, EvidenceStats>,
+    /// The only evidence that may change behaviour automatically.
+    #[serde(default)]
+    pub comparable_evidence: ComparableEvidence,
+}
+
+/// Cohort-exact evidence, kept apart from readable history.
+///
+/// `strengths`, `weaknesses` and `prompt_lessons` here are the only
+/// observations that may be injected into a new prompt.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ComparableEvidence {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cohort: Option<CohortKey>,
+    pub sample_size: usize,
+    pub excluded_samples: usize,
+    pub exclusion_reasons: BTreeMap<String, usize>,
+    pub recommendation: Recommendation,
+    pub strengths: Vec<RankedObservation>,
+    pub weaknesses: Vec<RankedObservation>,
+    pub prompt_lessons: Vec<RankedObservation>,
+}
+
+/// The cohort reading used for one candidate delegation.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CohortEvidence {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub key: Option<String>,
+    pub sample_size: usize,
+    pub comparable_sample_size: usize,
+    pub recommendation: Recommendation,
+    pub excluded_samples: usize,
+    pub exclusion_reasons: BTreeMap<String, usize>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -457,6 +992,11 @@ impl ProfileStore {
             subscription_usage: input.subscription_usage,
             worktree_owner_delegation_id: input.worktree_owner_delegation_id,
             worktree: input.worktree,
+            phase: input.phase,
+            prepared: input.prepared,
+            list_price_estimate_usd: input.list_price_estimate_usd,
+            token_usage: input.token_usage,
+            rejection: input.rejection,
         };
         self.append_event(StoredEvent::Delegation(event.clone()))?;
         Ok(event)
@@ -541,6 +1081,20 @@ impl ProfileStore {
                 "Use the delegation_id from a successful delegate_to_opus call.",
             ));
         };
+        // A turn a post-output validator refused stays refused. Its cost is
+        // durable evidence, but it can never be re-labelled accepted execution.
+        if let Some(rejection) = delegation.rejection.as_ref()
+            && input.outcome == Outcome::Accepted
+        {
+            return Err(BridgeError::new(
+                "rejected_turn_cannot_be_accepted",
+                format!(
+                    "Delegation {} was rejected by the {} check ({}); it cannot be recorded as accepted.",
+                    input.delegation_id, rejection.stage, rejection.code
+                ),
+                "Record this attempt as rejected, or delegate a corrected turn and accept that one.",
+            ));
+        }
         if let Some(existing) = events.iter().find_map(|event| match event {
             StoredEvent::Feedback(value) if value.delegation_id == input.delegation_id => {
                 Some(value)
@@ -575,6 +1129,14 @@ impl ProfileStore {
                 let notes = notes.trim().to_owned();
                 (!notes.is_empty()).then_some(notes)
             }),
+            cause: input.cause,
+            // The verdict is derived here, so no caller can store a pass it did
+            // not prove, and a validator failure never erases the probe itself.
+            mutation_verdict: input
+                .mutation_evidence
+                .as_ref()
+                .map(|evidence| classify_mutation_evidence(Some(evidence))),
+            mutation_evidence: input.mutation_evidence,
         };
         self.append_event(StoredEvent::Feedback(event.clone()))?;
         let snapshot = self.build_profile(&[])?;
@@ -672,7 +1234,17 @@ impl ProfileStore {
         Ok(candidate.and_then(|value| value.parse().ok()))
     }
 
+    /// Read the profile without a candidate cohort. No cohort means no
+    /// comparable evidence, so nothing is recommended automatically.
     pub fn build_profile(&self, task_tags: &[String]) -> Result<ProfileSnapshot> {
+        self.build_profile_for(task_tags, None)
+    }
+
+    pub fn build_profile_for(
+        &self,
+        task_tags: &[String],
+        cohort: Option<&CohortKey>,
+    ) -> Result<ProfileSnapshot> {
         let filters = normalized_task_tags(task_tags);
         let events = recent_events(&self.read_events()?);
         let delegations = events
@@ -748,27 +1320,59 @@ impl ProfileStore {
         let by_workflow = map_stats(&workflow_groups);
         let by_effort = map_stats(&effort_groups);
         let by_combination = map_stats(&combination_groups);
-        let mut comparable = by_combination
-            .values()
-            .filter(|stats| stats.samples >= 3)
-            .collect::<Vec<_>>();
-        comparable.sort_by(|left, right| {
-            right
-                .samples
-                .cmp(&left.samples)
-                .then_with(|| left.average_score.total_cmp(&right.average_score))
-        });
-        let recommendation = comparable
-            .iter()
-            .fold(Recommendation::InsufficientEvidence, |current, stats| {
-                max_recommendation(current, recommendation_for_stats(stats))
-            });
+
+        // Only cohort-exact evidence may change anything automatically. Every
+        // other record stays readable history with a named exclusion reason.
+        let mut cohort_groups: BTreeMap<String, Vec<FeedbackEvent>> = BTreeMap::new();
+        let mut matching = Vec::new();
+        let mut excluded_samples = 0;
+        let mut exclusion_reasons: BTreeMap<String, usize> = BTreeMap::new();
+        for feedback in &selected {
+            let resolved = delegations
+                .get(&feedback.delegation_id)
+                .ok_or(IncomparableReason::UnknownDelegation)
+                .and_then(comparable_cohort);
+            match resolved {
+                Ok(key) => {
+                    if cohort.is_some_and(|candidate| *candidate == key) {
+                        matching.push(feedback.clone());
+                    }
+                    cohort_groups
+                        .entry(key.key())
+                        .or_default()
+                        .push(feedback.clone());
+                }
+                Err(reason) => {
+                    excluded_samples += 1;
+                    *exclusion_reasons
+                        .entry(reason.as_str().to_owned())
+                        .or_default() += 1;
+                }
+            }
+        }
+        let by_cohort = map_stats(&cohort_groups);
+        let comparable_stats = stats_for(&matching);
+        let recommendation = if cohort.is_some() {
+            recommendation_for_stats(&comparable_stats)
+        } else {
+            Recommendation::InsufficientEvidence
+        };
+        let comparable_evidence = ComparableEvidence {
+            cohort: cohort.cloned(),
+            sample_size: matching.len(),
+            excluded_samples,
+            exclusion_reasons,
+            recommendation,
+            strengths: rank_observations(&matching, |event| &event.strengths),
+            weaknesses: rank_observations(&matching, |event| &event.weaknesses),
+            prompt_lessons: rank_observations(&matching, |event| &event.prompt_lessons),
+        };
 
         Ok(ProfileSnapshot {
             generated_at: now_string(),
             filters: ProfileFilters { task_tags: filters },
             sample_size: selected.len(),
-            comparable_sample_size: comparable.first().map_or(0, |stats| stats.samples),
+            comparable_sample_size: comparable_evidence.sample_size,
             outcomes,
             average_score,
             recommendation,
@@ -779,8 +1383,37 @@ impl ProfileStore {
             observed_strengths: rank_observations(&selected, |event| &event.strengths),
             observed_weaknesses: rank_observations(&selected, |event| &event.weaknesses),
             prompt_lessons: rank_observations(&selected, |event| &event.prompt_lessons),
-            evidence_rule: "Workflow/effort recommendations change only after 3 comparable observations for the same task tag × workflow × effective effort. Sol still reviews every result.".to_owned(),
+            evidence_rule: "Recommendations and injected notes change only after 3 observations in the exact same project, model, harness release, effective effort and phase cohort. Untyped legacy history and any other cohort stay readable evidence only. Sol still reviews every result.".to_owned(),
+            by_cohort,
+            comparable_evidence,
         })
+    }
+
+    /// Read the candidate cohort's own evidence. An unknown or unmatched cohort
+    /// yields insufficient evidence rather than a neighbouring cohort's result.
+    pub fn cohort_evidence(
+        &self,
+        profile: &ProfileSnapshot,
+        cohort: Option<&CohortKey>,
+    ) -> CohortEvidence {
+        let stats = cohort
+            .map(CohortKey::key)
+            .and_then(|key| profile.by_cohort.get(&key).cloned());
+        let comparable_sample_size = stats
+            .as_ref()
+            .filter(|stats| stats.samples >= 3)
+            .map_or(0, |stats| stats.samples);
+        CohortEvidence {
+            key: cohort.map(CohortKey::key),
+            sample_size: stats.as_ref().map_or(0, |stats| stats.samples),
+            comparable_sample_size,
+            recommendation: stats.as_ref().map_or(
+                Recommendation::InsufficientEvidence,
+                recommendation_for_stats,
+            ),
+            excluded_samples: profile.comparable_evidence.excluded_samples,
+            exclusion_reasons: profile.comparable_evidence.exclusion_reasons.clone(),
+        }
     }
 
     pub fn combination_evidence(
@@ -824,30 +1457,50 @@ impl ProfileStore {
         }
     }
 
+    /// Notes injected into a new prompt.
+    ///
+    /// Only cohort-exact observations qualify: untyped legacy history and other
+    /// projects, models, harness releases, efforts or phases inject nothing.
     pub fn adaptive_prompt_notes(&self, profile: &ProfileSnapshot) -> Vec<String> {
-        if profile.sample_size == 0 {
+        let evidence = &profile.comparable_evidence;
+        if evidence.sample_size == 0 {
             return Vec::new();
         }
         let mut notes = Vec::new();
-        for item in profile.observed_strengths.iter().take(3) {
+        for item in evidence.strengths.iter().take(3) {
             notes.push(format!(
                 "Leverage observed strength ({}): {}",
                 item.confidence, item.text
             ));
         }
-        for item in profile.observed_weaknesses.iter().take(4) {
+        for item in &evidence.weaknesses {
             notes.push(format!(
                 "Control observed risk ({}): {}",
                 item.confidence, item.text
             ));
         }
-        for item in profile.prompt_lessons.iter().take(4) {
+        for item in &evidence.prompt_lessons {
             notes.push(format!(
                 "Apply Sol's prompt lesson ({}): {}",
                 item.confidence, item.text
             ));
         }
         notes
+    }
+
+    /// Keep every applicable risk or stop before inference. Root can narrow the
+    /// packet or consolidate duplicate rules; capacity never silently drops one.
+    pub fn bounded_adaptive_prompt_notes(&self, profile: &ProfileSnapshot) -> Result<Vec<String>> {
+        let notes = self.adaptive_prompt_notes(profile);
+        let bytes = notes.iter().map(|note| note.len() + 3).sum::<usize>();
+        if bytes > 4096 {
+            return Err(BridgeError::new(
+                "profile_lesson_capacity_conflict",
+                format!("Applicable profile notes require {bytes} bytes; the budget is 4096"),
+                "Narrow the packet or consolidate applicable rules before dispatch",
+            ));
+        }
+        Ok(notes)
     }
 
     /// Read every valid record.  Malformed/unknown lines remain ignorable,

@@ -17,6 +17,65 @@ use thiserror::Error;
 pub const BRIEF_VERSION: &str = "orch-brief-v2";
 pub const MAX_SKILL_BYTES: usize = 256 * 1024;
 
+/// Version of the Root-approved engineering control set.
+///
+/// The version travels inside the compiled Brief, so changing a control text
+/// changes the compiled digest, the prepared envelope digest and therefore the
+/// understanding that may be accepted against it. An envelope prepared under an
+/// older set version stays readable and is never rewritten.
+pub const PREPARATION_CONTROL_SET_VERSION: &str = "prep-controls-v2";
+/// The selection-request role that receives the coding controls.
+pub const IMPLEMENTATION_TASK_ROLE: &str = "implementation";
+/// Stable control identities, in compiled order.
+pub const PREPARATION_CONTROL_IDS: [&str; 4] = [
+    "boundary-contract",
+    "independent-oracle",
+    "failure-paths",
+    "protected-oracle",
+];
+const MAX_CONTROL_TEXT_CHARS: usize = 800;
+const MAX_PREPARATION_CONTROLS: usize = 8;
+const CONTROL_FIELDS: &[&str] = &["id", "version", "instruction", "evidence"];
+const CONTROL_MARKER_FIELDS: &[&str] = &["set_version", "scope", "digest", "bound"];
+const CONTROL_SCOPES: &[&str] = &[
+    "implementation",
+    "non_implementation",
+    "unclassified_task_role",
+];
+
+/// Root-approved engineering controls as (id, version, instruction, evidence).
+///
+/// These are explicit engineering instructions Root accepted from observed
+/// failures. They are not comparable empirical claims about any model, and no
+/// project-specific lesson is ever promoted into this set: scoped lessons stay
+/// in the lesson registry.
+const PREPARATION_CONTROLS: [(&str, &str, &str, &str); 4] = [
+    (
+        "boundary-contract",
+        "v2",
+        "Name the actual producer and consumer of each changed value. Use this project's supplied definitions, units, identities and missing-value schema. At a risky boundary, predict the consumer-visible result of the supplied discriminating case in the existing UnderstandingReceipt fields and indexed mappings before code. Missing definition or case requires a named Context Request, not a guessed meaning or new receipt field. Root checks predictions against its independently frozen expected result; agreement between Workers and copied IDs is not proof. Preserve all relevant meanings by narrowing the packet, never by a top-N cut.",
+        "Root observed individually correct components with unbound meaning, incompatible missing-value assumptions, and a review proposing receipt fields without checking the actual schema. The owner accepted scoped prediction cases inside the existing understanding turn.",
+    ),
+    (
+        "independent-oracle",
+        "v2",
+        "Before accepting a fix, use a discriminating check against a plausible wrong implementation and the actual consumer. Root owns final expected results; a test repeating the implementation's assumptions proves nothing. Use a property test only for a sourced invariant with explicit input domain, units and exceptions, an independent oracle and reproducible counterexample. A bounded example or consumer test is sufficient when it detects the defect. Existing types and narrow contracts reduce sufficient context; mandatory layers, traits and whole-project refactors do not.",
+        "Root observed fixtures that reproduced the implementation's assumptions about tariff, launch commit and admission time, so they passed against a wrong implementation.",
+    ),
+    (
+        "failure-paths",
+        "v2",
+        "Enumerate exits before and after the external call, and check the next real consumer after success, failure, cleanup and replay when relevant. Preserved data alone does not prove reopen or resume works. Ownership and permission claims need authoritative provenance, not a directory shape or a later successful run. Preserve preexisting unknown contents. A failure after the call still records observed usage; a failure before it stays durable, and unknown cost is unknown rather than zero.",
+        "Root observed failures that lost usage, cleanup that preserved source but broke the next cell-open consumer, and directory/marker assumptions that granted deletion authority over unknown content.",
+    ),
+    (
+        "protected-oracle",
+        "v1",
+        "A Root-owned gate or oracle path named in a diagnostic is not a source grant. Use the supplied public contract and failure facts, never open that path or retry a denied one with another tool, and return a named Context Request stating the missing fact and why it changes the task. A missing public contract is needs_context before coding, never a weakened sandbox or a hidden error.",
+        "Root observed a correction attempt terminate because it tried to read a protected Root oracle source that a diagnostic path had named.",
+    ),
+];
+
 const REQUIRED_PACKET_FIELDS: &[&str] = &[
     "packet_id",
     "task_family",
@@ -523,6 +582,151 @@ fn preflight_skills(skills: &[String], skills_root: &Path) -> Result<Value> {
     }))
 }
 
+/// Why a preparation carries, or does not carry, the coding controls.
+///
+/// Only an implementation Brief pays for them. Another declared role, or a
+/// request that declares no role at all, records its own reason instead of
+/// implying that an implementation received controls.
+pub fn preparation_control_scope(task_role: Option<&str>) -> &'static str {
+    match task_role {
+        Some(role) if role == IMPLEMENTATION_TASK_ROLE => "implementation",
+        Some(_) => "non_implementation",
+        None => "unclassified_task_role",
+    }
+}
+
+fn controls_for_scope(scope: &str) -> Value {
+    if scope != "implementation" {
+        return json!([]);
+    }
+    Value::Array(
+        PREPARATION_CONTROLS
+            .iter()
+            .map(|(id, version, instruction, evidence)| {
+                json!({
+                    "id": id,
+                    "version": version,
+                    "instruction": instruction,
+                    "evidence": evidence,
+                })
+            })
+            .collect(),
+    )
+}
+
+/// The controls a new preparation binds for this selection-request role.
+pub fn preparation_controls(task_role: Option<&str>) -> Value {
+    controls_for_scope(preparation_control_scope(task_role))
+}
+
+/// The compiled marker that makes a new-format Brief distinguishable.
+fn preparation_control_marker(controls: &Value, scope: &str) -> Result<Value> {
+    let bound = controls
+        .as_array()
+        .ok_or_else(|| contract("preparation_controls must be a list"))?
+        .iter()
+        .map(|control| json!({"id": control["id"], "version": control["version"]}))
+        .collect::<Vec<_>>();
+    Ok(json!({
+        "set_version": PREPARATION_CONTROL_SET_VERSION,
+        "scope": scope,
+        "digest": digest(controls)?,
+        "bound": bound,
+    }))
+}
+
+/// Bind a PreparedDelegation's `preparation_controls` to its compiled Brief.
+///
+/// Every Brief this compiler produces carries the marker in its stable prefix,
+/// so the two formats are distinguishable: a historical envelope has neither the
+/// marker nor the field and stays valid, while a new envelope that drops the
+/// field, edits a control or claims implementation scope without the mandatory
+/// set is refused. The instruction text must also be present in the markdown, so
+/// the controls reach the Worker instead of decorating the envelope.
+pub fn assert_preparation_controls(compiled: &Value, controls: Option<&Value>) -> Result<()> {
+    let stable = compiled
+        .get("stable_prefix")
+        .and_then(Value::as_str)
+        .ok_or_else(|| contract("compiled Brief stable prefix is invalid"))?;
+    let stable: Value = serde_json::from_str(stable)
+        .map_err(|error| contract(format!("compiled Brief stable prefix is not JSON: {error}")))?;
+    let (marker, controls) = match (stable.get("preparation_controls"), controls) {
+        (None, None) => return Ok(()),
+        (Some(_), None) => {
+            return Err(contract(
+                "PreparedDelegation is missing the preparation_controls its compiled Brief binds",
+            ));
+        }
+        (None, Some(_)) => {
+            return Err(contract(
+                "preparation_controls need a compiled Brief that binds them",
+            ));
+        }
+        (Some(marker), Some(controls)) => (marker, controls),
+    };
+    let marker_map = object(marker, "compiled Brief preparation_controls")?;
+    exact_fields(
+        marker_map,
+        CONTROL_MARKER_FIELDS,
+        "compiled Brief preparation_controls",
+    )?;
+    let scope = marker["scope"].as_str().unwrap_or_default();
+    if !CONTROL_SCOPES.contains(&scope) {
+        return Err(contract(
+            "compiled Brief preparation control scope is unsupported",
+        ));
+    }
+    let items = controls
+        .as_array()
+        .ok_or_else(|| contract("preparation_controls must be a list"))?;
+    if items.len() > MAX_PREPARATION_CONTROLS {
+        return Err(contract(format!(
+            "preparation_controls must contain at most {MAX_PREPARATION_CONTROLS} entries"
+        )));
+    }
+    let markdown = compiled
+        .get("markdown")
+        .and_then(Value::as_str)
+        .unwrap_or_default();
+    let mut bound = Vec::with_capacity(items.len());
+    for (index, item) in items.iter().enumerate() {
+        let name = format!("preparation_controls[{index}]");
+        let control = object(item, &name)?;
+        exact_fields(control, CONTROL_FIELDS, &name)?;
+        for field in CONTROL_FIELDS {
+            let text = packet_text(&control[*field], &format!("{name}.{field}"))?;
+            if text.chars().count() > MAX_CONTROL_TEXT_CHARS {
+                return Err(contract(format!(
+                    "{name}.{field} exceeds {MAX_CONTROL_TEXT_CHARS} characters"
+                )));
+            }
+        }
+        if !markdown.contains(control["instruction"].as_str().unwrap_or_default()) {
+            return Err(contract(format!(
+                "{name} instruction is missing from the compiled Brief markdown"
+            )));
+        }
+        bound.push(json!({"id": control["id"], "version": control["version"]}));
+    }
+    if marker["digest"] != Value::String(digest(controls)?)
+        || marker["bound"] != Value::Array(bound)
+    {
+        return Err(contract(
+            "preparation_controls do not match the compiled Brief binding",
+        ));
+    }
+    // An envelope prepared under an older control set stays readable through its
+    // own digest binding. The current set is mandatory and exact.
+    if marker["set_version"] == Value::String(PREPARATION_CONTROL_SET_VERSION.to_owned())
+        && *controls != controls_for_scope(scope)
+    {
+        return Err(contract(
+            "preparation_controls are not the Root-approved set for this scope",
+        ));
+    }
+    Ok(())
+}
+
 fn bullets(values: &[String]) -> String {
     if values.is_empty() {
         "- none".to_owned()
@@ -535,6 +739,10 @@ fn bullets(values: &[String]) -> String {
     }
 }
 
+/// Compile a Brief without a declared selection-request role.
+///
+/// The role lives in the selection request, so a direct compile has none and its
+/// control list is empty with an explicit unclassified reason.
 pub fn compile_brief(
     packet: &Value,
     manifest: &Value,
@@ -542,6 +750,27 @@ pub fn compile_brief(
     skills: &[String],
     signals: &Value,
     skills_root: &Path,
+) -> Result<Value> {
+    compile_brief_for_role(
+        packet,
+        manifest,
+        route_id,
+        skills,
+        signals,
+        skills_root,
+        None,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+pub fn compile_brief_for_role(
+    packet: &Value,
+    manifest: &Value,
+    route_id: &str,
+    skills: &[String],
+    signals: &Value,
+    skills_root: &Path,
+    task_role: Option<&str>,
 ) -> Result<Value> {
     validate_packet(packet)?;
     let route = load_route(manifest, route_id)?;
@@ -603,6 +832,8 @@ pub fn compile_brief(
     if let Some(training_policy) = route.training_policy {
         route_facts.insert("training_policy".into(), Value::String(training_policy));
     }
+    let control_scope = preparation_control_scope(task_role);
+    let controls = controls_for_scope(control_scope);
     let stable = json!({
         "brief_version": BRIEF_VERSION,
         "protocol": "orch-adaptive-briefing",
@@ -616,6 +847,7 @@ pub fn compile_brief(
         "route": route_facts,
         "skills": skills,
         "understanding_policy": policy,
+        "preparation_controls": preparation_control_marker(&controls, control_scope)?,
     });
     let stable_text = canonical_json(&stable)?;
     let context_digest = packet_context_digest(packet)?;
@@ -665,10 +897,41 @@ pub fn compile_brief(
             instruction.push_str(" Map every boundary_contracts[i] to its frozen acceptance_oracles[n]; a missing, contradictory or newly discovered boundary requires context or stop, not a guess.");
         }
         lines.push(instruction);
+        // Two pilots understood the task and still failed the parser on format:
+        // an invented status word and one-based oracle indices. The allowed
+        // literals and the index base are stated here, at the producer.
+        lines.push(
+            "status must be exactly aligned, needs_context or conflict. All indices are zero-based: the first deliverable is deliverables[0] and the first acceptance oracle is acceptance_oracles[0]."
+                .into(),
+        );
     } else {
         lines.push("UnderstandingReceipt is skipped for this proven mechanical task.".into());
         lines.push("Proceed under the frozen oracles.".into());
     }
+    let control_lines = controls
+        .as_array()
+        .expect("control list")
+        .iter()
+        .map(|control| {
+            format!(
+                "{} ({}): {} Evidence: {}",
+                control["id"].as_str().unwrap_or_default(),
+                control["version"].as_str().unwrap_or_default(),
+                control["instruction"].as_str().unwrap_or_default(),
+                control["evidence"].as_str().unwrap_or_default(),
+            )
+        })
+        .collect::<Vec<_>>();
+    lines.extend([
+        String::new(),
+        "## Preparation controls".into(),
+        String::new(),
+        if control_lines.is_empty() {
+            format!("- none (control scope: {control_scope})")
+        } else {
+            bullets(&control_lines)
+        },
+    ]);
     let lesson_lines = map
         .get("candidate_lessons")
         .and_then(Value::as_array)

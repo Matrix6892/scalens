@@ -1,5 +1,9 @@
 # ADR writing standard
 
+**Root model update:** [IA-0004](../product/worker-orchestration-intent-amendment-0004-root-model-compatibility.md)
+prospectively replaces Sol-exclusive model binding with one host-selected Root
+(Sol or Astra). Original ADR text and historical acceptance evidence are retained.
+
 Every accepted architectural decision in this project records the complete decision story rather than only its final sentence:
 
 1. **Context and motivation** — the problem, relevant preconditions, trade-off, and the user's reasoning when it is known.
@@ -57,6 +61,8 @@ Do not invent motivation or expected outcomes. When either is inferred rather th
 - [IA-0001: Make consequential decisions plain-language and recognition-based](../product/worker-orchestration-intent-amendment-0001-plain-language-decisions.md)
 - [IA-0002: Session-aware local product and delivery sequence](../product/worker-orchestration-intent-amendment-0002-session-aware-local-product.md)
 - [IA-0003: Proof Slice and economically adaptive delegation](../product/worker-orchestration-intent-amendment-0003-proof-slice-and-economic-delegation.md)
+
+- [IA-0004: Root model compatibility](../product/worker-orchestration-intent-amendment-0004-root-model-compatibility.md)
 
 ## Decision quality audits
 

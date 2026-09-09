@@ -1,26 +1,56 @@
-use serde_json::{Value, json};
-use session_command_center_preview::{brief, routing};
+//! Recorded-failure fallback policy.
+//!
+//! The fixture below is a self-contained fallback group.  The policy is tested
+//! against it rather than against the active catalog, because a fallback group
+//! is a dispatch surface and the active catalog no longer ships one.
 
-const GROUP: &str = "ox-alpha-max";
-const OC_OR: &str = "opencode-cli-openrouter-ox-alpha-max";
-const OC_GO: &str = "opencode-cli-opencode-go-ox-alpha-free-max";
-const DSH_OR: &str = "dsh-openrouter-ox-alpha-max";
-const DSH_GO: &str = "dsh-opencode-go-ox-alpha-free-max";
+use serde_json::{Value, json};
+use session_command_center_preview::routing;
+
+const GROUP: &str = "cheap-readonly";
+const A: &str = "a-north-alpha";
+const B: &str = "b-south-alpha";
+const C: &str = "c-north-beta";
+const D: &str = "d-south-beta";
 
 fn manifest() -> Value {
-    let mut value: Value = serde_json::from_slice(include_bytes!(
-        "../../../plugins/deepseek-harness-orchestrator/assets/capability-profiles.json"
-    ))
-    .expect("manifest");
-    let route_ids = value["fallbackGroups"][GROUP]["routeIds"]
-        .as_array()
-        .expect("route ids")
-        .clone();
-    for route_id in route_ids {
-        let route_id = route_id.as_str().expect("route id");
-        value["routes"][route_id]["selectionEnabled"] = Value::Bool(true);
-    }
-    value
+    let route = |provider: &str, harness: &str, target: &str| {
+        json!({
+            "harnessId": harness,
+            "agentModeId": "mode",
+            "modelTargetId": target,
+            "capabilityProfileId": "cell-worker",
+            "status": "proven",
+            "selectionEnabled": true,
+            "fallback": {
+                "groupId": GROUP,
+                "axes": {"provider": provider, "harness": harness},
+            },
+        })
+    };
+    json!({
+        "schemaVersion": 2,
+        "modelTargets": {
+            "live-max": {"model": "gpt-5.6-luna", "reasoning": "max"},
+            "retired-ox": {"model": "stealth/ox-alpha", "reasoning": "max"},
+        },
+        "routes": {
+            A: route("north", "alpha", "live-max"),
+            B: route("south", "alpha", "live-max"),
+            C: route("north", "beta", "live-max"),
+            D: route("south", "beta", "live-max"),
+        },
+        "fallbackGroups": {
+            GROUP: {
+                "routeIds": [A, B, C, D],
+                "axes": ["provider", "harness"],
+                "axisPreference": ["provider", "harness"],
+                "zeroDeliveryCircuitThreshold": 2,
+                "canaryFreshnessSeconds": 86400,
+                "requiredCanaries": ["text", "tool_call"],
+            },
+        },
+    })
 }
 
 fn request(attempted: &[&str], remaining: u64, classification: &str) -> Value {
@@ -61,17 +91,15 @@ fn request(attempted: &[&str], remaining: u64, classification: &str) -> Value {
 
 #[test]
 fn walks_one_axis_at_a_time_and_never_launches_automatically() {
-    let mut manifest = manifest();
-    manifest["routes"][DSH_OR]["status"] = Value::String("proven".to_owned());
-    manifest["routes"][DSH_GO]["status"] = Value::String("proven".to_owned());
+    let manifest = manifest();
     let first =
-        routing::decide(&manifest, &request(&[OC_OR], 3, "zero_delivery")).expect("first fallback");
-    assert_eq!(first["next_route_id"], OC_GO);
+        routing::decide(&manifest, &request(&[A], 3, "zero_delivery")).expect("first fallback");
+    assert_eq!(first["next_route_id"], B);
     assert_eq!(first["changed_axis"], "provider");
     assert_eq!(first["automatic_launch_authorized"], false);
-    let second = routing::decide(&manifest, &request(&[OC_OR, OC_GO], 2, "zero_delivery"))
-        .expect("second fallback");
-    assert_eq!(second["next_route_id"], DSH_GO);
+    let second =
+        routing::decide(&manifest, &request(&[A, B], 2, "zero_delivery")).expect("second fallback");
+    assert_eq!(second["next_route_id"], D);
     assert_eq!(second["changed_axis"], "harness");
 }
 
@@ -79,13 +107,13 @@ fn walks_one_axis_at_a_time_and_never_launches_automatically() {
 fn semantic_failure_rebriefs_but_effect_or_budget_stops() {
     let manifest = manifest();
     let rebrief =
-        routing::decide(&manifest, &request(&[OC_OR], 1, "validator_rejection")).expect("rebrief");
+        routing::decide(&manifest, &request(&[A], 1, "validator_rejection")).expect("rebrief");
     assert_eq!(rebrief["decision"], "rebrief");
-    assert_eq!(rebrief["next_route_id"], OC_OR);
+    assert_eq!(rebrief["next_route_id"], A);
     let exhausted =
-        routing::decide(&manifest, &request(&[OC_OR], 0, "validator_rejection")).expect("stop");
+        routing::decide(&manifest, &request(&[A], 0, "validator_rejection")).expect("stop");
     assert_eq!(exhausted["reason"], "rebrief_budget_exhausted");
-    let mut effect = request(&[OC_OR], 2, "zero_delivery");
+    let mut effect = request(&[A], 2, "zero_delivery");
     effect["failure"]["effect_state"] = Value::String("unknown".to_owned());
     assert_eq!(
         routing::decide(&manifest, &effect).expect("effect stop")["reason"],
@@ -94,30 +122,58 @@ fn semantic_failure_rebriefs_but_effect_or_budget_stops() {
 }
 
 #[test]
-fn retired_routes_remain_unavailable_for_new_attempts() {
-    let production: Value = serde_json::from_slice(include_bytes!(
-        "../../../plugins/deepseek-harness-orchestrator/assets/capability-profiles.json"
-    ))
-    .expect("manifest");
-    assert!(routing::decide(&production, &request(&[OC_OR], 3, "zero_delivery")).is_err());
+fn a_disabled_or_unproven_neighbour_is_never_proposed() {
+    let mut manifest = manifest();
+    manifest["routes"][B]["selectionEnabled"] = Value::Bool(false);
+    manifest["routes"][C]["status"] = Value::String("declared_unproven".to_owned());
+    let decision =
+        routing::decide(&manifest, &request(&[A], 3, "zero_delivery")).expect("no neighbour");
+    assert_eq!(decision["decision"], "stop");
+    assert_eq!(decision["reason"], "no_proven_single_axis_fallback");
+    let evaluations = decision["candidate_evaluations"]
+        .as_array()
+        .expect("evaluations");
+    let reason = |route_id: &str| {
+        evaluations
+            .iter()
+            .find(|value| value["route_id"] == route_id)
+            .map(|value| value["reason"].as_str().expect("reason").to_owned())
+            .expect("evaluation")
+    };
+    assert_eq!(reason(B), "route_disabled");
+    assert_eq!(reason(C), "route_not_proven");
 }
 
 #[test]
-fn new_selection_requires_an_explicit_true_flag() {
-    let production: Value = serde_json::from_slice(include_bytes!(
-        "../../../plugins/deepseek-harness-orchestrator/assets/capability-profiles.json"
-    ))
-    .expect("manifest");
-    assert!(brief::route_identity(&production, "dsh-pro-native").is_ok());
+fn a_retired_identity_is_refused_even_when_the_manifest_re_enables_it() {
+    // An operator who re-enables a retired route must still not receive it.
+    let mut manifest = manifest();
+    manifest["routes"][B]["modelTargetId"] = Value::String("retired-ox".to_owned());
+    let decision =
+        routing::decide(&manifest, &request(&[A], 3, "zero_delivery")).expect("retired neighbour");
+    let evaluation = decision["candidate_evaluations"]
+        .as_array()
+        .expect("evaluations")
+        .iter()
+        .find(|value| value["route_id"] == B)
+        .expect("evaluation")
+        .clone();
+    assert_eq!(evaluation["eligible"], false);
+    assert_eq!(evaluation["reason"], "retired_model_identity");
+    assert_eq!(decision["next_route_id"], C);
+    assert_eq!(decision["changed_axis"], "harness");
 
-    let mut missing = production.clone();
-    missing["routes"]["dsh-pro-native"]
-        .as_object_mut()
-        .expect("route")
-        .remove("selectionEnabled");
-    assert!(brief::route_identity(&missing, "dsh-pro-native").is_err());
+    // A retired route may not even appear in the recorded attempt chain.
+    let error = routing::decide(&manifest, &request(&[A, B], 2, "zero_delivery"))
+        .expect_err("retired attempt");
+    assert!(error.to_string().contains("retired model identity"));
+}
 
-    let mut malformed = production;
-    malformed["routes"]["dsh-pro-native"]["selectionEnabled"] = Value::String("yes".to_owned());
-    assert!(brief::route_identity(&malformed, "dsh-pro-native").is_err());
+#[test]
+fn a_group_without_resolvable_model_targets_is_refused() {
+    let mut manifest = manifest();
+    manifest["routes"][A]["modelTargetId"] = Value::String("missing".to_owned());
+    let error =
+        routing::decide(&manifest, &request(&[A], 3, "zero_delivery")).expect_err("unresolved");
+    assert!(error.to_string().contains("unresolved model target"));
 }

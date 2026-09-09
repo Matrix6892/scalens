@@ -1,15 +1,21 @@
 # Development guide
 
+**Root** is the host-selected Astra (`gpt-6-astra`) at `high`, or Sol
+(`gpt-5.6-sol`) where a host still selects it.
+See [IA-0004](product/worker-orchestration-intent-amendment-0004-root-model-compatibility.md)
+for role authority and unchanged legacy wire/storage names.
+
 ## Scope
 
-The repository and product name is now **Orch**; this guide covers the Delegate
-Opus legacy compatibility adapter (currently available for bounded exact-Opus
-planning/challenge calls; H00 durable jobs remain blocked), while Orch's
-canonical orchestration skill lives at
-`plugins/deepseek-harness-orchestrator/`.
+The repository and product name is **Scalens**; this guide covers the
+implemented Rust runtime and the Opus subscription bridge, whose Delegate Opus
+name is retained as a legacy compatibility adapter. Bounded exact-Opus calls and
+local durable jobs work today; they establish no broader H00 or H1 transport
+authority. Scalens' canonical orchestration skill lives at
+`plugins/scalens/`.
 
-This guide governs the **implemented Delegate Opus skill and MCP bridge**. The
-H1 Worker Orchestration product is still planning-only beyond the implemented
+This guide governs the **implemented runtime, Delegate Opus skill and MCP
+bridge**. The H1 Worker Orchestration product is still planning-only beyond the implemented
 Preview and separately authorized bounded P00 proof components; its accepted
 v4 semantic/architectural foundation lives in
 Product Alignment, ADRs, the agent-native foundation, technical specification
@@ -21,19 +27,19 @@ N-level delegation without reducing H1. Bounded P00 authority was exercised on
 on 2026-08-23; H1 still requires separate Product Owner permission. Do not
 turn planned Worker behavior into current bridge behavior by implication.
 
-Delegate Opus lets GPT-5.6 Sol obtain one bounded pass from exact Claude Opus 5
-through the user's Claude.ai Max subscription. Sol retains planning,
+Delegate Opus lets Root obtain one bounded pass from exact Claude Opus 5
+through the user's Claude.ai Max subscription. Root retains planning,
 validation, FUSE reduction, integration and final authority.
 
 ## Source and activation
 
-- Canonical source: `src/delegate-to-opus/`.
-- Active Codex skill path: `~/.codex/skills/delegate-to-opus`, a direct symlink
+- Canonical source: `plugins/scalens/skills/scalens/`.
+- Active Codex skill path: `~/.codex/skills/scalens`, a direct symlink
   to the canonical source rather than a deployed copy.
 - Runtime learning state: `~/.codex/state/delegate-to-opus/`; it is deliberately
   outside Git.
 - MCP server name: `opus_subscription`.
-- Runtime command: `apps/session-command-center-preview/target/release/orch opus mcp`.
+- Runtime command: `apps/session-command-center-preview/target/release/scalens opus mcp`.
 
 Edit only the canonical source. After MCP command or configuration changes,
 build the release binary, run the full checks and restart
@@ -46,11 +52,13 @@ pick up the new binary.
 README.md                           canonical product explanation
 LLM-INDEX.md                        task-specific reading router
 continue.md                         current handoff only
-apps/session-command-center-preview/ Rust Preview plus the `orch` command binary
-src/delegate-to-opus/
-  SKILL.md                          compact runtime contract and router
-  agents/openai.yaml                Codex UI metadata
-  references/                       progressive-disclosure operating guidance
+apps/session-command-center-preview/ Rust Preview plus the `scalens` command binary and its `orch` alias
+plugins/scalens/                    canonical plugin, skill and route manifests
+  .codex-plugin/plugin.json         plugin metadata
+  assets/, scripts/                 pinned capability profiles and Critic corpus
+  skills/scalens/SKILL.md           compact runtime contract and router
+  skills/scalens/agents/openai.yaml Codex UI metadata
+  skills/scalens/references/        progressive-disclosure operating guidance
 apps/session-command-center-preview/src/opus/
                                     Rust Opus policy, MCP transport and state adapters
 docs/audits/                         frozen current-runtime design evidence
@@ -60,46 +68,78 @@ docs/product/                        Product Alignment and PRD
 docs/research/                       source evidence loaded only when relevant
 scripts/                             thin bootstrap, validation and activation wrappers
 config/nono/                         pinned provider-specific Worker Cell policies
-src/deepseek-worker-skills/          cell-staged support skills, separate from Delegate Opus
-plugins/deepseek-harness-orchestrator/  Orch's canonical skill and route manifests
+src/deepseek-worker-skills/          cell-staged support skills, separate from the public skill
 ```
 
 ## Current Orch Worker flow
 
-1. Sol freezes a host-neutral CurrentOrchBriefInputV1 and chooses a proven route from
-   `plugins/deepseek-harness-orchestrator/assets/capability-profiles.json`.
-   A packet that crosses a real component edge includes only its optional
-   evidence-backed `boundary_contracts`; an internal change omits them.
-2. `orch learning prepare` requires exact `runtime_host_route_id`, calls
-   the namespaced selector and then the Rust Brief compiler. Its
-   `LessonSelectionReceipt` and `PreparedDelegation` bind selection, resolved
-   input, route manifest, actual staged `SKILL.md` bytes and — for execution —
-   the accepted UnderstandingReceipt digest. The Brief keeps stable cacheable
+The anchor name `current-orch-worker-flow` is kept for existing links.
+
+1. Root freezes a host-neutral CurrentOrchBriefInputV1 and chooses a proven route
+   with `scalens route select --request FILE` against
+   `plugins/scalens/assets/capability-profiles.json`. Its `workerRoutePolicy`
+   names the current identities: `claude-code-opus-high` as primary,
+   `claude-code-opus-xhigh` for consequential work, `codex-luna-max` as the cheap
+   primary and `dsh-flash-beta-native` as the cheap secondary, which stays
+   `selectionEnabled: false` until its Harness qualifies. A packet that crosses a
+   real component edge includes only its optional evidence-backed
+   `boundary_contracts`; an internal change omits them.
+2. `scalens learning prepare` requires exact `runtime_host_route_id`, calls
+   the namespaced selector and then the Rust Brief compiler. Implementation,
+   root-cause debugging and simplification stage and bind `ponytail` alongside
+   the assigned Worker skill before this step, applied first; unrelated prose or
+   research binds only its own skills. The request's `task_role` decides the
+   compiled preparation controls: `implementation` binds `boundary-contract`,
+   `independent-oracle`, `failure-paths` and `protected-oracle`, another
+   declared role binds an explicit empty list, and an absent role records
+   `unclassified_task_role`. The `LessonSelectionReceipt` and
+   `PreparedDelegation` bind selection, resolved input, route manifest, actual
+   staged `SKILL.md` bytes, the control marker and — for execution — the
+   accepted UnderstandingReceipt digest. The Brief keeps stable cacheable
    protocol first, bounded context and lessons next, task data last.
 3. New, interdisciplinary, medical/business or externally effective work
    passes an UnderstandingReceipt before execution. A mechanical verified
-   repeat may skip it. Every supplied boundary maps to its Sol-frozen oracle;
-   an unknown or contradictory boundary blocks execution instead of being
-   guessed by the Worker.
+   repeat may skip it. A prepared understanding call runs in
+   `isolated-worktree` mode as a no-edit phase the runtime enforces; the bridge
+   rejects `filesystem_access: read-only` for a prepared call and rejects an
+   understanding turn that wrote to the worktree. Every supplied boundary maps
+   to its Root-frozen oracle; an unknown or contradictory boundary blocks
+   execution instead of being guessed by the Worker. Root seals its verdict with
+   `scalens learning accept-understanding --prepared FILE --receipt FILE
+   [--prior-conflicts N]`, which validates the receipt, preserves the same
+   envelope and prints the sealed PreparedDelegation. It selects no lessons and
+   touches no learning state; replacing an accepted receipt is refused and
+   replaying the same acceptance is idempotent.
 4. The connector stages only curated cell-local skills and runs an exact
-   manifest route. Current Worker order is Codex Luna/max, flat DSH Flash/max,
-   then OpenCode Zen Muse/xhigh for explicitly public input. DSH RC7 uses the
-   pinned `nono` boundary; OpenCode's isolated cell does not claim equivalent
-   credential-proxy containment.
-5. Sol validates deterministic gates, an independent Critic and a per-actor
-   AttemptReceipt from durable session logs. `orch learning settle`
-   accepts only the matching PreparedDelegation plus Sol event and records
+   manifest route. Substantive implementation goes to the isolated Opus route
+   through `start_claude_job`; cheap objectively checkable work goes to the
+   qualified Codex Luna cell, and OpenCode Zen Muse/xhigh accepts explicitly
+   public input only. The DSH Flash cells use the pinned `nono` boundary;
+   OpenCode's isolated cell does not claim equivalent credential-proxy
+   containment.
+5. Root validates deterministic gates, an independent Critic and a per-actor
+   AttemptReceipt from durable session logs. `scalens learning settle`
+   accepts only the matching PreparedDelegation plus Root event and records
    accepted, rejected and zero-delivery attempts. The Worker cannot accept
    itself; exact settlement replay is idempotent, while rework needs a fresh
    prepare/session.
 6. Every adjudicated outcome enters the local ledger before another Brief.
-   `orch route fallback` may then propose one proven single-axis alternative for
-   a typed zero-byte/no-effect failure. The next attempt still needs a fresh
+   `scalens route fallback` may then propose one proven single-axis alternative
+   for a typed zero-byte/no-effect failure. The next attempt still needs a fresh
    selector call and Brief; the policy cannot launch, activate lessons, widen
    budget or replay partial/possibly effective work.
+7. Failed jobs are recorded durably and stay recorded; the backlog is the view
+   of the ones Root has not closed. `scalens opus failures --state-dir DIR`
+   lists them and `scalens opus review-failure --state-dir DIR --job-id UUID
+   --review FILE` records a review whose `state` is `investigate` or
+   `verified_prevention`. Only a matching `verified_prevention` closes a backlog
+   item, and closing retains the failure record and its reviews; a changed
+   failure resurfaces, and the public projection differs from the private error
+   digest. A backlog entry is a failed job, not a proven Worker coding mistake,
+   and a cause the evidence does not decide stays `unknown`.
 
-The Sol-only `activate/select/deactivate` lifecycle belongs to
-`orch learning`. The preparation and settlement commands deliberately expose
+The Root-only `activate/select/deactivate` lifecycle belongs to
+`scalens learning`. The preparation and settlement commands deliberately expose
 no activation authority; preparing or recording an attempt cannot activate a
 lesson.
 
@@ -108,29 +148,57 @@ state/effect boundary, typed evidence validation, structural review/adjudication
 and deterministic Closure persistence. P00 is fully rust_native. Rust may invoke
 the external `git` CLI for the final local commit, but no external script owns a
 P00 stage. Product Alignment, model dispatch, Worker/Critic execution, repair
-and Sol adjudication remain current-Orch responsibilities outside the command.
+and Root adjudication remain current-Orch responsibilities outside the command.
 
-Use `orch learning settle` for prepared work; use
-`orch brief validate-attempt` for the lower-level receipt check. Every actor
+Before recording a delivery intent or creating Git objects or refs, P00
+`finalize` requires the accepted artifact manifest's `baseline_commit` to equal
+the baseline frozen in its run. A different existing commit is rejected even
+when the artifact digest matches the accepted checkpoint. Local delivery and
+Closure accept full lowercase SHA-1 or SHA-256 Git object IDs; baseline, commit
+and tree must use the same format within a receipt. Evidence digests remain
+SHA-256 independently of the repository's Git object format.
+
+Use `scalens learning settle` for prepared work; use
+`scalens brief validate-attempt` for the lower-level receipt check. Every actor
 must have actual `ponytail` and `orch-worker`
 skill calls plus its task-specific skills in the durable log; a model's
 `skills_invoked` prose alone is not evidence. Current registry `active` means
 only selection-eligible bounded Candidate Lesson trial under single-user
 host/skill authority, not H1 Active Policy.
 
+## Trusted local Git
+
+[`trusted_git.rs`](../apps/session-command-center-preview/src/trusted_git.rs)
+is the shared command boundary for P00 source capture and local delivery, Opus
+worktrees, CLI repository checks and DSH host checks.
+It clears inherited Git configuration/environment overrides and disables
+repository hooks, fsmonitor, signing, automatic maintenance and submodule
+recursion. Source and review fingerprints use binary diffs with external diff
+and textconv disabled, so repository diff helpers cannot replace the bytes
+being accepted or run a program during inspection.
+
+Trusted Git operations reject any effective local configuration defining
+`filter.<name>.clean`, `.smudge` or `.process`, including unused or empty
+settings. Use a repository without configured content filters for this path;
+Orch does not bypass them and silently commit transformed or untransformed
+bytes. Conditional includes are checked too: snapshots first create an empty
+worktree with `--no-checkout`, then inspect that worktree's effective
+configuration before checkout. A filter enabled only for the destination
+worktree therefore fails before its helper can execute.
+
 ## Current runtime flow
 
-1. Sol reads the compact router and decides between `SOL_ONLY` and one Opus
+1. Root reads the compact router and decides between `SOL_ONLY` and one Opus
    pass: `PRODUCE`, candidate-visible `CHALLENGE`, or blind `INDEPENDENT`.
-2. Sol freezes an independent validation method: deterministic gate, source
-   verification or Sol-owned rubric.
+2. Root freezes an independent validation method: deterministic gate, source
+   verification or Root-owned rubric.
 3. The bridge proves Claude.ai Max subscription routing, disabled extra usage,
    quota reserve and exact model identity before spend.
 4. The bridge maps only allowlisted workflows, effort, web, fan-out and
    filesystem boundaries. Unknown or silently degraded authority fails closed.
-5. Sol validates the result. `FUSE` is Sol's reducer over substantive
+5. Root validates the result. `FUSE` is Root's reducer over substantive
    independent views, never a Claude slash workflow or fan-out alias.
-6. Sol may record compact outcome evidence. Raw prompts, answers, credentials
+6. Root may record compact outcome evidence. Raw prompts, answers, credentials
    and OAuth material do not enter the adaptive profile.
 
 Stable pass tags are `opus-produce`, `opus-challenge` and
@@ -150,7 +218,7 @@ domain-specific adaptive notes.
   automatically cleans a worktree.
 - Public web, fan-out, slash workflows, effort and filesystem access stay
   within the runtime allowlists and quota reserves.
-- Learning can improve routing and prompts only after comparable Sol-reviewed
+- Learning can improve routing and prompts only after comparable Root-reviewed
   evidence. It cannot loosen an invariant or accept its own output.
 - Deterministic tests, hashes, source checks, lint and type checks take
   precedence over model confidence.
@@ -166,11 +234,20 @@ or self-review is not an enforcement mechanism.
 | Claude Code workflow, timeout, liveness or filesystem behavior | Claude Code playbook, bridge implementation, deterministic tests, MCP description |
 | Billing, identity, quota, credentials or sandbox | Bridge enforcement, tests, runtime contract, relevant ADR/research if the future boundary changes |
 | Public skill behavior or arguments | Runtime contract, UI metadata, MCP schema/description, evals and tests |
+| Boundary contract schema, terminology or receipt mapping | Boundary and terminology reference, canonical internal Worker skill, `brief.rs` packet validation, evals |
+| Cheap route price, admission window or write qualification | Route policy reference only, plus the capability manifest and the routing/admission Rust modules |
 | Future Worker Orchestration decision only | Product Alignment or Intent Amendment, ADR with motivation/outcome, technical/product spec and executable plan as affected; no current runtime edit |
 
 For current collaboration work, read the orchestration router. For Claude Code
-execution, read the Claude Code playbook. Load other references only when the
-change touches them.
+execution, read the Claude Code playbook. For a shared component edge or an
+ambiguous term, read the boundary and terminology reference. Load other
+references only when the change touches them.
+
+The internal Worker skill at `src/deepseek-worker-skills/orch-worker/SKILL.md`
+is a bound input when assigned to a packet. Its hash is checked after execution,
+so that packet cannot also edit it. For skill maintenance, assign a separate
+immutable authoring skill or let the Worker propose bytes in an allowed output;
+Root reviews and integrates them. The current canonical version is accepted.
 
 ## Development workflow
 
@@ -187,19 +264,21 @@ For a normal change:
 3. edit canonical source and synchronized documentation/evals;
 4. add deterministic tests for every new enforceable boundary;
 5. rerun `./scripts/check.sh`;
-6. run `apps/session-command-center-preview/target/release/orch activate --check`;
+6. run `apps/session-command-center-preview/target/release/scalens activate --check`;
 7. restart ChatGPT before a live MCP smoke test if MCP source changed.
 
 `check.sh` validates Orch learning, guarded Critic corpus, Brief, Luna,
 OpenCode-receipt, P00 checkpoint/Git, identity and profile contracts; runs Rust
 fmt/test/clippy for the Preview and the `orch` binary; audits dependencies,
-skills and evals. Always use fresh gate output rather than copying old test
-counts into a completion claim.
+skills and evals. After formatting checks and before tests, it runs
+`scalens doctor --repository-root "$repo_root"` through Cargo, so missing host
+prerequisites stop the gate early with repair guidance. Always use fresh gate
+output rather than copying old test counts into a completion claim.
 
 The release binary owns success and failure receipts. A terminal incomplete
 output is recorded as a rejected attempt with identity, usage, launch and
 partial-text digest/byte-count evidence; the partial text itself and any retry
-permission stay out of the receipt. Retry and reslicing remain Sol decisions.
+permission stay out of the receipt. Retry and reslicing remain Root decisions.
 
 ## Live testing
 
@@ -218,18 +297,40 @@ the sandbox. Narrow the brief or supply bounded context instead.
 
 ## Current Worker connectors
 
-The release binary is the only Orch runtime entry point. Use
-`orch worker luna` for the primary Codex route and `orch worker opencode` for
-OpenCode recovery. Use `orch worker deepseek` for the pinned DSH routes.
+The release binary is the only Scalens runtime entry point. Use
+`scalens worker luna` for the Codex routes and `scalens worker opencode` for
+OpenCode recovery. Use `scalens worker deepseek` for the pinned DSH routes.
 
-The manifest's primary route is `codex-luna-max`. Its runner pins Codex CLI
-`0.148.0`, `gpt-5.6-luna`, max reasoning, ChatGPT authentication, a read-only
-sandbox and durable rollout evidence. It cannot write a checkout.
+The shared Luna/OpenCode process runner uses one monotonic elapsed-time budget
+for sending stdin, waiting for process exit and draining stdout/stderr. Each
+stage consumes the same budget, including output pipes held open by a
+child process after the main CLI exits. Reaching the deadline terminates the
+launched process group and returns `timed_out`; input/output errors also clean
+up the group. This process budget does not replace per-route preflight checks.
 
-The secondary route is `dsh-flash-native`. Its overlay selects exact
-`deepseek-v4-flash` at max reasoning and disables every subagent, workflow and
-Ralph surface. Flash therefore executes one flat packet. The DSH connector
-requires a prepared directory under `~/.dsh/worker-cells/`, pinned
+The manifest's primary route is `claude-code-opus-high`, the isolated Opus
+Worker; consequential work uses `claude-code-opus-xhigh`.
+
+The cheap primary route is `codex-luna-max`. Its runner pins Codex CLI
+`0.153.4`, `gpt-5.6-luna`, max reasoning, ChatGPT authentication, a read-only
+sandbox and durable rollout evidence. It cannot write a checkout. The separate
+`codex-luna-isolated-write` route runs the same release under a named managed
+permission profile and is also promoted, but each dispatch still requires a
+matching exact-cell `WriteQualification` over `src`, `target`, `scratch` and
+`tmp`. Cell creation and qualification have library APIs only; there is no
+generic public create command.
+
+The cheap secondary route is `dsh-flash-beta-native`, exact
+`deepseek-v4.1-flash-expires-on-0910` at max reasoning, with every subagent,
+workflow and Ralph surface disabled so Flash executes one flat packet. The
+intended cheap policy is this route inside a confirmed cheaper price window and
+Luna in an expensive or unknown one, decided per dispatch by
+`admit_exact_beta`, not a permanent Luna-first ordering. It stays
+`selectionEnabled: false` until a clean pinned Harness artifact and exact beta
+overlay digest exist, so cheap work currently lands on Luna; read-only research
+in an isolated cell is not production qualification. The retired `deepseek-v4-`
+generation is never its successor. The
+DSH connector requires a prepared directory under `~/.dsh/worker-cells/`, pinned
 Harness/nono/RTK/patch identities, cell-local Ponytail and Orch Worker skills
 and a passing per-dispatch preflight. Workers may not receive this repository
 as their writable cell.
@@ -264,10 +365,49 @@ such as the observed ambient-PATH `spawn EPERM` may be fixed only with the
 smallest counter-probed configuration change. Full provenance and lifecycle
 boundaries are in ADR-0039 and the linked research record.
 
+## Pinned local host dependencies
+
+Diagnose the local prerequisites with the built binary:
+
+```bash
+apps/session-command-center-preview/target/release/scalens doctor
+apps/session-command-center-preview/target/release/scalens doctor --json --repository-root /path/to/orch
+```
+
+`scalens doctor [--json] [--repository-root DIR]` performs local inspections and
+qualified tool probes. It checks the pinned DSH checkout, built Harness files,
+Node/nono/RTK identities, sandbox profile and route patches, required skill
+files, managed cell root and build/check tools on `PATH`. It also checks bounded
+presence of pnpm's `node_modules/.modules.yaml` and `package.json` for the CLI's
+direct `commander` and `@deepseek-ai/dsh-app-boot` imports (1 MiB each). Transitive
+module resolution and full lockfile/build validation stay in the existing gates.
+Credential inspection checks file type, size and mode 600 without opening or
+reading credential contents.
+Exit status is `0` when all checks pass and `2` when a prerequisite is missing,
+invalid or mismatched. Text output lists failures with repair guidance; JSON
+returns `schema_version`, `ready` and individual `checks`.
+
+Doctor creates no cells, installs nothing and makes no provider calls. Its
+success establishes these local prerequisites; exact route, account, quota,
+credential usability and per-dispatch containment still need their normal
+checks. Restore the pinned components below rather than loosening their
+version or digest checks.
+
+The qualified DSH checkout is `~/.dsh/harness-checkouts/dsh-v0.1.0-rc.7` at
+`99f6f02fecdb7dff40c3fbc9470f5907c29f74ca`. Its locked dependencies and
+`build:lib:host` output must exist before the host containment gate.
+The qualified `nono 0.74.0` executable lives at
+`~/.local/share/orch/tools/nono/0.74.0/nono`, outside Homebrew's moving symlink.
+The existing SHA-256 and version checks remain mandatory. On this host, the
+exact bytes came from the Homebrew `0.74.0` `arm64_tahoe` bottle, blob
+`6258568f63774b692fc04539644b8d92faf3439f88a392ab4ca59beee3ee386d`;
+the executable digest is `NONO_SHA256` in the Rust adapter.
+`bootstrap.sh` currently runs the gate; it does not provision these dependencies.
+
 ## Activation contract
 
-`orch activate --check` confirms that both stable skill paths resolve to
-canonical source. `orch activate --apply` may create a direct symlink only
+`scalens activate --check` confirms that the stable skill path resolves to
+canonical source. `scalens activate --apply` may create a direct symlink only
 when its target is absent; it refuses occupied paths, copied trees, broken
 links and links to another source.
 
@@ -281,6 +421,10 @@ worktrees or untracked build artifacts.
 Before discussing or implementing the future product, follow the route in
 `LLM-INDEX.md`. Its core boundary is Product Alignment before planning,
 Worker-aware plans before dispatch, isolated and author-independently
-verifiable Work Packets, heterogeneous criticism, Sol adjudication and a
+verifiable Work Packets, heterogeneous criticism, Root adjudication and a
 quality-first economic comparison. The full accepted semantics belong to the
 linked normative documents, not to this maintenance guide.
+
+## Fable and long calls (2026-09-07)
+
+Explicit Fable requests select `claude-fable-5-1`; Opus remains the default. `start_claude_job` returns a durable ID, and `get_claude_job` retrieves the persisted result across MCP connections. Defaults: four hours of execution, maximum twelve. The worker is a separate `scalens opus job-run` process; short MCP disconnects do not kill it. State lives in the private bridge `jobs/` directory. Preserve subscription, credit, identity, quota and sandbox guards. This scoped local bridge extension is not acceptance of future H1 lifecycle features.

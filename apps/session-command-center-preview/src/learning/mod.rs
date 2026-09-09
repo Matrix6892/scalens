@@ -26,6 +26,11 @@ pub use confidence::{score_event_log, score_records};
 pub use cycle::{PrepareOutcome, PreparedDelegation};
 
 pub const MAX_SELECTED_LESSONS: usize = 3;
+/// Finite prompt budget for injected lesson text, in canonical JSON bytes.
+///
+/// The budget bounds the prompt independently of the lesson count, so a few
+/// very long lessons block preparation instead of silently growing the Brief.
+pub const LESSON_CONTEXT_BUDGET_BYTES: usize = 4_096;
 const MAX_INPUT_BYTES: usize = 256 * 1024;
 const MAX_TEXT_CHARS: usize = 2_000;
 
@@ -93,7 +98,59 @@ const LESSON_FIELDS: &[&str] = &[
     "expiry",
     "rollback",
 ];
+const REGISTRY_ENTRY_FIELDS: &[&str] = &[
+    "lesson_id",
+    "status",
+    "lesson",
+    "scope",
+    "evidence_handles",
+    "activated_at",
+    "activated_by",
+    "expires_at",
+    "decision_reason",
+    "deactivated_at",
+    "deactivate_reason",
+];
+const ACTIVATION_FIELDS: &[&str] = &[
+    "schema_version",
+    "lesson_id",
+    "lesson",
+    "scope",
+    "evidence_record_digests",
+    "expires_at",
+    "decision_reason",
+    "activated_by",
+];
+const COVERAGE_FIELDS: &[&str] = &[
+    "kind",
+    "lesson_version",
+    "scope_digest",
+    // The relevant source/context snapshot the coverage was established on, and
+    // the toolchain epoch it holds for. Both are compared against the request
+    // being prepared now, so old evidence cannot cover a new input.
+    "input_digest",
+    "source_epoch",
+    // The named gate, counter-probe or accepted receipt that enforces it.
+    "oracle",
+    "evidence_digest",
+];
+/// Why a coverage claim did or did not verify against the current input.
+const COVERAGE_REASONS: &[&str] = &[
+    "verified",
+    "not_declared",
+    "unbound_input",
+    "stale_input",
+    "evidence_missing",
+    "oracle_mismatch",
+];
+/// How an applicable lesson is honoured.
+///
+/// `test` and `enforced_environment` are machine-checked, so they cost no
+/// prompt bytes. `understood_instruction` still travels in the Brief text and
+/// is only credible when an accepted UnderstandingReceipt proves it landed.
+const COVERAGE_KINDS: &[&str] = &["test", "enforced_environment", "understood_instruction"];
 const EVENT_BASE_FIELDS: &[&str] = &[
+    "source_epoch",
     "schema_version",
     "ts",
     "task_family",
@@ -140,9 +197,13 @@ const COST_INTEGER_FIELDS: &[&str] = &[
     "cache_read_tokens",
     "understanding_input_tokens",
     "understanding_output_tokens",
+    // Corrections, and the output a scope check rejected. Both are real cost.
+    "correction_turns",
+    "rejected_output_tokens",
 ];
 const COST_NUMBER_FIELDS: &[&str] = &[
     "wall_s",
+    // Root's own review time is the Root effort of the attempt.
     "sol_review_s",
     "critic_s",
     "waiting_s",
@@ -150,6 +211,25 @@ const COST_NUMBER_FIELDS: &[&str] = &[
     "rework_s",
     "provider_cost_usd",
     "understanding_s",
+    "observed_api_charge_usd",
+    "list_price_estimate_usd",
+    // Account-wide window utilization observed before the attempt. It is not
+    // this attempt's consumption and is never summed as task cost. The older
+    // name stays readable and keeps exactly the same meaning.
+    "preflight_account_utilization_percent",
+    "subscription_quota_percent",
+];
+/// The percentage fields. A percentage is not money and is never totalled.
+const UTILIZATION_FIELDS: &[&str] = &[
+    "preflight_account_utilization_percent",
+    "subscription_quota_percent",
+];
+/// Money-like fields are never mixed. Each answers a different question, and an
+/// absent field stays unknown instead of becoming a zero in a total.
+const MONEY_FIELDS: &[&str] = &[
+    "observed_api_charge_usd",
+    "list_price_estimate_usd",
+    "provider_cost_usd",
 ];
 const CLEAN_OBSERVATION: &str = "no observed defect under these gates/critic";
 
@@ -199,20 +279,8 @@ impl LearningCycle {
     pub fn activate(&self, activation: &Value, now: Option<&str>) -> Result<Value> {
         let now = now_text(now)?;
         let activation = object(activation, "activation")?;
-        exact_fields(
-            activation,
-            &[
-                "schema_version",
-                "lesson_id",
-                "lesson",
-                "scope",
-                "evidence_record_digests",
-                "expires_at",
-                "decision_reason",
-                "activated_by",
-            ],
-            "activation",
-        )?;
+        // `coverage` is the one optional addition. Everything else stays exact.
+        optional_fields(activation, ACTIVATION_FIELDS, &["coverage"], "activation")?;
         if activation["schema_version"].as_u64() != Some(1) {
             return Err(contract("activation schema_version is unsupported"));
         }
@@ -231,11 +299,13 @@ impl LearningCycle {
                 "activation.expires_at must be later than activation time",
             ));
         }
-        let entry = json!({
+        let lesson = validate_lesson(&activation["lesson"], "activation.lesson")?;
+        let scope = validate_scope(&activation["scope"], "activation.scope")?;
+        let mut entry = json!({
             "lesson_id": lesson_id,
             "status": "active",
-            "lesson": validate_lesson(&activation["lesson"], "activation.lesson")?,
-            "scope": validate_scope(&activation["scope"], "activation.scope")?,
+            "lesson": lesson,
+            "scope": scope,
             "evidence_handles": handles,
             "activated_at": now,
             "activated_by": "sol",
@@ -244,6 +314,18 @@ impl LearningCycle {
             "deactivated_at": Value::Null,
             "deactivate_reason": Value::Null,
         });
+        if let Some(coverage) = activation.get("coverage") {
+            let coverage = validate_coverage(
+                coverage,
+                "activation.coverage",
+                &entry["lesson"],
+                &entry["scope"],
+            )?;
+            entry
+                .as_object_mut()
+                .expect("entry object")
+                .insert("coverage".to_owned(), coverage);
+        }
         let locked = store::lock(&self.root, true)?;
         let records = read_ledger(locked.read_optional(LEDGER_NAME)?.as_deref())?;
         verify_handles(&entry, &records, Some(&now))?;
@@ -322,7 +404,7 @@ impl LearningCycle {
             }
         }
         drop(locked);
-        selection_receipt(&registry, &request, &now)
+        selection_receipt(&registry, &records, &request, &now)
     }
 
     pub fn evaluate_lessons(&self, request: &Value, now: Option<&str>) -> Result<Value> {
@@ -396,6 +478,25 @@ fn exact_fields(map: &Map<String, Value>, expected: &[&str], name: &str) -> Resu
     let actual = map.keys().map(String::as_str).collect::<BTreeSet<_>>();
     let expected = expected.iter().copied().collect::<BTreeSet<_>>();
     if actual != expected {
+        return Err(contract(format!("{name} has unknown or missing fields")));
+    }
+    Ok(())
+}
+
+/// Every required field, plus a closed list of optional additions.
+fn optional_fields(
+    map: &Map<String, Value>,
+    required: &[&str],
+    optional: &[&str],
+    name: &str,
+) -> Result<()> {
+    let actual = map.keys().map(String::as_str).collect::<BTreeSet<_>>();
+    let allowed = required
+        .iter()
+        .chain(optional)
+        .copied()
+        .collect::<BTreeSet<_>>();
+    if !actual.is_subset(&allowed) || !required.iter().all(|field| map.contains_key(*field)) {
         return Err(contract(format!("{name} has unknown or missing fields")));
     }
     Ok(())
@@ -526,6 +627,168 @@ fn validate_lesson(value: &Value, name: &str) -> Result<Value> {
     Ok(Value::Object(normalized))
 }
 
+/// Structural validation of one lesson coverage claim.
+///
+/// The claim is bound to the exact lesson version and scope it covers, so a
+/// coverage object cannot be copied between lessons or survive a new version.
+fn validate_coverage(value: &Value, name: &str, lesson: &Value, scope: &Value) -> Result<Value> {
+    let coverage = object(value, name)?;
+    exact_fields(coverage, COVERAGE_FIELDS, name)?;
+    let kind = text(&coverage["kind"], &format!("{name}.kind"), MAX_TEXT_CHARS)?;
+    if !COVERAGE_KINDS.contains(&kind.as_str()) {
+        return Err(contract(format!(
+            "{name}.kind must be test, enforced_environment or understood_instruction"
+        )));
+    }
+    let lesson_version = text(
+        &coverage["lesson_version"],
+        &format!("{name}.lesson_version"),
+        MAX_TEXT_CHARS,
+    )?;
+    if lesson["version"] != Value::String(lesson_version.clone()) {
+        return Err(contract(format!(
+            "{name}.lesson_version does not bind this lesson version"
+        )));
+    }
+    let scope_digest = digest_text(&coverage["scope_digest"], &format!("{name}.scope_digest"))?;
+    if scope_digest != brief::digest(scope)? {
+        return Err(contract(format!(
+            "{name}.scope_digest does not bind this lesson scope"
+        )));
+    }
+    Ok(json!({
+        "kind": kind,
+        "lesson_version": lesson_version,
+        "scope_digest": scope_digest,
+        "input_digest": digest_text(&coverage["input_digest"], &format!("{name}.input_digest"))?,
+        "source_epoch": text(&coverage["source_epoch"], &format!("{name}.source_epoch"), MAX_TEXT_CHARS)?,
+        "oracle": text(&coverage["oracle"], &format!("{name}.oracle"), MAX_TEXT_CHARS)?,
+        "evidence_digest": digest_text(&coverage["evidence_digest"], &format!("{name}.evidence_digest"))?,
+    }))
+}
+
+/// The input a selection or report is being made for, right now.
+///
+/// Coverage is only credible against this: the relevant source/context digest
+/// of the packet being prepared, separately from the toolchain it runs under.
+#[derive(Clone, Copy, Debug, Default)]
+struct CurrentInput<'a> {
+    context_digest: Option<&'a str>,
+    source_epoch: Option<&'a str>,
+    toolchain_epoch: Option<&'a str>,
+}
+
+fn current_input(request: &Value) -> CurrentInput<'_> {
+    let field = |name: &str| {
+        request
+            .get(name)
+            .and_then(Value::as_str)
+            .filter(|value| !value.trim().is_empty())
+    };
+    CurrentInput {
+        context_digest: field("context_digest"),
+        source_epoch: field("source_epoch"),
+        toolchain_epoch: field("toolchain_epoch"),
+    }
+}
+
+/// Why a coverage claim holds, or does not hold, for the current input.
+///
+/// A historical passing gate is not coverage of today's packet. The claim must
+/// name the same relevant source/context digest and toolchain epoch as the
+/// request being prepared, and the ledger record it points at must carry that
+/// same input and the named oracle. Anything else falls back to instruction.
+fn coverage_binding_state(
+    entry: &Value,
+    records: &BTreeMap<String, Value>,
+    current: CurrentInput<'_>,
+) -> &'static str {
+    let Some(coverage) = entry.get("coverage").and_then(Value::as_object) else {
+        return "not_declared";
+    };
+    let scope = &entry["scope"];
+    let evidence_digest = coverage["evidence_digest"].as_str().unwrap_or_default();
+    let input_digest = coverage["input_digest"].as_str().unwrap_or_default();
+    let source_epoch = coverage["source_epoch"].as_str().unwrap_or_default();
+    let oracle = coverage["oracle"].as_str().unwrap_or_default();
+    // Without a current input identity nothing can be compared, so nothing is
+    // covered. The lesson travels as instruction text instead.
+    let (Some(current_digest), Some(current_epoch)) =
+        (current.context_digest, current.source_epoch)
+    else {
+        return "unbound_input";
+    };
+    if input_digest != current_digest || source_epoch != current_epoch {
+        return "stale_input";
+    }
+    let bound = |event: &Value| {
+        event_matches_scope(event, scope)
+            && event["context_digest"] == input_digest
+            && event["source_epoch"] == source_epoch
+            && event.get("toolchain_epoch").and_then(Value::as_str) == current.toolchain_epoch
+    };
+    match coverage["kind"].as_str() {
+        // The named gate of a real recorded attempt on this exact input.
+        Some("test") => match records.get(evidence_digest).filter(|event| bound(event)) {
+            None => "evidence_missing",
+            Some(event) if event["gate_covered"] == true && event["gate_name"] == oracle => {
+                "verified"
+            }
+            Some(_) => "oracle_mismatch",
+        },
+        // A deterministic counter-probe: the environment refuses the mistake.
+        Some("enforced_environment") => {
+            match records.get(evidence_digest).filter(|event| bound(event)) {
+                None => "evidence_missing",
+                Some(event) if event["security_lesson"]["counter_probe"] == oracle => "verified",
+                Some(_) => "oracle_mismatch",
+            }
+        }
+        // Accepted understanding, not a claim that an instruction was read.
+        Some("understood_instruction") => {
+            let candidates = records
+                .values()
+                .filter(|event| bound(event))
+                .filter(|event| event["understanding"]["final_receipt_digest"] == evidence_digest)
+                .collect::<Vec<_>>();
+            if candidates.is_empty() {
+                return "evidence_missing";
+            }
+            if candidates.iter().any(|event| {
+                event["understanding"]["final_receipt_digest"] == oracle
+                    && event["understanding"]["sol_verdict"] == "accept"
+                    && event["understanding"]["initial_status"] == "aligned"
+            }) {
+                "verified"
+            } else {
+                "oracle_mismatch"
+            }
+        }
+        _ => "not_declared",
+    }
+}
+
+/// Does the coverage claim hold for the input being prepared right now?
+fn coverage_evidence_verified(
+    entry: &Value,
+    records: &BTreeMap<String, Value>,
+    current: CurrentInput<'_>,
+) -> bool {
+    coverage_binding_state(entry, records, current) == "verified"
+}
+
+/// Machine-checked coverage is the only kind that costs no prompt bytes.
+fn machine_covered(
+    entry: &Value,
+    records: &BTreeMap<String, Value>,
+    current: CurrentInput<'_>,
+) -> bool {
+    matches!(
+        entry["coverage"]["kind"].as_str(),
+        Some("test" | "enforced_environment")
+    ) && coverage_evidence_verified(entry, records, current)
+}
+
 fn validate_scope(value: &Value, name: &str) -> Result<Value> {
     let scope = object(value, name)?;
     let allowed = SCOPE_FIELDS.iter().copied().collect::<BTreeSet<_>>();
@@ -554,6 +817,11 @@ fn validate_request(value: &Value) -> Result<Value> {
     let request = object(value, "selection request")?;
     let mut allowed = SCOPE_FIELDS.iter().copied().collect::<BTreeSet<_>>();
     allowed.insert("schema_version");
+    // The relevant source/context snapshot of the packet being prepared. It is
+    // optional so older requests stay readable, but without it no lesson can be
+    // machine-covered: coverage has nothing current to bind to.
+    allowed.insert("context_digest");
+    allowed.insert("source_epoch");
     let actual = request.keys().map(String::as_str).collect::<BTreeSet<_>>();
     if !actual.is_subset(&allowed)
         || !REQUEST_REQUIRED
@@ -567,6 +835,18 @@ fn validate_request(value: &Value) -> Result<Value> {
     }
     let mut normalized = Map::new();
     normalized.insert("schema_version".to_owned(), json!(1));
+    if let Some(value) = request.get("source_epoch") {
+        normalized.insert(
+            "source_epoch".to_owned(),
+            Value::String(text(value, "request.source_epoch", MAX_TEXT_CHARS)?),
+        );
+    }
+    if let Some(value) = request.get("context_digest") {
+        normalized.insert(
+            "context_digest".to_owned(),
+            Value::String(digest_text(value, "request.context_digest")?),
+        );
+    }
     for field in SCOPE_FIELDS {
         if let Some(value) = request.get(*field) {
             normalized.insert(
@@ -758,6 +1038,9 @@ fn validate_event(value: &Value, allow_lesson_application: bool) -> Result<Value
     }
     let mut normalized = normalize_strings(value, "event")?;
     let map = normalized.as_object_mut().expect("validated object");
+    if let Some(value) = map.get("source_epoch") {
+        text(value, "event.source_epoch", MAX_TEXT_CHARS)?;
+    }
     map.insert(
         "ts".to_owned(),
         Value::String(timestamp_text(&map["ts"], "event.ts")?),
@@ -909,6 +1192,35 @@ fn validate_event(value: &Value, allow_lesson_application: bool) -> Result<Value
                     Value::Number(Number::from_f64(number).expect("finite")),
                 );
             }
+        }
+        for field in UTILIZATION_FIELDS {
+            if let Some(percent) = normalized_cost.get(*field).and_then(Value::as_f64)
+                && percent > 100.0
+            {
+                return Err(contract(format!(
+                    "{field} is a percentage between 0 and 100"
+                )));
+            }
+        }
+        // The two names mean the same observation, so recording both would
+        // invite adding one account reading to another.
+        if UTILIZATION_FIELDS
+            .iter()
+            .all(|field| normalized_cost.contains_key(*field))
+        {
+            return Err(contract(
+                "event.cost records the preflight account utilization once, not under both names",
+            ));
+        }
+        // The legacy field never said whether it was billed or estimated, so it
+        // cannot stand next to the classified fields without double counting.
+        if normalized_cost.contains_key("provider_cost_usd")
+            && (normalized_cost.contains_key("observed_api_charge_usd")
+                || normalized_cost.contains_key("list_price_estimate_usd"))
+        {
+            return Err(contract(
+                "event.cost cannot mix the unclassified provider_cost_usd with observed_api_charge_usd or list_price_estimate_usd",
+            ));
         }
         if normalized_cost.is_empty() {
             map.remove("cost");
@@ -1090,23 +1402,7 @@ fn read_registry(raw: Option<&[u8]>, now: &str) -> Result<Value> {
     for (index, entry) in lessons.iter().enumerate() {
         let prefix = format!("registry.lessons[{index}]");
         let entry = object(entry, &prefix)?;
-        exact_fields(
-            entry,
-            &[
-                "lesson_id",
-                "status",
-                "lesson",
-                "scope",
-                "evidence_handles",
-                "activated_at",
-                "activated_by",
-                "expires_at",
-                "decision_reason",
-                "deactivated_at",
-                "deactivate_reason",
-            ],
-            &prefix,
-        )?;
+        optional_fields(entry, REGISTRY_ENTRY_FIELDS, &["coverage"], &prefix)?;
         let id = lesson_id(&entry["lesson_id"], &format!("{prefix}.lesson_id"))?;
         if !seen.insert(id.clone()) {
             return Err(contract(format!("duplicate lesson_id: {id}")));
@@ -1159,11 +1455,13 @@ fn read_registry(raw: Option<&[u8]>, now: &str) -> Result<Value> {
                 )?),
             )
         };
-        normalized.push(json!({
+        let lesson = validate_lesson(&entry["lesson"], &format!("{prefix}.lesson"))?;
+        let scope = validate_scope(&entry["scope"], &format!("{prefix}.scope"))?;
+        let mut normalized_entry = json!({
             "lesson_id": id,
             "status": status,
-            "lesson": validate_lesson(&entry["lesson"], &format!("{prefix}.lesson"))?,
-            "scope": validate_scope(&entry["scope"], &format!("{prefix}.scope"))?,
+            "lesson": lesson,
+            "scope": scope,
             "evidence_handles": handles,
             "activated_at": activated_at,
             "activated_by": "sol",
@@ -1171,7 +1469,20 @@ fn read_registry(raw: Option<&[u8]>, now: &str) -> Result<Value> {
             "decision_reason": text(&entry["decision_reason"], &format!("{prefix}.decision_reason"), MAX_TEXT_CHARS)?,
             "deactivated_at": deactivated_at,
             "deactivate_reason": deactivate_reason,
-        }));
+        });
+        if let Some(coverage) = entry.get("coverage") {
+            let coverage = validate_coverage(
+                coverage,
+                &format!("{prefix}.coverage"),
+                &normalized_entry["lesson"],
+                &normalized_entry["scope"],
+            )?;
+            normalized_entry
+                .as_object_mut()
+                .expect("entry object")
+                .insert("coverage".to_owned(), coverage);
+        }
+        normalized.push(normalized_entry);
     }
     let latest = normalized
         .iter()
@@ -1284,7 +1595,12 @@ fn selection_entry(entry: &Value) -> Value {
     })
 }
 
-fn selection_receipt(registry: &Value, request: &Value, now: &str) -> Result<Value> {
+fn selection_receipt(
+    registry: &Value,
+    records: &BTreeMap<String, Value>,
+    request: &Value,
+    now: &str,
+) -> Result<Value> {
     let now_dt = parse_timestamp(now)?;
     let mut applicable = Vec::new();
     let mut excluded = Vec::new();
@@ -1319,28 +1635,68 @@ fn selection_receipt(registry: &Value, request: &Value, now: &str) -> Result<Val
             .cmp(&right["lesson_id"].as_str())
             .then_with(|| left["reason"].as_str().cmp(&right["reason"].as_str()))
     });
-    let blocked = applicable.len() > MAX_SELECTED_LESSONS;
+    // Every applicable lesson is classified. A machine-checked lesson is
+    // honoured without prompt text; everything else must travel as instruction
+    // text and is therefore counted against the finite budget.
+    let current = current_input(request);
+    let mut coverage = Vec::with_capacity(applicable.len());
+    let mut instruction = Vec::new();
+    for entry in &applicable {
+        let reason = coverage_binding_state(entry, records, current);
+        let verified = reason == "verified";
+        let covered = machine_covered(entry, records, current);
+        coverage.push(json!({
+            "lesson_id": entry["lesson_id"],
+            "version": entry["lesson"]["version"],
+            "declared_kind": entry["coverage"]["kind"].as_str().unwrap_or("none"),
+            "evidence_verified": verified,
+            "reason": reason,
+            "state": if covered { "machine_covered" } else { "instruction_required" },
+        }));
+        if !covered {
+            instruction.push(entry.clone());
+        }
+    }
+    let instruction_lessons = instruction
+        .iter()
+        .map(|entry| entry["lesson"].clone())
+        .collect::<Vec<_>>();
+    let required_bytes = brief::canonical_json(&Value::Array(instruction_lessons.clone()))?.len();
+    let over_capacity = instruction.len() > MAX_SELECTED_LESSONS;
+    let over_budget = required_bytes > LESSON_CONTEXT_BUDGET_BYTES;
+    let blocked = over_capacity || over_budget;
     let included = if blocked {
         &[][..]
     } else {
-        applicable.as_slice()
+        instruction.as_slice()
     };
     let request_digest = brief::digest(request)?;
     let mut result = json!({
-        "schema_version": 2,
+        "schema_version": 3,
         "status": if blocked { "blocked" } else { "ready" },
         "now": now,
         "request": request,
         "request_digest": request_digest,
         "candidate_lessons": included.iter().map(|entry| entry["lesson"].clone()).collect::<Vec<_>>(),
         "applicable": applicable.iter().map(selection_entry).collect::<Vec<_>>(),
+        "coverage": coverage,
         "selected": included.iter().map(selection_entry).collect::<Vec<_>>(),
         "excluded": excluded,
+        "context_budget": {
+            "limit_bytes": LESSON_CONTEXT_BUDGET_BYTES,
+            "required_bytes": required_bytes,
+            "used_bytes": if blocked { 0 } else { required_bytes },
+            "instruction_lessons": instruction.len(),
+            "limit_lessons": MAX_SELECTED_LESSONS,
+        },
         "blocking": if blocked {
             json!({
-                "reason": "lesson_capacity_conflict",
+                "reason": if over_capacity { "lesson_capacity_conflict" } else { "lesson_context_budget_conflict" },
                 "applicable_count": applicable.len(),
+                "instruction_count": instruction.len(),
                 "limit": MAX_SELECTED_LESSONS,
+                "budget_bytes": LESSON_CONTEXT_BUDGET_BYTES,
+                "required_bytes": required_bytes,
             })
         } else {
             Value::Null
@@ -1391,6 +1747,7 @@ fn evaluate_report(
     now: &str,
 ) -> Result<Value> {
     let now_dt = parse_timestamp(now)?;
+    let report_input = current_input(request);
     let mut reports = Vec::new();
     for entry in registry["lessons"].as_array().expect("validated") {
         let scope = entry["scope"].as_object().expect("validated");
@@ -1509,6 +1866,12 @@ fn evaluate_report(
             "scope_mismatches": mismatches,
             "stale": !stale_reasons.is_empty(),
             "stale_reasons": stale_reasons,
+            "coverage": {
+                "declared_kind": entry["coverage"]["kind"].as_str().unwrap_or("none"),
+                "evidence_verified": coverage_evidence_verified(entry, records, report_input),
+                "binding_state": coverage_binding_state(entry, records, report_input),
+                "costs_prompt_bytes": !machine_covered(entry, records, report_input),
+            },
             "applied_distinct_attempts": identities.len(),
             "outcomes_with_lesson": outcomes,
             "outcomes_without_lesson": without_outcomes,

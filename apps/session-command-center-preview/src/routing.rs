@@ -1,11 +1,21 @@
-//! Pure, provider-neutral route fallback policy.
+//! Pure route selection and fallback policy.
 //!
-//! The policy evaluates an already-recorded failure.  It never launches a
-//! model, consumes credentials, or authorizes automatic replay.
+//! Two policies live here and neither one launches a model, consumes
+//! credentials, or authorizes automatic replay:
+//!
+//! * [`select`] chooses the exact quality-appropriate identity for a fresh unit
+//!   of work.  It is the only place that decides which model and reasoning
+//!   effort a work class deserves, and it never trades quality for price.
+//! * [`decide`] evaluates an already-recorded failure and may propose one
+//!   single-axis fallback inside a declared group.
+//!
+//! Both policies refuse a retired identity for a new attempt.  Historical
+//! records keep parsing, but no retired family is dispatchable again.
 
 use std::collections::{BTreeMap, BTreeSet};
 
 use chrono::{DateTime, Utc};
+use serde::Serialize;
 use serde_json::{Map, Value, json};
 use thiserror::Error;
 
@@ -18,6 +28,320 @@ pub type Result<T> = std::result::Result<T, RoutingError>;
 fn error(message: impl Into<String>) -> RoutingError {
     RoutingError(message.into())
 }
+
+// ---------------------------------------------------------------------------
+// Exact selection policy
+// ---------------------------------------------------------------------------
+
+/// Root orchestrates and accepts on this exact identity.
+pub const ROOT_MODEL: &str = "gpt-6-astra";
+pub const ROOT_REASONING: &str = "high";
+/// Substantive delegated work.
+pub const OPUS_MODEL: &str = "claude-opus-5";
+pub const OPUS_SUBSTANTIVE_REASONING: &str = "high";
+/// Money, recovery and complex code.  This effort is never reduced for price.
+pub const OPUS_CONSEQUENTIAL_REASONING: &str = "xhigh";
+/// The two cheap identities.  `max` is explicit and applies only to them.
+pub const LUNA_ROUTE_ID: &str = "codex-luna-max";
+pub const LUNA_MODEL: &str = "gpt-5.6-luna";
+pub const EXACT_BETA_ROUTE_ID: &str = "dsh-flash-beta-native";
+pub const EXACT_BETA_MODEL: &str = "deepseek-v4.1-flash-expires-on-0910";
+pub const CHEAP_REASONING: &str = "max";
+
+/// Exactly the cheap identities a simple objectively checked packet may use.
+/// A cheap offer that does not match one of these pairs is not dispatchable.
+pub const CHEAP_ROUTE_IDENTITIES: [(&str, &str); 2] = [
+    (LUNA_ROUTE_ID, LUNA_MODEL),
+    (EXACT_BETA_ROUTE_ID, EXACT_BETA_MODEL),
+];
+
+/// Model families that stay readable in historical records but are refused for
+/// any new dispatch.
+pub fn retired_model_identity(model: &str) -> Option<&'static str> {
+    if model.contains("ox-alpha") {
+        Some("ox_alpha_family_is_retired")
+    } else if model.starts_with("deepseek-v4-") {
+        // The exact beta is `deepseek-v4.1-...` and is deliberately not matched.
+        Some("deepseek_v4_generation_is_retired")
+    } else {
+        None
+    }
+}
+
+/// Fail closed for a new dispatch that names a retired identity.
+pub fn assert_dispatchable_model(model: &str) -> Result<()> {
+    match retired_model_identity(model) {
+        Some(reason) => Err(error(format!(
+            "model {model} is not dispatchable: {reason}"
+        ))),
+        None => Ok(()),
+    }
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum WorkClass {
+    /// Planning, decomposition, integration and acceptance.
+    Orchestration,
+    /// Substantial delegated implementation or analysis.
+    Substantive,
+    /// Money, pricing, billing or trading consequences.
+    Financial,
+    /// Recovery from a failed, ambiguous or partially applied effect.
+    Recovery,
+    /// Complex code whose defects are expensive to detect.
+    ComplexCode,
+    /// Deterministic work a program performs without a model.
+    Mechanical,
+    /// Small work whose result is objectively checkable by the caller.
+    SimpleChecked,
+}
+
+impl WorkClass {
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Orchestration => "orchestration",
+            Self::Substantive => "substantive",
+            Self::Financial => "financial",
+            Self::Recovery => "recovery",
+            Self::ComplexCode => "complex_code",
+            Self::Mechanical => "mechanical",
+            Self::SimpleChecked => "simple_checked",
+        }
+    }
+
+    /// Parse the exact class name.  There is no default and no catch-all.
+    pub fn parse(value: &str) -> Result<Self> {
+        match value {
+            "orchestration" => Ok(Self::Orchestration),
+            "substantive" => Ok(Self::Substantive),
+            "financial" => Ok(Self::Financial),
+            "recovery" => Ok(Self::Recovery),
+            "complex_code" => Ok(Self::ComplexCode),
+            "mechanical" => Ok(Self::Mechanical),
+            "simple_checked" => Ok(Self::SimpleChecked),
+            other => Err(error(format!("unsupported work class: {other}"))),
+        }
+    }
+
+    /// Classes whose quality must never be lowered to reach a lower price.
+    pub const fn is_consequential(self) -> bool {
+        matches!(self, Self::Financial | Self::Recovery | Self::ComplexCode)
+    }
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Executor {
+    /// Root itself, on the acceptance identity.
+    Root,
+    /// Deterministic Rust in this repository, with no model call.
+    RootRust,
+    /// A delegated Opus Worker.
+    Opus,
+    /// The qualified read-only Codex Luna Worker.
+    Luna,
+    /// The exact DeepSeek beta Flash identity.
+    ExactBetaFlash,
+}
+
+impl Executor {
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Root => "root",
+            Self::RootRust => "root-rust",
+            Self::Opus => "opus",
+            Self::Luna => "luna",
+            Self::ExactBetaFlash => "exact-beta-flash",
+        }
+    }
+}
+
+/// The quality level the selection must not fall below.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum QualityFloor {
+    Orchestration,
+    Consequential,
+    Substantive,
+    Mechanical,
+    SimpleChecked,
+}
+
+/// A cheap candidate produced by a provider-specific admission policy.
+///
+/// The selection policy never computes a price by itself.  It consumes an
+/// already-explained offer and records why the offer was or was not used.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+pub struct CheapRouteOffer {
+    pub route_id: String,
+    pub model: String,
+    pub reasoning: String,
+    pub preferred: bool,
+    pub reason: String,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+pub struct SelectionRequest {
+    pub work_class: WorkClass,
+    pub cheap_route: Option<CheapRouteOffer>,
+    /// Peer review is added only for a stated, untested threat.
+    pub stated_untested_threat: bool,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+pub struct RejectedCandidate {
+    pub route_id: String,
+    pub model: String,
+    pub reason: String,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+pub struct Selection {
+    pub work_class: WorkClass,
+    pub executor: Executor,
+    pub route_id: Option<String>,
+    pub model: Option<String>,
+    pub reasoning: Option<String>,
+    pub quality_floor: QualityFloor,
+    pub peer_review_required: bool,
+    pub reason: &'static str,
+    pub rejected: Vec<RejectedCandidate>,
+}
+
+/// Choose the exact identity for one fresh unit of work.
+///
+/// Inputs: a work class, an optional already-explained cheap offer and whether
+/// the packet states an untested threat.  Output: one exact identity with a
+/// machine-readable reason.  Invariant: a consequential class always resolves
+/// to Opus at `xhigh`, whatever the cheap offer says.  Error mode: an offer
+/// that is not one of [`CHEAP_ROUTE_IDENTITIES`] at `max` is recorded as
+/// rejected and the qualified Luna route is used instead.
+pub fn select(request: &SelectionRequest) -> Selection {
+    let peer_review_required = request.stated_untested_threat;
+    let mut rejected = Vec::new();
+    if let Some(offer) = &request.cheap_route
+        && !matches!(request.work_class, WorkClass::SimpleChecked)
+    {
+        rejected.push(RejectedCandidate {
+            route_id: offer.route_id.clone(),
+            model: offer.model.clone(),
+            reason: if request.work_class.is_consequential() {
+                "financial_quality_is_never_lowered_for_price".to_owned()
+            } else {
+                "work_class_is_not_objectively_checkable".to_owned()
+            },
+        });
+    }
+    let (executor, route_id, model, reasoning, quality_floor, reason) = match request.work_class {
+        WorkClass::Orchestration => (
+            Executor::Root,
+            None,
+            Some(ROOT_MODEL),
+            Some(ROOT_REASONING),
+            QualityFloor::Orchestration,
+            "root_owns_orchestration_and_acceptance",
+        ),
+        WorkClass::Substantive => (
+            Executor::Opus,
+            None,
+            Some(OPUS_MODEL),
+            Some(OPUS_SUBSTANTIVE_REASONING),
+            QualityFloor::Substantive,
+            "substantive_work_uses_opus_high",
+        ),
+        WorkClass::Financial | WorkClass::Recovery | WorkClass::ComplexCode => (
+            Executor::Opus,
+            None,
+            Some(OPUS_MODEL),
+            Some(OPUS_CONSEQUENTIAL_REASONING),
+            QualityFloor::Consequential,
+            "money_recovery_and_complex_code_use_opus_xhigh",
+        ),
+        WorkClass::Mechanical => (
+            Executor::RootRust,
+            None,
+            None,
+            None,
+            QualityFloor::Mechanical,
+            "mechanical_work_runs_as_deterministic_rust",
+        ),
+        WorkClass::SimpleChecked => {
+            let cheap = cheap_selection(request.cheap_route.as_ref(), &mut rejected);
+            (
+                cheap.0,
+                Some(cheap.1),
+                Some(cheap.2),
+                Some(CHEAP_REASONING),
+                QualityFloor::SimpleChecked,
+                cheap.3,
+            )
+        }
+    };
+    Selection {
+        work_class: request.work_class,
+        executor,
+        route_id: route_id.map(str::to_owned),
+        model: model.map(str::to_owned),
+        reasoning: reasoning.map(str::to_owned),
+        quality_floor,
+        peer_review_required,
+        reason,
+        rejected,
+    }
+}
+
+/// Resolve the cheap branch: the exact beta only with a preferred and exactly
+/// matching offer, qualified Luna in every other case.
+fn cheap_selection(
+    offer: Option<&CheapRouteOffer>,
+    rejected: &mut Vec<RejectedCandidate>,
+) -> (Executor, &'static str, &'static str, &'static str) {
+    let luna = (
+        Executor::Luna,
+        LUNA_ROUTE_ID,
+        LUNA_MODEL,
+        "qualified_luna_is_the_cheap_default",
+    );
+    let Some(offer) = offer else {
+        return luna;
+    };
+    if !offer.preferred {
+        rejected.push(RejectedCandidate {
+            route_id: offer.route_id.clone(),
+            model: offer.model.clone(),
+            reason: offer.reason.clone(),
+        });
+        return luna;
+    }
+    let exact = CHEAP_ROUTE_IDENTITIES
+        .iter()
+        .any(|(route_id, model)| *route_id == offer.route_id && *model == offer.model);
+    if !exact
+        || offer.reasoning != CHEAP_REASONING
+        || retired_model_identity(&offer.model).is_some()
+    {
+        rejected.push(RejectedCandidate {
+            route_id: offer.route_id.clone(),
+            model: offer.model.clone(),
+            reason: "cheap_route_identity_is_not_exact".to_owned(),
+        });
+        return luna;
+    }
+    if offer.route_id == LUNA_ROUTE_ID {
+        return luna;
+    }
+    (
+        Executor::ExactBetaFlash,
+        EXACT_BETA_ROUTE_ID,
+        EXACT_BETA_MODEL,
+        "exact_beta_evidence_and_qualified_harness",
+    )
+}
+
+// ---------------------------------------------------------------------------
+// Recorded-failure fallback policy
+// ---------------------------------------------------------------------------
 
 fn object<'a>(value: &'a Value, label: &str) -> Result<&'a Map<String, Value>> {
     value
@@ -70,6 +394,8 @@ fn time(value: &Value, label: &str) -> Result<DateTime<Utc>> {
 struct Group<'a> {
     routes: &'a Map<String, Value>,
     route_ids: Vec<String>,
+    /// Resolved model identity per route, used to refuse a retired family.
+    models: BTreeMap<String, String>,
     axes: Vec<String>,
     preference: Vec<String>,
     threshold: u64,
@@ -91,6 +417,10 @@ fn group<'a>(manifest: &'a Value, group_id: &str) -> Result<Group<'a>> {
         .get("routes")
         .and_then(Value::as_object)
         .ok_or_else(|| error(format!("unknown fallback group or routes: {group_id}")))?;
+    let targets = manifest
+        .get("modelTargets")
+        .and_then(Value::as_object)
+        .ok_or_else(|| error("manifest modelTargets are missing"))?;
     exact(
         group,
         &[
@@ -133,6 +463,7 @@ fn group<'a>(manifest: &'a Value, group_id: &str) -> Result<Group<'a>> {
         .ok_or_else(|| error("canaryFreshnessSeconds must be positive"))?;
     let canaries = list("requiredCanaries", 1, "requiredCanaries")?;
     let mut coordinates = BTreeSet::new();
+    let mut models = BTreeMap::new();
     for route_id in &route_ids {
         let route = routes
             .get(route_id)
@@ -175,10 +506,18 @@ fn group<'a>(manifest: &'a Value, group_id: &str) -> Result<Group<'a>> {
         ) {
             return Err(error(format!("route {route_id} has an invalid status")));
         }
+        let target_id = text(&route["modelTargetId"], &format!("route {route_id} target"))?;
+        let model = targets
+            .get(&target_id)
+            .and_then(|target| target.get("model"))
+            .and_then(Value::as_str)
+            .ok_or_else(|| error(format!("route {route_id} has an unresolved model target")))?;
+        models.insert(route_id.clone(), model.to_owned());
     }
     Ok(Group {
         routes,
         route_ids,
+        models,
         axes,
         preference,
         threshold,
@@ -336,6 +675,14 @@ pub fn decide(manifest: &Value, request: &Value) -> Result<Value> {
         return Err(error(
             "attempted routes must have been proven before dispatch",
         ));
+    }
+    if let Some(route_id) = attempted
+        .iter()
+        .find(|route_id| retired_model_identity(&group.models[*route_id]).is_some())
+    {
+        return Err(error(format!(
+            "attempted route {route_id} uses a retired model identity"
+        )));
     }
     for pair in attempted.windows(2) {
         let delta = axis_delta(
@@ -524,6 +871,8 @@ pub fn decide(manifest: &Value, request: &Value) -> Result<Value> {
             (false, "route_not_proven")
         } else if candidate.get("selectionEnabled").and_then(Value::as_bool) == Some(false) {
             (false, "route_disabled")
+        } else if retired_model_identity(&group.models[route_id]).is_some() {
+            (false, "retired_model_identity")
         } else {
             normalized_health[route_id]
         };

@@ -1,29 +1,40 @@
-# Orch
+# Scalens
+
+**Root** — роль единственного корневого оркестратора и владельца приёмки.
+Её выполняет выбранная в хосте **Астра (`gpt-6-astra`)** на `high` или
+**Sol (`gpt-5.6-sol`)**, если хост всё ещё выбирает его. Подробности
+совместимости и старых полей `sol_*` —
+в [IA-0004](docs/product/worker-orchestration-intent-amendment-0004-root-model-compatibility.md).
 
 > Сначала убедиться, что мы строим правильный продукт. Затем отдать его
 > реализацию самым экономичным агентам, которые способны пройти неизменённую
 > планку качества.
 
-**Orch** — оркестрация и приёмка работы агентов: единственный корневой
-оркестратор и владелец финальной приёмки — **Sol (ChatGPT/GPT-5.6)**. Основной
-текущий Worker — Luna/max через Codex CLI; второй — Flash/max через DeepSeek
-Harness; Muse/xhigh через OpenCode Zen разрешён только для явно публичных
-данных. Управляющий контур продукта теперь собран в одном Rust-бинарнике
-`apps/session-command-center-preview/target/release/orch`. Модели, harness'ы и
+**Scalens** — оркестрация и приёмка работы агентов: единственный корневой
+оркестратор и владелец финальной приёмки — **Root**. Маршрут выбирается по
+классу работы. Обычную содержательную реализацию ведёт exact Opus 5 на `high`;
+финансовые задачи, восстановление и сложный код — тот же Opus на `xhigh`;
+`max` включается только по явному запросу пользователя и никогда не
+повышается автоматически. Дешёвую объективно проверяемую работу по замыслу
+берёт квалифицированный exact beta Flash/max в подтверждённо дешёвые часы и
+Luna/max в дорогие или неизвестные; Muse/xhigh через OpenCode Zen
+разрешён только для явно публичных данных. Управляющий контур продукта собран
+в одном Rust-бинарнике
+`apps/session-command-center-preview/target/release/scalens`. Модели, harness'ы и
 внешние CLI (командные программы) остаются сменными адаптерами, а не
 семантическими ролями, зашитыми навсегда.
 
-Этот репозиторий содержит реализованные адаптеры **DeepSeek Harness** и
-**Delegate Opus** — последний остаётся опциональным адаптером совместимости
-для ограниченных planning/challenge-вызовов exact `claude-opus-5` через
-Claude.ai Max. Оба адаптера вызываются Rust-контроллерами; сам Rust-контур
-проверяет их входы, границы и receipts (квитанции с доказательствами). Его
-синхронный вызов работает, но H00 durable-job transport ещё не доказан.
+Этот репозиторий содержит реализованные адаптеры **DeepSeek Harness** и мост к
+подписке Opus; имя **Delegate Opus** сохранено за legacy-адаптером
+совместимости. Оба адаптера вызываются Rust-контроллерами; сам Rust-контур
+проверяет их входы, границы и receipts (квитанции с доказательствами).
+Ограниченные вызовы и локальные durable-задания с устойчивым `job_id`
+работают, но более широкие полномочия H00/H1 из этого не следуют.
 Рядом лежит проектирование следующего продукта — **Worker Orchestration**.
 Это связанные, но разные вещи.
 
 Отдельного «обычного нового Delegate Opus» нет: имя относится к legacy
-compatibility adapter. Основной текущий продуктовый маршрут — Orch с Sol и
+compatibility adapter. Основной текущий продуктовый маршрут — Scalens с Root и
 versioned Worker policy; будущая Worker Orchestration platform описана ниже и не
 получает authority legacy bridge автоматически.
 
@@ -39,7 +50,7 @@ Worker Orchestration помогает человеку и сильной мод�
 **какой продукт нужен на самом деле**, а уже затем писать код. Система переводит
 существенные решения из технических терминов в наблюдаемые последствия,
 показывает контрастные жизненные сценарии и не принимает одинокое «да» за
-понимание. После содержательного согласования **Sol (ChatGPT/GPT-5.6)** владеет
+понимание. После содержательного согласования **Root** владеет
 планом и приёмкой,
 а другие сильные модели предлагают архитектуру и критикуют решения; дешёвые
 агенты со свежим контекстом выполняют
@@ -50,18 +61,18 @@ Worker Orchestration помогает человеку и сильной мод�
 который прошёл заранее зафиксированную планку качества.
 
 Перед широким H1 **P00 Proof Slice** уже завершён принятым повтором через
-bounded `orch p00`: одна реальная задача
+bounded `scalens p00`: одна реальная задача
 прошла от Product Alignment и безопасной отдельной копии source до Worker
-Understanding, проверок, дешёвой независимой критики, Sol acceptance,
+Understanding, проверок, дешёвой независимой критики, Root acceptance,
 проверенного локального commit и Closure. P00 не выполняет push/PR/merge/deploy
 и не сокращает H1. Внутри route может быть N временных coordinator/Worker
-уровней, но Sol остаётся root/final authority, а каждый уровень должен окупать
+уровней, но Root остаётся root/final authority, а каждый уровень должен окупать
 полную coordination cost и получать minimum-sufficient context.
-Тонкая Rust-команда `orch p00` теперь делает этот путь повторяемым на уровне
+Тонкая Rust-команда `scalens p00` теперь делает этот путь повторяемым на уровне
 доверенного контура: планирует этапы, создаёт изолированный snapshot, ведёт
-checkpoint/status, проверяет финальные evidence и после Sol acceptance создаёт
+checkpoint/status, проверяет финальные evidence и после Root acceptance создаёт
 только локальный commit и Closure. Product Alignment, model dispatch, работа
-Worker/Critic и Sol adjudication остаются внешними этапами текущего Orch; один
+Worker/Critic и Root adjudication остаются внешними этапами текущего Scalens; один
 принятый повтор уже создал проверенный локальный commit и Closure без изменения
 основного checkout или remote state. P00 полностью rust_native: его состояние,
 проверки, snapshot и локальная Git-доставка не передаются отдельным скриптам.
@@ -95,7 +106,7 @@ artifacts и closure summaries, а не весь архив разговоров
   систему.
 
 Наш продукт ставит перед техническим планом отдельную границу — **Product
-Alignment**. Sol обязан показать, как он понял продукт: для кого и зачем он
+Alignment**. Root обязан показать, как он понял продукт: для кого и зачем он
 нужен, как поведёт себя в реальных случаях, чего в нём не будет, где возможны
 ошибочные соседние трактовки и что будет считаться готовым результатом.
 
@@ -110,14 +121,14 @@ Alignment**. Sol обязан показать, как он понял прод�
 ```mermaid
 flowchart LR
     P["Локальный project / workstreams / sessions"] --> A["Запрос пользователя"]
-    A --> B["Sol показывает, какой продукт он понял"]
+    A --> B["Root показывает, какой продукт он понял"]
     B --> C{"Пользователь распознал результат и последствия?"}
     C -- "Нет или только «да»" --> B
     C -- "Да, содержательно" --> D["Принятый Product Alignment"]
     D --> E["Сильная модель создаёт Worker-aware план"]
     E --> F["Малые однозначные Work Packets"]
     F --> G["Дешёвые свежие Workers строят и взаимно критикуют"]
-    G --> H["Тесты дают доказательства, Sol принимает либо возвращает работу"]
+    G --> H["Тесты дают доказательства, Root принимает либо возвращает работу"]
     H --> I["Доверенный Git Autopilot доставляет результат и журналирует компенсируемые эффекты"]
     H --> J["Доказательства улучшают планирование, постановку и критику"]
     J --> E
@@ -154,7 +165,7 @@ provider delete блокируется. Ни одна native recursive delete н
 ## «Семь раз отмерь» без семи ритуальных кругов
 
 «Семь раз» здесь означает качество доказательства, а не фиксированное число
-подтверждений. Sol выбирает самый дешёвый достаточный способ убрать опасное
+подтверждений. Root выбирает самый дешёвый достаточный способ убрать опасное
 непонимание:
 
 1. объяснить результат и последствия обычным языком;
@@ -169,20 +180,21 @@ provider delete блокируется. Ни одна native recursive delete н
 
 ## Что происходит после согласования продукта
 
-- **Sol (ChatGPT/GPT-5.6)** остаётся единственным root orchestrator и владельцем
+- **Root** остаётся единственным root orchestrator и владельцем
   плана, приёмки, интеграции и изменения живой политики.
-- Дополнительные сильные модели, включая **Opus**, подключаются там, где
-  гетерогенный взгляд окупает стоимость: архитектура, challenge плана,
-  независимая проверка или редкий сложный разбор. Bounded exact
-  `claude-opus-5` planning/challenge через Claude.ai Max сейчас работает;
-  Delegate Opus остаётся опциональным legacy adapter, а H00 durable
-  disconnect/reconnect transport всё ещё не доказан.
+- Основную содержательную реализацию ведёт изолированный Worker на exact
+  `claude-opus-5` через Claude.ai Max: `high` для обычной работы и `xhigh` для
+  финансов, восстановления и сложного кода. Понимание и исполнение проходят
+  отдельными фазами в одном запечатанном конверте, а долгий вызов
+  восстанавливается по устойчивому `job_id`.
 - Недорогие модели разных производителей получают роли Builder, Critic,
   исследователя фактов или ремонтника по фактической эффективности, а не
-  навсегда. Сегодня Luna/max — основной Worker, Flash/max — второй, а
-  Muse/xhigh — дешёвый третий маршрут только для публичных данных. Завтра
-  доказательства могут изменить этот порядок. Модели и harness'ы — адаптеры,
-  а не навсегда закреплённые семантические роли.
+  навсегда. Замысел дешёвого маршрута — exact beta Flash в подтверждённо
+  дешёвом окне и Luna в дорогом или неизвестном; это решение принимается на
+  каждой отправке, а не «всегда Luna». Сегодня beta отключена для production
+  до чистой квалификации Harness, поэтому дешёвая работа фактически идёт на
+  Luna. Muse/xhigh допускает только публичные данные. Модели и harness'ы —
+  адаптеры, а не навсегда закреплённые семантические роли.
 - Каждый Worker получает один разрешённый Brief, свежий ограниченный контекст,
   изолированное рабочее место и проверку, которую можно выполнить без автора
   задания. Воркер не угадывает приоритет между противоречивыми указаниями.
@@ -190,7 +202,7 @@ provider delete блокируется. Ни одна native recursive delete н
   parent scope, routes, authority и cumulative budget. Родитель передаёт
   Context Capsule, relevant failures и exact evidence handles; важный raw log
   остаётся recoverable, но не загружается целиком на каждый уровень.
-- Работа одного дешёвого провайдера проходит реальную критику другого. Sol
+- Работа одного дешёвого провайдера проходит реальную критику другого. Root
   проверяет и код, и критику, а затем решает, чему действительно стоит учиться.
 - Повторяющиеся доказанные ошибки превращаются не в вечные запреты, а в
   проверяемые гипотезы о лучшей постановке, контексте, маршруте или критике.
@@ -199,6 +211,25 @@ provider delete блокируется. Ни одна native recursive delete н
   идентичность модели и подписки, права, изоляцию, журнал, бюджеты, артефакты,
   проверки и компенсируемые внешние эффекты.
 
+## Общий смысл границ и терминов
+
+Разные производители моделей собираются в одну систему только тогда, когда за
+одинаковыми словами стоят одинаковые наблюдаемые вещи. Поэтому перед
+параллельной работой Root замораживает для каждой реальной границы
+«поставщик — потребитель» её контракт смысла: устойчивый идентификатор и
+отношение, точный читаемый источник с версией, типы входа и выхода с единицами
+измерения и осями идентичности, семантику ошибок, инварианты, различающий
+контрпример и оракул со стороны потребителя. Для двусмысленных терминов
+заводится короткая таблица: термин → точное значение в этом контексте →
+единица или идентичность → источник → частая неверная трактовка.
+
+Совпадение идентификатора или хеша — свидетельство согласованности, но не
+доказательство одинакового смысла. Недостающее решающее значение возвращает
+`needs_context`, а противоречие — `conflict`, и это происходит до исполнения
+затронутого фрагмента, а не после. Для внутренней работы без реальной границы
+контракт не выдумывается. Подробности —
+[boundary and terminology](plugins/scalens/skills/scalens/references/boundary-and-terminology.md).
+
 ## Экономическая цель
 
 Мы не оптимизируем цену одного вызова и не считаем самый сильный ответ всегда
@@ -206,10 +237,17 @@ provider delete блокируется. Ни одна native recursive delete н
 результат, тесты, критика, безопасность и приёмка обязательны. Только варианты с
 одинаковой планкой качества можно сравнивать по полной стоимости:
 
-- работа планеров, Workers, критиков и Sol;
+- работа планеров, Workers, критиков и Root;
 - ожидание, повторы и переделка;
 - вычисления, sandbox и интеграция;
 - дефекты после приёмки, откат и поддержка механизма.
+
+Отчёт о стоимости не смешивает разные величины. Наблюдаемое списание по API,
+доля квоты подписки, токены и кеш, локальная оценка по прайс-листу, задержка,
+число исправлений и усилие Root сообщаются отдельно. Вызов по подписке
+расходует квоту и имеет реальную альтернативную стоимость, но оценка стоимости
+по прайс-листу — это арифметика, а не списание. То, чего никто не измерил,
+записывается как `unknown`, а не как ноль.
 
 Опциональная возможность остаётся в продукте, только если её добавочная польза
 выше полной добавочной стоимости. Поэтому RTK, Graphify, дополнительные
@@ -249,10 +287,10 @@ Modernized PDL Approach for Ada Software Development
 
 | Часть | Статус сегодня | Граница |
 | --- | --- | --- |
-| Orch | Sol (ChatGPT/GPT-5.6) — единственный root orchestrator и владелец финальной приёмки. Manifest назначает Luna/max основным Worker, Flash/max вторым и Muse/xhigh публичным третьим маршрутом. Работают cache-friendly Brief compiler, adaptive UnderstandingReceipt, per-actor AttemptReceipt и namespace-bound `record/select/prepare/settle/evaluate` loop | Это обязательный current skill-протокол, а не Rust scheduler hook. Смена Worker остаётся новым Sol-решением, а не скрытым provider fallback. Запись опыта сама не активирует урок и не меняет routing/policy/prompt; H00 durable transport не доказан |
-| Delegate Opus | Rust/MCP (протокол вызова инструментов) legacy compatibility adapter; bounded exact `claude-opus-5` planning/challenge через Claude.ai Max работает через `orch opus mcp` | H00 durable disconnect/reconnect transport не доказан; bridge не является Worker route и не получает auto-merge/push/PR/deploy authority |
-| Worker route adapters | Живыми canary подтверждены Codex CLI `0.148.0` → `gpt-5.6-luna`/max, DSH RC7 → `deepseek-v4-flash`/max и OpenCode CLI `1.18.23` → Zen `muse-spark-1.2-contributor-free`/xhigh. Все три сохранили exact identity; Flash и Muse доказали последовательные `ponytail`/`orch-worker`. Ox Alpha сохранён только как историческое evidence и отключён для новых задач | Luna остаётся read-only. Flash — плоский Worker без nested delegation. Muse принимает только явно публичные данные: каталог сейчас показывает нулевую цену, но prompts и completions могут обучать будущие модели Meta, а бесплатность не считается вечной. Live calls не повторяются обычным repository gate |
-| Worker Orchestration | Accepted v4 Product Alignment/IA-0001–0003; Session Command Center Preview; один accepted real P00 repeat с проверенным локальным commit и Closure; повторяемая Rust-команда `orch p00`; Understanding/skill preflight, durable OpenCode success, typed incomplete-output и zero-delivery receipts, trusted local Git provenance и guarded offline Critic corpus | Разрешены только bounded P00 proof components. `orch p00` связывает `plan → prepare → status → finalize`, но не выполняет Product Alignment, model dispatch, Worker/Critic work или Sol adjudication. P00 полностью rust_native. H00/H1, полный Git Autopilot, deploy и GEPA promotion не реализованы; P00 не удовлетворяет H00/S00–S10 |
+| Scalens | Root — единственный root orchestrator и владелец финальной приёмки. Manifest назначает основным маршрутом изолированный Opus 5/high, для последствий — Opus 5/xhigh, публичным третьим — Muse/xhigh; дешёвые слоты занимают Luna/max и exact beta Flash/max, а выбор между ними делает admission по подтверждённому ценовому окну на каждой отправке. Работают cache-friendly Brief compiler, adaptive UnderstandingReceipt с запечатанным `accept-understanding`, компилируемые preparation controls по `task_role`, per-actor AttemptReceipt и namespace-bound `record/select/prepare/settle/evaluate` loop | Это обязательный current skill-протокол, а не Rust scheduler hook. Смена Worker остаётся новым Root-решением, а не скрытым provider fallback. Запись опыта сама не активирует урок и не меняет routing/policy/prompt; `max` не повышается автоматически |
+| Мост к подписке Opus (legacy-имя Delegate Opus) | Rust/MCP (протокол вызова инструментов) adapter; bounded exact `claude-opus-5` и локальные durable-задания работают через `scalens opus mcp`, а незакрытые сбои видны через `scalens opus failures` | Локальные durable-задания не доказывают широкий H00/H1 transport; bridge не получает auto-merge/push/PR/deploy authority |
+| Worker route adapters | Живыми canary подтверждены Codex CLI `0.153.4` → `gpt-5.6-luna`/max (read-only и изолированная запись) и OpenCode CLI `1.18.23` → Zen `muse-spark-1.2-contributor-free`/xhigh. Все сохранили exact identity; Muse доказал последовательные `ponytail`/`orch-worker`. Ox Alpha и всё поколение `deepseek-v4-` сохранены только как историческое evidence и отключены для новых задач | Каждая запись Luna дополнительно требует совпадающей exact-cell `WriteQualification` и именованного managed-профиля прав; blanket workspace-write нет. Маршрут exact beta Flash остаётся отключённым до чистой квалификации Harness. Muse принимает только явно публичные данные: каталог сейчас показывает нулевую цену, но prompts и completions могут обучать будущие модели Meta, а бесплатность не считается вечной. Live calls не повторяются обычным repository gate |
+| Worker Orchestration | Accepted v4 Product Alignment/IA-0001–0003; Session Command Center Preview; один accepted real P00 repeat с проверенным локальным commit и Closure; повторяемая Rust-команда `scalens p00`; Understanding/skill preflight, durable OpenCode success, typed incomplete-output и zero-delivery receipts, trusted local Git provenance и guarded offline Critic corpus | Разрешены только bounded P00 proof components. `scalens p00` связывает `plan → prepare → status → finalize`, но не выполняет Product Alignment, model dispatch, Worker/Critic work или Root adjudication. P00 полностью rust_native. H00/H1, полный Git Autopilot, deploy и GEPA promotion не реализованы; P00 не удовлетворяет H00/S00–S10 |
 
 Rust здесь означает весь продуктовый управляющий контур, а не замену каждой
 внешней программе. Для работы он запускает и проверяет сторонние CLI: `git`,
@@ -264,19 +302,19 @@ Claude Code, Codex CLI, OpenCode CLI и DSH Node CLI. Эти программы 
 
 ### Что даёт текущий bounded learning loop
 
-Простыми словами, Orch больше не выбрасывает неудачную делегацию из истории.
+Простыми словами, Scalens больше не выбрасывает неудачную делегацию из истории.
 Пустой ответ, неверный JSON, потерянный обязательный skill и validator rejection
 становятся отклонённой попыткой с receipt, а не «несостоявшимся агентом».
-Перед похожим заданием selector находит все разрешённые Sol Candidate Lessons
+Перед похожим заданием selector находит все разрешённые Root Candidate Lessons
 из точной области задачи. Если их не больше трёх, он включает каждый. Если их
-четыре или больше, `orch learning prepare` возвращает проверяемую
+четыре или больше, `scalens learning prepare` возвращает проверяемую
 `PreparationBlocked`, не создаёт Brief и не запускает Worker. Так ограничение
 контекста больше не заставляет систему молча повторять известную ошибку.
 
-При готовой подготовке `orch learning prepare` связывает selection,
+При готовой подготовке `scalens learning prepare` связывает selection,
 packet, exact route, байты staged `SKILL.md` и принятый UnderstandingReceipt в
 один `PreparedDelegation`; `settle` принимает только совпадающий AttemptReceipt
-и Sol-authored verdict и идемпотентно пишет observation. Список реально
+и Root-authored verdict и идемпотентно пишет observation. Список реально
 применённых lesson ID/version берётся из проверенного `PreparedDelegation`, а
 не из отчёта Worker.
 
@@ -284,8 +322,9 @@ packet, exact route, байты staged `SKILL.md` и принятый Understand
 урок из другого проекта или Harness release не попадёт в Brief, а изменение
 lesson text, route, packet или receipt остановит settlement. После доказанной
 zero-delivery/no-effect ошибки recovery policy может предложить только одну
-следующую доказанную route-комбинацию и не увеличивает бюджет. Сейчас все его
-прежние Ox routes отключены, поэтому Luna/Flash/Muse заново выбирает Sol.
+следующую доказанную route-комбинацию и не увеличивает бюджет. Прежние Ox
+routes и поколение `deepseek-v4-` отключены, поэтому следующий маршрут Root
+выбирает заново среди допущенных.
 Текущий `active` означает лишь **допущен к bounded Candidate Lesson
 trial**; это не H1 Active Policy, не GEPA и не автоматическое изменение
 routing. Authority пока честно ограничена single-user host/skill boundary.
@@ -301,7 +340,7 @@ release, expiry или новое контрдоказательство пом�
 
 Лимит три — временная H0-граница для размера prompt, конфликтов и понятной
 атрибуции. Сейчас превышение лимита останавливает только конкретный packet и
-оставляет Sol три безопасных действия: объединить повторяемое правило в
+оставляет Root три безопасных действия: объединить повторяемое правило в
 машинную проверку, сузить область уроков или разделить задачу.
 
 Будущее динамическое `N` относится только к дополнительным экспериментальным
@@ -310,7 +349,7 @@ release, expiry или новое контрдоказательство пом�
 packet останавливается.
 
 Команда `evaluate-lessons` показывает, отделяется ли доказанная исходная ошибка
-от пользы lesson на независимых последующих попытках. Она предлагает Sol
+от пользы lesson на независимых последующих попытках. Она предлагает Root
 `keep`, `narrow`, `retire` или `guard_candidate`, но сама ничего не включает,
 не отключает и не продлевает.
 
@@ -320,7 +359,7 @@ Git Autopilot сейчас ничего не ждёт от пользовате�
 реализованы и не были разрешены, поэтому текущий контур честно останавливается
 до remote-действий.
 
-Нельзя выдавать будущую спецификацию за текущее поведение Orch или Delegate
+Нельзя выдавать будущую спецификацию за текущее поведение Scalens или Delegate
 Opus. Bounded synchronous Opus call не доказывает H00 reconnect. Ночная
 автоматизация выключена. Product intent принят в v4; bounded P00 proof
 authority уже была отдельно выдана и использована, но H1 implementation
@@ -331,26 +370,30 @@ authority уже была отдельно выдана и использова�
 - Новой LLM: [LLM-INDEX.md](LLM-INDEX.md) — короткий маршрутизатор чтения; не
   загружайте весь архив сразу.
 - Текущий статус и следующий безопасный шаг: [continue.md](continue.md).
-- Канонический навык оркестрации Orch (текущая Worker policy):
-  [orchestrate-deepseek-harness](plugins/deepseek-harness-orchestrator/skills/orchestrate-deepseek-harness/SKILL.md).
+- Канонический навык оркестрации Scalens (текущая Worker policy, контракты
+  границ и bounded Opus-проходы):
+  [scalens](plugins/scalens/skills/scalens/SKILL.md). Условные детали лежат за
+  ссылками: [route policy](plugins/scalens/skills/scalens/references/route-policy.md),
+  [boundary and terminology](plugins/scalens/skills/scalens/references/boundary-and-terminology.md),
+  [scoped known failures](plugins/scalens/skills/scalens/references/known-failures-2026-09-08.md).
 - Механизм обучения по делегированию и typed route recovery (восстановление
-  после строго определённой ошибки) доступен через `orch learning ...` и
-  `orch route fallback`. Он записывает каждую рассмотренную попытку, включая
+  после строго определённой ошибки) доступен через `scalens learning ...` и
+  `scalens route fallback`. Он записывает каждую рассмотренную попытку, включая
   пустую и отклонённую, связывает урок, packet, staged skills, Understanding,
   точный route и settlement (закрытие попытки), а превышение трёх применимых
-  уроков останавливает packet без Brief. `orch learning activate/select/deactivate`
-  остаются Sol-only, а `orch learning evaluate-lessons` только строит отчёт.
+  уроков останавливает packet без Brief. `scalens learning activate/select/deactivate`
+  остаются Root-only, а `scalens learning evaluate-lessons` только строит отчёт.
   Journal/registry — локальное runtime state (состояние выполнения), они не
   хранятся в репозитории. Старые события без namespace остаются отдельной
   исторической группой до миграции с сохранением происхождения.
 - Все команды продукта находятся в одном бинарнике
-  `apps/session-command-center-preview/target/release/orch`. Основные точки
-  входа: `orch learning ...`, `orch brief ...`, `orch worker luna`,
-  `orch worker opencode`, `orch opus mcp`, а `orch worker deepseek` пока
-  остаётся планируемой командой для DSH.
-- Обслуживание legacy-адаптера Delegate Opus: [AGENTS.md](AGENTS.md), затем
-  [development guide](docs/DEVELOPMENT.md) и [runtime skill
-  contract](src/delegate-to-opus/SKILL.md).
+  `apps/session-command-center-preview/target/release/scalens`. Основные точки
+  входа: `scalens learning ...`, `scalens brief ...`, `scalens worker luna`,
+  `scalens worker opencode`, `scalens opus mcp`, `scalens worker deepseek` — текущий Rust-контроллер DSH.
+  Бинарник `orch` остаётся совместимым псевдонимом той же реализации.
+- Обслуживание моста к подписке Opus (legacy-имя Delegate Opus):
+  [AGENTS.md](AGENTS.md), затем [development guide](docs/DEVELOPMENT.md) и
+  [runtime skill contract](plugins/scalens/skills/scalens/SKILL.md).
 - Продуктовый смысл Worker Orchestration: [Product
   Alignment](docs/product/worker-orchestration-product-alignment.md), затем
   [accepted Intent Amendment 0002](docs/product/worker-orchestration-intent-amendment-0002-session-aware-local-product.md),

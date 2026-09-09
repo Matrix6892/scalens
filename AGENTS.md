@@ -1,34 +1,49 @@
-# Orch — development entry point
+# Scalens — development entry point
 
-This repository is the staged development source of **Orch**. GPT-5.6 Sol
+Root is GPT-6 Astra (`gpt-6-astra`) at high effort, the single orchestrator.
+Read [IA-0004](docs/product/worker-orchestration-intent-amendment-0004-root-model-compatibility.md)
+for root identity, legacy field compatibility and historical evidence.
+
+This repository is the staged development source of **Scalens**. Root
 (ChatGPT) is the sole root orchestrator and final acceptance authority. The
-current Worker policy uses Luna/max first, Flash/max second and Muse/xhigh only
-for explicitly public input. The product runtime is a single Rust release
-binary, `apps/session-command-center-preview/target/release/orch`; it keeps the
+current Worker policy uses exact Opus 5/high for substantive implementation,
+xhigh for consequential or complex code, and qualified Luna/max or exact
+Flash 4.1/max for simple objectively checkable work. The product runtime is a single Rust release
+runtime, `apps/session-command-center-preview/target/release/scalens`, with
+`orch` as a compatible command alias; it keeps the
 legacy `delegate-to-opus` subscription bridge as a bounded optional adapter.
 H1 Worker Orchestration stays planning-only beyond the separately authorized
 Preview and bounded P00 proof components; those P00 components grant no H1
 authority.
 
-## Orch
+The [accepted Scalens wave](docs/product/scalens-wave-20260909.md) authorizes
+A–E implementation, extended by the user's automatic improvement and native
+environment repair requests (F/G). Its routing policy is Opus 5/high
+for substantive implementation, xhigh for financial/recovery/complex work;
+qualified Luna/max or exact DeepSeek 4.1/max for simple work. V4 and Ox remain
+historical only. The active manifest records exact route qualification.
+Max requires an explicit request. No nested fan-out; at most two Workers.
 
-- GPT-5.6 Sol (ChatGPT) is the sole root orchestrator, final planner, verifier,
+## Scalens
+
+- Root is the sole root orchestrator, final planner, verifier,
   integrator, policy promoter and acceptance authority. A bounded delegated
   actor may coordinate children only inside its frozen parent packet; it never
   becomes a second final authority.
-- The versioned manifest owns Worker routing: Codex Luna/max is primary,
-  DeepSeek Harness Flash/max is secondary, and OpenCode Zen Muse/xhigh is a
-  public-input-only tertiary route. Ox Alpha is retained as historical evidence
-  but disabled for new selection. Models and harnesses are adapters behind
+- The versioned manifest owns Worker routing: Opus/high is primary with
+  consequential xhigh; qualified Luna/max and Flash 4.1/max serve simple work.
+  OpenCode Zen Muse/xhigh remains explicitly public-input-only. Ox Alpha and
+  V4 are retained as historical evidence outside active selection. Models and harnesses are adapters behind
   replaceable seams, not hardcoded semantic roles.
 - Delegation learning is recorded in local runtime state and validated through
   `orch learning score|record|select|prepare|settle|evaluate-lessons`. One
-  anecdote never changes routing; recommendations are prospective, Sol-owned
+  anecdote never changes routing; recommendations are prospective, Root-owned
   and versioned.
 - The Delegate Opus bridge currently passes exact `claude-opus-5`, Claude.ai
-  Max and disabled-extra-usage preflight for bounded planning/challenge calls.
-  H00 durable jobs remain blocked: a successful synchronous call does not
-  prove disconnect/reconnect transport. No overnight automation is enabled
+  Max and disabled-extra-usage preflight for bounded isolated implementation
+  and analysis. Explicit-phase prepared calls and recoverable local durable
+  jobs are implemented; broader H00/H1 claims still need their own evidence.
+  No overnight automation is enabled
   (the heartbeat automation is paused).
 
 ## Start here
@@ -38,7 +53,7 @@ authority.
 2. Read `LLM-INDEX.md` and choose one task-specific route. Do not load the full
    documentation corpus by default.
 3. Read `continue.md` for current state and the next safe action.
-4. For legacy adapter work, read `src/delegate-to-opus/SKILL.md`,
+4. For delegated work, read `plugins/scalens/skills/scalens/SKILL.md`,
    `docs/DEVELOPMENT.md`, and only the directly relevant reference. Start with
    `orchestration-router.md` for collaboration changes or
    `claude-code-playbook.md` for Claude Code execution changes.
@@ -48,33 +63,30 @@ authority.
 
 ## Source and activation
 
-- Canonical Orch skill:
-  `plugins/deepseek-harness-orchestrator/skills/orchestrate-deepseek-harness/`
-- Active Orch skill link:
-  `/Users/mshkurat/.codex/skills/orchestrate-deepseek-harness` -> the canonical
-  Orch skill above.
-- Canonical repository alias: `/Users/mshkurat/repos/orch` ->
-  `/Users/mshkurat/repos/delegate-to-opus`. The old physical path remains the
-  compatibility target until a separately verified cutover.
-- Compatibility adapter source: `src/delegate-to-opus/`
-- Compatibility skill link: `/Users/mshkurat/.codex/skills/delegate-to-opus` ->
-  `/Users/mshkurat/repos/delegate-to-opus/src/delegate-to-opus`
+- Canonical skill: `plugins/scalens/skills/scalens/`.
+- Active link: `/Users/mshkurat/.codex/skills/scalens` -> the canonical skill.
+- Physical repository: `/Users/mshkurat/repos/scalens`.
+- Temporary compatibility link: `/Users/mshkurat/repos/delegate-to-opus` ->
+  `/Users/mshkurat/repos/scalens`. Preserve it while historical jobs use it.
+- The intermediate `repos/orch` alias and both old active skills are retired.
+- Subscription adapter: `apps/session-command-center-preview/src/opus/`;
+  Claude/DeepSeek instructions are internal references of `$scalens`.
 - Orch learning state: `/Users/mshkurat/.codex/state/orch/`
 - Delegate Opus state: `/Users/mshkurat/.codex/state/delegate-to-opus/`
 - MCP (протокол вызова инструментов) configuration:
   `/Users/mshkurat/.codex/config.toml`, server name `opus_subscription`; the
-  command is `orch opus mcp`.
+  command is `scalens opus mcp`; existing tool IDs stay unchanged.
 
 Edit only the appropriate canonical source. Active skill paths are deliberately
 direct symlinks, not copied deployments. Build the release binary with
-`cargo build --release --bin orch --manifest-path
+`cargo build --release --bin scalens --bin orch --manifest-path
 apps/session-command-center-preview/Cargo.toml`, run `./scripts/check.sh`, and
 confirm activation with
-`apps/session-command-center-preview/target/release/orch activate --check`.
+`apps/session-command-center-preview/target/release/scalens activate --check`.
 Restart the
 canonical `/Applications/ChatGPT.app` after the MCP command or its config
 changes so the persistent MCP process starts the new binary. Use
-`apps/session-command-center-preview/target/release/orch activate --apply`
+`apps/session-command-center-preview/target/release/scalens activate --apply`
 only if a link is absent; the Rust command refuses to replace any occupied
 path.
 
@@ -104,14 +116,34 @@ Claude Code, Codex CLI, OpenCode CLI and DSH Node CLI only as bounded adapters;
 those programs do not become Orch authorities. Shell remains only for the
 short repository build and aggregate check entry points.
 
+## Build cache discipline
+
+Generated caches have a separate lifecycle from retained source, worktrees and
+receipts. Default Opus admission allows 8 GiB of project caches while preserving
+12 GiB of free disk plus 1 GiB next-job headroom. These are admission thresholds,
+not a continuous hard quota. Every synchronous/durable bridge execution holds
+the stable controller lease; never replace it with a lock inside `target`.
+
+Use `scalens storage plan --state-dir DIR --source-root DIR` for read-only
+accounting, and `scalens storage enforce` with the same flags for bounded
+collection. Optional `--cache-bytes`, `--disk-reserve-bytes` and
+`--job-headroom-bytes` set an explicit operation budget. Exit 3 means blocked;
+unknown, foreign and active caches stay preserved. Source checkout caches,
+including the running release, require a separate Root-owned cleanup decision.
+Retain warm eligible caches while below budget. Do not delete worktrees, prune
+Git registrations, or treat an arbitrary target-like directory as disposable.
+Use the primary build target for Root checks and dev/test `debug=0`,
+`incremental=false`; keep required release/helper binaries. DSH/Luna lifecycle
+integration status is recorded in `continue.md`, not inferred from Opus support.
+
 ## Non-negotiable invariants
 
-- GPT-5.6 Sol remains the sole root orchestrator, verifier, integrator, FUSE
+- Root remains the sole root orchestrator, verifier, integrator, FUSE
   reducer, policy promoter and final authority. Nested coordinators may narrow
   work but never widen parent intent, Quality Contract, GateBundle, routes,
   surfaces, cumulative budget or authority.
 - Claude access is Claude.ai Max subscription only, exact
-  `claude-opus-5`, with no API billing, fallback provider, or usage credits.
+  `claude-opus-5` or explicitly requested `claude-fable-5-1`, with no API billing, fallback provider, or usage credits.
 - Unknown billing, model, quota, credential, or sandbox state fails closed.
 - Muse is allowed only when the packet explicitly declares public data; private
   or implicit classification fails closed because the provider may use inputs
@@ -133,6 +165,23 @@ overrides them.
 - Preserve backward compatibility unless a concrete enforcement gap requires
   an interface change.
 - Keep collaboration semantics separate from validation and Claude execution.
+- For implementation, root-cause debugging and simplification, stage and bind
+  the internal `src/deepseek-worker-skills/ponytail/SKILL.md` before understanding;
+  the Worker applies Ponytail/full before its assigned worker skill. This user
+  preference persists for future suitable tasks. Preserve complete requirements,
+  failure checks and permission boundaries. Do not add Ponytail to unrelated
+  prose/research or load the host skill catalog into every task.
+- Correction briefs provide criterion IDs, expected/actual facts and readable
+  contracts. A protected Root gate path in a stacktrace is never an instruction
+  to read that file. Missing facts require a named Context Request, not retrying
+  a denied read through another tool. Attribute Worker, brief, source, validator
+  and environment failures separately; promote prevention only after verification.
+- The future component's runtime permissions are not the current Worker's
+  permissions. Implement host-controller behavior in Rust within the declared
+  files; Root runs host-level qualification. If a test needs a capability absent
+  from the cell, report that once with its expected observation. Do not create
+  host scratch paths, revert code repeatedly or use non-Rust probes to work
+  around the cell's authority.
 - Update `SKILL.md`, relevant references, MCP descriptions, and evals together
   when behavior changes.
 - Add deterministic tests for every enforceable invariant. Do not substitute
@@ -152,10 +201,10 @@ overrides them.
   or compensation, exact Worker/model/harness identity, declared authority and
   evidence provenance. The current implementation Worker may not author its own
   GateBundle; freeze its transitive inputs and run final validation from a
-  Sol-owned workspace outside the Worker Workspace. When a Work Packet crosses
+  Root-owned workspace outside the Worker Workspace. When a Work Packet crosses
   a component boundary, its optional `boundary_contracts` bind only the stable
   contract ID, `consumes | provides | changes` relation, exact evidence handle
-  and Sol-frozen oracle; omit them for internal changes. Every executing actor
+  and Root-frozen oracle; omit them for internal changes. Every executing actor
   maps each supplied boundary to that oracle in its UnderstandingReceipt and
   stops rather than guessing an undocumented or contradictory boundary.
 - Build material behavior through one executable walking skeleton with visible
@@ -168,7 +217,7 @@ overrides them.
   `plan`, two-phase `prepare`, read-only `status` and `finalize` around the
   implemented Understanding/skill, durable receipt, review/adjudication,
   guarded learning and trusted local-Git contracts. Product Alignment, model
-  dispatch, Worker/Critic execution and Sol adjudication remain external.
+  dispatch, Worker/Critic execution and Root adjudication remain external.
   P00's state, snapshot, checkpoint and Git-stage checks are all rust_native;
   Rust may invoke the external `git` CLI, but no second-language product
   runtime owns a P00 step. P00 never touches the primary checkout or remote
@@ -179,7 +228,7 @@ overrides them.
   monolith and justify every boundary with a current contract consumer or
   measured context/safety value.
 - Record Context Requests and boundary friction as evidence. Do not refactor a
-  domain boundary from one anecdote; use the Sol-owned evolution and marginal-
+  domain boundary from one anecdote; use the Root-owned evolution and marginal-
   value process in the agent-native foundation.
 - Delegation depth is an economic route dimension, not a target. Use existing
   Work Packet, Context Capsule, Context Request, Attempt Receipt and Evidence
@@ -207,12 +256,20 @@ overrides them.
   remain distinct, and no native recursive delete may bypass the Rust-owned
   descendant/job/worktree/effect/recorded-knowledge/unknown-content cascade
   plan.
-- Use a frozen Sol-owned rubric for prose/design changes and a gate outside the
+- Use a frozen Root-owned rubric for prose/design changes and a gate outside the
   Opus worktree for objective code changes.
-- Record live Opus feedback only after Sol independently reviews the result.
+- Record live Opus feedback only after Root independently reviews the result.
 - Keep `continue.md` current before handing the repository to another agent.
 
 ## Validation
+
+For risky shared meanings use the existing understanding turn with 1–2
+source-bound distinguishing cases. Root freezes expected values first and checks
+all declared outputs plus their explanation. A correct number with an invented
+consumer consequence is not accepted understanding. A rebrief must not narrow
+the oracle to only a downstream boolean. Keep project definitions scoped, record
+real mismatches with their exact case, and stop after the one allowed rebrief.
+See the canonical Scalens reverse-brief practice reference.
 
 Run:
 
@@ -224,3 +281,7 @@ apps/session-command-center-preview/target/release/orch activate --apply # only 
 ```
 
 The full gate must finish green before claiming completion.
+
+## Explicit bridge extension — 2026-09-07
+
+The user authorized Fable support and long-response recovery. The compatibility adapter now offers detached local jobs with explicit exact model selection; this scoped bridge work does not authorize future H1 orchestration. Use the updated runtime skill for waiting and retrieval.

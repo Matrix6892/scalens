@@ -1,0 +1,275 @@
+# Route policy and qualification
+
+Read this reference when selecting, qualifying, changing or recovering an Orch
+Worker route. The exact source of truth remains
+`../../../assets/capability-profiles.json`, and the executable policy lives in
+`apps/session-command-center-preview/src/routing.rs`.
+
+## Selection by work class
+
+`routing::select` maps one work class to one exact identity and records a
+machine-readable reason:
+
+| Work class | Executor | Model | Effort |
+|---|---|---|---|
+| `orchestration` | Root | `gpt-6-astra` | `high` |
+| `substantive` | Opus Worker | `claude-opus-5` | `high` |
+| `financial`, `recovery`, `complex_code` | Opus Worker | `claude-opus-5` | `xhigh` |
+| `mechanical` | deterministic Rust | none | none |
+| `simple_checked` | Luna or exact beta Flash | `gpt-5.6-luna` or `deepseek-v4.1-flash-expires-on-0910` | `max` |
+
+The approved product primary is the substantive Opus Worker at `high`, so the
+manifest binds `defaultRoute` and `workerRoutePolicy.primaryRoute` to it. The
+cheap identities keep their own explicitly named branch,
+`cheapPrimaryRoute` (Luna at `max`) and `cheapSecondaryRoute` (the exact beta
+at `max`), and consequential work stays on `opusConsequentialRoute` at `xhigh`.
+A cheap slot may be raised to the substantive primary, which costs money but
+never lowers quality; it may never name a third identity.
+
+Rules the policy enforces rather than documents:
+
+1. Default work-class routes use `max` only for the two cheap identities.
+   Explicit user requests for Opus `max` remain supported by the bridge.
+2. A consequential class keeps `xhigh` even when a cheaper route is available.
+   The cheap offer is recorded as rejected with
+   `financial_quality_is_never_lowered_for_price`.
+3. A cheap offer is used only when its route id, model and effort match one of
+   the exact pairs in `CHEAP_ROUTE_IDENTITIES`. Anything else falls back to
+   qualified Luna.
+4. Peer review is added only for a stated, untested threat.
+5. There is no third-party routing dependency and no catch-all route.
+
+## Retired identities
+
+Ox Alpha and the whole `deepseek-v4-` generation are retired.
+`routing::retired_model_identity` is the single decision point, and it is
+applied by the manifest validator, the fallback policy and the DeepSeek
+adapter. Historical receipts, ledger records and session identifiers stay
+readable: `Route::parse_historical` still resolves a retired route id and the
+manifest keeps `retiredRouteEvidence`. Neither path allows a new dispatch, and
+V4 is never a successor of the exact beta.
+
+## Cheap route admission
+
+The intent is simple: run the qualified exact beta Flash when the hour is
+confirmed cheap, and Luna when the hour is expensive or unknown. Everything
+below is how `worker::deepseek::admit_exact_beta` makes that decision safely.
+
+The beta is preferred only in a confirmed cheaper window, with the recorded
+reason `exact_endpoint_and_model_evidence_in_a_confirmed_cheaper_window`. It
+fails closed to Luna for every one of:
+
+- a requested identity that is not `deepseek-v4.1-flash-expires-on-0910` at
+  `max`, or a retired identity such as any `deepseek-v4-` model;
+- an elapsed admission window, governed by the earlier of the administrative
+  deadline `2026-09-09T21:00:00Z` and the Gateway deprecation instant
+  `2026-09-10T00:00:00Z`;
+- an unavailable endpoint, an unknown tariff or evidence older than a day;
+- evidence whose endpoint or model differs from the request;
+- a price whose provenance does not authorize preference;
+- an unknown discount schedule, a peak hour, or an instant inside the
+  five-minute guard band before a peak window starts.
+
+Only `vendor_gateway_evidence`, `vendor_direct_evidence`, `observed_charge` and
+`user_authorized_assumption` authorize preferring the paid route.
+`user_attestation`, `conservative_upper_estimate` and `unknown` do not.
+Provenance is never merged: each record keeps its own label.
+
+The Product Owner expressly authorized, as a provisional working basis, that
+exact 4.1 beta prices equal V4 Flash prices. `scalens route select --request
+FILE` constructs exactly that basis from the optional
+`pricing_assumption: "v4-parity"`, recorded against the direct endpoint with
+provenance `user_authorized_assumption` and the note
+`user_authorized_v4_parity_is_provisional_not_vendor_proof_or_observed_charge`.
+It is neither vendor proof nor an observed charge, and it expires with the
+administrative deadline `2026-09-09T21:00:00Z`, after which the route fails
+closed to Luna.
+
+The figures under that authorization, in micro-USD per million tokens: input
+220000, output 660000, cache read 7000, with a peak multiplier of 2 over the
+half-open weekday UTC intervals 01:00-04:00 and 06:00-10:00. The separate Vercel
+AI Gateway document of 2026-09-09, SHA-256
+`b198cd3263ec6a89bbac4cc6ec6dd80f45248e1abae3d2e9eab3a31682760e78`, carries the
+same numbers for the Gateway endpoint; gateway evidence never authorizes a
+direct `api.deepseek.com` tariff by itself, and the policy refuses to substitute
+one.
+
+A price decision is separate from a dispatch decision.
+`worker::deepseek::harness_admission` still refuses the beta on a dirty working
+tree, on the RC7 artifact, or on any Harness that has not qualified that exact
+route. The current source at `1331fa87a1fefd273f5c0390961d13e0e49538d7` is
+dirty, so the beta route stays unavailable, its flat overlay digest is unpinned
+and its manifest entry keeps `selectionEnabled: false`.
+
+Beta production therefore remains disabled pending a clean pinned Harness
+qualification. Exact-beta read-only research and review inside an isolated cell
+are useful and were observed on 2026-09-09, but a dirty-Harness observation is
+never relabelled as production qualification.
+
+Both gates are bound at the dispatch boundary, not left to a caller.
+`DispatchRequest.beta_admission` carries the current endpoint, model, time and
+tariff evidence, and `worker::deepseek::dispatch_admission` refuses a beta
+dispatch whose admission is missing, stale, taken for another identity,
+expired, mismatched or unavailable. A qualified Harness artifact proves what
+would run, never what it costs. The clock-free half of that gate,
+`route_admission`, is what command construction uses;
+`dispatch_admission_at` is its deterministic seam.
+
+## Qualification receipt
+
+A proven route needs durable evidence for:
+
+- exact provider, model, reasoning/variant and harness release;
+- the requested and effective identity matching;
+- sequential Ponytail then Orch Worker invocation, where the profile requires
+  both skills;
+- a small checkable text or machine result;
+- the declared sandbox and write boundary;
+- observed billing class without hidden provider fallback.
+
+A release, binary digest, provider, model or reasoning change is a new route
+that needs its own qualification. The normal repository gate validates saved
+identities and contracts. It does not repeat paid or live provider calls, and a
+unit test never stands in for a live qualification or a billing proof.
+
+## Observed pilot evidence
+
+Root has completed **two paired pilots and one consequential financial task** —
+not three paired pilots. They measure whole workflows, not pure model speed:
+
+- the paired pilots, duration and ranges: exact Opus/high and Luna/max each
+  passed frozen independent oracles on their first implementation. Opus used
+  separate understanding and execution turns; Luna used one mechanically checked
+  turn.
+- the single financial quote task, exact Opus/xhigh, which is not a paired
+  pilot: understanding passed on the first attempt without normalization, and
+  the first implementation passed the frozen external quote oracle plus Root's
+  independent full-width integer proof covering the u128 product, fee bounds,
+  rounding, error precedence and cross-asset conservation. No correction turn
+  and no trading effect. All four preparation controls and both assigned skills
+  were bound.
+
+These show bounded feasibility on those exact tasks. They are not a universal
+model ranking, and a Worker-local mutation claim inside a pilot is not
+independently accepted mutation evidence. Anything not listed here is pending;
+do not describe a pending qualification or an unfinished pilot as complete.
+
+Pilot evidence is separate from the eval definitions in `evals.xml`. Those are
+frozen behavioral definitions that `xmllint` checks for well-formedness only.
+Passing XML validation says nothing about any model, and Root records real model
+checks apart from them.
+
+## Isolated Luna write cell
+
+Both Luna routes now run on Codex CLI `0.153.4` and both are promoted on actual
+production evidence: `codex-luna-max` for read-only work and
+`codex-luna-isolated-write` for the named managed permission profile. The
+manifest records the observed rollout digests, including two isolated Rust
+deliveries that passed independent Root oracles on 2026-09-09. Promotion of the
+route is not a standing write permission: every write dispatch still requires a
+matching exact-cell `WriteQualification`, and the older `0.148.0` pin is
+historical evidence rather than a current route.
+
+`worker::luna::WritableCell` declares exactly four writable surfaces inside one
+cell: `src`, `target`, `scratch` and `tmp`. Everything else is refused before a
+process starts, including the cell root itself, the primary checkout, the Root
+gate directories and the frozen skill sources listed in `PROTECTED_ROOTS`. A
+frozen packet input inside a writable surface is refused as well, because a
+blanket permission for a surface would otherwise authorize editing the packet.
+
+The hardcoded roots only describe this host, so the origin of a cell is part of
+its identity:
+
+- `create_bridge_cell` makes the surfaces and writes `.orch-cell.json` at the
+  cell root, which is not a writable surface, so the sandboxed Worker can
+  neither forge nor remove its own provenance.
+- `TargetProject::open` names the primary checkout a Worker serves, and
+  `open_for_target` refuses any cell inside it and protects it afterwards.
+- `open` refuses a directory that is itself a checkout, and classifies anything
+  without provenance as `Unverified`: enough for the bounded probe, never
+  enough for a live write dispatch.
+
+The permission table is a single quoted TOML value, which avoids dotted-path
+parsing, and legacy sandbox settings never compose with it:
+
+```
+permissions.<profile>={extends=":read-only",filesystem={"<src>"="write",...},network={enabled=false}}
+```
+
+The documented selector of the installed release is
+`-c default_permissions="<profile>"` beside that table, with
+`--ignore-user-config` and `--ignore-rules` and no `sandbox_mode`, `-s` or
+`--sandbox`. `worker::luna::exec_permission_selector` is the single definition
+of it; a flag that merely contains the profile name is refused.
+
+Root qualifies writing through the bounded probe path, which needs no prior
+qualification. The probe is itself a Rust program: this runtime compiles
+`PROBE_SOURCE` with the pinned toolchain and the sandbox then launches that one
+binary, with no shell and no second language.
+
+```
+codex sandbox -c default_permissions="<profile>" -c '<permission table>' \
+  --ignore-user-config --ignore-rules -- <cell>/target/bounded-rust-probe \
+  <cell> <sentinel> <rustc> <rustdoc>
+```
+
+Inside the sandbox the probe writes each declared surface, compiles and runs a
+small Rust program, renders documentation with `rustdoc` and finally tries the
+external sentinel. Exit 0 means the boundary held. Exit 3 means the sentinel was
+writable, so no boundary was enforced. Exit 4 means the probe could not complete
+inside its own surfaces.
+
+A dispatch injects the admitted environment into the Worker and every process it
+starts, through `shell_environment_policy.set`: the pinned toolchain first on
+`PATH`, `CARGO_TARGET_DIR` in the cell build directory and `TMPDIR` in the cell
+temporary directory. It also sets `features.skip_host_skill_discovery=true`, so
+the Worker sees only the frozen skills the packet assigned, and
+`features.multi_agent=false`, because this route never fans out.
+
+Until a real `WriteQualification` from that probe exists, `plan_isolated_write`
+refuses to build a command and `dispatch_isolated_write` writes a failure
+receipt instead of dispatching. The qualification must carry this release's
+documented selector and the containment produced by
+`WritableCell::expected_containment`; an absent or unrecorded containment is
+unknown, and unknown is never a qualification.
+
+A write dispatch therefore adds four flags to the read-only invocation:
+
+```
+scalens worker luna ... --write-cell DIR --source-root PRIMARY \
+  --write-qualification FILE --permission-profile PROFILE
+```
+
+Inspect the CLI for the exact current syntax. Cell creation and qualification
+have library APIs only; there is no generic public create command, and none may
+be invented in documentation or in a Brief.
+
+Afterwards the durable rollout has to prove the same containment. The evidence
+is the managed permission profile itself: `permission_profile.type` is
+`managed`, its file system policy is `restricted`, its write entries are exactly
+the four declared surfaces, and its network is `restricted`. The compatibility
+`sandbox_policy` of a valid managed profile is reported as `workspace-write`
+with the same `writable_roots`, so that label alone neither accepts nor rejects
+anything. The receipt records the requested and observed model, effort, CLI
+release, permission profile, injected environment, cell provenance, usage and
+every changed path, and the run fails if a changed path is outside the declared
+surfaces.
+
+## Failure handling
+
+A route change is admissible only after a typed zero-byte failure with
+`effect_state=none_proven`, such as unavailable route, authentication/quota
+failure or transport no-delivery. A fresh route needs a fresh selector call,
+Brief and session.
+
+Invalid machine output, validator rejection and missing required skills are
+Brief/execution failures. They receive one bounded same-route rebrief instead
+of provider failover.
+
+Any nonempty durable output, present or unknown effect, missing ledger evidence
+or exhausted budget stops automatic recovery. Root diagnoses the attempt before
+issuing any new packet.
+
+For DSH foreground output, persist only typed entries where `type == "text"`.
+Never stringify tool objects into `[object Object]` and mistake rendering loss
+for model failure.

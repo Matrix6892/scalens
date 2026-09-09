@@ -1,8 +1,10 @@
-use std::collections::BTreeMap;
+use crate::refresh::{FileStamp, file_stamp};
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::io::{BufRead, BufReader};
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::sync::{Arc, Mutex};
 
 use serde_json::Value;
 use walkdir::WalkDir;
@@ -16,15 +18,30 @@ use crate::{
 const PROVIDER: &str = "deepseek-harness";
 const RECEIPT_FILE: &str = ".session-command-center-project.json";
 
+#[derive(Clone)]
 pub struct DeepSeekHarnessAdapter {
     root: PathBuf,
     manifest: CapabilityManifest,
+    cache: Arc<Mutex<BTreeMap<PathBuf, (FileStamp, Parsed)>>>,
+    #[cfg(test)]
+    source_reads: Arc<std::sync::atomic::AtomicUsize>,
+    #[cfg(test)]
+    after_source_read: crate::refresh::ReadHook,
+    #[cfg(test)]
+    before_source_stamp: crate::refresh::ReadHook,
 }
 
 impl DeepSeekHarnessAdapter {
     pub fn new(root: impl Into<PathBuf>) -> Self {
         Self {
             root: root.into(),
+            cache: Arc::default(),
+            #[cfg(test)]
+            source_reads: Arc::default(),
+            #[cfg(test)]
+            after_source_read: Arc::default(),
+            #[cfg(test)]
+            before_source_stamp: Arc::default(),
             manifest: CapabilityManifest::new(BTreeMap::from([
                 (SessionOperation::Discover, CapabilitySupport::Proven),
                 (SessionOperation::Read, CapabilitySupport::Proven),
@@ -68,23 +85,85 @@ impl SessionSourceAdapter for DeepSeekHarnessAdapter {
     }
 
     fn discover(&self, project: &ProjectRef) -> Result<Vec<SessionRecord>, AdapterError> {
+        if self.root.exists() {
+            fs::read_dir(&self.root).map_err(|error| {
+                AdapterError::unknown(
+                    SessionOperation::Discover,
+                    format!("cannot read source root {}: {error}", self.root.display()),
+                )
+            })?;
+        }
+        let paths = self.session_files();
+        let present: BTreeSet<_> = paths.iter().cloned().collect();
+        let mut cache = self.cache.lock().map_err(|_| {
+            AdapterError::unknown(
+                SessionOperation::Discover,
+                "DeepSeek metadata cache was interrupted",
+            )
+        })?;
+        cache.retain(|path, _| present.contains(path));
         let mut records = Vec::new();
-        for path in self.session_files() {
-            let parsed = fs::read(&path).map_or_else(
-                |error| Parsed::unknown(format!("unreadable session: {error}")),
-                |bytes| parse(&bytes),
-            );
-            let (record_project, workstream) = match &parsed {
-                Parsed::Known(header, _) if header.cwd == project.canonical_root() => (
-                    ProjectRef::new(
-                        Path::new(&header.cwd)
-                            .file_name()
-                            .map(|name| name.to_string_lossy().into_owned())
-                            .unwrap_or_else(|| PROVIDER.into()),
-                        &header.cwd,
+        for path in paths {
+            #[cfg(test)]
+            if let Some(hook) = self.before_source_stamp.lock().unwrap().take() {
+                hook();
+            }
+            let stamp = file_stamp(&path);
+            #[cfg(unix)]
+            if stamp.is_none() {
+                cache.remove(&path);
+                return Err(AdapterError::unknown(
+                    SessionOperation::Discover,
+                    format!(
+                        "source identity unavailable after discovery; refresh again: {}",
+                        path.display()
                     ),
-                    None,
-                ),
+                ));
+            }
+            let parsed = match cache
+                .get(&path)
+                .filter(|(cached_stamp, _)| Some(cached_stamp) == stamp.as_ref())
+            {
+                Some((_, parsed)) => parsed.clone(),
+                None => {
+                    #[cfg(test)]
+                    self.source_reads
+                        .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                    let bytes = fs::read(&path);
+                    #[cfg(test)]
+                    if let Some(hook) = self.after_source_read.lock().unwrap().take() {
+                        hook();
+                    }
+                    let parsed = bytes.map_or_else(
+                        |error| Parsed::unknown(format!("unreadable session: {error}")),
+                        |bytes| parse(&bytes),
+                    );
+                    let final_stamp = file_stamp(&path);
+                    if stamp.is_some() && final_stamp != stamp {
+                        cache.remove(&path);
+                        return Err(AdapterError::unknown(
+                            SessionOperation::Discover,
+                            format!(
+                                "source changed during discovery; refresh again: {}",
+                                path.display()
+                            ),
+                        ));
+                    }
+                    if matches!(parsed, Parsed::Known(_, _))
+                        && let Some(stamp) = stamp
+                        && final_stamp.as_ref() == Some(&stamp)
+                    {
+                        cache.insert(path.clone(), (stamp, parsed.clone()));
+                    } else {
+                        cache.remove(&path);
+                    }
+                    parsed
+                }
+            };
+            let (record_project, workstream) = match &parsed {
+                Parsed::Known(header, _) if project.matches_root(&header.cwd) => {
+                    (project.clone(), None)
+                }
                 Parsed::Known(_, _) => {
                     let Some(workstream) = receipt_workstream(&self.root, &path, project) else {
                         continue;
@@ -93,6 +172,18 @@ impl SessionSourceAdapter for DeepSeekHarnessAdapter {
                 }
                 Parsed::Unknown(_) => (ProjectRef::new("unassigned", ""), None),
             };
+            if let Some(expected) = cache.get(&path).map(|(stamp, _)| stamp)
+                && file_stamp(&path).as_ref() != Some(expected)
+            {
+                cache.remove(&path);
+                return Err(AdapterError::unknown(
+                    SessionOperation::Discover,
+                    format!(
+                        "source changed during discovery; refresh again: {}",
+                        path.display()
+                    ),
+                ));
+            }
             let fallback_id = path.to_string_lossy();
             records.push(materialize(
                 parsed,
@@ -169,7 +260,7 @@ impl SessionSourceAdapter for DeepSeekHarnessAdapter {
     }
 }
 
-#[derive(serde::Deserialize)]
+#[derive(Clone, serde::Deserialize)]
 struct Header {
     #[serde(rename = "type")]
     kind: String,
@@ -207,7 +298,7 @@ fn receipt_workstream(
         match fs::read(&receipt_path) {
             Ok(bytes) => {
                 let receipt: ProjectReceipt = serde_json::from_slice(&bytes).ok()?;
-                if receipt.schema_version != 1 || receipt.project_root != opened.canonical_root() {
+                if receipt.schema_version != 1 || !opened.matches_root(&receipt.project_root) {
                     return None;
                 }
                 return Some(receipt.workstream);
@@ -222,13 +313,15 @@ fn receipt_workstream(
     }
 }
 
-#[derive(Default)]
+#[derive(Clone, Default)]
 struct Meta {
+    title: Option<String>,
     model: Option<String>,
     usage: Option<TokenUsage>,
     execution: Option<ExecutionState>,
 }
 
+#[derive(Clone)]
 enum Parsed {
     Known(Header, Meta),
     Unknown(String),
@@ -263,6 +356,7 @@ fn parse(bytes: &[u8]) -> Parsed {
         if !line.contains("request/header")
             && !line.contains("assistant/message")
             && !line.contains("turn/end")
+            && !line.contains("session/title")
         {
             continue;
         }
@@ -270,6 +364,13 @@ fn parse(bytes: &[u8]) -> Parsed {
             continue;
         };
         match value.get("type").and_then(Value::as_str) {
+            Some("session/title") => {
+                meta.title = value
+                    .pointer("/data/title")
+                    .and_then(Value::as_str)
+                    .filter(|title| !title.trim().is_empty())
+                    .map(|title| title.chars().take(500).collect());
+            }
             Some("request/header") if meta.model.is_none() => {
                 let config = value.pointer("/data/header/config");
                 if let Some(model) = config
@@ -333,7 +434,7 @@ fn materialize(
                 stable_id: stable_session_id(&locator),
                 locator,
                 project,
-                title: None,
+                title: meta.title,
                 workstream,
                 run: None,
                 parent: header
@@ -365,5 +466,182 @@ fn materialize(
                 attention: Some(attention),
             }
         }
+    }
+}
+
+#[cfg(all(test, unix))]
+mod cache_tests {
+    use super::*;
+    use std::sync::atomic::Ordering;
+    use tempfile::tempdir;
+
+    fn write_session(path: &Path, id: &str, cwd: &str, title: &str) {
+        let raw = [
+            serde_json::json!({"type":"session","id":id,"cwd":cwd}),
+            serde_json::json!({"type":"session/title","data":{"title":title}}),
+        ]
+        .map(|value| value.to_string())
+        .join("\n");
+        fs::write(path, zstd::stream::encode_all(raw.as_bytes(), 1).unwrap()).unwrap();
+    }
+
+    #[test]
+    fn metadata_cache_rejects_source_removed_after_enumeration_before_initial_stamp() {
+        let dir = tempdir().unwrap();
+        let path = dir.path().join("session.jsonl.zstd");
+        write_session(&path, "one", "/project", "Native title");
+        let adapter = DeepSeekHarnessAdapter::new(dir.path());
+        let project = ProjectRef::new("project", "/project");
+        adapter.discover(&project).unwrap();
+        let removed = path.clone();
+        *adapter.before_source_stamp.lock().unwrap() =
+            Some(Box::new(move || fs::remove_file(removed).unwrap()));
+        assert!(
+            adapter
+                .discover(&project)
+                .unwrap_err()
+                .detail
+                .contains("source identity unavailable")
+        );
+        assert!(adapter.cache.lock().unwrap().is_empty());
+        assert_eq!(
+            adapter.source_reads.load(Ordering::Relaxed),
+            1,
+            "missing initial identity is rejected before source reads"
+        );
+        write_session(&path, "one", "/project", "Native title");
+        assert_eq!(adapter.discover(&project).unwrap().len(), 1);
+    }
+
+    #[test]
+    fn metadata_cache_rejects_replaced_source_before_publishing_a_known_session() {
+        let dir = tempdir().unwrap();
+        let path = dir.path().join("session.jsonl.zstd");
+        write_session(&path, "one", "/project", "Original title");
+        let replacement = path.clone();
+        let adapter = DeepSeekHarnessAdapter::new(dir.path());
+        *adapter.after_source_read.lock().unwrap() = Some(Box::new(move || {
+            write_session(&replacement, "other", "/foreign", "Foreign title")
+        }));
+        let project = ProjectRef::new("project", "/project");
+        assert!(
+            adapter
+                .discover(&project)
+                .unwrap_err()
+                .detail
+                .contains("source changed during discovery")
+        );
+        assert!(adapter.cache.lock().unwrap().is_empty());
+        assert!(adapter.discover(&project).unwrap().is_empty());
+    }
+
+    #[test]
+    fn metadata_cache_retries_failed_decoders_and_recovers_without_a_stale_entry() {
+        let dir = tempdir().unwrap();
+        let path = dir.path().join("session.jsonl.zstd");
+        fs::write(&path, "corrupt zstd").unwrap();
+        let adapter = DeepSeekHarnessAdapter::new(dir.path());
+        let project = ProjectRef::new("project", "/project");
+        assert!(adapter.discover(&project).unwrap()[0].attention.is_some());
+        assert!(adapter.discover(&project).unwrap()[0].attention.is_some());
+        assert_eq!(adapter.source_reads.load(Ordering::Relaxed), 2);
+        assert!(adapter.cache.lock().unwrap().is_empty());
+        write_session(&path, "one", "/project", "Recovered");
+        assert_eq!(
+            adapter.discover(&project).unwrap()[0].title.as_deref(),
+            Some("Recovered")
+        );
+        assert_eq!(adapter.source_reads.load(Ordering::Relaxed), 3);
+    }
+
+    #[test]
+    fn metadata_cache_skips_decoding_unchanged_files_and_refreshes_changed_added_removed_sources() {
+        let dir = tempdir().unwrap();
+        let session = dir.path().join("one");
+        fs::create_dir(&session).unwrap();
+        let path = session.join("session.jsonl.zstd");
+        write_session(&path, "one", "/project", "Original title");
+        let adapter = DeepSeekHarnessAdapter::new(dir.path());
+        let project = ProjectRef::new("project", "/project");
+        let first = adapter.discover(&project).unwrap();
+        assert_eq!(adapter.clone().discover(&project).unwrap(), first);
+        assert_eq!(
+            adapter.source_reads.load(Ordering::Relaxed),
+            1,
+            "unchanged compressed transcript is not reopened or decoded"
+        );
+        write_session(&path, "one", "/project", "Updated title");
+        assert_eq!(
+            adapter.discover(&project).unwrap()[0].title.as_deref(),
+            Some("Updated title")
+        );
+        assert_eq!(adapter.source_reads.load(Ordering::Relaxed), 2);
+        let added = dir.path().join("two");
+        fs::create_dir(&added).unwrap();
+        write_session(
+            &added.join("session.jsonl.zstd"),
+            "two",
+            "/project",
+            "Second title",
+        );
+        assert_eq!(adapter.discover(&project).unwrap().len(), 2);
+        assert_eq!(adapter.source_reads.load(Ordering::Relaxed), 3);
+        fs::remove_file(path).unwrap();
+        assert_eq!(adapter.discover(&project).unwrap().len(), 1);
+        assert_eq!(adapter.cache.lock().unwrap().len(), 1);
+    }
+
+    #[test]
+    fn metadata_cache_rechecks_attribution_receipt_bytes_nearest_receipt_and_project_alias() {
+        let dir = tempdir().unwrap();
+        let root = dir.path().join("store");
+        let session = root.join("cell/one");
+        fs::create_dir_all(&session).unwrap();
+        write_session(
+            &session.join("session.jsonl.zstd"),
+            "one",
+            "/isolated-worker",
+            "Worker title",
+        );
+        let physical = dir.path().join("physical");
+        let other = dir.path().join("other");
+        let alias = dir.path().join("alias");
+        fs::create_dir(&physical).unwrap();
+        fs::create_dir(&other).unwrap();
+        std::os::unix::fs::symlink(&physical, &alias).unwrap();
+        let receipt = root.join(RECEIPT_FILE);
+        let write_receipt = |path: &Path, workstream: &str| {
+            fs::write(path, serde_json::json!({"schema_version":1,"project_root":alias,"workstream":workstream}).to_string()).unwrap()
+        };
+        write_receipt(&receipt, "Initial workstream");
+        let adapter = DeepSeekHarnessAdapter::new(&root);
+        let project = ProjectRef::new("project", physical.to_str().unwrap());
+        assert_eq!(
+            adapter.discover(&project).unwrap()[0].workstream.as_deref(),
+            Some("Initial workstream")
+        );
+        write_receipt(&receipt, "Changed workstream");
+        assert_eq!(
+            adapter.discover(&project).unwrap()[0].workstream.as_deref(),
+            Some("Changed workstream")
+        );
+        let nearer = session.join(RECEIPT_FILE);
+        write_receipt(&nearer, "Nearest workstream");
+        assert_eq!(
+            adapter.discover(&project).unwrap()[0].workstream.as_deref(),
+            Some("Nearest workstream")
+        );
+        fs::write(&nearer, "invalid receipt").unwrap();
+        assert!(adapter.discover(&project).unwrap().is_empty());
+        fs::remove_file(&nearer).unwrap();
+        assert_eq!(adapter.discover(&project).unwrap().len(), 1);
+        fs::remove_file(&alias).unwrap();
+        std::os::unix::fs::symlink(&other, &alias).unwrap();
+        assert!(adapter.discover(&project).unwrap().is_empty());
+        assert_eq!(
+            adapter.source_reads.load(Ordering::Relaxed),
+            1,
+            "receipt/alias validation never relies on cached membership"
+        );
     }
 }

@@ -8,7 +8,6 @@ use std::fs;
 use std::os::unix::fs::symlink;
 use std::path::Path;
 use std::process::{Command, Output};
-use std::thread;
 
 const CELL_ROOT: &str = "/Users/mshkurat/.dsh/worker-cells";
 
@@ -17,6 +16,8 @@ fn command(workspace: &Path, control: &Path) -> Command {
     command.args([
         "worker",
         "deepseek",
+        "--route",
+        "dsh-pro-native",
         "--workspace",
         workspace.to_str().unwrap(),
         "--control-dir",
@@ -110,23 +111,20 @@ fn real_host_check_preserves_workspace_and_rejects_control_escape() {
             .is_file()
     );
 
-    let one = {
-        let workspace = workspace.clone();
-        let control = control.clone();
-        thread::spawn(move || run(&mut command(&workspace, &control)))
-    };
-    let two = {
-        let workspace = workspace.clone();
-        let control = control.clone();
-        thread::spawn(move || run(&mut command(&workspace, &control)))
-    };
-    for output in [one.join().unwrap(), two.join().unwrap()] {
-        assert!(
-            output.status.success(),
-            "concurrent host check failed: {}",
-            String::from_utf8_lossy(&output.stderr)
-        );
-    }
+    // A concurrent check is now a dispatch lifecycle too: the exact same
+    // cell must refuse before staging, then work again after the lease ends.
+    let activity =
+        session_command_center_preview::storage::cells::hold_activity(temporary.path()).unwrap();
+    let blocked = run(&mut command(&workspace, &control));
+    assert!(!blocked.status.success());
+    assert!(String::from_utf8_lossy(&blocked.stderr).contains("cell_activity_unavailable"));
+    drop(activity);
+    let resumed = run(&mut command(&workspace, &control));
+    assert!(
+        resumed.status.success(),
+        "{}",
+        String::from_utf8_lossy(&resumed.stderr)
+    );
     assert!(
         fs::read_dir(control.join(".tmp"))
             .unwrap()

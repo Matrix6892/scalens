@@ -1,5 +1,9 @@
 # Worker Orchestration — исполняемый агентами build plan
 
+**Root model update (2026-09-05):** [IA-0004](../product/worker-orchestration-intent-amendment-0004-root-model-compatibility.md)
+allows host-selected Sol or Astra as the single Root. Sol-exclusive role wording
+below follows that prospective amendment; historical evidence keeps its author.
+
 **Статус:** agent-grabbable accepted-v4 plan; bounded P00 proof components
 отдельно разрешены и реализованы, H1 остаётся planning-only; bounded exact-Opus
 planning/challenge работает, H00 durable transport не доказан

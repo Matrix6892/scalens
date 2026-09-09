@@ -1,0 +1,1174 @@
+//! A bounded admission and pruning budget for Scalens Cargo build caches.
+//!
+//! This is an admission and pruning checkpoint that runs once, before a new
+//! durable job is dispatched. It is deliberately **not** a continuous hard
+//! quota of an already running process: nothing here watches, throttles or
+//! interrupts a build that has already started.
+//!
+//! Only two things are ever removed: the exact relative Cargo target locations
+//! of a bridge-owned worktree whose durable job is terminal. Worktrees, source
+//! trees, `.git`, receipts, Git registrations and the source checkout's own
+//! target are never removed by this module. Worktree retention is independent
+//! of the disposable-cache lifecycle.
+//!
+//! Every unknown stays visible. An unreadable size is reported as unknown and
+//! blocks, never as zero, and a directory without Cargo's exact cache marker is
+//! preserved instead of being guessed to be a cache.
+
+use std::collections::{BTreeMap, BTreeSet};
+use std::fs::{self, File, OpenOptions};
+use std::io::{BufRead, BufReader, Read};
+use std::os::unix::fs::OpenOptionsExt;
+use std::path::{Path, PathBuf};
+use std::time::SystemTime;
+
+use fs2::FileExt;
+use serde_json::{Value, json};
+use walkdir::WalkDir;
+
+use crate::opus::error::BridgeError;
+use crate::opus::jobs;
+use crate::opus::profile::StoredEvent;
+
+pub mod cells;
+
+type Result<T> = std::result::Result<T, BridgeError>;
+
+pub const DEFAULT_CACHE_BUDGET_BYTES: u64 = 8 * 1024 * 1024 * 1024;
+pub const DEFAULT_DISK_RESERVE_BYTES: u64 = 12 * 1024 * 1024 * 1024;
+pub const DEFAULT_JOB_HEADROOM_BYTES: u64 = 1024 * 1024 * 1024;
+
+/// Exactly Cargo's cache directory tag signature.
+///
+/// A directory whose `CACHEDIR.TAG` is missing or different is not a Cargo
+/// cache as far as this module is concerned. The marker is only ever read.
+const CARGO_MARKER: &str = "Signature: 8a477f597d28d172789f06886806bc55";
+
+/// The only relative locations a Scalens Cargo cache is looked for.
+///
+/// An arbitrary directory named `target` somewhere else is never a candidate.
+const TARGET_LOCATIONS: [&str; 2] = ["target", "apps/session-command-center-preview/target"];
+
+/// The controller lease, deliberately beside the state directory rather than
+/// inside any cache.
+///
+/// A lock file inside `target` is unlinked by the very deletion it is supposed
+/// to guard, and a new lock can then be taken on the recreated path while the
+/// old, still locked inode lives on. This file is never a deletion candidate,
+/// so its identity cannot change underneath a holder.
+const LEASE_FILE: &str = "execution.lease";
+
+/// A journal longer than this is not read to the end, so its ownership evidence
+/// is reported as incomplete instead of silently partial.
+const MAX_EVENT_BYTES: u64 = 64 * 1024 * 1024;
+
+/// The explicit budget a caller applies. Root's tests and CLI pass their own.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct CacheBudget {
+    pub cache_bytes: u64,
+    pub disk_reserve_bytes: u64,
+    pub job_headroom_bytes: u64,
+}
+
+impl Default for CacheBudget {
+    fn default() -> Self {
+        Self {
+            cache_bytes: DEFAULT_CACHE_BUDGET_BYTES,
+            disk_reserve_bytes: DEFAULT_DISK_RESERVE_BYTES,
+            job_headroom_bytes: DEFAULT_JOB_HEADROOM_BYTES,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Admission {
+    Admit,
+    Block,
+}
+
+impl Admission {
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Admit => "admit",
+            Self::Block => "block",
+        }
+    }
+}
+
+/// Why a measured cache is or is not a removal candidate.
+///
+/// `UnknownMarker` and `UnknownBytes` are two different unknowns and are kept
+/// apart on purpose: the first is an unknown *identity*, which is preserved,
+/// the second is an unknown *size*, which also blocks accounting.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CacheClass {
+    Prunable,
+    ActiveJob,
+    ActiveExecution,
+    ActiveBuild,
+    Unregistered,
+    UnknownOwner,
+    UnknownMarker,
+    UnknownBytes,
+    SymlinkRefused,
+    ProtectedSourceRoot,
+    OtherProject,
+}
+
+impl CacheClass {
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Prunable => "prunable",
+            Self::ActiveJob => "active_job",
+            Self::ActiveExecution => "active_execution",
+            Self::ActiveBuild => "active_build",
+            Self::Unregistered => "unregistered",
+            Self::UnknownOwner => "unknown_owner",
+            Self::UnknownMarker => "unknown_marker",
+            Self::UnknownBytes => "unknown_bytes",
+            Self::SymlinkRefused => "symlink_refused",
+            Self::ProtectedSourceRoot => "protected_source_root",
+            Self::OtherProject => "other_project",
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct CacheEntry {
+    pub path: PathBuf,
+    pub class: CacheClass,
+    pub reason: String,
+    /// `None` is an unreadable size, never a zero-sized cache.
+    pub measured_bytes: Option<u64>,
+    pub newest_modified: Option<SystemTime>,
+    /// Whether this cache counts against this request's project budget.
+    pub in_scope: bool,
+}
+
+/// What one removal actually consumed, as measured immediately before it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Removal {
+    pub path: PathBuf,
+    pub measured_bytes: u64,
+}
+
+/// Which project this request's cache budget applies to.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SourceScope {
+    Project,
+    NoProject,
+    Unresolved,
+}
+
+impl SourceScope {
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Project => "project",
+            Self::NoProject => "no_project",
+            Self::Unresolved => "unresolved",
+        }
+    }
+}
+
+#[derive(Clone, Debug)]
+pub(crate) enum Binding {
+    Project(PathBuf),
+    NoProject,
+    Unresolved(String),
+}
+
+/// The complete, structured accounting a caller acts on.
+#[derive(Clone, Debug)]
+pub struct CachePlan {
+    pub budget: CacheBudget,
+    pub source_scope: SourceScope,
+    pub source_root: Option<PathBuf>,
+    pub measured_cache_bytes: u64,
+    pub free_disk_bytes: Option<u64>,
+    pub free_disk_bytes_after: Option<u64>,
+    pub entries: Vec<CacheEntry>,
+    pub unknown_cache_paths: Vec<PathBuf>,
+    pub removed: Vec<Removal>,
+    pub decision: Admission,
+    pub block_reasons: Vec<String>,
+    pub unmet_cache_bytes: u64,
+    pub unmet_disk_bytes: u64,
+    pub root_action: Option<String>,
+}
+
+impl CachePlan {
+    pub fn to_json(&self) -> Value {
+        json!({
+            "schema": 1,
+            "kind": "admission_pruning_checkpoint",
+            "note": "An admission and pruning budget checked before one new job is dispatched. This is not a continuous hard quota of an already running process.",
+            "decision": self.decision.as_str(),
+            "block_reasons": self.block_reasons,
+            "source_scope": self.source_scope.as_str(),
+            "source_root": self.source_root.as_deref().map(text),
+            "budget": {
+                "cache_bytes": self.budget.cache_bytes,
+                "disk_reserve_bytes": self.budget.disk_reserve_bytes,
+                "job_headroom_bytes": self.budget.job_headroom_bytes,
+            },
+            "measured_cache_bytes": self.measured_cache_bytes,
+            "free_disk_bytes": self.free_disk_bytes,
+            "free_disk_bytes_after": self.free_disk_bytes_after,
+            "unmet_cache_bytes": self.unmet_cache_bytes,
+            "unmet_disk_bytes": self.unmet_disk_bytes,
+            "unknown_cache_paths": self.unknown_cache_paths.iter().map(|path| text(path)).collect::<Vec<_>>(),
+            "entries": self.entries.iter().map(|entry| json!({
+                "path": text(&entry.path),
+                "class": entry.class.as_str(),
+                "reason": entry.reason,
+                "measured_bytes": entry.measured_bytes,
+                "in_scope": entry.in_scope,
+            })).collect::<Vec<_>>(),
+            "removed": self.removed.iter().map(|removal| json!({
+                "path": text(&removal.path),
+                "measured_bytes": removal.measured_bytes,
+            })).collect::<Vec<_>>(),
+            "removed_bytes_note": "Summed file bytes are a conservative estimate of the cache size, not exact physically reclaimed disk space. Compare free_disk_bytes with free_disk_bytes_after for the observed effect.",
+            "root_action": self.root_action,
+        })
+    }
+}
+
+fn text(path: &Path) -> String {
+    path.to_string_lossy().into_owned()
+}
+
+pub(crate) fn io(message: impl std::fmt::Display) -> BridgeError {
+    BridgeError::internal(message.to_string())
+}
+
+/// Hold the shared side of the controller execution lease.
+///
+/// Root wraps the actual provider execution with this, so a synchronous
+/// delegation and a durable job both hold it for as long as either may be
+/// writing into a cache. Many executions hold it at once. The collector takes
+/// the exclusive side and therefore cannot run while any execution is live.
+///
+/// The returned file is the guard: the lease lasts exactly as long as it is
+/// alive. It is never a deletion candidate, so unlinking a cache cannot leave
+/// two holders on two different inodes of the same path.
+pub fn execution_lease(state_dir: &Path) -> Result<File> {
+    let file = open_lease(state_dir, true)?;
+    FileExt::try_lock_shared(&file).map_err(|cause| {
+        BridgeError::new(
+            "execution_lease_unavailable",
+            format!("The build-cache collector currently owns the state directory: {cause}"),
+            "Retry the execution once the collector has released the lease. Never delete caches to make room for it.",
+        )
+    })?;
+    Ok(file)
+}
+
+/// The collector side. Held across the whole ownership and activity recheck and
+/// across every removal, in addition to `jobs/submit.lock`.
+fn collector_lease(state_dir: &Path) -> Result<File> {
+    let file = open_lease(state_dir, true)?;
+    FileExt::try_lock_exclusive(&file).map_err(|cause| {
+        BridgeError::new(
+            "execution_in_progress",
+            format!("A provider execution holds the lease: {cause}"),
+            "Let the execution finish. Caches stay until no execution can be writing into them.",
+        )
+    })?;
+    Ok(file)
+}
+
+fn open_lease(state_dir: &Path, create: bool) -> Result<File> {
+    let path = state_dir.join(LEASE_FILE);
+    OpenOptions::new()
+        .read(true)
+        .write(true)
+        .create(create)
+        .truncate(false)
+        .mode(0o600)
+        // A lease reached through a symlink is somebody else's lock.
+        .custom_flags(libc::O_NOFOLLOW)
+        .open(&path)
+        .map_err(io)
+}
+
+/// Whether a provider execution may be live, without creating or changing
+/// anything: [`plan`] must leave the state directory exactly as it found it.
+///
+/// An absent lease is explicit absence. A lease that cannot be inspected is
+/// unknown, and unknown counts as live.
+fn execution_active(state_dir: &Path) -> bool {
+    match fs::symlink_metadata(state_dir.join(LEASE_FILE)) {
+        Err(cause) if cause.kind() == std::io::ErrorKind::NotFound => false,
+        Err(_) => true,
+        Ok(_) => match open_lease(state_dir, false) {
+            Ok(file) => FileExt::try_lock_exclusive(&file).is_err(),
+            Err(_) => true,
+        },
+    }
+}
+
+/// Read the profile journal without touching it.
+///
+/// `ProfileStore::read_events` initializes the state directory first, which
+/// creates and re-modes it. A read-only plan must not do that, so the same file
+/// is read directly here through the same [`StoredEvent`] contract.
+///
+/// The flag reports whether the journal was read completely. A missing file is
+/// explicit absence and is complete. Anything unreadable, oversized or
+/// unparseable is incomplete, and incomplete evidence never grants a deletion.
+fn read_events(state: &Path) -> (Vec<StoredEvent>, bool) {
+    let file = match OpenOptions::new()
+        .read(true)
+        .custom_flags(libc::O_NOFOLLOW)
+        .open(state.join("events.jsonl"))
+    {
+        Ok(file) => file,
+        Err(cause) if cause.kind() == std::io::ErrorKind::NotFound => return (Vec::new(), true),
+        Err(_) => return (Vec::new(), false),
+    };
+    let mut reader = BufReader::new(file.take(MAX_EVENT_BYTES));
+    let mut events = Vec::new();
+    let mut consumed: u64 = 0;
+    let mut line = String::new();
+    loop {
+        line.clear();
+        match reader.read_line(&mut line) {
+            Ok(0) => break,
+            Ok(read) => consumed = consumed.saturating_add(read as u64),
+            Err(_) => return (events, false),
+        }
+        let trimmed = line.trim();
+        if trimmed.is_empty() {
+            continue;
+        }
+        match serde_json::from_str::<StoredEvent>(trimmed) {
+            Ok(event) => events.push(event),
+            // A line this reader cannot understand is unknown ownership, not an
+            // absent record.
+            Err(_) => return (events, false),
+        }
+    }
+    (events, consumed < MAX_EVENT_BYTES)
+}
+
+/// Read-only accounting. Nothing is removed, no lock is taken and no file,
+/// directory or mode in the state directory is created or changed.
+pub fn plan(
+    state_dir: &Path,
+    source_root: Option<&Path>,
+    budget: CacheBudget,
+) -> Result<CachePlan> {
+    build(state_dir, &binding(source_root), budget)
+}
+
+/// Apply the budget: prune the oldest eligible inactive caches only until the
+/// budget, its headroom and the free-disk requirement are satisfied.
+///
+/// This takes the same `jobs/submit.lock` a durable submission takes, so an
+/// applying CLI cleanup and a durable admission never run at the same time.
+pub fn enforce(
+    state_dir: &Path,
+    source_root: Option<&Path>,
+    budget: CacheBudget,
+) -> Result<CachePlan> {
+    let _lock = jobs::submit_lock(state_dir)?;
+    enforce_locked(state_dir, &binding(source_root), budget)
+}
+
+pub(crate) fn binding(source_root: Option<&Path>) -> Binding {
+    match source_root {
+        Some(root) => binding_for(root),
+        None => Binding::NoProject,
+    }
+}
+
+fn binding_for(candidate: &Path) -> Binding {
+    match project_root(candidate) {
+        Some(root) => Binding::Project(root),
+        // An absent project directory is an unknown scope, never an empty one.
+        None => Binding::Unresolved(format!(
+            "{} does not exist, so this request's project cache scope is unknown",
+            candidate.display()
+        )),
+    }
+}
+
+/// Which checkout a bridge worktree cache belongs to.
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum Attribution {
+    Known(PathBuf),
+    /// No evidence, unresolvable evidence, or evidence that disagrees. None of
+    /// these ever grants a deletion.
+    Unknown(String),
+}
+
+/// What the durable job records and the profile journal jointly say about the
+/// bridge worktrees under one state directory.
+struct Ownership {
+    active_jobs: bool,
+    registered: BTreeSet<PathBuf>,
+    attribution: BTreeMap<PathBuf, Attribution>,
+}
+
+impl Ownership {
+    fn of(&self, worktree: &Path) -> Attribution {
+        self.attribution.get(worktree).cloned().unwrap_or_else(|| {
+            Attribution::Unknown(
+                "no durable record names the checkout this cache belongs to".to_owned(),
+            )
+        })
+    }
+}
+
+/// Resolve registration, activity and source attribution together.
+///
+/// A durable job record names both the worktree it used and the checkout it ran
+/// against; the journal names the same pair for a worktree it created. Both
+/// halves are read here so the path can never be used without its source.
+fn ownership(state: &Path) -> Result<Ownership> {
+    let records = jobs::records(state)?;
+    let (events, journal_complete) = read_events(state);
+
+    let mut sources: BTreeMap<PathBuf, BTreeSet<String>> = BTreeMap::new();
+    let mut delegation_path: BTreeMap<String, PathBuf> = BTreeMap::new();
+    for event in &events {
+        if let StoredEvent::WorktreeCreated(created) = event {
+            let path = canonical_or_owned(Path::new(&created.path));
+            sources
+                .entry(path.clone())
+                .or_default()
+                .insert(created.source_root.clone());
+            delegation_path.insert(created.delegation_id.clone(), path);
+        }
+    }
+
+    let mut registered = BTreeSet::new();
+    for record in records.iter().filter(|record| record.terminal) {
+        let mut paths = Vec::new();
+        if let Some(path) = &record.worktree {
+            paths.push(canonical_or_owned(Path::new(path)));
+        }
+        if let Some(delegation) = &record.delegation
+            && let Some(path) = delegation_path.get(delegation)
+        {
+            paths.push(path.clone());
+        }
+        for path in paths {
+            let recorded = sources.entry(path.clone()).or_default();
+            // The record's own source travels with the record's own path.
+            for source in &record.sources {
+                recorded.insert(source.clone());
+            }
+            registered.insert(path);
+        }
+    }
+
+    let attribution = sources
+        .into_iter()
+        .map(|(path, recorded)| (path, attribute(&recorded, journal_complete)))
+        .collect();
+    Ok(Ownership {
+        active_jobs: records.iter().any(|record| !record.terminal),
+        registered,
+        attribution,
+    })
+}
+
+/// One checkout, proven by every piece of evidence there is, or nothing.
+fn attribute(sources: &BTreeSet<String>, journal_complete: bool) -> Attribution {
+    if !journal_complete {
+        return Attribution::Unknown(
+            "the profile journal could not be read completely, so ownership is unknown".to_owned(),
+        );
+    }
+    if sources.is_empty() {
+        return Attribution::Unknown(
+            "no durable record names the checkout this cache belongs to".to_owned(),
+        );
+    }
+    let mut roots = BTreeSet::new();
+    for source in sources {
+        let Some(root) = project_root(Path::new(source)) else {
+            return Attribution::Unknown(format!(
+                "the recorded checkout {source} cannot be resolved, so ownership is unknown"
+            ));
+        };
+        roots.insert(root);
+    }
+    let mut roots = roots.into_iter();
+    match (roots.next(), roots.next()) {
+        (Some(root), None) => Attribution::Known(root),
+        _ => Attribution::Unknown(
+            "the durable records disagree about which checkout this cache belongs to".to_owned(),
+        ),
+    }
+}
+
+/// The checkout a working directory belongs to, so a cache is never looked for
+/// in a subdirectory while the real target sits at the repository root.
+pub(crate) fn project_root(candidate: &Path) -> Option<PathBuf> {
+    let start = fs::canonicalize(candidate).ok()?;
+    let mut current = Some(start.as_path());
+    while let Some(directory) = current {
+        if directory.join(".git").exists() {
+            return Some(directory.to_path_buf());
+        }
+        current = directory.parent();
+    }
+    Some(start)
+}
+
+/// Admit one new durable job, or refuse it before anything is dispatched.
+///
+/// The caller must already hold `jobs/submit.lock`; `jobs::start` does. The
+/// seam is crate-private for exactly that reason: taking the same advisory lock
+/// twice in one process would report the state as busy.
+pub(crate) fn admit_new_job(state_dir: &Path, arguments: &Value) -> Result<CachePlan> {
+    let plan = enforce_locked(
+        state_dir,
+        &request_binding(state_dir, arguments),
+        CacheBudget::default(),
+    )?;
+    if plan.decision == Admission::Admit {
+        return Ok(plan);
+    }
+    Err(BridgeError::with_detail_values(
+        "cache_budget_exceeded",
+        format!(
+            "Build-cache admission refused: {}.",
+            plan.block_reasons.join(", ")
+        ),
+        "Read the reported cache plan, release the space it names, then resubmit the same request key. No job, worker or provider call was created.",
+        [("cache_plan", plan.to_json())],
+    ))
+}
+
+/// What one session recorded as its own source.
+enum SessionSource {
+    Project(String),
+    NoProject,
+    Unknown(String),
+}
+
+/// The source a resumed session already recorded, read without mutating the
+/// journal.
+fn session_source(state_dir: &Path, session: &str) -> Option<SessionSource> {
+    let (events, complete) = read_events(&canonical_state(state_dir));
+    if !complete {
+        return Some(SessionSource::Unknown(
+            "the profile journal could not be read completely, so this session's project cache scope is unknown".to_owned(),
+        ));
+    }
+    let mut recorded = None;
+    for event in &events {
+        match event {
+            StoredEvent::Delegation(delegation) if delegation.session_id == session => {
+                recorded = delegation
+                    .worktree
+                    .as_ref()
+                    .map(|worktree| SessionSource::Project(worktree.source_root.clone()))
+                    .or_else(|| {
+                        delegation
+                            .source_cwd
+                            .clone()
+                            .map(SessionSource::Project)
+                            .or_else(|| {
+                                (delegation.filesystem_access == "none")
+                                    .then_some(SessionSource::NoProject)
+                            })
+                    })
+                    .or(recorded);
+            }
+            StoredEvent::WorktreeCreated(created) if created.session_id == session => {
+                recorded = Some(SessionSource::Project(created.source_root.clone()));
+            }
+            _ => {}
+        }
+    }
+    recorded
+}
+
+/// The source of the CURRENT request, never of an arbitrary historic job.
+fn request_binding(state_dir: &Path, arguments: &Value) -> Binding {
+    if let Some(session) = arguments.get("session_id").and_then(Value::as_str) {
+        // A resumed request keeps the source its own session recorded.
+        match session_source(state_dir, session) {
+            Some(SessionSource::Project(recorded)) => return binding_for(Path::new(&recorded)),
+            Some(SessionSource::NoProject) => return Binding::NoProject,
+            Some(SessionSource::Unknown(reason)) => return Binding::Unresolved(reason),
+            // Nothing is recorded for this session. The delegation seam rejects
+            // an unknown session with its own error, so fall through instead of
+            // masking it with a cache refusal.
+            None => {}
+        }
+    }
+    if let Some(cwd) = arguments.get("cwd").and_then(Value::as_str) {
+        return binding_for(Path::new(cwd));
+    }
+    // The delegation default: no session and no explicit access is no filesystem.
+    let access = arguments
+        .get("filesystem_access")
+        .and_then(Value::as_str)
+        .unwrap_or("none");
+    if access == "none" {
+        Binding::NoProject
+    } else {
+        Binding::Unresolved(format!(
+            "{access} access was requested without a cwd, so this request's project cache scope is unknown"
+        ))
+    }
+}
+
+fn enforce_locked(state_dir: &Path, binding: &Binding, budget: CacheBudget) -> Result<CachePlan> {
+    let before = build(state_dir, binding, budget)?;
+    if before.decision == Admission::Admit {
+        return Ok(before);
+    }
+    // An unknown filesystem state blocks cleanup as well as admission: a plan
+    // that cannot account for every in-scope byte must not delete anything.
+    if before.free_disk_bytes.is_none() || !before.blocking_unknowns().is_empty() {
+        return Ok(before);
+    }
+
+    let state = canonical_state(state_dir);
+    let mut candidates: Vec<CacheEntry> = before
+        .entries
+        .iter()
+        .filter(|entry| entry.class == CacheClass::Prunable)
+        .cloned()
+        .collect();
+    candidates.sort_by(|left, right| {
+        (left.newest_modified, &left.path).cmp(&(right.newest_modified, &right.path))
+    });
+
+    let mut removed = Vec::new();
+    // The collector side of the lease is held across every recheck and every
+    // removal, so no provider execution can begin while a cache is going away.
+    // A live execution simply keeps its caches: the plan already blocks with
+    // its own accounting, and nothing is deleted to make room.
+    if let Ok(_collector) = collector_lease(&state) {
+        let mut measured = before.measured_cache_bytes;
+        for candidate in candidates {
+            // Actual free space, re-read before each decision. Logical file
+            // bytes are not physically reclaimed space once cloning, hardlinks
+            // or other host activity are involved, so the loop never runs on a
+            // projection.
+            let free = free_space(&state, before.source_root.as_deref());
+            if free.is_none() || satisfied(measured, free, budget) {
+                break;
+            }
+            let Some(bytes) = candidate.measured_bytes else {
+                continue;
+            };
+            // Identity, ownership and activity are proven again immediately
+            // before removal, under the lease.
+            let Ok(_build_locks) = recheck(&state, &candidate.path, before.source_root.as_deref())
+            else {
+                continue;
+            };
+            fs::remove_dir_all(&candidate.path).map_err(io)?;
+            measured = measured.saturating_sub(bytes);
+            removed.push(Removal {
+                path: candidate.path.clone(),
+                measured_bytes: bytes,
+            });
+        }
+    }
+
+    // Re-measure the real filesystem after cleanup instead of trusting the
+    // projection: summed file bytes are not exact reclaimed disk space.
+    let mut after = build(state_dir, binding, budget)?;
+    after.free_disk_bytes_after = after.free_disk_bytes;
+    after.free_disk_bytes = before.free_disk_bytes;
+    after.removed = removed;
+    Ok(after)
+}
+
+/// Re-prove that one candidate is still exactly what the plan classified.
+///
+/// Containment, symlink safety, the Cargo marker, the registration, the
+/// recorded checkout and durable activity are all read again from the live
+/// filesystem. The caller holds the collector lease across this and the
+/// removal that follows.
+fn recheck(
+    state: &Path,
+    path: &Path,
+    root: Option<&Path>,
+) -> std::result::Result<Vec<File>, String> {
+    let worktrees = state.join("worktrees");
+    let canonical = fs::canonicalize(path).map_err(|cause| cause.to_string())?;
+    if canonical != path || !canonical.starts_with(&worktrees) {
+        return Err("containment changed".to_owned());
+    }
+    let metadata = fs::symlink_metadata(&canonical).map_err(|cause| cause.to_string())?;
+    if metadata.file_type().is_symlink() || !metadata.is_dir() {
+        return Err("no longer a plain directory".to_owned());
+    }
+    if !has_cargo_marker(&canonical) {
+        return Err("the Cargo marker is no longer exact".to_owned());
+    }
+    let worktree = canonical
+        .ancestors()
+        .find(|ancestor| ancestor.parent() == Some(worktrees.as_path()))
+        .ok_or_else(|| "the cache is not inside a bridge worktree".to_owned())?
+        .to_path_buf();
+    let ownership = ownership(state).map_err(|error| error.to_string())?;
+    if ownership.active_jobs {
+        return Err("a durable job became active".to_owned());
+    }
+    if !ownership.registered.contains(&worktree) {
+        return Err("no terminal durable job registers this worktree any more".to_owned());
+    }
+    match (root, ownership.of(&worktree)) {
+        (Some(root), Attribution::Known(owner)) if owner == root => {}
+        // Ownership that is unknown, disputed or foreign is never authority to
+        // delete, however wide the shared state directory is.
+        _ => return Err("the recorded checkout no longer matches this request".to_owned()),
+    }
+    hold_build_locks(&canonical)
+}
+
+pub(crate) fn satisfied(measured: u64, free: Option<u64>, budget: CacheBudget) -> bool {
+    measured.saturating_add(budget.job_headroom_bytes) <= budget.cache_bytes
+        && free.is_some_and(|free| {
+            free >= budget
+                .disk_reserve_bytes
+                .saturating_add(budget.job_headroom_bytes)
+        })
+}
+
+fn canonical_state(state_dir: &Path) -> PathBuf {
+    fs::canonicalize(state_dir).unwrap_or_else(|_| state_dir.to_path_buf())
+}
+
+impl CachePlan {
+    /// In-scope paths whose size could not be read at all.
+    pub(crate) fn blocking_unknowns(&self) -> Vec<&CacheEntry> {
+        self.entries
+            .iter()
+            // Ownership/activity classification must never hide an unreadable
+            // size. Symlinks are deliberately not followed or charged here;
+            // known foreign projects have in_scope=false.
+            .filter(|entry| {
+                entry.in_scope
+                    && entry.measured_bytes.is_none()
+                    && entry.class != CacheClass::SymlinkRefused
+            })
+            .collect()
+    }
+}
+
+pub(crate) struct Probe {
+    pub(crate) path: PathBuf,
+    pub(crate) symlink: bool,
+    pub(crate) marker: bool,
+    pub(crate) bytes: Option<u64>,
+    pub(crate) newest: Option<SystemTime>,
+}
+
+/// Measure one exact relative target location under one canonical root.
+///
+/// Returns `None` when the location simply does not exist: an absent cache is
+/// a known zero, not an unknown.
+pub(crate) fn probe(root: &Path, location: &str) -> Option<Probe> {
+    let lexical = root.join(location);
+    fs::symlink_metadata(&lexical).ok()?;
+    // A symlinked root or any symlinked component makes the canonical path
+    // differ from the lexical one. Both are refused rather than followed.
+    let canonical = fs::canonicalize(&lexical).ok();
+    if canonical.as_deref() != Some(lexical.as_path()) {
+        return Some(Probe {
+            path: lexical,
+            symlink: true,
+            marker: false,
+            bytes: None,
+            newest: None,
+        });
+    }
+    let marker = has_cargo_marker(&lexical);
+    let (bytes, newest) = measure(&lexical);
+    Some(Probe {
+        path: lexical,
+        symlink: false,
+        marker,
+        bytes,
+        newest,
+    })
+}
+
+pub(crate) fn has_cargo_marker(path: &Path) -> bool {
+    fs::read_to_string(path.join("CACHEDIR.TAG"))
+        .is_ok_and(|content| content.lines().next().map(str::trim) == Some(CARGO_MARKER))
+}
+
+/// Apparent size of a tree, never following a symlink.
+///
+/// An unreadable entry makes the whole measurement unknown instead of a
+/// silently smaller number.
+fn measure(path: &Path) -> (Option<u64>, Option<SystemTime>) {
+    let mut total: u64 = 0;
+    let mut newest: Option<SystemTime> = None;
+    for entry in WalkDir::new(path).follow_links(false) {
+        let Ok(entry) = entry else {
+            return (None, newest);
+        };
+        let Ok(metadata) = entry.metadata() else {
+            return (None, newest);
+        };
+        if !metadata.is_file() {
+            continue;
+        }
+        total = total.saturating_add(metadata.len());
+        // Files only: a directory timestamp changes when a sibling is removed,
+        // which would make "oldest cache" mean "least recently touched by us".
+        if let Ok(modified) = metadata.modified() {
+            newest = Some(newest.map_or(modified, |current| current.max(modified)));
+        }
+    }
+    (Some(total), newest)
+}
+
+/// A supplementary observation: Cargo holds an exclusive lock on
+/// `<target>/<profile>/.cargo-lock` for the whole build, so failing to take it
+/// is evidence that a build is in progress right now.
+///
+/// This proves nothing about a future actor. The lock lives inside the very
+/// directory that is about to be removed, so unlinking it lets a later build
+/// create a fresh file on the same path and hold a lock on a different inode.
+/// Exclusion of the next execution is the controller lease's job, not this
+/// one's; this check only avoids interrupting a build already under way.
+pub(crate) fn hold_build_locks(target: &Path) -> std::result::Result<Vec<File>, String> {
+    let entries = fs::read_dir(target).map_err(|cause| cause.to_string())?;
+    let mut held = Vec::new();
+    for entry in entries {
+        let entry = entry.map_err(|cause| cause.to_string())?;
+        // Only a profile directory can hold a build lock. A file next to it is
+        // not an unreadable lock.
+        if !entry
+            .file_type()
+            .map_err(|cause| cause.to_string())?
+            .is_dir()
+        {
+            continue;
+        }
+        let lock = entry.path().join(".cargo-lock");
+        match OpenOptions::new().read(true).write(true).open(&lock) {
+            Ok(file) => {
+                if file.try_lock_exclusive().is_err() {
+                    return Err(format!("a Cargo build holds {}", lock.display()));
+                }
+                held.push(file);
+            }
+            Err(cause) if cause.kind() == std::io::ErrorKind::NotFound => continue,
+            Err(cause) => return Err(format!("{} is unreadable: {cause}", lock.display())),
+        }
+    }
+    Ok(held)
+}
+
+fn build(state_dir: &Path, binding: &Binding, budget: CacheBudget) -> Result<CachePlan> {
+    let state = canonical_state(state_dir);
+    let (scope, root) = match binding {
+        Binding::Project(root) => (SourceScope::Project, Some(root.clone())),
+        Binding::NoProject => (SourceScope::NoProject, None),
+        Binding::Unresolved(_) => (SourceScope::Unresolved, None),
+    };
+
+    let ownership = ownership(&state)?;
+    let execution_live = execution_active(&state);
+
+    let mut entries = Vec::new();
+    if let Some(root) = &root {
+        for location in TARGET_LOCATIONS {
+            let Some(probe) = probe(root, location) else {
+                continue;
+            };
+            let (class, reason) = classify_protected(&probe);
+            entries.push(entry(probe, class, reason, true));
+        }
+    }
+    for worktree in bridge_worktrees(&state) {
+        let attribution = ownership.of(&worktree);
+        // A shared subscription state directory is not deletion authority. Only
+        // a cache whose own durable evidence names THIS checkout is in scope.
+        let foreign = match (&root, &attribution) {
+            (None, _) => Some(
+                "this request bounds no project, so no worktree cache is in its scope".to_owned(),
+            ),
+            (Some(root), Attribution::Known(owner)) if owner != root => Some(format!(
+                "recorded against another checkout at {}, so it is neither measured nor removed",
+                owner.display()
+            )),
+            _ => None,
+        };
+        let unattributed = match &attribution {
+            Attribution::Unknown(reason) => Some(reason.clone()),
+            Attribution::Known(_) => None,
+        };
+        for location in TARGET_LOCATIONS {
+            let Some(probe) = probe(&worktree, location) else {
+                continue;
+            };
+            if let Some(reason) = &foreign {
+                entries.push(CacheEntry {
+                    path: probe.path,
+                    class: CacheClass::OtherProject,
+                    reason: reason.clone(),
+                    measured_bytes: None,
+                    newest_modified: None,
+                    in_scope: false,
+                });
+                continue;
+            }
+            let (class, reason) = classify_worktree(
+                &probe,
+                unattributed.as_deref(),
+                ownership.registered.contains(&worktree),
+                ownership.active_jobs,
+                execution_live,
+            );
+            entries.push(entry(probe, class, reason, true));
+        }
+    }
+
+    let measured_cache_bytes = entries
+        .iter()
+        .filter(|entry| entry.in_scope)
+        .filter_map(|entry| entry.measured_bytes)
+        .fold(0u64, u64::saturating_add);
+    let unknown_cache_paths = entries
+        .iter()
+        .filter(|entry| {
+            entry.in_scope
+                && matches!(
+                    entry.class,
+                    CacheClass::UnknownBytes | CacheClass::UnknownMarker | CacheClass::UnknownOwner
+                )
+        })
+        .map(|entry| entry.path.clone())
+        .collect::<Vec<_>>();
+    let free_disk_bytes = free_space(&state, root.as_deref());
+
+    let mut plan = CachePlan {
+        budget,
+        source_scope: scope,
+        source_root: root.clone(),
+        measured_cache_bytes,
+        free_disk_bytes,
+        free_disk_bytes_after: None,
+        entries,
+        unknown_cache_paths,
+        removed: Vec::new(),
+        decision: Admission::Admit,
+        block_reasons: Vec::new(),
+        unmet_cache_bytes: measured_cache_bytes
+            .saturating_add(budget.job_headroom_bytes)
+            .saturating_sub(budget.cache_bytes),
+        unmet_disk_bytes: match free_disk_bytes {
+            Some(free) => budget
+                .disk_reserve_bytes
+                .saturating_add(budget.job_headroom_bytes)
+                .saturating_sub(free),
+            None => 0,
+        },
+        root_action: None,
+    };
+    decide(&mut plan, binding);
+    Ok(plan)
+}
+
+pub(crate) fn entry(probe: Probe, class: CacheClass, reason: String, in_scope: bool) -> CacheEntry {
+    CacheEntry {
+        path: probe.path,
+        class,
+        reason,
+        measured_bytes: probe.bytes,
+        newest_modified: probe.newest,
+        in_scope,
+    }
+}
+
+fn classify_protected(probe: &Probe) -> (CacheClass, String) {
+    if probe.symlink {
+        return (
+            CacheClass::SymlinkRefused,
+            "a symlinked path is never followed or removed".to_owned(),
+        );
+    }
+    if !probe.marker {
+        return (
+            CacheClass::UnknownMarker,
+            "no exact Cargo cache marker, so the identity is unknown and the path is preserved"
+                .to_owned(),
+        );
+    }
+    if probe.bytes.is_none() {
+        return (
+            CacheClass::UnknownBytes,
+            "the size could not be read, so it is reported as unknown instead of zero".to_owned(),
+        );
+    }
+    (
+        CacheClass::ProtectedSourceRoot,
+        "the source checkout's own cache is measured but never removed automatically because another host build may own it".to_owned(),
+    )
+}
+
+fn classify_worktree(
+    probe: &Probe,
+    unattributed: Option<&str>,
+    registered: bool,
+    active_jobs: bool,
+    execution_live: bool,
+) -> (CacheClass, String) {
+    if probe.symlink {
+        return (
+            CacheClass::SymlinkRefused,
+            "a symlinked path is never followed or removed".to_owned(),
+        );
+    }
+    if !probe.marker {
+        return (
+            CacheClass::UnknownMarker,
+            "no exact Cargo cache marker, so the identity is unknown and the path is preserved"
+                .to_owned(),
+        );
+    }
+    if let Some(reason) = unattributed {
+        return (CacheClass::UnknownOwner, reason.to_owned());
+    }
+    if !registered {
+        return (
+            CacheClass::Unregistered,
+            "no terminal durable job registers this worktree, so its activity cannot be proven"
+                .to_owned(),
+        );
+    }
+    if active_jobs {
+        return (
+            CacheClass::ActiveJob,
+            "a queued or running durable job exists, so every worktree cache stays protected"
+                .to_owned(),
+        );
+    }
+    if execution_live {
+        return (
+            CacheClass::ActiveExecution,
+            "a provider execution holds the controller lease, so its caches stay untouched"
+                .to_owned(),
+        );
+    }
+    if probe.bytes.is_none() {
+        return (
+            CacheClass::UnknownBytes,
+            "the size could not be read, so it is reported as unknown instead of zero".to_owned(),
+        );
+    }
+    if let Err(cause) = hold_build_locks(&probe.path) {
+        return (
+            CacheClass::ActiveBuild,
+            format!("an in-progress Cargo build was observed: {cause}"),
+        );
+    }
+    (
+        CacheClass::Prunable,
+        "this checkout's own registered terminal job left a disposable Cargo cache with an exact marker, and no lease, job or build claims it".to_owned(),
+    )
+}
+
+/// Bridge-owned worktrees, refusing a symlinked worktree root outright.
+fn bridge_worktrees(state: &Path) -> Vec<PathBuf> {
+    let Ok(entries) = fs::read_dir(state.join("worktrees")) else {
+        return Vec::new();
+    };
+    let mut roots = Vec::new();
+    for entry in entries.flatten() {
+        let path = entry.path();
+        let Ok(metadata) = fs::symlink_metadata(&path) else {
+            continue;
+        };
+        if !metadata.is_dir() || fs::canonicalize(&path).ok().as_deref() != Some(path.as_path()) {
+            continue;
+        }
+        roots.push(path);
+    }
+    roots.sort();
+    roots
+}
+
+fn canonical_or_owned(path: &Path) -> PathBuf {
+    fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf())
+}
+
+/// The smaller of the free space on the state volume and the project volume.
+/// An unreadable probe is unknown, which blocks, and is never read as zero.
+pub(crate) fn free_space(state: &Path, root: Option<&Path>) -> Option<u64> {
+    let mut free = fs2::available_space(state).ok()?;
+    if let Some(root) = root {
+        free = free.min(fs2::available_space(root).ok()?);
+    }
+    Some(free)
+}
+
+pub(crate) fn decide(plan: &mut CachePlan, binding: &Binding) {
+    if let Binding::Unresolved(reason) = binding {
+        plan.block_reasons.push(reason.clone());
+    }
+    let unknown_sizes: Vec<String> = plan
+        .blocking_unknowns()
+        .iter()
+        .map(|unknown| format!("{} has an unknown size", unknown.path.display()))
+        .collect();
+    plan.block_reasons.extend(unknown_sizes);
+    if plan.free_disk_bytes.is_none() {
+        plan.block_reasons
+            .push("free disk space is unknown".to_owned());
+    }
+    if plan.unmet_cache_bytes > 0 {
+        plan.block_reasons.push(format!(
+            "the measured cache exceeds the budget and its headroom by {} bytes",
+            plan.unmet_cache_bytes
+        ));
+    }
+    if plan.unmet_disk_bytes > 0 {
+        plan.block_reasons.push(format!(
+            "free disk is {} bytes below the reserve and its headroom",
+            plan.unmet_disk_bytes
+        ));
+    }
+    plan.decision = if plan.block_reasons.is_empty() {
+        Admission::Admit
+    } else {
+        Admission::Block
+    };
+
+    // A concrete Root-owned action, only when the source checkout's own cache
+    // is what still prevents admission after every eligible prune.
+    let prunable: u64 = plan
+        .entries
+        .iter()
+        .filter(|entry| entry.class == CacheClass::Prunable)
+        .filter_map(|entry| entry.measured_bytes)
+        .fold(0, u64::saturating_add);
+    let protected: Vec<&CacheEntry> = plan
+        .entries
+        .iter()
+        .filter(|entry| entry.class == CacheClass::ProtectedSourceRoot)
+        .collect();
+    let residual = plan.unmet_cache_bytes.saturating_sub(prunable);
+    let protected_bytes = protected
+        .iter()
+        .filter_map(|entry| entry.measured_bytes)
+        .fold(0u64, u64::saturating_add);
+    if residual > 0 && protected_bytes >= residual {
+        let paths = protected
+            .iter()
+            .map(|entry| entry.path.to_string_lossy().into_owned())
+            .collect::<Vec<_>>()
+            .join(" and ");
+        plan.root_action = Some(format!(
+            "Root-owned action: run cargo clean for {paths} to release about {protected_bytes} measured bytes. The bridge never cleans the source checkout automatically because another host build may own it."
+        ));
+    }
+}

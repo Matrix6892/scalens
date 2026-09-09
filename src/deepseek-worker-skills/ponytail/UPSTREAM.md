@@ -1,0 +1,2 @@
+Source: https://github.com/dietrichgebert/ponytail/tree/main/skills/ponytail
+Retrieved and compared on 2026-09-09. This is the installed host adaptation: preserves complete explicitly requested behavior, existing Rust test framework and task-scoped activation. The ladder, root-cause tracing, reuse, stdlib-first choices and meaningful checks are retained. User-authorized default for substantive Scalens coding is full; no blanket requirement for prose or trivial work.

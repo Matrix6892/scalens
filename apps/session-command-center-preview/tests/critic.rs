@@ -4,7 +4,7 @@ use session_command_center_preview::critic;
 
 fn corpus() -> Value {
     serde_json::from_slice(include_bytes!(
-        "../../../plugins/deepseek-harness-orchestrator/scripts/critic_boundary_corpus.json"
+        "../../../plugins/scalens/scripts/critic_boundary_corpus.json"
     ))
     .expect("corpus")
 }

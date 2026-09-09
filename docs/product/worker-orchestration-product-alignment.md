@@ -1,5 +1,9 @@
 # Worker Orchestration — Product Alignment
 
+**Root model update (2026-09-05):** [IA-0004](worker-orchestration-intent-amendment-0004-root-model-compatibility.md)
+allows host-selected Sol or Astra as the single Root. Sol-exclusive role wording
+below follows that prospective amendment; historical evidence keeps its author.
+
 **Статус:** accepted v4 через Intent Amendments 0001–0003. Session-aware v3,
 Preview-границы, P00 Proof Slice и экономически адаптивная глубина делегирования
 получили содержательные внешние Product Owner receipts. На момент acceptance

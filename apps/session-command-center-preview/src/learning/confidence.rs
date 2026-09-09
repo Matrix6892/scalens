@@ -6,8 +6,8 @@ use chrono::{DateTime, Duration, SecondsFormat, Utc};
 use serde_json::{Map, Number, Value, json};
 
 use super::{
-    COST_INTEGER_FIELDS, COST_NUMBER_FIELDS, LearningError, Result, contract, parse_timestamp,
-    read_ledger, validate_event_legacy_read,
+    COST_INTEGER_FIELDS, COST_NUMBER_FIELDS, LearningError, MONEY_FIELDS, Result,
+    UTILIZATION_FIELDS, contract, parse_timestamp, read_ledger, validate_event_legacy_read,
 };
 
 const NAMESPACE_FIELDS: &[&str] = &[
@@ -146,6 +146,7 @@ pub fn score_records(
             ),
             ("escaped_defects".into(), json!(escaped)),
             ("cost_totals".into(), family_cost(&family)),
+            ("money".into(), money_summary(&family)),
             (
                 "most_recent_ts".into(),
                 Value::String(most_recent.to_rfc3339_opts(SecondsFormat::Secs, true)),
@@ -308,6 +309,70 @@ fn routing_recommendation(state: &str, attempts: usize) -> Value {
     })
 }
 
+/// Money reported per classification, with its evidence coverage.
+///
+/// A field nobody recorded stays `null`: unknown money is never a zero total,
+/// and a partial total is only readable next to the record count behind it.
+fn money_summary(family: &[&Value]) -> Value {
+    let mut summary = Map::new();
+    for field in MONEY_FIELDS {
+        let values = family
+            .iter()
+            .filter_map(|record| record["cost"][*field].as_f64())
+            .collect::<Vec<_>>();
+        let total = if values.is_empty() {
+            Value::Null
+        } else {
+            Value::Number(Number::from_f64(values.iter().sum::<f64>()).expect("finite money total"))
+        };
+        let label = if *field == "provider_cost_usd" {
+            "unclassified_legacy_provider_cost_usd"
+        } else {
+            field
+        };
+        summary.insert(
+            label.to_owned(),
+            json!({
+                "records_with_value": values.len(),
+                "records_without_value": family.len() - values.len(),
+                "total": total,
+            }),
+        );
+    }
+    // Account utilization is a reading of the account before an attempt, not an
+    // amount this family consumed. It is reported with the highest reading seen
+    // and never with a total.
+    for field in UTILIZATION_FIELDS {
+        let values = family
+            .iter()
+            .filter_map(|record| record["cost"][*field].as_f64())
+            .collect::<Vec<_>>();
+        let maximum = values.iter().copied().fold(None::<f64>, |best, value| {
+            Some(best.map_or(value, |best| best.max(value)))
+        });
+        summary.insert(
+            (*field).to_owned(),
+            json!({
+                "records_with_value": values.len(),
+                "records_without_value": family.len() - values.len(),
+                "total": Value::Null,
+                "total_state": "percentages_are_never_summed",
+                "maximum_observed_percent": maximum
+                    .and_then(Number::from_f64)
+                    .map_or(Value::Null, Value::Number),
+            }),
+        );
+    }
+    summary.insert("records".to_owned(), json!(family.len()));
+    summary.insert(
+        "note".to_owned(),
+        Value::String(
+            "An observed API charge, a local list-price estimate and the unclassified legacy field are separate measurements and are never summed together. A null total means no record carried that evidence. The utilization fields are preflight readings of the whole account, not this family's consumption, and are never totalled.".to_owned(),
+        ),
+    );
+    Value::Object(summary)
+}
+
 fn family_cost(family: &[&Value]) -> Value {
     let mut fields = BTreeSet::new();
     for record in family {
@@ -317,6 +382,11 @@ fn family_cost(family: &[&Value]) -> Value {
     }
     let mut totals = Map::new();
     for field in fields {
+        // Money stays in its own classified summary, never in a mixed total,
+        // and an account utilization percentage is not an amount to add up.
+        if MONEY_FIELDS.contains(&field.as_str()) || UTILIZATION_FIELDS.contains(&field.as_str()) {
+            continue;
+        }
         if COST_INTEGER_FIELDS.contains(&field.as_str()) {
             let total = family
                 .iter()

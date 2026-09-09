@@ -2,7 +2,7 @@
 //! opened project and imports every successful discovery into the registry.
 //! Provider stores are only read; provider files are never touched.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use anyhow::Result;
 
@@ -20,10 +20,11 @@ pub struct RefreshOutcome {
 }
 
 /// The minimum immutable configuration needed to repeat discovery.
+#[derive(Clone)]
 pub struct SourceRefresher {
     project: ProjectRef,
-    codex_root: PathBuf,
-    deepseek_root: PathBuf,
+    codex: CodexAdapter,
+    deepseek: DeepSeekHarnessAdapter,
 }
 
 impl SourceRefresher {
@@ -34,16 +35,16 @@ impl SourceRefresher {
     ) -> Self {
         Self {
             project,
-            codex_root: codex_root.into(),
-            deepseek_root: deepseek_root.into(),
+            codex: CodexAdapter::new(codex_root),
+            deepseek: DeepSeekHarnessAdapter::new(deepseek_root),
         }
     }
 
     pub fn refresh(&self, registry: &mut Registry) -> Result<RefreshOutcome> {
         apply_refresh(
             registry,
-            CodexAdapter::new(&self.codex_root).discover(&self.project),
-            DeepSeekHarnessAdapter::new(&self.deepseek_root).discover(&self.project),
+            self.codex.discover(&self.project),
+            self.deepseek.discover(&self.project),
         )
     }
 }
@@ -74,3 +75,42 @@ pub fn apply_refresh(
         warnings,
     })
 }
+
+/// Cache only provider metadata. Unix identity/change time catches replacement
+/// and same-size rewrites even when a writer restores the original mtime.
+/// Platforms without this identity never reuse a parsed entry.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct FileStamp {
+    #[cfg(unix)]
+    identity: (u64, u64, u64, i64, i64, i64, i64),
+}
+
+pub(crate) fn file_stamp(path: &Path) -> Option<FileStamp> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        let metadata = std::fs::symlink_metadata(path).ok()?;
+        if !metadata.is_file() {
+            return None;
+        }
+        Some(FileStamp {
+            identity: (
+                metadata.dev(),
+                metadata.ino(),
+                metadata.len(),
+                metadata.mtime(),
+                metadata.mtime_nsec(),
+                metadata.ctime(),
+                metadata.ctime_nsec(),
+            ),
+        })
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = path;
+        None
+    }
+}
+
+#[cfg(test)]
+pub(crate) type ReadHook = std::sync::Arc<std::sync::Mutex<Option<Box<dyn FnOnce() + Send>>>>;

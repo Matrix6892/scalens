@@ -75,6 +75,35 @@ fn base_request() -> ReviewRequest {
     }
 }
 
+#[test]
+fn either_root_uses_legacy_fields_but_only_the_assigned_actor_adjudicates() {
+    for root in ["gpt-5.6-sol:root-session", "gpt-6-astra:root-session"] {
+        let mut request = base_request();
+        request.sol = root.to_owned();
+        let mut reviewed_finding = finding("root-identity", false, false);
+        reviewed_finding.sol_adjudications[0].adjudicated_by = root.to_owned();
+        request.findings = vec![reviewed_finding];
+        let wire = serde_json::to_value(&request).unwrap();
+        assert_eq!(wire["sol"], root);
+        let decoded: ReviewRequest = serde_json::from_value(wire).unwrap();
+        assert!(review(&decoded).is_ok());
+
+        // A different actor, even a supported model, cannot sign for this Root.
+        request.findings[0].sol_adjudications[0].adjudicated_by = "other-root-session".to_owned();
+        assert!(matches!(
+            review(&request),
+            Err(P00Error::MissingSolAdjudication { .. })
+        ));
+
+        request.findings[0].sol_adjudications[0].adjudicated_by = root.to_owned();
+        request.worker = root.to_owned();
+        assert!(review(&request).is_err());
+        request.worker = WORKER.to_owned();
+        request.critic = root.to_owned();
+        assert!(review(&request).is_err());
+    }
+}
+
 fn git_receipt(checkpoint_sha256: &str, artifact_epoch: &str) -> GitReceipt {
     GitReceipt {
         schema_version: 1,
@@ -539,7 +568,7 @@ fn every_cost_dimension_requires_a_nonblank_handle() {
 #[test]
 fn nonlocal_drifted_or_remote_git_receipts_are_rejected() {
     type GitMutation = (&'static str, fn(&mut GitReceipt));
-    let mutations: [GitMutation; 13] = [
+    let mutations: [GitMutation; 15] = [
         ("wrong_schema", |r| r.schema_version = 2),
         ("not_committed", |r| r.status = "staged".to_owned()),
         ("wrong_branch", |r| r.branch = "main".to_owned()),
@@ -548,6 +577,8 @@ fn nonlocal_drifted_or_remote_git_receipts_are_rejected() {
         }),
         ("short_commit", |r| r.commit = "abc123".to_owned()),
         ("short_tree", |r| r.tree = hex40(220)[..39].to_owned()),
+        ("mixed_object_formats", |r| r.tree = hex_digest(220)),
+        ("uppercase_object_id", |r| r.commit = "A".repeat(40)),
         ("source_drift", |r| r.source_epoch.after = hex_digest(221)),
         ("remote_drift", |r| {
             r.remote_refs_sha256.after = hex_digest(222)

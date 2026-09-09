@@ -1,4 +1,4 @@
-//! Deterministic P00 Critic/Sol adjudication and closure-candidate ownership.
+//! Deterministic P00 Critic/Root adjudication and closure-candidate ownership.
 //!
 //! External Python/Node checkpoint, Git and snapshot tools are transitional
 //! process adapters: their runs arrive here only as digest-bound
@@ -112,8 +112,8 @@ fn require_64_hex(field: &'static str, value: &str) -> Result<(), P00Error> {
     }
 }
 
-fn is_hex40(value: &str) -> bool {
-    value.len() == 40
+fn is_git_object_id(value: &str) -> bool {
+    matches!(value.len(), 40 | 64)
         && value
             .bytes()
             .all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
@@ -441,7 +441,7 @@ fn validate_non_git(
     Ok(verified_checkpoint_sha256)
 }
 
-/// Validate all Sol-owned closure inputs before the trusted Git effect.
+/// Validate all Root-owned closure inputs before the trusted Git effect.
 pub fn validate_before_git(
     epoch: &str,
     checkpoint: &CheckpointEvidence,
@@ -510,8 +510,10 @@ fn trust_git_receipt(
         return Err(FAIL("branch is not a local codex/... branch"));
     }
     for value in [&receipt.baseline_commit, &receipt.commit, &receipt.tree] {
-        if !is_hex40(value) {
-            return Err(FAIL("commit object ids must be 40-character hex"));
+        if !is_git_object_id(value) || value.len() != receipt.baseline_commit.len() {
+            return Err(FAIL(
+                "commit object ids must use one consistent SHA-1 or SHA-256 format",
+            ));
         }
     }
     if receipt.source_epoch.before != receipt.source_epoch.after {
@@ -571,9 +573,9 @@ pub enum P00Error {
     BlankFindingId,
     #[error("finding id is not unique: {finding_id}")]
     DuplicateFindingId { finding_id: String },
-    #[error("finding {finding_id} lacks exactly one adjudication for that exact id signed by Sol")]
+    #[error("finding {finding_id} lacks exactly one adjudication for that exact id signed by Root")]
     MissingSolAdjudication { finding_id: String },
-    #[error("finding {finding_id} carries more than one Sol adjudication")]
+    #[error("finding {finding_id} carries more than one Root adjudication")]
     DuplicateSolAdjudication { finding_id: String },
     #[error("review request carries no frozen gates")]
     NoFrozenGates,

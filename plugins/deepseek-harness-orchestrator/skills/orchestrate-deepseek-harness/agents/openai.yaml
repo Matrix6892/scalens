@@ -1,4 +1,0 @@
-interface:
-  display_name: "Orch"
-  short_description: "Sol-led, evidence-bound Worker orchestration"
-  default_prompt: "Use $orchestrate-deepseek-harness to route this work through the current proven Worker policy and return it for Sol acceptance."

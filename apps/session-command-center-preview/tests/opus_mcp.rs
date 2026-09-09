@@ -1,7 +1,7 @@
 //! Protocol and tool-boundary checks for the Rust subscription bridge.
 //!
-//! These tests deliberately avoid Claude Code and network calls. The
-//! credential-free E3 fixture is the only execution path exercised.
+//! These tests deliberately avoid Claude Code and network calls. They cover
+//! the credential-free E3 fixture and durable workers rejected before preflight.
 
 use serde_json::{Value, json};
 use session_command_center_preview::opus::mcp::{
@@ -109,7 +109,38 @@ fn lists_only_production_tools_when_fixture_is_disabled() {
             "delegate_to_opus",
             "record_opus_feedback",
             "finalize_opus_worktree",
+            "start_claude_job",
+            "get_claude_job",
         ]
+    );
+    let delegate = listed["tools"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|tool| tool["name"] == "delegate_to_opus")
+        .unwrap();
+    let description = delegate["description"].as_str().unwrap();
+    assert!(description.contains("gpt-5.6-sol"));
+    assert!(description.contains("gpt-6-astra"));
+    assert!(description.contains("Root remains the sole reviewer"));
+    // Root identity is a host assignment, not a new required wire argument.
+    assert_eq!(delegate["inputSchema"]["required"], json!(["task"]));
+    assert_eq!(
+        delegate["inputSchema"]["properties"]["timeout_seconds"]["default"],
+        14_400
+    );
+    assert_eq!(
+        delegate["inputSchema"]["properties"]["timeout_seconds"]["maximum"],
+        43_200
+    );
+    assert_eq!(
+        delegate["inputSchema"]["properties"]["model"]["enum"],
+        json!(["claude-opus-5", "claude-fable-5-1"])
+    );
+    assert!(
+        delegate["inputSchema"]["properties"]
+            .get("orchestrator_model")
+            .is_none()
     );
 }
 
@@ -241,7 +272,7 @@ fn malformed_jsonrpc_and_unknown_method_keep_protocol_envelopes() {
 }
 
 #[test]
-fn real_stdio_process_exposes_the_five_production_tools() {
+fn real_stdio_process_exposes_the_production_tools() {
     let state = tempdir().unwrap();
     let mut child = Command::new(env!("CARGO_BIN_EXE_orch"))
         .args(["opus", "mcp"])
@@ -298,6 +329,118 @@ fn real_stdio_process_exposes_the_five_production_tools() {
             "delegate_to_opus",
             "record_opus_feedback",
             "finalize_opus_worktree",
+            "start_claude_job",
+            "get_claude_job",
         ]
+    );
+}
+
+fn fresh_stdio_call(state: &std::path::Path, name: &str, arguments: Value) -> Value {
+    let mut child = Command::new(env!("CARGO_BIN_EXE_orch"))
+        .args(["opus", "mcp"])
+        .env("NODE_ENV", "test")
+        .env("OPUS_BRIDGE_STATE_DIR", state)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let input = format!(
+        "{}\n{}\n",
+        request(
+            1,
+            "initialize",
+            json!({"protocolVersion": MCP_PROTOCOL_VERSION})
+        ),
+        request(2, "tools/call", json!({"name":name,"arguments":arguments})),
+    );
+    // Closing stdin terminates this MCP connection; detached workers must survive.
+    child
+        .stdin
+        .take()
+        .unwrap()
+        .write_all(input.as_bytes())
+        .unwrap();
+    let output = child.wait_with_output().unwrap();
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let stdout = String::from_utf8(output.stdout).unwrap();
+    let response = serde_json::from_str(stdout.lines().last().unwrap()).unwrap();
+    tool_text(response)
+}
+
+#[test]
+fn detached_job_failure_survives_stdio_disconnect_and_idempotent_resubmission() {
+    let state = tempdir().unwrap();
+    // Missing task is rejected before credential preflight or provider execution.
+    let submission = json!({"request_key":"durable-invalid-request","delegation":{}});
+    let started = fresh_stdio_call(state.path(), "start_claude_job", submission.clone());
+    let id = started["job_id"].as_str().expect("durable job id");
+    assert!(started.get("arguments").is_none());
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+    let terminal = loop {
+        let observed = fresh_stdio_call(state.path(), "get_claude_job", json!({"job_id":id}));
+        if observed["status"] == "failed" {
+            break observed;
+        }
+        assert!(
+            std::time::Instant::now() < deadline,
+            "job did not finish: {observed}"
+        );
+        std::thread::sleep(std::time::Duration::from_millis(25));
+    };
+    assert_eq!(terminal["error"]["code"], "invalid_params");
+    assert!(terminal["worker_pid"].as_u64().is_some());
+    assert!(terminal["finished_at"].as_str().is_some());
+    assert!(terminal.get("arguments").is_none());
+    let repeated = fresh_stdio_call(state.path(), "start_claude_job", submission);
+    assert_eq!(
+        repeated, terminal,
+        "same request must return the existing terminal receipt"
+    );
+    let conflict = fresh_stdio_call(
+        state.path(),
+        "start_claude_job",
+        json!({
+            "request_key":"durable-invalid-request","delegation":{"task":"different request"}
+        }),
+    );
+    assert_eq!(conflict["error"]["code"], "request_key_conflict");
+    use std::os::unix::fs::PermissionsExt;
+    let receipt = state.path().join("jobs").join(format!("{id}.json"));
+    assert_eq!(
+        std::fs::metadata(receipt).unwrap().permissions().mode() & 0o777,
+        0o600
+    );
+}
+
+#[test]
+fn abandoned_running_job_is_persisted_as_interrupted_without_retry() {
+    let state = tempdir().unwrap();
+    let id = uuid::Uuid::new_v4().to_string();
+    let directory = state.path().join("jobs");
+    std::fs::create_dir(&directory).unwrap();
+    let path = directory.join(format!("{id}.json"));
+    // A running receipt with no held worker lock represents a worker that died.
+    std::fs::write(
+        &path,
+        serde_json::to_vec(&json!({
+            "schema":1, "job_id":id, "status":"running", "arguments":{"task":"must not retry"}
+        }))
+        .unwrap(),
+    )
+    .unwrap();
+    let recovered = fresh_stdio_call(state.path(), "get_claude_job", json!({"job_id":id}));
+    assert_eq!(recovered["status"], "interrupted");
+    assert!(recovered.get("arguments").is_none());
+    let persisted: Value = serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap();
+    assert_eq!(persisted["status"], "interrupted");
+    assert_eq!(persisted["arguments"]["task"], "must not retry");
+    assert_eq!(
+        fresh_stdio_call(state.path(), "get_claude_job", json!({"job_id":id})),
+        recovered
     );
 }

@@ -11,7 +11,7 @@ use std::fs::{self, File};
 use std::io::{Read, Write};
 use std::os::unix::fs::{MetadataExt, PermissionsExt};
 use std::path::{Component, Path, PathBuf};
-use std::process::{Command, Stdio};
+use std::process::Stdio;
 
 use serde::{Deserialize, Serialize};
 use serde_json::json;
@@ -63,7 +63,19 @@ struct GitResult {
 pub fn capture_git_source_epoch(source_root: &Path) -> Result<String, BridgeError> {
     let source = canonicalize_path(source_root, "source root")?;
     let head = git_text(&source, &["rev-parse", "HEAD"], None)?;
-    let tracked_delta = git_bytes(&source, &["diff", "--binary", "HEAD", "--"], None, None)?;
+    let tracked_delta = git_bytes(
+        &source,
+        &[
+            "diff",
+            "--no-ext-diff",
+            "--no-textconv",
+            "--binary",
+            "HEAD",
+            "--",
+        ],
+        None,
+        None,
+    )?;
     let mut untracked = git_path_list(
         &source,
         &["ls-files", "--others", "--exclude-standard", "-z"],
@@ -163,6 +175,7 @@ pub fn create_isolated_worktree(
                 "worktree",
                 "add",
                 "--detach",
+                "--no-checkout",
                 &worktree_arg,
                 "HEAD",
             ],
@@ -171,10 +184,19 @@ pub fn create_isolated_worktree(
             &[0],
         )?;
         created = true;
+        git_bytes(&worktree_path, &["reset", "--hard", "HEAD"], None, None)?;
 
         let staged_patch = git_bytes(
             &source_root,
-            &["diff", "--binary", "--cached", "HEAD", "--"],
+            &[
+                "diff",
+                "--no-ext-diff",
+                "--no-textconv",
+                "--binary",
+                "--cached",
+                "HEAD",
+                "--",
+            ],
             None,
             None,
         )?;
@@ -186,7 +208,12 @@ pub fn create_isolated_worktree(
                 None,
             )?;
         }
-        let unstaged_patch = git_bytes(&source_root, &["diff", "--binary", "--"], None, None)?;
+        let unstaged_patch = git_bytes(
+            &source_root,
+            &["diff", "--no-ext-diff", "--no-textconv", "--binary", "--"],
+            None,
+            None,
+        )?;
         if !unstaged_patch.is_empty() {
             git_bytes(
                 &worktree_path,
@@ -289,9 +316,10 @@ pub fn inspect_isolated_worktree(
         &worktree_path,
         &[
             "diff",
+            "--no-ext-diff",
+            "--no-textconv",
             "--name-only",
             "-z",
-            "--no-ext-diff",
             baseline_commit,
             "--",
         ],
@@ -304,7 +332,14 @@ pub fn inspect_isolated_worktree(
     )?;
     let tracked_diff = git_bytes(
         &worktree_path,
-        &["diff", "--binary", "--no-ext-diff", baseline_commit, "--"],
+        &[
+            "diff",
+            "--no-ext-diff",
+            "--no-textconv",
+            "--binary",
+            baseline_commit,
+            "--",
+        ],
         None,
         None,
     )?;
@@ -317,7 +352,14 @@ pub fn inspect_isolated_worktree(
 
     let stat = String::from_utf8_lossy(&git_bytes(
         &worktree_path,
-        &["diff", "--stat", "--no-ext-diff", baseline_commit, "--"],
+        &[
+            "diff",
+            "--stat",
+            "--no-textconv",
+            "--no-ext-diff",
+            baseline_commit,
+            "--",
+        ],
         None,
         None,
     )?)
@@ -881,19 +923,19 @@ fn git_run_with_configs_and_env(
     allowed: &[i32],
     _configs: &[&str],
 ) -> Result<GitResult, BridgeError> {
-    let mut command = Command::new("git");
-    clean_environment(&mut command);
-    command.args([
-        "-c",
-        "core.hooksPath=/dev/null",
-        "-c",
-        "core.fsmonitor=false",
-        "-c",
-        "core.pager=cat",
-        "-c",
-        "credential.helper=",
-    ]);
-    command.args(args);
+    let mut prefix_length = 0;
+    while matches!(args.get(prefix_length), Some(&"-C" | &"-c" | &"--git-dir")) {
+        prefix_length += 2;
+    }
+    let mut command =
+        crate::trusted_git::command_with_prefix(&args[..prefix_length]).map_err(|cause| {
+            worktree_error(
+                "unsafe_git_configuration",
+                cause,
+                "Use a source repository without configured content filters.",
+            )
+        })?;
+    command.args(&args[prefix_length..]);
     if input.is_some() {
         command.stdin(Stdio::piped());
     } else {
@@ -971,25 +1013,6 @@ fn git_run_with_configs_and_env(
         stdout: output.stdout,
         exit_code,
     })
-}
-
-fn clean_environment(command: &mut Command) {
-    command.env_clear();
-    for key in ["HOME", "PATH", "TMPDIR", "LANG", "LC_ALL", "LC_CTYPE"] {
-        if let Some(value) = env::var_os(key) {
-            command.env(key, value);
-        }
-    }
-    command.envs([
-        ("GIT_OPTIONAL_LOCKS", "0"),
-        ("GIT_TERMINAL_PROMPT", "0"),
-        ("GIT_ASKPASS", "/usr/bin/false"),
-        ("SSH_ASKPASS", "/usr/bin/false"),
-        ("GIT_CONFIG_NOSYSTEM", "1"),
-        ("GIT_CONFIG_GLOBAL", "/dev/null"),
-        ("GIT_LFS_SKIP_SMUDGE", "1"),
-        ("GCM_INTERACTIVE", "Never"),
-    ]);
 }
 
 fn worktree_error(

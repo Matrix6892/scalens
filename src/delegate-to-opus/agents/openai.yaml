@@ -1,6 +1,0 @@
-interface:
-  display_name: "Delegate to Opus"
-  short_description: "Automatic Sol–Opus passes, recipes, and FUSE"
-  default_prompt: "Use $delegate-to-opus to route this task among Sol, deterministic checks, and Opus; automatically choose the smallest safe PRODUCE, CHALLENGE, or INDEPENDENT recipe, use FUSE only when synthesis adds value, and verify the result."
-policy:
-  allow_implicit_invocation: true

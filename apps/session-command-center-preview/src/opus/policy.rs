@@ -548,15 +548,6 @@ pub fn resolve_effort(requested: EffortInput, context: &EffortContext) -> Effort
         selected = EffortLevel::Xhigh;
     }
 
-    if context.is_revision
-        && matches!(
-            context.previous_effort,
-            Some(EffortLevel::Xhigh | EffortLevel::Max)
-        )
-    {
-        selected = EffortLevel::Max;
-    }
-
     if let Some(requested) = Option::<EffortLevel>::from(requested) {
         selected = higher_effort(requested, selected);
     }
@@ -565,10 +556,8 @@ pub fn resolve_effort(requested: EffortInput, context: &EffortContext) -> Effort
         && context.profile_recommendation.as_deref()
             == Some("prefer_sol_unless_independent_view_is_valuable")
     {
-        selected = raise_effort(
-            selected,
-            context.is_revision && context.previous_effort == Some(EffortLevel::Xhigh),
-        );
+        // Session continuation and learned recommendations cannot authorize max.
+        selected = raise_effort(selected, false);
     }
 
     selected
@@ -736,8 +725,9 @@ mod tests {
         context.previous_effort = Some(EffortLevel::Xhigh);
         assert_eq!(
             resolve_effort(EffortInput::Auto, &context),
-            EffortLevel::Max
+            EffortLevel::Xhigh
         );
+        assert_eq!(resolve_effort(EffortInput::Max, &context), EffortLevel::Max);
     }
 
     #[test]

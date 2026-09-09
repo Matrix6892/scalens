@@ -1,5 +1,9 @@
 # Agent-native engineering foundation
 
+**Root model update (2026-09-05):** [IA-0004](../product/worker-orchestration-intent-amendment-0004-root-model-compatibility.md)
+allows host-selected Sol or Astra as the single Root. Sol-exclusive role wording
+below follows that prospective amendment; historical evidence keeps its author.
+
 **Статус:** нормативный фундамент будущего Worker Orchestration
 **Дата среза:** 2026-08-09
 **Область:** два связанных контура: архитектура, планирование, реализация и

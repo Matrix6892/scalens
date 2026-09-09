@@ -24,6 +24,14 @@ pub struct SessionClosureReceipt {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct SearchHit {
     pub session: SessionRecord,
+    /// The query matched unreviewed provider bytes; this is not accepted memory.
+    pub provider_history: bool,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SearchResults {
+    pub hits: Vec<SearchHit>,
+    pub warnings: Vec<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -34,6 +42,7 @@ pub struct SnapshotBinding {
 
 pub struct Registry {
     connection: Connection,
+    path: PathBuf,
 }
 
 impl Registry {
@@ -93,7 +102,14 @@ impl Registry {
                USING fts5(session_id UNINDEXED, document);",
             )
             .context("initialize registry schema")?;
-        Ok(Self { connection })
+        Ok(Self {
+            connection,
+            path: path.to_path_buf(),
+        })
+    }
+
+    pub fn path(&self) -> &Path {
+        &self.path
     }
 
     pub fn import(&mut self, records: &[SessionRecord]) -> Result<()> {
@@ -176,12 +192,73 @@ impl Registry {
         self.search_where(query, true)
     }
 
+    /// Explicit, bounded raw-history search. No transcript bytes enter SQLite
+    /// or a Closure. Call off the UI thread; warnings expose incomplete coverage.
+    pub fn search_with_history(&self, query: &str, archived: bool) -> Result<SearchResults> {
+        let mut hits = self.search_where(query, archived)?;
+        let mut warnings = Vec::new();
+        if query.trim().is_empty() {
+            return Ok(SearchResults { hits, warnings });
+        }
+        let mut remaining = crate::history::SEARCH_LIMIT;
+        for session in self.list_where(archived)? {
+            let RawHistoryHandle::OnDisk(path) = &session.raw_history else {
+                continue;
+            };
+            if session.project.canonical_root().is_empty() {
+                continue;
+            }
+            if remaining == 0 {
+                warnings.push("Raw history search stopped at its 64 MiB budget; some sessions were not searched".into());
+                break;
+            }
+            let allowance = remaining.min(crate::history::FILE_LIMIT);
+            match crate::history::search(path, session.locator.provider(), query, allowance) {
+                Ok(scan) => {
+                    remaining = remaining.saturating_sub(scan.bytes);
+                    if scan.truncated {
+                        warnings.push(format!(
+                            "Raw history is partial (8 MiB per session limit): {}",
+                            path.display()
+                        ));
+                    }
+                    if scan.matched {
+                        if let Some(hit) = hits
+                            .iter_mut()
+                            .find(|hit| hit.session.stable_id == session.stable_id)
+                        {
+                            hit.provider_history = true;
+                        } else {
+                            hits.push(SearchHit {
+                                session,
+                                provider_history: true,
+                            });
+                        }
+                    }
+                }
+                Err(error) => {
+                    // A decoder may fail after consuming the full allowance.
+                    // Failed sources cannot bypass the cumulative query budget.
+                    remaining = remaining.saturating_sub(allowance);
+                    warnings.push(format!(
+                        "Could not search source {}: {error}",
+                        path.display()
+                    ));
+                }
+            }
+        }
+        Ok(SearchResults { hits, warnings })
+    }
+
     fn search_where(&self, query: &str, archived: bool) -> Result<Vec<SearchHit>> {
         if query.trim().is_empty() {
             return Ok(self
                 .list_where(archived)?
                 .into_iter()
-                .map(|session| SearchHit { session })
+                .map(|session| SearchHit {
+                    session,
+                    provider_history: false,
+                })
                 .collect());
         }
         let query = fts_query(query);
@@ -194,7 +271,10 @@ impl Registry {
              WHERE session_search MATCH ?1 AND s.archived=?2 ORDER BY rank"
         ))?;
         let rows = statement.query_map(params![query, archived as i64], |row| {
-            row_to_record(row).map(|session| SearchHit { session })
+            row_to_record(row).map(|session| SearchHit {
+                session,
+                provider_history: false,
+            })
         })?;
         rows.collect::<rusqlite::Result<Vec<_>>>()
             .context("search sessions")

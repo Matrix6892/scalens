@@ -10,11 +10,13 @@ use sha2::{Digest, Sha256};
 pub mod activation;
 pub mod attribution;
 pub mod brief;
+pub mod cli;
 mod closure;
 mod codex;
 pub mod credentials;
 pub mod critic;
 mod deepseek;
+mod history;
 mod job_seam;
 pub mod learning;
 mod lifecycle;
@@ -25,6 +27,8 @@ mod refresh;
 mod registry;
 pub mod routing;
 mod snapshot;
+pub mod storage;
+pub mod trusted_git;
 pub mod ui;
 pub mod validation;
 pub mod worker;
@@ -34,7 +38,7 @@ pub use deepseek::DeepSeekHarnessAdapter;
 pub use job_seam::{DurableJobAdapter, DurableJobRecord, DurableJobState, recover_job};
 pub use lifecycle::{ActionBlocker, RequestedAction, SessionActionPreview};
 pub use refresh::{REFRESH_SOURCES_LABEL, RefreshOutcome, SourceRefresher, apply_refresh};
-pub use registry::{Registry, SearchHit, SessionClosureReceipt, SnapshotBinding};
+pub use registry::{Registry, SearchHit, SearchResults, SessionClosureReceipt, SnapshotBinding};
 pub use snapshot::{CleanupReceipt, RawTranscriptSnapshot, SnapshotStore};
 pub use ui::{CommandCenterApp, OpenSourceAction, filter_sessions, row_label};
 
@@ -107,6 +111,21 @@ impl ProjectRef {
 
     pub fn canonical_root(&self) -> &str {
         &self.canonical_root
+    }
+
+    /// Match aliases only when both paths resolve to the same existing directory.
+    /// Keep provider locators/source paths unchanged; unavailable paths match literally.
+    pub fn matches_root(&self, candidate: &str) -> bool {
+        if candidate == self.canonical_root {
+            return !candidate.is_empty();
+        }
+        match (
+            std::fs::canonicalize(candidate),
+            std::fs::canonicalize(&self.canonical_root),
+        ) {
+            (Ok(candidate), Ok(opened)) => candidate == opened && opened.is_dir(),
+            _ => false,
+        }
     }
 }
 

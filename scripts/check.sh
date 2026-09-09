@@ -3,27 +3,29 @@ set -euo pipefail
 
 script_dir="${0:A:h}"
 repo_root="${script_dir:h}"
-skill_root="$repo_root/src/delegate-to-opus"
+plugin_root="$repo_root/plugins/scalens"
+skill_root="$plugin_root/skills/scalens"
 preview_root="$repo_root/apps/session-command-center-preview"
+scalens_bin="$preview_root/target/release/scalens"
 orch_bin="$preview_root/target/release/orch"
 
 (
   cd "$preview_root"
   cargo fmt --check
+  cargo run --quiet --bin scalens -- doctor --repository-root "$repo_root"
   cargo test
   cargo clippy --all-targets -- -D warnings
-  cargo build --release --bin orch
+  cargo build --release --bin scalens --bin orch
 )
 
-"$orch_bin" profiles validate \
-  --manifest "$repo_root/plugins/deepseek-harness-orchestrator/assets/capability-profiles.json"
-"$orch_bin" validate skill \
-  "$repo_root/plugins/deepseek-harness-orchestrator/skills/orchestrate-deepseek-harness"
+"$scalens_bin" profiles validate \
+  --manifest "$plugin_root/assets/capability-profiles.json"
+"$scalens_bin" validate skill "$skill_root"
+"$scalens_bin" validate json "$plugin_root/.codex-plugin/plugin.json"
+"$scalens_bin" validate repository "$repo_root"
+"$scalens_bin" activate --check --repository-root "$repo_root"
+# The orch alias is the same implementation and must stay callable.
 "$orch_bin" validate skill "$skill_root"
-"$orch_bin" validate json \
-  "$repo_root/plugins/deepseek-harness-orchestrator/.codex-plugin/plugin.json"
-"$orch_bin" validate repository "$repo_root"
-"$orch_bin" activate --check --repository-root "$repo_root"
 
 xmllint --noout "$skill_root/references/evals.xml"
 eval_count="$(xmllint --xpath 'count(/evals/eval)' "$skill_root/references/evals.xml")"
@@ -37,8 +39,7 @@ fi
 git -C "$repo_root" diff --check
 
 remaining_runtime="$(find \
-  "$repo_root/plugins/deepseek-harness-orchestrator" \
-  "$repo_root/src/delegate-to-opus" \
+  "$plugin_root" \
   "$repo_root/scripts" \
   -type f \( -name '*.py' -o -name '*.js' -o -name '*.mjs' -o -name '*.cjs' -o -name '*.ts' -o -name '*.tsx' \) \
   -not -path '*/node_modules/*' -not -path '*/dist/*' -print)"
@@ -48,4 +49,4 @@ if [[ -n "$remaining_runtime" ]]; then
   exit 1
 fi
 
-print "GREEN: Rust Orch runtime/CLI/workers/P00/learning/MCP/profile/skill gates, host containment, XML, and $eval_count unique evals"
+print "GREEN: Rust Scalens runtime/CLI/workers/P00/learning/MCP/profile/skill gates, host containment, XML, and $eval_count unique evals"

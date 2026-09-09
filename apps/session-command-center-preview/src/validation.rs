@@ -71,23 +71,27 @@ pub fn repository(root: &Path) -> Result<(), ValidationError> {
         .canonicalize()
         .map_err(|cause| error(format!("repository root is unavailable: {cause}")))?;
     for (relative, expected) in [
-        ("README.md", "# Orch"),
-        ("AGENTS.md", "# Orch — development entry point"),
+        ("README.md", "# Scalens"),
+        ("AGENTS.md", "# Scalens — development entry point"),
+        ("plugins/scalens/skills/scalens/SKILL.md", "name: scalens"),
         (
-            "plugins/deepseek-harness-orchestrator/skills/orchestrate-deepseek-harness/SKILL.md",
-            "name: orchestrate-deepseek-harness",
-        ),
-        (
-            "plugins/deepseek-harness-orchestrator/.codex-plugin/plugin.json",
-            "    \"name\": \"Orch project\"",
+            "plugins/scalens/.codex-plugin/plugin.json",
+            "    \"name\": \"Scalens project\"",
         ),
     ] {
         require_exact_line(&root.join(relative), expected)?;
     }
-    if !root.join("src/delegate-to-opus/SKILL.md").is_file() {
-        return Err(error("Delegate Opus compatibility skill is missing"));
+    for retired in [
+        "src/delegate-to-opus",
+        "plugins/deepseek-harness-orchestrator",
+    ] {
+        if root.join(retired).exists() {
+            return Err(error(format!(
+                "retired skill entrypoint must not return: {retired}"
+            )));
+        }
     }
-    let plugin = root.join("plugins/deepseek-harness-orchestrator");
+    let plugin = root.join("plugins/scalens");
     for entry in WalkDir::new(&plugin).follow_links(false) {
         let entry = entry.map_err(|cause| error(format!("cannot scan plugin tree: {cause}")))?;
         if entry.file_type().is_file() && entry.file_name() == "events.jsonl" {
@@ -183,18 +187,13 @@ mod tests {
     #[test]
     fn canonical_skills_validate() {
         let root = repository_root_from_manifest().unwrap();
-        skill(
-            &root.join("plugins/deepseek-harness-orchestrator/skills/orchestrate-deepseek-harness"),
-        )
-        .unwrap();
-        skill(&root.join("src/delegate-to-opus")).unwrap();
+        skill(&root.join("plugins/scalens/skills/scalens")).unwrap();
     }
 
     #[test]
     fn plugin_manifest_is_json() {
         let root = repository_root_from_manifest().unwrap();
-        json_file(&root.join("plugins/deepseek-harness-orchestrator/.codex-plugin/plugin.json"))
-            .unwrap();
+        json_file(&root.join("plugins/scalens/.codex-plugin/plugin.json")).unwrap();
     }
 
     #[test]

@@ -1,5 +1,9 @@
 # Agent Orchestration
 
+**Root model update (2026-09-05):** [IA-0004](docs/product/worker-orchestration-intent-amendment-0004-root-model-compatibility.md)
+allows host-selected Sol or Astra as the single Root. Sol-exclusive role wording
+below follows that prospective amendment; historical evidence keeps its author.
+
 This context describes how frontier planners and coding workers collaborate without merging planning, execution, and acceptance into one opaque agent role.
 
 ## Language
