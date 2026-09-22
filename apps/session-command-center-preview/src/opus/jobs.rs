@@ -10,6 +10,7 @@ mod state;
 
 use super::{
     error::BridgeError,
+    evidence,
     execution::ExecutionService,
     profile::{FailureCause, ProfileStore},
 };
@@ -837,7 +838,19 @@ fn launch(state: &Path, id: &str, path: &Path, mut record: Record) -> Result<Val
             atomic(path, record.value())?;
         }
     }
-    Ok(record.into_public())
+    public(state, id, record)
+}
+
+/// A job as a caller outside the bridge sees it: the record without its
+/// arguments, plus the task evidence its identity locates.
+///
+/// The evidence is read, never written: retrieving a job neither changes its
+/// evidence nor launches anything, and an intent without an outcome stays
+/// `unknown`.
+fn public(state: &Path, id: &str, record: Record) -> Result<Value> {
+    let mut job = record.into_public();
+    job["invocation_evidence"] = evidence::inspect(state, id)?;
+    Ok(job)
 }
 
 pub fn start(state: &Path, key: &str, arguments: Value) -> Result<Value> {
@@ -916,15 +929,19 @@ pub fn get(state: &Path, id: &str) -> Result<Value> {
             }
         }
     }
-    Ok(record.into_public())
+    public(state, id, record)
 }
 
 /// Run one queued job with the production execution application.
+///
+/// The task invocation runs under the job's own UUID, so its evidence is
+/// located from the job ID even when this worker dies before any receipt.
 pub fn run(state: &Path, id: &str) -> Result<()> {
     run_with_executor(state, id, |arguments| {
         let profile_store = ProfileStore::new(state);
         profile_store.initialize()?;
-        ExecutionService::new(profile_store).execute(arguments)
+        let invocation = Uuid::parse_str(id).map_err(io)?;
+        ExecutionService::new(profile_store).execute_with_invocation(arguments, invocation)
     })
 }
 

@@ -14,6 +14,7 @@ use super::claude::{
     self, ClaudePreflight, ClaudeRequest, ClaudeResponse, SubscriptionUsageSnapshot,
 };
 use super::error::BridgeError;
+use super::evidence::TaskEvidence;
 use super::policy::{
     self, ClaudeWorkflow, EffortContext, EffortInput, FanoutMode, FilesystemAccess,
 };
@@ -197,6 +198,23 @@ pub trait ExecutionProvider {
         request: &ClaudeRequest,
         preflight: &ClaudePreflight,
     ) -> Result<ClaudeResponse, BridgeError>;
+
+    /// The same call with the private evidence of this invocation, which
+    /// already holds its durable intent and empty raw output files.
+    ///
+    /// The application always calls this. The default makes the ordinary
+    /// call, so an adapter that launches no native process keeps working and
+    /// its evidence records that no process was observed. The native route
+    /// captures its task process here.
+    fn call_with_evidence(
+        &mut self,
+        request: &ClaudeRequest,
+        preflight: &ClaudePreflight,
+        evidence: &TaskEvidence,
+    ) -> Result<ClaudeResponse, BridgeError> {
+        let _ = evidence;
+        self.call(request, preflight)
+    }
 }
 
 /// The production route: the existing guarded Claude Code functions, with all
@@ -214,6 +232,15 @@ impl ExecutionProvider for ClaudeCode {
         preflight: &ClaudePreflight,
     ) -> Result<ClaudeResponse, BridgeError> {
         claude::call_claude(request, Some(preflight))
+    }
+
+    fn call_with_evidence(
+        &mut self,
+        request: &ClaudeRequest,
+        preflight: &ClaudePreflight,
+        evidence: &TaskEvidence,
+    ) -> Result<ClaudeResponse, BridgeError> {
+        claude::call_claude_with_evidence(request, Some(preflight), evidence)
     }
 }
 
@@ -254,7 +281,33 @@ impl ExecutionService {
         }
     }
 
+    /// Execute one synchronous delegation. Its task invocation gets a fresh
+    /// identity and private evidence.
     pub fn execute(&mut self, args: &Map<String, Value>) -> Result<Value, BridgeError> {
+        self.execute_invocation(args, Uuid::new_v4(), None)
+    }
+
+    /// Execute a durable job's delegation under the job's own UUID.
+    ///
+    /// The task evidence of this invocation is then located from the job ID
+    /// after any controller loss. This is a Rust entry only: no delegation
+    /// argument, flag or environment variable selects an invocation identity
+    /// or an evidence path, and an identity that already has evidence is
+    /// refused before anything is launched.
+    pub fn execute_with_invocation(
+        &mut self,
+        args: &Map<String, Value>,
+        invocation_id: Uuid,
+    ) -> Result<Value, BridgeError> {
+        self.execute_invocation(args, invocation_id, Some(invocation_id))
+    }
+
+    fn execute_invocation(
+        &mut self,
+        args: &Map<String, Value>,
+        invocation_id: Uuid,
+        job_id: Option<Uuid>,
+    ) -> Result<Value, BridgeError> {
         // The phase binding is parsed first so a malformed or contradictory
         // prepared object fails before credential preflight and before any
         // task text can reach the provider.
@@ -285,6 +338,7 @@ impl ExecutionService {
         let timeout_seconds = optional_u64(args, "timeout_seconds", 30, 43_200)?.unwrap_or(14_400);
 
         let mut retained_worktree: Option<RetainedWorktree> = None;
+        let mut invocation_evidence: Option<Value> = None;
         // Both synchronous calls and durable jobs execute through this seam.
         // Keep the stable lease alive until all provider/worktree work returns.
         let _execution_lease = crate::storage::execution_lease(&self.profile_store.state_dir)?;
@@ -304,10 +358,21 @@ impl ExecutionService {
             timeout_seconds,
             phase_request.as_ref(),
             &mut retained_worktree,
+            invocation_id,
+            job_id,
+            &mut invocation_evidence,
         );
         match result {
             Ok(value) => Ok(value),
-            Err(error) => {
+            Err(mut error) => {
+                // Every failure after the evidence exists carries its handle,
+                // so the retained output is found from the failure itself.
+                if let Some(handle) = invocation_evidence {
+                    error
+                        .details
+                        .get_or_insert_with(Map::new)
+                        .insert("invocation_evidence".into(), handle);
+                }
                 if let Some(retained) = retained_worktree.filter(|item| item.newly_created) {
                     let mut details = error.details.clone().unwrap_or_default();
                     details.insert("delegation_id".into(), json!(retained.delegation_id));
@@ -348,6 +413,9 @@ impl ExecutionService {
         timeout_seconds: u64,
         phase_request: Option<&PhaseRequest>,
         retained_worktree: &mut Option<RetainedWorktree>,
+        invocation_id: Uuid,
+        job_id: Option<Uuid>,
+        invocation_evidence: &mut Option<Value>,
     ) -> Result<Value, BridgeError> {
         let previous = if let Some(session_id) = session_id {
             let previous = self.profile_store.find_session_context(session_id)?;
@@ -978,12 +1046,54 @@ impl ExecutionService {
             }
             _ => None,
         };
+        // The task's private evidence exists before the provider can launch
+        // anything: both raw output files and the intent are durable first. A
+        // destination that cannot hold them refuses with nothing launched. The
+        // intent binds identity and routing only, never the prompt, the
+        // environment or any credential or preflight output.
+        let evidence = TaskEvidence::create(
+            &self.profile_store.state_dir,
+            invocation_id,
+            Map::from_iter([
+                ("job_id".to_owned(), json!(job_id.map(|id| id.to_string()))),
+                ("delegation_id".to_owned(), json!(delegation_id)),
+                ("session_id".to_owned(), json!(assigned_session_id)),
+                (
+                    "phase".to_owned(),
+                    json!(phase_request.map(|request| request.phase.as_str())),
+                ),
+                (
+                    "prepared_delegation_digest".to_owned(),
+                    json!(phase_request.map(|request| &request.prepared_delegation_digest)),
+                ),
+                (
+                    "retained_worktree".to_owned(),
+                    json!(isolated.as_ref().map(|value| &value.path)),
+                ),
+                ("requested_model".to_owned(), json!(request.model)),
+                (
+                    "harness".to_owned(),
+                    json!({
+                        "prepared_release": phase_request.map(|request| &request.harness_release),
+                        "attested_version": checked_status.claude_version,
+                    }),
+                ),
+            ]),
+        )?;
         // Everything below this line runs after the call was initiated. A
         // provider exception here is a durable rejected attempt, not a missing
         // one: the request identity, the quota observation and the retained
         // worktree are known, and the observed model, usage and cost are
         // recorded only when the harness actually reported them.
-        let response = match self.provider.call(&request, &checked_status) {
+        let called = self
+            .provider
+            .call_with_evidence(&request, &checked_status, &evidence);
+        // The observed outcome is published once, after the call returned. A
+        // failed publication never replaces the call's own first failure, and
+        // never lets a delivery pass as an ordinary success.
+        let publication = evidence.publish_outcome(called.as_ref().err());
+        *invocation_evidence = Some(evidence.handle());
+        let response = match called {
             Ok(response) => response,
             Err(error) => {
                 let initiated = DelegationInput {
@@ -1016,6 +1126,9 @@ impl ExecutionService {
                     "phase".into(),
                     json!(phase_request.map(|request| request.phase.as_str())),
                 );
+                if let Err(secondary) = &publication {
+                    details.insert("invocation_evidence_error".into(), secondary.as_json());
+                }
                 return Err(record_provider_failure(
                     &self.profile_store,
                     initiated,
@@ -1127,6 +1240,11 @@ impl ExecutionService {
                     stage,
                 )
             };
+            // The first post-output fact: an outcome that could not be made
+            // durable. The output and usage are recorded as for any refusal.
+            if let Err(error) = publication {
+                return Err(refuse(error, "post_output_invocation_evidence"));
+            }
             if let Some(error) = snapshot_error {
                 return Err(refuse(error, "post_output_worktree_inspection"));
             }
@@ -1164,6 +1282,9 @@ impl ExecutionService {
             // The private readiness receipt with its evidence_path. Null when
             // no workplace is bound: no readiness was declared or checked.
             "workplace_readiness": workplace_readiness,
+            // The private task evidence of this invocation: its intent, raw
+            // stdout/stderr and published outcome. Delivery is not acceptance.
+            "invocation_evidence": evidence.handle(),
             "actual_models": response.actual_models,
             "billing_mode": "claude.ai_subscription",
             "requested_effort": requested_effort,

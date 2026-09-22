@@ -6,6 +6,7 @@
 pub mod claude;
 pub mod e3;
 pub mod error;
+pub mod evidence;
 pub mod execution;
 pub mod mcp;
 pub mod policy;

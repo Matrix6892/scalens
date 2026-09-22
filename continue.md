@@ -1,4 +1,32 @@
-# Current: reliable cycle implementation, 2026-09-22
+# Current: finish line F1–F6, 2026-09-22 (evening)
+
+Root in this session: Claude Opus 5.5 in Claude Code, by the user's choice.
+Active plan: [finish line](docs/architecture/scalens-finish-line-20260922.md).
+The user accepted F1–F6, deferred cycle composition E, and chose a
+controller-run check recipe for F4 (the model still gets no Bash).
+
+- Baseline commit `013f338` records all work through C. D1 is not included.
+- Scalens is wired into Claude Code: user-scope MCP `opus_subscription`
+  (`scalens opus mcp`) and skill link `~/.claude/skills/scalens` pointing to the
+  canonical skill.
+- D1 delivery job `7f4551b6…` completed. Root check in the D1 worktree: 548
+  tests pass; the 2 failures were an external-target artifact and the flaky
+  `a_reserved_intent_is_finished…` (`job_busy`), green 3/3 on rerun. Clippy is
+  clean; fmt is still needed. The first-cause mutant was caught by 2 tests.
+  Independent R0 reviews: Luna gpt-6-luna/high 4/4 understanding, 1 finding;
+  DeepSeek v4.1-flash/high (opencode-go) 4/4, 3 findings; GLM 5.3 flash
+  pending. Artifacts:
+  `~/.codex/tmp/scalens-reliability-20260922/d-delivery/root-review/`.
+- D1 correction (K1 reader threads end after the drain, K2 real SIGKILL
+  test, K3 both streams in the cap test): job
+  `952776d6-caf8-4dc8-bf9a-bfe8c49df99f`, pinned via
+  `OPUS_BRIDGE_CLAUDE_PATH=~/.local/share/claude/versions/2.1.278`, because
+  auto-update to 2.1.280 refused the first try (`2fadf62d…`). Retrieve this
+  ID; never resubmit.
+- Next: review the correction → integrate D1 into primary (user approved after
+  the fixes) → `cargo fmt` → `./scripts/check.sh` → commit → F3/F3b/F5 → F4 → F6.
+
+# Previous: reliable cycle implementation, 2026-09-22
 
 The user explicitly requested implementation of the accepted
 [reliable-cycle plan](docs/architecture/scalens-reliable-cycle-v1.md).
