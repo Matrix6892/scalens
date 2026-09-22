@@ -16,6 +16,7 @@ use sha2::{Digest, Sha256};
 
 use super::claude;
 use super::error::BridgeError;
+use super::harness_pin::{self, PinError};
 use super::policy::{EffortInput, EffortLevel, ExecutionPolicy, WorkplaceSpec};
 use super::profile::{StoredPreparedBinding, StoredSkillBinding};
 use crate::brief;
@@ -110,6 +111,9 @@ pub struct PhaseRequest {
     pub model: String,
     pub reasoning: String,
     pub harness_release: String,
+    /// SHA-256 of the prepared harness binary, from the digest-bound compiled
+    /// invocation plan. None for a plan made before it carried the commit.
+    pub harness_commit: Option<String>,
     /// Digest of the immutable prepared envelope: everything except the
     /// accepted understanding digest and the digest derived from it.
     pub envelope_digest: String,
@@ -247,6 +251,16 @@ pub fn accept_understanding(
     Ok(sealed)
 }
 
+/// The compiled plan's harness commit, only when that plan names the same
+/// release as the route identity the bridge checks.
+fn invocation_harness_commit(compiled: &Value, route: &Value) -> Option<String> {
+    let plan = &compiled["invocation_plan"];
+    if plan["harness_release"].as_str()? != route["harness_release"].as_str()? {
+        return None;
+    }
+    plan["harness_commit"].as_str().map(str::to_owned)
+}
+
 impl PhaseRequest {
     fn build(phase: DelegationPhase, prepared: &Value) -> Result<Self, BridgeError> {
         let packet = &prepared["resolved_packet"];
@@ -316,6 +330,7 @@ impl PhaseRequest {
             model: text(route, "model")?,
             reasoning: text(route, "reasoning")?,
             harness_release: text(route, "harness_release")?,
+            harness_commit: invocation_harness_commit(compiled, route),
             envelope_digest: envelope_digest(prepared)?,
             resolved_packet_digest: text(prepared, "resolved_packet_digest")?,
             compiled_brief_digest: text(prepared, "compiled_brief_digest")?,
@@ -417,6 +432,36 @@ impl PhaseRequest {
             &self.harness_release,
             attested,
         ))
+    }
+
+    /// The installed binary of the prepared harness release, found by its
+    /// sealed commit under `versions_dir`, so an auto-updated default entry
+    /// point does not refuse a delegation whose exact release is still here.
+    ///
+    /// None means no pin: the plan carries no commit or that release is not
+    /// installed, and the release check after preflight decides as before. A
+    /// present entry that is not the sealed binary is refused, never skipped.
+    pub fn pinned_harness(&self, versions_dir: &Path) -> Result<Option<PathBuf>, BridgeError> {
+        let Some(commit) = &self.harness_commit else {
+            return Ok(None);
+        };
+        harness_pin::pinned_claude_binary(versions_dir, &self.harness_release, commit).map_err(
+            |error| match error {
+                PinError::HashMismatch { expected, actual, .. } => binding_error(
+                    "phase_harness_pin_mismatch",
+                    "The installed binary of the prepared harness release is not the sealed harness commit.",
+                    "Reinstall that exact Claude Code release or prepare the delegation against the installed harness.",
+                    "harness_commit",
+                    &expected,
+                    &actual,
+                ),
+                other => BridgeError::new(
+                    "phase_harness_pin_invalid",
+                    format!("The prepared harness release cannot be pinned: {other:?}."),
+                    "Restore the version file of that release as a regular file, or prepare the delegation again.",
+                ),
+            },
+        )
     }
 
     /// The primary source epoch is checked once, before the first snapshot.

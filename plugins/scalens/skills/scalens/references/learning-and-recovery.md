@@ -44,6 +44,27 @@ preflight; a continued session uses its retained snapshot. Changing bound policy
 or workplace requires new preparation. Missing prerequisites return
 `workplace_not_ready` with a concrete reason before any model call.
 
+## Provider pause and harness pin
+
+After an HTTP 429 from the usage preflight (`subscription_usage_rate_limited`)
+or a rate-limited task call (`claude_request_failed` with
+`details.rate_limited: true`), the execution owner writes
+`provider-cooldown.json` in the bridge state directory. The pause lasts the
+provider's numeric `Retry-After` clamped to 30–900 seconds, or backs off
+120/240/480/900 seconds. Until it ends every new request returns
+`provider_cooldown_active` before any provider operation; retrieve existing jobs
+by ID meanwhile. The first request after the pause is the single probe: success
+clears the file, another 429 lengthens the pause. An unreadable file refuses as
+`provider_cooldown_unreadable`; never delete it to get past an active limit.
+
+A prepared phase whose compiled plan seals `harness_release` and
+`harness_commit` runs the installed `~/.local/share/claude/versions/<release>`
+when its SHA-256 equals that commit, so an auto-updated default `claude` no
+longer causes `phase_harness_release_mismatch`. The same attested binary runs
+the task. Bytes that differ refuse as `phase_harness_pin_mismatch` before
+preflight; an uninstalled release keeps the release check. An explicit
+`OPUS_BRIDGE_CLAUDE_PATH` is Root's choice and disables the pin.
+
 ## Opus incident discovery
 
 Before preparing another Opus packet, or after Root confirms an understanding,

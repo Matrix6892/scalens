@@ -5,7 +5,7 @@
 //! or the unchanged [`BridgeError`]; the execution rules, their order and every
 //! durable attempt record live here. This module never depends on a transport.
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use serde_json::{Map, Value, json};
 use uuid::Uuid;
@@ -13,6 +13,7 @@ use uuid::Uuid;
 use super::claude::{
     self, ClaudePreflight, ClaudeRequest, ClaudeResponse, SubscriptionUsageSnapshot,
 };
+use super::cooldown;
 use super::error::BridgeError;
 use super::evidence::TaskEvidence;
 use super::policy::{
@@ -122,6 +123,60 @@ pub fn record_provider_failure(
     BridgeError::new(error.code, error.message, error.next_action).with_details(details)
 }
 
+/// Refuse while the shared provider pause after a 429 is active. Unknown
+/// pause state fails closed, as unknown quota state does.
+fn assert_no_provider_cooldown(state_dir: &Path) -> Result<(), BridgeError> {
+    match cooldown::active_cooldown(state_dir, chrono::Utc::now()) {
+        Ok(None) => Ok(()),
+        Ok(Some(pause)) => Err(BridgeError::with_detail_values(
+            "provider_cooldown_active",
+            format!(
+                "Claude.ai rate limited this subscription; new calls are paused until {}.",
+                pause.until.to_rfc3339()
+            ),
+            "Wait until the pause ends; the next call is the single recovery probe. Retrieve existing jobs by ID meanwhile.",
+            [
+                ("until", json!(pause.until.to_rfc3339())),
+                ("consecutive", json!(pause.consecutive)),
+                ("reason", json!(pause.reason)),
+            ],
+        )),
+        Err(error) => Err(BridgeError::new(
+            "provider_cooldown_unreadable",
+            format!("The shared provider pause cannot be read: {error:?}."),
+            "Inspect provider-cooldown.json in the bridge state directory; remove it only after confirming no rate limit is active.",
+        )),
+    }
+}
+
+/// Start or extend the shared pause when `error` is a provider 429, and name
+/// the pause in the returned error. Other errors pass through unchanged.
+fn observe_rate_limit(state_dir: &Path, mut error: BridgeError) -> BridgeError {
+    let details = error.details.clone().unwrap_or_default();
+    let rate_limited = error.code == "subscription_usage_rate_limited"
+        || (error.code == "claude_request_failed"
+            && details.get("rate_limited") == Some(&json!(true)));
+    if !rate_limited {
+        return error;
+    }
+    let retry_after = details.get("retry_after").and_then(Value::as_str);
+    let mut details = details.clone();
+    match cooldown::record_rate_limit(state_dir, chrono::Utc::now(), retry_after, &error.code) {
+        Ok(pause) => {
+            details.insert("cooldown_until".into(), json!(pause.until.to_rfc3339()));
+            details.insert("cooldown_consecutive".into(), json!(pause.consecutive));
+        }
+        Err(record_error) => {
+            details.insert(
+                "cooldown_record_error".into(),
+                json!(format!("{record_error:?}")),
+            );
+        }
+    }
+    error.details = Some(details);
+    error
+}
+
 #[cfg(test)]
 mod rejected_cost_tests {
     use super::*;
@@ -192,6 +247,20 @@ pub trait ExecutionProvider {
     /// model quota.
     fn preflight(&mut self) -> Result<ClaudePreflight, BridgeError>;
 
+    /// Where installed harness releases live as version-named binaries, or
+    /// None when this adapter has no pinnable harness. A controlled adapter
+    /// keeps the default, so it never reads host installations.
+    fn harness_versions_dir(&self) -> Option<PathBuf> {
+        None
+    }
+
+    /// The preflight of an exact pinned harness binary. The native route
+    /// attests and later calls that binary; the default has no binaries.
+    fn preflight_pinned(&mut self, executable: &Path) -> Result<ClaudePreflight, BridgeError> {
+        let _ = executable;
+        self.preflight()
+    }
+
     /// The one provider call of a delegation, made with its checked preflight.
     fn call(
         &mut self,
@@ -226,6 +295,20 @@ impl ExecutionProvider for ClaudeCode {
         claude::preflight()
     }
 
+    /// An explicit `OPUS_BRIDGE_CLAUDE_PATH` is Root's own choice of binary,
+    /// so it is never replaced by a pin.
+    fn harness_versions_dir(&self) -> Option<PathBuf> {
+        if std::env::var_os("OPUS_BRIDGE_CLAUDE_PATH").is_some() {
+            return None;
+        }
+        std::env::var_os("HOME")
+            .map(|home| PathBuf::from(home).join(".local/share/claude/versions"))
+    }
+
+    fn preflight_pinned(&mut self, executable: &Path) -> Result<ClaudePreflight, BridgeError> {
+        claude::preflight_at(executable)
+    }
+
     fn call(
         &mut self,
         request: &ClaudeRequest,
@@ -240,7 +323,13 @@ impl ExecutionProvider for ClaudeCode {
         preflight: &ClaudePreflight,
         evidence: &TaskEvidence,
     ) -> Result<ClaudeResponse, BridgeError> {
-        claude::call_claude_with_evidence(request, Some(preflight), evidence)
+        // The task runs the binary this preflight attested, pinned or not.
+        claude::call_claude_with_evidence_at(
+            Path::new(&preflight.claude_path),
+            request,
+            Some(preflight),
+            evidence,
+        )
     }
 }
 
@@ -816,7 +905,18 @@ impl ExecutionService {
             (Some(request), Some(_)) => Some(request.source_epoch.clone()),
             (None, _) => None,
         };
-        let checked_status = self.provider.preflight()?;
+        // A shared pause after a 429 refuses before any provider operation,
+        // including the usage preflight that would itself be rate limited.
+        assert_no_provider_cooldown(&self.profile_store.state_dir)?;
+        let pinned = match (phase_request, self.provider.harness_versions_dir()) {
+            (Some(request), Some(versions_dir)) => request.pinned_harness(&versions_dir)?,
+            _ => None,
+        };
+        let checked_status = match &pinned {
+            Some(executable) => self.provider.preflight_pinned(executable),
+            None => self.provider.preflight(),
+        }
+        .map_err(|error| observe_rate_limit(&self.profile_store.state_dir, error))?;
         claude::assert_quota_available(&checked_status.subscription_usage, heavy_execution)?;
         // The attested harness release is only known after preflight, which
         // spends no model quota. The mismatch is refused here, before any task
@@ -1094,8 +1194,15 @@ impl ExecutionService {
         let publication = evidence.publish_outcome(called.as_ref().err());
         *invocation_evidence = Some(evidence.handle());
         let response = match called {
-            Ok(response) => response,
+            Ok(response) => {
+                // This call already passed the pause check, so any record
+                // left here is expired; a failed removal only lengthens the
+                // next backoff and never turns a delivery into an error.
+                let _ = cooldown::clear_cooldown(&self.profile_store.state_dir);
+                response
+            }
             Err(error) => {
+                let error = observe_rate_limit(&self.profile_store.state_dir, error);
                 let initiated = DelegationInput {
                     delegation_id: Some(delegation_id.clone()),
                     session_id: assigned_session_id.clone(),

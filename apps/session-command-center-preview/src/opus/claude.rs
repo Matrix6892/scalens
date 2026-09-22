@@ -2567,6 +2567,19 @@ fn fetch_subscription_usage(auth: &AuthStatus) -> Result<SubscriptionUsageSnapsh
             "Run `claude auth login --claudeai`, choose the Max account, and retry.",
         ));
     }
+    if status == reqwest::StatusCode::TOO_MANY_REQUESTS {
+        let retry_after = response
+            .headers()
+            .get(reqwest::header::RETRY_AFTER)
+            .and_then(|value| value.to_str().ok())
+            .map(str::to_owned);
+        return Err(BridgeError::with_detail_values(
+            "subscription_usage_rate_limited",
+            "Claude.ai rate limited the subscription usage check (HTTP 429).",
+            "Wait for the shared provider pause to end; retrieve existing jobs by ID meanwhile.",
+            [("retry_after", json!(retry_after))],
+        ));
+    }
     if !status.is_success() {
         return Err(bridge_error(
             "subscription_usage_unavailable",
@@ -2584,9 +2597,26 @@ fn fetch_subscription_usage(auth: &AuthStatus) -> Result<SubscriptionUsageSnapsh
     parse_subscription_usage(payload, &auth.subscription_type, now_rfc3339())
 }
 
+/// Whether a failed Claude Code result reports an HTTP 429 rate limit. A
+/// spent subscription window is a quota state, not a rate limit, and is
+/// refused by the quota preflight instead.
+pub fn is_rate_limit_message(message: &str) -> bool {
+    RegexBuilder::new(r"\b429\b|rate[ _-]?limit")
+        .case_insensitive(true)
+        .build()
+        .expect("rate limit regex is valid")
+        .is_match(message)
+}
+
 pub fn preflight() -> Result<ClaudePreflight, BridgeError> {
+    preflight_at(&claude_path())
+}
+
+/// [`preflight`] of one exact Claude Code binary, such as a pinned release.
+/// The returned `claude_path` names that binary, so its task call can run
+/// the same file whose version was attested.
+pub fn preflight_at(executable: &Path) -> Result<ClaudePreflight, BridgeError> {
     assert_no_billing_overrides()?;
-    let executable = claude_path();
     if !executable.exists() {
         return Err(bridge_error(
             "claude_not_installed",
@@ -2598,7 +2628,7 @@ pub fn preflight() -> Result<ClaudePreflight, BridgeError> {
     }
     let environment = sanitized_environment(current_environment());
     let version_result = run_process(
-        &executable,
+        executable,
         &["--version".to_owned()],
         None,
         Duration::from_secs(15),
@@ -2619,7 +2649,7 @@ pub fn preflight() -> Result<ClaudePreflight, BridgeError> {
         ));
     }
     let auth_result = run_process(
-        &executable,
+        executable,
         &["auth".to_owned(), "status".to_owned(), "--json".to_owned()],
         None,
         Duration::from_secs(20),
@@ -2635,7 +2665,7 @@ pub fn preflight() -> Result<ClaudePreflight, BridgeError> {
         )
     })?;
     let normalized_auth = validate_subscription_auth(&auth, auth_result.exit_code.unwrap_or(1))?;
-    let usage_command_proof = run_claude_usage_command(&executable, &environment)?;
+    let usage_command_proof = run_claude_usage_command(executable, &environment)?;
     let endpoint_usage = fetch_subscription_usage(&normalized_auth)?;
     let subscription_usage = combine_subscription_usage(&usage_command_proof, &endpoint_usage);
     Ok(ClaudePreflight {
@@ -2653,7 +2683,7 @@ pub fn call_claude(
     request: &ClaudeRequest,
     checked_status: Option<&ClaudePreflight>,
 ) -> Result<ClaudeResponse, BridgeError> {
-    call_claude_captured(request, checked_status, None)
+    call_claude_captured(&claude_path(), request, checked_status, None)
 }
 
 /// [`call_claude`] with its task process captured into `evidence`.
@@ -2668,12 +2698,24 @@ pub fn call_claude_with_evidence(
     checked_status: Option<&ClaudePreflight>,
     evidence: &TaskEvidence,
 ) -> Result<ClaudeResponse, BridgeError> {
+    call_claude_with_evidence_at(&claude_path(), request, checked_status, evidence)
+}
+
+/// [`call_claude_with_evidence`] of one exact Claude Code binary: the one its
+/// preflight attested. A stale preflight is refreshed on the same binary.
+pub fn call_claude_with_evidence_at(
+    executable: &Path,
+    request: &ClaudeRequest,
+    checked_status: Option<&ClaudePreflight>,
+    evidence: &TaskEvidence,
+) -> Result<ClaudeResponse, BridgeError> {
     let capture = evidence.capture();
     capture.mark_native();
-    call_claude_captured(request, checked_status, Some(capture))
+    call_claude_captured(executable, request, checked_status, Some(capture))
 }
 
 fn call_claude_captured(
+    executable: &Path,
     request: &ClaudeRequest,
     checked_status: Option<&ClaudePreflight>,
     capture: Option<Arc<Capture>>,
@@ -2690,12 +2732,16 @@ fn call_claude_captured(
                 age.num_milliseconds() < 60_000
             })
             .unwrap_or(false);
-        if fresh { status.clone() } else { preflight()? }
+        if fresh {
+            status.clone()
+        } else {
+            preflight_at(executable)?
+        }
     } else {
-        preflight()?
+        preflight_at(executable)?
     };
     assert_quota_available(&status.subscription_usage, request.heavy_execution)?;
-    let executable = claude_path();
+    let executable = executable.to_path_buf();
     let guard = Arc::new(Mutex::new(ClaudeStreamGuard::with_model(
         request.fanout,
         &request.model,
@@ -2779,6 +2825,7 @@ fn call_claude_captured(
             .build()
             .expect("auth regex is valid")
             .is_match(&raw_message);
+        let rate_limited = !authentication_failure && is_rate_limit_message(&raw_message);
         return Err(bridge_error_with_details(
             if authentication_failure {
                 "subscription_auth_expired"
@@ -2791,7 +2838,7 @@ fn call_claude_captured(
             } else {
                 "Narrow the task or inspect Claude Code status. Never enable a fallback model."
             },
-            json!({"exit_code": process_result.exit_code})
+            json!({"exit_code": process_result.exit_code, "rate_limited": rate_limited})
                 .as_object()
                 .cloned()
                 .unwrap_or_default(),

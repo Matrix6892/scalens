@@ -38,6 +38,7 @@ use session_command_center_preview::opus::prepared;
 use session_command_center_preview::opus::profile::{ProfileStore, StoredEvent};
 use session_command_center_preview::opus::workplace;
 use session_command_center_preview::opus::worktree::capture_git_source_epoch;
+use sha2::{Digest, Sha256};
 use tempfile::TempDir;
 
 const ROUTE: &str = "claude-code-opus-5-xhigh";
@@ -48,6 +49,8 @@ const WRITABLE_PATH: &str = "src/edited.rs";
 /// A synthetic Root-only file inside the fixture checkout.
 const PROTECTED: &str = "gate/private_check.rs";
 const COMMITTED: &[u8] = b"committed\n";
+/// The bytes the fixture harness commit seals, for the pinned binary cases.
+const HARNESS_BYTES: &[u8] = b"sealed fixture Claude Code 2.1.220";
 const ANY_EPOCH: &str = "0000000000000000000000000000000000000000000000000000000000000000";
 
 // ---------------------------------------------------------------- provider --
@@ -59,6 +62,8 @@ struct Calls {
     preflight: Rc<Cell<u32>>,
     call: Rc<Cell<u32>>,
     requests: Rc<RefCell<Vec<ClaudeRequest>>>,
+    /// Each exact binary the application asked the adapter to attest.
+    pinned: Rc<RefCell<Vec<PathBuf>>>,
 }
 
 impl Calls {
@@ -72,6 +77,8 @@ struct Controlled {
     /// A primary-source write made during preflight, as a concurrent edit
     /// after the epoch admission would be.
     during_preflight: Option<(PathBuf, Vec<u8>)>,
+    /// Installed harness releases, as the native adapter would report them.
+    versions_dir: Option<PathBuf>,
 }
 
 fn usage() -> SubscriptionUsageSnapshot {
@@ -99,6 +106,18 @@ fn usage() -> SubscriptionUsageSnapshot {
 }
 
 impl ExecutionProvider for Controlled {
+    fn harness_versions_dir(&self) -> Option<PathBuf> {
+        self.versions_dir.clone()
+    }
+
+    fn preflight_pinned(&mut self, executable: &Path) -> Result<ClaudePreflight, BridgeError> {
+        self.calls
+            .pinned
+            .borrow_mut()
+            .push(executable.to_path_buf());
+        self.preflight()
+    }
+
     fn preflight(&mut self) -> Result<ClaudePreflight, BridgeError> {
         self.calls.preflight.set(self.calls.preflight.get() + 1);
         if let Some((path, bytes)) = &self.during_preflight {
@@ -155,11 +174,23 @@ fn execute(
     during_preflight: Option<(PathBuf, Vec<u8>)>,
     arguments: &Map<String, Value>,
 ) -> Result<Value, BridgeError> {
+    execute_with_versions(state, calls, during_preflight, None, arguments)
+}
+
+/// [`execute`] with an adapter that reports installed harness releases.
+fn execute_with_versions(
+    state: &Path,
+    calls: &Calls,
+    during_preflight: Option<(PathBuf, Vec<u8>)>,
+    versions_dir: Option<PathBuf>,
+    arguments: &Map<String, Value>,
+) -> Result<Value, BridgeError> {
     let store = ProfileStore::new(state);
     store.initialize()?;
     let provider = Controlled {
         calls: calls.clone(),
         during_preflight,
+        versions_dir,
     };
     ExecutionService::with_provider(store, provider).execute(arguments)
 }
@@ -316,7 +347,7 @@ fn manifest() -> Value {
             "claude-code-2.1.220": {
                 "harness": "claude-code",
                 "release": "2.1.220",
-                "commit": "sha256:1f0f6a4dbb2f4c5a9e0c58a2d1b47c3e5a6f7089badc0ffee1234567890abcde",
+                "commit": format!("sha256:{}", hex::encode(Sha256::digest(HARNESS_BYTES))),
             },
         },
         "agentModes": {
@@ -1366,4 +1397,49 @@ fn edit_only_native_configuration_is_exact_and_legacy_is_unchanged() {
             .any(|entry| entry == &rule("Read", "/Users/fixture"))
     );
     assert!(!allow.iter().any(|entry| entry.starts_with("Bash")));
+}
+
+// F3b: an auto-updated default entry point does not refuse a delegation whose
+// sealed release is still installed, and a wrong binary reaches no provider.
+#[test]
+fn the_sealed_harness_release_is_attested_and_a_wrong_binary_is_refused_first() {
+    let fixture = temporary();
+    let source = checkout(fixture.path());
+    let epoch = capture_git_source_epoch(&source).expect("prepared epoch");
+    let prepared = prepare(fixture.path(), binding(&epoch, workplace_spec()));
+    let versions = temporary();
+    let sealed = versions.path().join("2.1.220");
+    write(&sealed, HARNESS_BYTES);
+    write(
+        &versions.path().join("2.1.280"),
+        b"the auto-updated default",
+    );
+
+    let state = temporary();
+    let calls = Calls::default();
+    execute_with_versions(
+        state.path(),
+        &calls,
+        None,
+        Some(versions.path().to_path_buf()),
+        &arguments("understanding", prepared.clone(), &source, None),
+    )
+    .expect("the sealed release is delivered");
+    assert_eq!(calls.observed(), (1, 1));
+    assert_eq!(*calls.pinned.borrow(), vec![sealed.clone()]);
+
+    write(&sealed, b"replaced after sealing");
+    let state = temporary();
+    let calls = Calls::default();
+    let error = execute_with_versions(
+        state.path(),
+        &calls,
+        None,
+        Some(versions.path().to_path_buf()),
+        &arguments("understanding", prepared, &source, None),
+    )
+    .expect_err("a binary that is not the sealed commit");
+    assert_eq!(error.code, "phase_harness_pin_mismatch");
+    assert_eq!(calls.observed(), (0, 0));
+    assert!(calls.pinned.borrow().is_empty());
 }

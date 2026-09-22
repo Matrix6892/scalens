@@ -4,10 +4,12 @@
 //! their implementation into the same Rust runtime as the rest of Scalens.
 
 pub mod claude;
+pub mod cooldown;
 pub mod e3;
 pub mod error;
 pub mod evidence;
 pub mod execution;
+pub mod harness_pin;
 pub mod mcp;
 pub mod policy;
 pub mod prepared;

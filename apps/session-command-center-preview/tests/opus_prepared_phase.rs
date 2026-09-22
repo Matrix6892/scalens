@@ -1438,3 +1438,58 @@ fn phase_authority_is_response_only_during_understanding_and_literal_during_exec
     execution.writable_paths = vec!["nested".into()];
     assert!(execution.resolve_writable_paths(root.path()).is_err());
 }
+
+// F3b: the prepared release is re-found by its sealed commit, never by name.
+#[test]
+fn the_prepared_release_is_pinned_only_by_its_sealed_commit() {
+    use sha2::{Digest, Sha256};
+    let base = temporary();
+    let request = phase_request(
+        "understanding",
+        prepared_value(base.path(), valid_binding(), None),
+    );
+    assert_eq!(
+        request.harness_commit.as_deref(),
+        Some("sha256:1f0f6a4dbb2f4c5a9e0c58a2d1b47c3e5a6f7089badc0ffee1234567890abcde"),
+        "the commit comes from the digest-bound compiled invocation plan"
+    );
+    let versions = temporary();
+
+    // Not installed: no pin, the release check after preflight decides.
+    assert_eq!(
+        request.pinned_harness(versions.path()).expect("absent"),
+        None
+    );
+    // Another installed release never substitutes for the prepared one.
+    fs::write(versions.path().join("2.1.280"), b"newer release").expect("newer");
+    assert_eq!(
+        request.pinned_harness(versions.path()).expect("other"),
+        None
+    );
+
+    // The prepared release with other bytes is refused, never skipped.
+    let binary = versions.path().join("2.1.220");
+    fs::write(&binary, b"an auto-updated binary").expect("mismatch");
+    let error = request
+        .pinned_harness(versions.path())
+        .expect_err("hash mismatch");
+    assert_eq!(error.code, "phase_harness_pin_mismatch");
+
+    // The sealed bytes pin that exact file.
+    let sealed = b"the sealed Claude Code 2.1.220 binary";
+    fs::write(&binary, sealed).expect("sealed");
+    let mut pinned = request.clone();
+    pinned.harness_commit = Some(format!("sha256:{}", hex::encode(Sha256::digest(sealed))));
+    assert_eq!(
+        pinned.pinned_harness(versions.path()).expect("pinned"),
+        Some(binary.clone())
+    );
+
+    // A plan without a commit never pins.
+    let mut legacy = pinned.clone();
+    legacy.harness_commit = None;
+    assert_eq!(
+        legacy.pinned_harness(versions.path()).expect("legacy"),
+        None
+    );
+}

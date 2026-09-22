@@ -182,6 +182,9 @@ job. See the durable recovery contract in the reference below.
 The execution budget defaults to four hours, maximum twelve.
 For synchronous CLI diagnostics and the shared execution boundary, read
 [shared entry points](references/learning-and-recovery.md#shared-execution-entry-points).
+After a 429, `provider_cooldown_active` is a shared pause, not a failure to
+retry around; a prepared phase runs its sealed installed harness release
+([pause and pin](references/learning-and-recovery.md#provider-pause-and-harness-pin)).
 
 ## Shared meaning is the deliverable
 
