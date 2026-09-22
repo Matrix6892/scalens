@@ -19,6 +19,7 @@ use super::error::BridgeError;
 use super::harness_pin::{self, PinError};
 use super::policy::{EffortInput, EffortLevel, ExecutionPolicy, WorkplaceSpec};
 use super::profile::{StoredPreparedBinding, StoredSkillBinding};
+use super::self_check::{Correction, SelfCheckSpec};
 use crate::brief;
 use crate::learning::PreparedDelegation;
 
@@ -34,9 +35,10 @@ const MAX_BOUND_SKILLS: usize = 24;
 const MAX_WRITABLE_PATHS: usize = 32;
 const MAX_RELATIVE_PATH_CHARS: usize = 400;
 const BINDING_FIELDS: &[&str] = &["source_epoch", "skills", "writable_paths"];
-/// Optional `scalens.workplace.v1` fields. Absent keeps the historical policy;
-/// a supplied value is parsed strictly and never defaulted.
-const OPTIONAL_BINDING_FIELDS: &[&str] = &["execution_policy", "workplace"];
+/// Optional `scalens.workplace.v1` and `scalens.self-check.v1` fields. Absent
+/// keeps the historical behavior; a supplied value is parsed strictly and never
+/// defaulted.
+const OPTIONAL_BINDING_FIELDS: &[&str] = &["execution_policy", "workplace", "self_check"];
 
 /// One explicit delegation phase.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -135,6 +137,9 @@ pub struct PhaseRequest {
     pub execution_policy: Option<ExecutionPolicy>,
     /// Declared mechanical workplace; present only with edit_only_v1.
     pub workplace: Option<WorkplaceSpec>,
+    /// Root-frozen Cargo recipe the controller runs after output. None keeps
+    /// the historical behavior.
+    pub self_check: Option<SelfCheckSpec>,
 }
 
 /// Read the optional phase inputs from MCP arguments.
@@ -308,6 +313,7 @@ impl PhaseRequest {
             writable_paths,
             execution_policy,
             workplace,
+            self_check,
         } = parse_execution_binding(packet)?;
         assert_compiled_skill_set(compiled, &skills)?;
         // The dispatch seam re-checks the control binding: the envelope this
@@ -341,6 +347,7 @@ impl PhaseRequest {
             writable_paths,
             execution_policy,
             workplace,
+            self_check,
             brief_markdown: text(compiled, "markdown")?,
             preparation_controls: controls.cloned().unwrap_or_else(|| json!([])),
             acceptance_oracles: packet["acceptance_oracles"]
@@ -929,6 +936,12 @@ impl PhaseRequest {
         if let Some(workplace) = &self.workplace {
             lines.extend(navigation_map(workplace));
         }
+        if let Some(recipe) = &self.self_check {
+            lines.push(format!(
+                "Controller self-check after an execution or correction turn (Root-frozen; you cannot run it, and its result is evidence for Root, not acceptance): {}",
+                recipe.describe()
+            ));
+        }
         lines.push(
             "The compiled brief above is the authoritative task. Narrow phase instructions cannot change accepted criteria.".to_owned(),
         );
@@ -1131,6 +1144,7 @@ struct ExecutionBinding {
     writable_paths: Vec<String>,
     execution_policy: Option<ExecutionPolicy>,
     workplace: Option<WorkplaceSpec>,
+    self_check: Option<SelfCheckSpec>,
 }
 
 fn parse_execution_binding(packet: &Value) -> Result<ExecutionBinding, BridgeError> {
@@ -1233,12 +1247,34 @@ fn parse_execution_binding(packet: &Value) -> Result<ExecutionBinding, BridgeErr
                 .map_err(|cause| invalid_binding(format!("execution_binding.workplace {cause}")))
         })
         .transpose()?;
+    let protected_read_paths = workplace
+        .as_ref()
+        .map(|spec| spec.protected_read_paths.as_slice())
+        .unwrap_or_default();
+    let self_check = binding
+        .get("self_check")
+        .map(|value| {
+            SelfCheckSpec::parse(value, protected_read_paths)
+                .map_err(|cause| invalid_binding(format!("execution_binding.self_check {cause}")))
+        })
+        .transpose()?;
+    if self_check
+        .as_ref()
+        .is_some_and(|spec| spec.correction == Correction::AutoOnce)
+    {
+        return Err(BridgeError::new(
+            "self_check_auto_correction_not_implemented",
+            "execution_binding.self_check requests correction auto_once, which this bridge does not implement yet.",
+            "Prepare the packet with self_check.correction none; Root owns any correction turn. Nothing was sent to the model.",
+        ));
+    }
     Ok(ExecutionBinding {
         source_epoch,
         skills,
         writable_paths,
         execution_policy,
         workplace,
+        self_check,
     })
 }
 

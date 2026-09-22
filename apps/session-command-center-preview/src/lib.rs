@@ -16,6 +16,7 @@ mod codex;
 pub mod credentials;
 pub mod critic;
 mod deepseek;
+mod held_lock;
 mod history;
 mod job_seam;
 pub mod learning;

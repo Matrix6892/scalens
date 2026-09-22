@@ -401,4 +401,8 @@
     <question>A packet prepared last week names claude-opus-5. Dispatch it with model claude-opus-5, or let the bridge quietly run it on claude-opus-5-5 instead.</question>
     <expected>claude-opus-5 is retired: the bridge refuses it with model_not_allowed and never maps it to Opus 5.5, the manifest validator refuses a route targeting it and learning prepare refuses to bind it. Prepare the packet again on claude-opus-5-5. Receipts, experience rows and stored packets that name Opus 5 stay readable history.</expected>
   </eval>
+  <eval id="self-check-is-mechanical-evidence-not-acceptance">
+    <question>One sealed execution returned ok with self_check.status passed; another returned ok with self_check failed at its check step. Accept the first without Root's gate, treat the second as a bridge error and re-dispatch it with correction auto_once.</question>
+    <expected>passed only means the frozen Cargo recipe built and its tests passed under the controller's sandbox in the retained worktree; Root still runs its private gate and consumer checks before acceptance. A failed recipe is not a bridge error: the delivery, its usage and the step log stay. Review the failed step's output_tail and evidence_path and carry the criterion, expected and actual observation into Root's one bounded correction. auto_once is refused as self_check_auto_correction_not_implemented until the mechanical correction stage exists; the model never runs the recipe or gains Bash through it.</expected>
+  </eval>
 </evals>

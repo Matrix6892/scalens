@@ -375,21 +375,15 @@ impl McpServer {
                 "must be 64 lowercase hexadecimal characters",
             ));
         }
-        struct FinalizationLease(std::fs::File);
-        impl Drop for FinalizationLease {
-            fn drop(&mut self) {
-                let _ = fs2::FileExt::unlock(&self.0);
-            }
-        }
         let lease = crate::storage::execution_lease(&self.profile_store.state_dir)?;
-        fs2::FileExt::try_lock_exclusive(&lease).map_err(|cause| {
+        fs2::FileExt::try_lock_exclusive(lease.file()).map_err(|cause| {
             BridgeError::new(
                 "execution_in_progress",
                 format!("Cannot finalize while execution owns the controller lease: {cause}"),
                 "Let active execution finish. The worktree and journal remain unchanged.",
             )
         })?;
-        let _lease = FinalizationLease(lease);
+        let _lease = lease;
         let ownership = self
             .profile_store
             .find_worktree_for_delegation(&delegation_id)?;
@@ -725,7 +719,7 @@ fn delegate_schema() -> Value {
             "effort": { "type": "string", "enum": ["auto", "low", "medium", "high", "xhigh", "max"], "description": "Defaults to auto: high normally, low only for mechanical micro-work, medium for simple bounded transforms, and xhigh for complex/high-stakes work. Max requires an explicit user request. Prepared continuations and corrections preserve the frozen effort; a failed xhigh turn never raises it to max." },
             "timeout_seconds": { "type": "integer", "minimum": 30, "maximum": 43200, "default": 14400, "description": "Hard local timeout for this Claude Code turn." },
             "phase": { "type": "string", "enum": prepared::PHASES, "description": "Explicit delegation phase bound to prepared_delegation. understanding returns only an UnderstandingReceipt and must leave the worktree unchanged; execution and correction require an accepted understanding receipt digest. Omit phase and prepared_delegation together for a legacy call." },
-            "prepared_delegation": { "type": "object", "description": "The exact PreparedDelegation object produced by the learning cycle, including its resolved_packet.execution_binding with source_epoch, skills digests and writable_paths. Optional execution_policy=edit_only_v1 and workplace bind native tools, protected reads and mechanical snapshot prerequisites; failed readiness refuses before the model, and successful readiness returns a private evidence_path. Readiness is not semantic understanding or Root acceptance. Required with phase, refused without it, and never repaired by the bridge." },
+            "prepared_delegation": { "type": "object", "description": "The exact PreparedDelegation object produced by the learning cycle, including its resolved_packet.execution_binding with source_epoch, skills digests and writable_paths. Optional execution_policy=edit_only_v1 and workplace bind native tools, protected reads and mechanical snapshot prerequisites; failed readiness refuses before the model, and successful readiness returns a private evidence_path. Readiness is not semantic understanding or Root acceptance. Optional self_check freezes a controller-run cargo recipe (fmt, check, clippy or test; at most 4 steps) that runs after execution or correction output under sandbox-exec without network; the result's self_check reports passed, failed or not_run with private step logs, is null without a recipe, never turns a delivery into an error and is not acceptance. correction auto_once is refused until implemented. Required with phase, refused without it, and never repaired by the bridge." },
         }),
         &["task"],
     )

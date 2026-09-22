@@ -1029,7 +1029,7 @@ fn permission_path(candidate: &str) -> String {
     format!("//{}", candidate.trim_start_matches('/'))
 }
 
-fn credential_paths() -> Vec<String> {
+pub(crate) fn credential_paths() -> Vec<String> {
     let home = env::var_os("HOME")
         .map(PathBuf::from)
         .unwrap_or_else(|| PathBuf::from("."));
@@ -1885,9 +1885,9 @@ pub(crate) struct ProcessResult {
 
 /// One finished process run: the output it retained, and the first failure
 /// observed while it ran. The output survives the failure.
-struct ProcessRun {
-    result: ProcessResult,
-    failure: Option<BridgeError>,
+pub(crate) struct ProcessRun {
+    pub(crate) result: ProcessResult,
+    pub(crate) failure: Option<BridgeError>,
 }
 
 impl ProcessRun {
@@ -2187,6 +2187,21 @@ pub(crate) fn run_bounded_process(
     environment: &BTreeMap<String, String>,
     output_limit: usize,
 ) -> Result<ProcessResult, BridgeError> {
+    run_bounded_process_retaining(executable, args, cwd, timeout, environment, output_limit)
+        .into_result()
+}
+
+/// [`run_bounded_process`] that keeps the output retained until the first
+/// failure beside that failure, for a caller that reports a timed-out or
+/// overflowing command instead of refusing on it.
+pub(crate) fn run_bounded_process_retaining(
+    executable: &Path,
+    args: &[String],
+    cwd: &Path,
+    timeout: Duration,
+    environment: &BTreeMap<String, String>,
+    output_limit: usize,
+) -> ProcessRun {
     run_process_with_limit(
         executable,
         args,
@@ -2198,7 +2213,6 @@ pub(crate) fn run_bounded_process(
         output_limit,
         None,
     )
-    .into_result()
 }
 
 /// Run one process within a combined output bound and a time bound.

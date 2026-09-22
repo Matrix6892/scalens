@@ -952,13 +952,7 @@ pub struct ProfileStore {
 
 // Closing only our descriptor can leave a flock alive in a briefly inherited
 // child descriptor. Explicit unlock releases our completed critical section.
-struct JournalLease(File);
-
-impl Drop for JournalLease {
-    fn drop(&mut self) {
-        let _ = fs2::FileExt::unlock(&self.0);
-    }
-}
+use crate::held_lock::HeldLock as JournalLease;
 
 // Root-chosen experimental parameters, revisable on evidence and not a product
 // guarantee: a transient holder finishes one short append well within them.
@@ -1692,7 +1686,7 @@ impl ProfileStore {
         let try_lock = || fs2::FileExt::try_lock_exclusive(&journal_lease);
         lock_within(try_lock, lock_wait)
             .map_err(|cause| internal(format!("profile journal is busy: {cause}")))?;
-        let _journal_lease = JournalLease(journal_lease);
+        let _journal_lease = JournalLease::new(journal_lease);
         let mut options = OpenOptions::new();
         options
             .read(true)
@@ -1935,7 +1929,7 @@ mod journal_lease_tests {
             .unwrap();
         fs2::FileExt::try_lock_exclusive(&file).unwrap();
         let inherited = file.try_clone().unwrap();
-        let lease = JournalLease(file);
+        let lease = JournalLease::new(file);
         drop(lease);
         // Actual next consumer succeeds while the inherited descriptor lives.
         store.append_delegation(DelegationInput::default()).unwrap();

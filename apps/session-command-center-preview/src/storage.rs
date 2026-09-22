@@ -22,6 +22,7 @@ use std::os::unix::fs::OpenOptionsExt;
 use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
+use crate::held_lock::HeldLock;
 use fs2::FileExt;
 use serde_json::{Value, json};
 use walkdir::WalkDir;
@@ -252,7 +253,7 @@ pub(crate) fn io(message: impl std::fmt::Display) -> BridgeError {
 /// The returned file is the guard: the lease lasts exactly as long as it is
 /// alive. It is never a deletion candidate, so unlinking a cache cannot leave
 /// two holders on two different inodes of the same path.
-pub fn execution_lease(state_dir: &Path) -> Result<File> {
+pub fn execution_lease(state_dir: &Path) -> Result<HeldLock> {
     let file = open_lease(state_dir, true)?;
     FileExt::try_lock_shared(&file).map_err(|cause| {
         BridgeError::new(
@@ -261,12 +262,12 @@ pub fn execution_lease(state_dir: &Path) -> Result<File> {
             "Retry the execution once the collector has released the lease. Never delete caches to make room for it.",
         )
     })?;
-    Ok(file)
+    Ok(HeldLock::new(file))
 }
 
 /// The collector side. Held across the whole ownership and activity recheck and
 /// across every removal, in addition to `jobs/submit.lock`.
-fn collector_lease(state_dir: &Path) -> Result<File> {
+fn collector_lease(state_dir: &Path) -> Result<HeldLock> {
     let file = open_lease(state_dir, true)?;
     FileExt::try_lock_exclusive(&file).map_err(|cause| {
         BridgeError::new(
@@ -275,7 +276,7 @@ fn collector_lease(state_dir: &Path) -> Result<File> {
             "Let the execution finish. Caches stay until no execution can be writing into them.",
         )
     })?;
-    Ok(file)
+    Ok(HeldLock::new(file))
 }
 
 fn open_lease(state_dir: &Path, create: bool) -> Result<File> {

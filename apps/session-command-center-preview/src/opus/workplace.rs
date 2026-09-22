@@ -403,7 +403,10 @@ pub fn probe_environment() -> BTreeMap<String, String> {
     environment
 }
 
-fn find_executable(name: &str, environment: &BTreeMap<String, String>) -> Option<PathBuf> {
+pub(crate) fn find_executable(
+    name: &str,
+    environment: &BTreeMap<String, String>,
+) -> Option<PathBuf> {
     environment
         .get("PATH")?
         .split(':')

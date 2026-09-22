@@ -24,6 +24,7 @@ use super::profile::{
     CohortKey, DelegationInput, FailureCause, ProfileStore, SessionContext, StoredPreparedBinding,
     StoredRejection, StoredUsageSnapshot, StoredWorktreeSnapshot,
 };
+use super::self_check;
 use super::workplace;
 use super::worktree::{
     IsolatedWorktree, WorktreeSnapshot, capture_git_source_epoch, create_isolated_worktree,
@@ -1371,6 +1372,45 @@ impl ExecutionService {
         let delegation = self.profile_store.append_delegation(attempt_record(None))?;
         let cost_accounting =
             cost_accounting(&response, phase_request.map(|request| request.phase));
+        // The bound recipe runs only after every post-output check passed and
+        // the attempt is durable, in the retained worktree. Its report is
+        // evidence beside the delivery: a failed or unrun recipe never turns
+        // the delivered output and its real usage into an error.
+        let self_check = match (phase_request, isolated.as_ref(), worktree_snapshot.as_ref()) {
+            (Some(phase), Some(isolated), Some(snapshot)) => {
+                phase.self_check.as_ref().map(|spec| {
+                    if phase.phase == DelegationPhase::Understanding {
+                        return self_check::Report::not_run(
+                            spec,
+                            "understanding_phase",
+                            "An understanding turn leaves the snapshot unchanged; the recipe runs after execution and correction.",
+                        );
+                    }
+                    let mut report = self_check::run(
+                        spec,
+                        &self_check::Placement {
+                            state_dir: &self.profile_store.state_dir,
+                            invocation_id,
+                            worktree: Path::new(&isolated.path),
+                            read_denied_paths: &request.read_denied_paths,
+                        },
+                        &workplace::probe_environment(),
+                    );
+                    if report.ran_any_step() {
+                        let after = inspect_isolated_worktree(
+                            Path::new(&isolated.path),
+                            Path::new(&isolated.cwd),
+                            &self.profile_store.state_dir,
+                            &isolated.baseline_commit,
+                        )
+                        .map(|value| value.diff_sha256);
+                        report.observe_worktree(&snapshot.diff_sha256, after);
+                    }
+                    report
+                })
+            }
+            _ => None,
+        };
 
         Ok(json!({
             "ok": true,
@@ -1389,6 +1429,9 @@ impl ExecutionService {
             // The private readiness receipt with its evidence_path. Null when
             // no workplace is bound: no readiness was declared or checked.
             "workplace_readiness": workplace_readiness,
+            // The controller-run recipe report. Null when no recipe is bound;
+            // passed is mechanical evidence, never acceptance.
+            "self_check": self_check.as_ref().map(self_check::Report::to_json),
             // The private task evidence of this invocation: its intent, raw
             // stdout/stderr and published outcome. Delivery is not acceptance.
             "invocation_evidence": evidence.handle(),

@@ -44,6 +44,40 @@ preflight; a continued session uses its retained snapshot. Changing bound policy
 or workplace requires new preparation. Missing prerequisites return
 `workplace_not_ready` with a concrete reason before any model call.
 
+## Controller self-check
+
+Optional `execution_binding.self_check` (`scalens.self-check.v1`) freezes a
+Cargo recipe with exactly `schema_version: 1`, `correction` and 1–4 `steps`.
+Each step has exactly `id`, `subcommand` (`fmt`, `check`, `clippy` or `test`),
+`args`, `working_directory` (`.` or a literal relative directory outside
+protected reads), `timeout_seconds` (1–900) and `output_limit_bytes` (at most
+1 MiB). The program is always `cargo`; the bridge adds `--locked --offline`, or
+only `--check` for `fmt`, and refuses arguments that repeat those flags or set
+`--config`, `--target-dir`, `--manifest-path`, `-Z` or `-C`/`--codegen`. Null,
+unknown fields, duplicate IDs and contradictions refuse before preflight.
+`correction: "auto_once"` refuses as `self_check_auto_correction_not_implemented`
+until the mechanical correction turn exists; use `none`.
+
+After an execution or correction turn passes every post-output check and is
+journaled, the controller runs the steps in order in the retained worktree,
+each under `/usr/bin/sandbox-exec`: network denied; writes only to the
+worktree, the invocation's own `CARGO_TARGET_DIR`, the step's scratch
+`HOME`/`TMPDIR` and per-user macOS temporary directories; no reads of protected
+read paths or credential directories. The model never runs the recipe and gains
+no Bash from it. An understanding turn reports `not_run` with
+`understanding_phase`; an out-of-scope write keeps its refusal and runs nothing.
+
+The result's `self_check` is null without a recipe. Otherwise `status` is
+`passed`, `failed` (first cause in `reason` and `failed_step`; later steps stay
+`not_run`) or `not_run` (for example `sandbox_unavailable` when the profile
+cannot be applied). Each step reports `argv`, `exit_code`, `duration_ms`,
+`truncated`, a 16 KiB `output_tail` and `evidence_path`, its full 0600 log under
+`<state>/self-check/<invocation_id>/`; the per-invocation target and scratch are
+removed afterwards. A recipe that changes the delivered diff reports
+`recipe_changed_worktree`. A failed recipe keeps `ok: true`, the output and its
+usage, and Root decides. `passed` means only that the recipe built and its tests
+passed: it is never acceptance, and Root's private gate never enters it.
+
 ## Provider pause and harness pin
 
 After an HTTP 429 from the usage preflight (`subscription_usage_rate_limited`)

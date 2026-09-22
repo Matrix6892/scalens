@@ -14,6 +14,7 @@ use super::{
     execution::ExecutionService,
     profile::{FailureCause, ProfileStore},
 };
+use crate::held_lock::HeldLock;
 use fs2::FileExt;
 use serde_json::{Map, Value, json};
 use sha2::{Digest, Sha256};
@@ -78,7 +79,7 @@ fn read(path: &Path) -> Result<Value> {
     serde_json::from_slice(&bytes)
         .map_err(|cause| io(format!("{} is not readable JSON: {cause}", path.display())))
 }
-fn lock(path: &Path) -> Result<File> {
+fn lock(path: &Path) -> Result<HeldLock> {
     let f = OpenOptions::new()
         .read(true)
         .write(true)
@@ -94,7 +95,7 @@ fn lock(path: &Path) -> Result<File> {
             "Retry retrieval; do not resubmit under a new key.",
         )
     })?;
-    Ok(f)
+    Ok(HeldLock::new(f))
 }
 fn now() -> String {
     chrono::Utc::now().to_rfc3339()
@@ -106,7 +107,7 @@ fn now() -> String {
 /// `start` already holds it for the whole submission, so the admission seam it
 /// calls must never take it again: a second advisory lock on the same file
 /// would report the state as busy.
-pub(crate) fn submit_lock(state: &Path) -> Result<File> {
+pub(crate) fn submit_lock(state: &Path) -> Result<HeldLock> {
     lock(&directory(state)?.join("submit.lock"))
 }
 

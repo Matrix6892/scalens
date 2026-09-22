@@ -149,6 +149,11 @@ manifest `../../assets/capability-profiles.json` is the identity source of truth
    boundary; a local component test is not consumer evidence and a self-review is
    never acceptance. When reports/manifests are deliverables, validate their
    published bytes with their actual reader before accepting the delivery.
+   A bound `self_check` report is worker-side mechanical evidence from the
+   controller's sandboxed Cargo recipe, not a Root check: `passed` never
+   replaces the private gate, and `failed` keeps the delivery with its step log
+   as correction input; Root still owns acceptance
+   ([self-check](references/learning-and-recovery.md#controller-self-check)).
    One bounded correction turn carries the criterion ID,
    expected and actual observation, source contract and a named context-request
    route; a second mismatch returns the packet to Root. Then build the
