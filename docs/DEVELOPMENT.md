@@ -56,8 +56,10 @@ N-level delegation without reducing H1. Bounded P00 authority was exercised on
 on 2026-08-23; H1 still requires separate Product Owner permission. Do not
 turn planned Worker behavior into current bridge behavior by implication.
 
-The Scalens subscription bridge lets Root obtain one bounded pass from exact Claude Opus 5
-through the user's Claude.ai Max subscription. Root retains planning,
+The Scalens subscription bridge lets Root obtain one bounded pass from exact
+Claude Opus 5.5 (`claude-opus-5-5`) by default; `claude-opus-5` and
+`claude-fable-5-1` are accepted only when explicitly selected, through the
+user's Claude.ai Max subscription. Root retains planning,
 validation, FUSE reduction, integration and final authority.
 
 ## Source and activation
@@ -247,8 +249,10 @@ domain-specific adaptive notes.
 
 ## Invariants that code must enforce
 
-- Claude access is Claude.ai Max subscription only, exact `claude-opus-5`, with
-  no Anthropic API billing, usage credits or provider fallback.
+- Claude access is Claude.ai Max subscription only, exact `claude-opus-5-5` by
+  default; `claude-opus-5` and `claude-fable-5-1` are accepted only when
+  explicitly selected, with no Anthropic API billing, usage credits or provider
+  fallback.
 - Missing or malformed billing, model, quota, credential, sandbox or capability
   evidence blocks the exact call.
 - Opus never writes to the primary workspace. Any write-capable pass uses a
@@ -331,7 +335,8 @@ add an Anthropic API key to make a smoke test pass. A successful live receipt
 must prove:
 
 - `billing_mode: claude.ai_subscription`;
-- exact model identity contains only `claude-opus-5`;
+- exact model identity is `claude-opus-5-5` by default; `claude-opus-5` and
+  `claude-fable-5-1` are accepted only when explicitly selected;
 - extra usage and fallback are disabled;
 - requested and effective web, fan-out, filesystem and workflow boundaries
   match.

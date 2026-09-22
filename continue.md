@@ -1,30 +1,42 @@
-# Current: finish line F1–F6, 2026-09-22 (evening)
+# Current: finish line F1–F6, 2026-09-23
 
 Root in this session: Claude Opus 5.5 in Claude Code, by the user's choice.
 Active plan: [finish line](docs/architecture/scalens-finish-line-20260922.md).
 The user accepted F1–F6, deferred cycle composition E, and chose a
-controller-run check recipe for F4 (the model still gets no Bash).
+controller-run check recipe for F4 (the model still gets no Bash). Local
+commits are approved; nothing is pushed.
 
-- Baseline commit `013f338` records all work through C. D1 is not included.
-- Scalens is wired into Claude Code: user-scope MCP `opus_subscription`
-  (`scalens opus mcp`) and skill link `~/.claude/skills/scalens` pointing to the
-  canonical skill.
-- D1 delivery job `7f4551b6…` completed. Root check in the D1 worktree: 548
-  tests pass; the 2 failures were an external-target artifact and the flaky
-  `a_reserved_intent_is_finished…` (`job_busy`), green 3/3 on rerun. Clippy is
-  clean; fmt is still needed. The first-cause mutant was caught by 2 tests.
-  Independent R0 reviews: Luna gpt-6-luna/high 4/4 understanding, 1 finding;
-  DeepSeek v4.1-flash/high (opencode-go) 4/4, 3 findings; GLM 5.3 flash
-  pending. Artifacts:
-  `~/.codex/tmp/scalens-reliability-20260922/d-delivery/root-review/`.
-- D1 correction (K1 reader threads end after the drain, K2 real SIGKILL
-  test, K3 both streams in the cap test): job
-  `952776d6-caf8-4dc8-bf9a-bfe8c49df99f`, pinned via
-  `OPUS_BRIDGE_CLAUDE_PATH=~/.local/share/claude/versions/2.1.278`, because
-  auto-update to 2.1.280 refused the first try (`2fadf62d…`). Retrieve this
-  ID; never resubmit.
-- Next: review the correction → integrate D1 into primary (user approved after
-  the fixes) → `cargo fmt` → `./scripts/check.sh` → commit → F3/F3b/F5 → F4 → F6.
+Done and committed (each with a green `./scripts/check.sh`):
+
+- `c1038c7` D1 durable invocation evidence (Opus 5.0 job + correction).
+- `f6bd363` explicit `claude-opus-5-5`; `23aceee` Opus 5.5 is the default
+  and routed Opus (job `e7642ca4…` ran on `claude-opus-5-5`, verified from
+  `actual_models`). `claude-opus-5` stays explicit-only, not retired.
+- `bcc8f62` wave documents archived to `docs/archive/2026-09-waves/` (Luna)
+  and [worker trust ledger](docs/worker-trust-ledger.md).
+- `61e189a` F3 shared 429 pause (`provider-cooldown.json`,
+  `provider_cooldown_active`) and F3b sealed harness pin (prepared phases
+  run `~/.local/share/claude/versions/<release>` when its SHA-256 equals the
+  sealed `harness_commit`; `OPUS_BRIDGE_CLAUDE_PATH` is no longer needed).
+  Gate: 598 Rust tests, 101 evals.
+
+In flight:
+
+- F4 controller self-check: Opus 5.5/xhigh job
+  `6fa338cd-3922-42de-b084-53ae524ac1e3` (brief
+  `~/.codex/tmp/workers/opus55-f4-selfcheck-task.md`). Retrieve this ID; never
+  resubmit. Review its worktree diff, run the gate, commit.
+- W4 docs: current Opus identity in README/DEVELOPMENT/LLM-INDEX, A/B Luna
+  high vs GLM max in `~/.codex/tmp/workers/w4-*`. Hidden check:
+  `docs/DEVELOPMENT.md` line 24 (dated history) must stay unchanged.
+
+Next: F5 (manifest identities of cheap reviewers), F6 (three real tasks).
+Open Root decisions from the 5.5 migration: route `qualificationEvidence` is
+still from 5.0; the `/usage` regex expects "Opus 5 only"; the MCP process
+inside a running client keeps the old binary until reconnected.
+
+Worker data: experience store rows `w1-*`, `w2-*`, `w3-*`,
+`opus55-route-migration-20260922`; summary in the ledger.
 
 # Previous: reliable cycle implementation, 2026-09-22
 
