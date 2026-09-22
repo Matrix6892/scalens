@@ -139,7 +139,7 @@ fn lists_only_production_tools_when_fixture_is_disabled() {
     );
     assert_eq!(
         delegate["inputSchema"]["properties"]["model"]["enum"],
-        json!(["claude-opus-5-5", "claude-opus-5", "claude-fable-5-1"])
+        json!(["claude-opus-5-5", "claude-fable-5-1"])
     );
     assert_eq!(
         delegate["inputSchema"]["properties"]["model"]["default"],

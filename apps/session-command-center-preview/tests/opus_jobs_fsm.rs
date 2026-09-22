@@ -194,7 +194,7 @@ fn a_valid_completed_record_survives_repeated_retrieval() {
         "result": {
             "ok": true,
             "delegation_id": "delegation-1",
-            "actual_models": ["claude-opus-5"],
+            "actual_models": ["claude-opus-5-5"],
             "observed_cost": {"list_price_estimate_usd": 0.42},
         },
         "arguments": {"task": "bounded work", "context": SECRET},
@@ -361,7 +361,7 @@ fn only_queued_work_is_dispatched() {
             "job_id": JOB,
             "status": status,
             "created_at": "2026-09-09T10:00:00Z",
-            "arguments": {"task": "must not run again", "model": "claude-opus-5"},
+            "arguments": {"task": "must not run again", "model": "claude-opus-5-5"},
         });
         let map = job.as_object_mut().expect("job object");
         for (key, value) in extra.as_object().expect("extra object") {
@@ -391,7 +391,7 @@ fn an_unreadable_record_is_never_claimed_by_a_worker() {
         JOB,
         &json!({
             "schema": 1, "job_id": JOB, "status": "publishing_from_the_future",
-            "arguments": {"task": "must not run", "model": "claude-opus-5"},
+            "arguments": {"task": "must not run", "model": "claude-opus-5-5"},
         }),
     );
     let before = read_bytes(&path);
@@ -419,7 +419,7 @@ fn a_replayed_request_key_reads_the_durable_job_and_never_dispatches_twice() {
     let root = checkout(source.path());
     let submission = json!({
         "task": "bounded work",
-        "model": "claude-opus-5",
+        "model": "claude-opus-5-5",
         "cwd": root.to_string_lossy(),
         "filesystem_access": "isolated-worktree",
     });
@@ -489,7 +489,7 @@ fn a_replayed_key_returns_unknown_effect_and_failed_work_without_dispatching_it_
     let root = checkout(source.path());
     let submission = json!({
         "task": "bounded work",
-        "model": "claude-opus-5",
+        "model": "claude-opus-5-5",
         "cwd": root.to_string_lossy(),
         "filesystem_access": "isolated-worktree",
     });
@@ -567,7 +567,7 @@ fn a_replayed_key_returns_unknown_effect_and_failed_work_without_dispatching_it_
         "details": {
             "rejection_stage": "provider_call_after_initiation",
             "attempt_cost_recorded": true,
-            "observed_cost": {"actual_models": ["claude-opus-5"], "list_price_estimate_usd": 0.42},
+            "observed_cost": {"actual_models": ["claude-opus-5-5"], "list_price_estimate_usd": 0.42},
         },
     });
     fs::write(&failed_path, serde_json::to_vec(&record).expect("bytes")).expect("failed record");
@@ -602,7 +602,7 @@ fn a_busy_submission_writes_nothing_and_the_same_key_is_admitted_once_later() {
     let root = checkout(source.path());
     let submission = json!({
         "task": "bounded work",
-        "model": "claude-opus-5",
+        "model": "claude-opus-5-5",
         "cwd": root.to_string_lossy(),
         "filesystem_access": "isolated-worktree",
     });

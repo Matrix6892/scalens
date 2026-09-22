@@ -22,7 +22,7 @@ fn event_journal_round_trips_legacy_camel_case_contract() {
             task_tags: vec!["Document Structure".into()],
             cwd: root.path().display().to_string(),
             filesystem_access: "none".into(),
-            actual_models: vec!["claude-opus-5".into()],
+            actual_models: vec!["claude-opus-5-5".into()],
             duration_ms: Some(12.0),
             ..DelegationInput::default()
         })

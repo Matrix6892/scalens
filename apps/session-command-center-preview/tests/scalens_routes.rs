@@ -633,14 +633,14 @@ fn the_approved_substantive_primary_is_opus_high_and_the_cheap_branch_is_named()
     let error = profiles::validate_document(&unnamed).expect_err("unnamed cheap branch");
     assert!(error.to_string().contains("name the cheap branch"));
 
-    // The Opus routes name Opus 5.5; an Opus route still bound to Opus 5 is
-    // no longer the routed identity.
+    // The Opus routes name Opus 5.5; an Opus route still bound to the retired
+    // Opus 5 is refused.
     assert_eq!(routing::OPUS_MODEL, "claude-opus-5-5");
     let mut opus_5_primary = manifest.clone();
     opus_5_primary["modelTargets"]["anthropic-opus-5-high"]["model"] =
         Value::String("claude-opus-5".to_owned());
     let error = profiles::validate_document(&opus_5_primary).expect_err("Opus 5 primary");
-    assert!(error.to_string().contains("primaryRoute"));
+    assert!(error.to_string().contains("opus_5_is_replaced_by_opus_5_5"));
 }
 
 /// The same promotion an external reviewer applies to a legacy Luna-primary
@@ -978,10 +978,14 @@ fn unknown_work_classes_and_retired_models_fail_closed() {
     assert!(routing::assert_dispatchable_model("stealth/ox-alpha").is_err());
     assert!(routing::assert_dispatchable_model(routing::EXACT_BETA_MODEL).is_ok());
     assert!(routing::assert_dispatchable_model(routing::OPUS_MODEL).is_ok());
-    // Opus 5 is no longer routed, but it is not a retired family: historical
-    // records stay readable and an explicit Opus 5 call stays dispatchable.
-    assert!(routing::retired_model_identity("claude-opus-5").is_none());
-    assert!(routing::assert_dispatchable_model("claude-opus-5").is_ok());
+    // Opus 5 is fully replaced by Opus 5.5: any new dispatch naming it is
+    // refused, and the exact match never catches its successor.
+    assert_eq!(
+        routing::retired_model_identity("claude-opus-5"),
+        Some("opus_5_is_replaced_by_opus_5_5")
+    );
+    assert!(routing::assert_dispatchable_model("claude-opus-5").is_err());
+    assert!(routing::retired_model_identity("claude-opus-5-5").is_none());
 }
 
 // ---------------------------------------------------------------------------

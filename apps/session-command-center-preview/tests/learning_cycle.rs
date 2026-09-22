@@ -1286,9 +1286,9 @@ fn a_prepared_delegation_written_before_coverage_still_validates() {
     PreparedDelegation::parse(legacy).expect("a pre-coverage PreparedDelegation stays valid");
 }
 
-/// The Opus routes moved to Opus 5.5 without new route IDs. Evidence and a
-/// packet prepared for Opus 5 under the previous manifest stay valid history,
-/// while a new Opus 5 selection no longer matches the routed identity.
+/// Opus 5 is fully replaced by Opus 5.5 without new route IDs. Observations
+/// naming Opus 5 stay recordable history, while no new preparation can bind
+/// Opus 5: neither a manifest that still routes it nor a request naming it.
 #[test]
 fn opus_5_history_stays_valid_after_the_route_moves_to_opus_5_5() {
     let temporary = temporary();
@@ -1324,17 +1324,11 @@ fn opus_5_history_stays_valid_after_the_route_moves_to_opus_5_5() {
         )
     };
 
-    let PrepareOutcome::Ready(historical) =
-        prepare_on(&previous, &opus_5).expect("prepare under the previous manifest")
-    else {
-        panic!("unexpected block");
-    };
-    let historical = historical.into_value();
-    assert_eq!(
-        historical["route_identity"]["model"],
-        json!("claude-opus-5")
+    let error = prepare_on(&previous, &opus_5).expect_err("a manifest routing Opus 5");
+    assert!(
+        error.to_string().contains("opus_5_is_replaced_by_opus_5_5"),
+        "{error}"
     );
-    PreparedDelegation::parse(historical).expect("an Opus 5 PreparedDelegation stays valid");
 
     let error = prepare_on(&manifest(), &opus_5).expect_err("Opus 5 is no longer routed");
     assert!(error.to_string().contains("frozen route identity"));

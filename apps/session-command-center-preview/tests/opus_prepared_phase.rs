@@ -135,7 +135,7 @@ fn manifest() -> Value {
         "modelTargets": {
             "anthropic-claude-opus-5-xhigh": {
                 "provider": "anthropic",
-                "model": "claude-opus-5",
+                "model": "claude-opus-5-5",
                 "reasoning": "xhigh",
             },
         },
@@ -192,7 +192,7 @@ fn selection_request() -> Value {
         "policy_namespace": "fixture-policy-v1",
         "task_family": "prepared-opus-dispatch",
         "provider": "anthropic",
-        "model": "claude-opus-5",
+        "model": "claude-opus-5-5",
         "harness": "claude-code",
         "profile": "opus-bridge-worker",
         "reasoning": "xhigh",
@@ -539,14 +539,15 @@ fn delegate_tool_rejects_bad_binding_without_preflight() {
         json!("invalid_phase")
     );
 
-    // The fixture packet was prepared for Opus 5, so it runs only when that
-    // model is named explicitly; the Opus 5.5 default is refused.
+    // Naming the retired Opus 5 is refused before any preflight, even for a
+    // packet that is otherwise valid.
     let default_model = rpc(
         &mut server,
         5,
         "tools/call",
         json!({"name": "delegate_to_opus", "arguments": {
             "task": PACKET_ID,
+            "model": "claude-opus-5",
             "phase": "understanding",
             "prepared_delegation": prepared_value(
                 base.path(),
@@ -557,7 +558,7 @@ fn delegate_tool_rejects_bad_binding_without_preflight() {
     );
     assert_eq!(
         tool_json(&default_model)["error"]["code"],
-        json!("phase_model_mismatch")
+        json!("model_not_allowed")
     );
 
     let unbound = rpc(
@@ -566,7 +567,7 @@ fn delegate_tool_rejects_bad_binding_without_preflight() {
         "tools/call",
         json!({"name": "delegate_to_opus", "arguments": {
             "task": "Do something unrelated.",
-            "model": "claude-opus-5",
+            "model": "claude-opus-5-5",
             "phase": "understanding",
             "prepared_delegation": prepared_value(
                 base.path(),
@@ -586,7 +587,7 @@ fn delegate_tool_rejects_bad_binding_without_preflight() {
         "tools/call",
         json!({"name": "delegate_to_opus", "arguments": {
             "task": PACKET_ID,
-            "model": "claude-opus-5",
+            "model": "claude-opus-5-5",
             "phase": "understanding",
             "prepared_delegation": prepared_value(
                 base.path(),
@@ -910,7 +911,7 @@ fn legacy_events_and_durable_identity_stay_compatible() {
         "taskTags": ["architecture-review"],
         "cwd": "/bridge/worktree",
         "filesystemAccess": "read-only",
-        "actualModels": ["claude-opus-5"],
+        "actualModels": ["claude-opus-5-5"],
         "durationMs": 1200.0,
     });
     let decoded: StoredEvent = serde_json::from_value(legacy).expect("legacy event decodes");
@@ -947,7 +948,7 @@ fn legacy_events_and_durable_identity_stay_compatible() {
     )))
     .expect("bound identity");
     assert_eq!(identity["phase"], json!("execution"));
-    assert_eq!(identity["model"], json!("claude-opus-5"));
+    assert_eq!(identity["model"], json!("claude-opus-5-5"));
     assert_eq!(
         identity["accepted_understanding_receipt_digest"],
         json!(ACCEPTED_DIGEST)
@@ -966,7 +967,7 @@ fn legacy_events_and_durable_identity_stay_compatible() {
 fn bound_skill_paths_are_denied_for_writes() {
     let skill = "/bridge/worktrees/fixture/.claude/skills/orch-worker/SKILL.md";
     let request = ClaudeRequest {
-        model: "claude-opus-5".to_owned(),
+        model: "claude-opus-5-5".to_owned(),
         prompt: "Execute packet scalens-b-fixture.".to_owned(),
         cwd: "/bridge/worktrees/fixture".to_owned(),
         session_id: "33333333-3333-4333-8333-333333333333".to_owned(),
@@ -1225,7 +1226,7 @@ fn durable_job_refuses_a_bad_binding_before_starting_a_worker() {
         "execution",
         prepared_value(base.path(), valid_binding(), None),
     );
-    delegation.insert("model".into(), json!("claude-opus-5"));
+    delegation.insert("model".into(), json!("claude-opus-5-5"));
     let error = session_command_center_preview::opus::jobs::start(
         state.path(),
         "fixture-key",
@@ -1323,7 +1324,7 @@ fn bound_phase_effort_follows_the_prepared_route() {
         "phase_model_mismatch"
     );
     request
-        .assert_model("claude-opus-5")
+        .assert_model("claude-opus-5-5")
         .expect("prepared model");
 }
 

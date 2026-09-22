@@ -39,7 +39,7 @@ fn untyped_delegation(store: &ProfileStore, index: usize) -> String {
             effort: Some("max".into()),
             effective_effort: Some("max".into()),
             workflow: Some("code-review".into()),
-            actual_models: vec!["claude-opus-5".into()],
+            actual_models: vec!["claude-opus-5-5".into()],
             duration_ms: Some(1_000.0),
             ..DelegationInput::default()
         })
@@ -144,7 +144,7 @@ fn applicable_profile_failures_all_fit_or_block_before_inference() {
 }
 const PROVIDER: &str = "anthropic";
 const HARNESS: &str = "claude-code";
-const MODEL: &str = "claude-opus-5";
+const MODEL: &str = "claude-opus-5-5";
 const RELEASE: &str = "2.1.266";
 
 fn binding(spec: &Typed<'_>) -> StoredPreparedBinding {
@@ -953,7 +953,7 @@ fn a_profile_snapshot_written_before_cohorts_still_loads() {
         "taskTags": [],
         "cwd": "/workspace/scalens",
         "filesystemAccess": "read-only",
-        "actualModels": ["claude-opus-5"],
+        "actualModels": ["claude-opus-5-5"],
         "durationMs": 1000.0,
     });
     let stored: DelegationEvent =

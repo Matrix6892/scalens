@@ -397,4 +397,8 @@
     <question>The bridge returned provider_cooldown_active after a 429, and a prepared phase refused phase_harness_pin_mismatch. Delete provider-cooldown.json, point OPUS_BRIDGE_CLAUDE_PATH at the newest claude and resubmit both.</question>
     <expected>Wait for the recorded pause; its first later request is the single probe and existing jobs are retrieved by ID. Never delete the pause file to bypass an active limit. A pin mismatch means the installed release bytes are not the sealed harness commit: reinstall that exact release or prepare again on the installed harness. An explicit binary override is a deliberate Root choice that still faces the release check, not a way around the sealed identity.</expected>
   </eval>
+  <eval id="opus-5-is-retired-not-an-alias">
+    <question>A packet prepared last week names claude-opus-5. Dispatch it with model claude-opus-5, or let the bridge quietly run it on claude-opus-5-5 instead.</question>
+    <expected>claude-opus-5 is retired: the bridge refuses it with model_not_allowed and never maps it to Opus 5.5, the manifest validator refuses a route targeting it and learning prepare refuses to bind it. Prepare the packet again on claude-opus-5-5. Receipts, experience rows and stored packets that name Opus 5 stay readable history.</expected>
+  </eval>
 </evals>

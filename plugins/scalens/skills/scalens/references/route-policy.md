@@ -54,11 +54,12 @@ readable: `Route::parse_historical` still resolves a retired route id and the
 manifest keeps `retiredRouteEvidence`. Neither path allows a new dispatch, and
 V4 is never a successor of the exact beta.
 
-`claude-opus-5` is not retired. It is no longer the routed or default Opus
-identity, but receipts, experience rows and prepared packets that name it stay
-readable, and an explicit `model: "claude-opus-5"` call stays dispatchable. A
-packet prepared for `claude-opus-5` still executes only on `claude-opus-5`
-(`phase_model_mismatch`).
+`claude-opus-5` is retired (`opus_5_is_replaced_by_opus_5_5`, exact match, so
+`claude-opus-5-5` is never caught). Receipts, experience rows and prepared
+packets that name it stay readable, but the bridge refuses the model
+(`model_not_allowed`), the manifest validator refuses a route targeting it and
+`learning prepare` refuses to bind it. A packet prepared for it must be prepared
+again on Opus 5.5.
 
 ## Cheap route admission
 

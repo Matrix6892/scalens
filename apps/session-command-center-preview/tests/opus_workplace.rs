@@ -134,7 +134,7 @@ impl ExecutionProvider for Controlled {
                 api_provider: "firstParty".into(),
                 subscription_type: "max".into(),
             },
-            required_model: "claude-opus-5".into(),
+            required_model: "claude-opus-5-5".into(),
             billing_mode: "claude.ai_subscription".into(),
             subscription_usage: usage(),
         })
@@ -360,7 +360,7 @@ fn manifest() -> Value {
         "modelTargets": {
             "anthropic-claude-opus-5-xhigh": {
                 "provider": "anthropic",
-                "model": "claude-opus-5",
+                "model": "claude-opus-5-5",
                 "reasoning": "xhigh",
             },
         },
@@ -417,7 +417,7 @@ fn selection_request() -> Value {
         "policy_namespace": "fixture-policy-v1",
         "task_family": "prepared-opus-dispatch",
         "provider": "anthropic",
-        "model": "claude-opus-5",
+        "model": "claude-opus-5-5",
         "harness": "claude-code",
         "profile": "opus-bridge-worker",
         "reasoning": "xhigh",
@@ -529,7 +529,7 @@ fn arguments(
 ) -> Map<String, Value> {
     let mut args = Map::new();
     args.insert("task".into(), json!(PACKET_ID));
-    args.insert("model".into(), json!("claude-opus-5"));
+    args.insert("model".into(), json!("claude-opus-5-5"));
     args.insert("phase".into(), json!(phase));
     args.insert("prepared_delegation".into(), prepared);
     args.insert("cwd".into(), json!(cwd.to_string_lossy()));
@@ -1283,7 +1283,7 @@ fn edit_only_refuses_workflow_fanout_and_web_before_preflight() {
 
 fn direct_request(policy: Option<ExecutionPolicy>, writes: Option<Vec<String>>) -> ClaudeRequest {
     ClaudeRequest {
-        model: "claude-opus-5".into(),
+        model: "claude-opus-5-5".into(),
         prompt: "Edit the bound file.".into(),
         cwd: "/bridge/worktrees/fixture".into(),
         session_id: "44444444-4444-4444-8444-444444444444".into(),
@@ -1316,7 +1316,7 @@ fn edit_only_native_configuration_is_exact_and_legacy_is_unchanged() {
     let write = vec!["/bridge/worktrees/fixture/src/edited.rs".to_owned()];
 
     let legacy: ClaudeRequest = serde_json::from_value(json!({
-        "model": "claude-opus-5",
+        "model": "claude-opus-5-5",
         "prompt": "p",
         "cwd": "/w",
         "sessionId": "44444444-4444-4444-8444-444444444444",

@@ -22,7 +22,7 @@ use session_command_center_preview::opus::profile::{
     DelegationInput, FailureCause, ProfileStore, StoredEvent, StoredPreparedBinding,
 };
 
-const REQUESTED_MODEL: &str = "claude-opus-5";
+const REQUESTED_MODEL: &str = "claude-opus-5-5";
 const STAGE: &str = "provider_call_after_initiation";
 /// How long another holder keeps the lease while the append waits.
 const HELD: Duration = Duration::from_millis(200);

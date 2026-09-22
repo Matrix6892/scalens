@@ -113,7 +113,7 @@ impl ExecutionProvider for Controlled {
                 api_provider: "firstParty".into(),
                 subscription_type: "max".into(),
             },
-            required_model: "claude-opus-5".into(),
+            required_model: "claude-opus-5-5".into(),
             billing_mode: "claude.ai_subscription".into(),
             subscription_usage: usage(self.utilization),
         })
@@ -187,7 +187,7 @@ fn object(value: &Value) -> Map<String, Value> {
 /// A legacy delegation without filesystem access: every application check
 /// runs, and no checkout or worktree is involved.
 fn delegation(task: &str) -> Value {
-    json!({"task": task, "model": "claude-opus-5"})
+    json!({"task": task, "model": "claude-opus-5-5"})
 }
 
 /// The digest of the exact submitted argument bytes, computed independently.
@@ -505,7 +505,7 @@ fn a_delivered_job_is_claimed_before_its_call_and_never_called_again() {
 #[test]
 fn a_failed_refused_or_panicked_attempt_is_durable_and_never_repeated() {
     let observed_cost = json!({
-        "actual_models": ["claude-opus-5"],
+        "actual_models": ["claude-opus-5-5"],
         "duration_ms": 4200.0,
         "list_price_estimate_usd": 0.42,
         "token_usage": {"input_tokens": 812, "output_tokens": 44},

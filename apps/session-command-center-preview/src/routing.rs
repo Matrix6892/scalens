@@ -36,9 +36,11 @@ fn error(message: impl Into<String>) -> RoutingError {
 /// Root orchestrates and accepts on this exact identity.
 pub const ROOT_MODEL: &str = "gpt-6-astra";
 pub const ROOT_REASONING: &str = "high";
-/// Substantive delegated work.  Historical records that name `claude-opus-5`
-/// stay readable; that identity is not retired, only no longer routed.
+/// Substantive delegated work.
 pub const OPUS_MODEL: &str = "claude-opus-5-5";
+/// Opus 5, fully replaced by Opus 5.5.  Historical records that name it stay
+/// readable; any new dispatch naming it is refused.
+pub const RETIRED_OPUS_5_MODEL: &str = "claude-opus-5";
 pub const OPUS_SUBSTANTIVE_REASONING: &str = "high";
 /// Money, recovery and complex code.  This effort is never reduced for price.
 pub const OPUS_CONSEQUENTIAL_REASONING: &str = "xhigh";
@@ -64,6 +66,9 @@ pub fn retired_model_identity(model: &str) -> Option<&'static str> {
     } else if model.starts_with("deepseek-v4-") {
         // The exact beta is `deepseek-v4.1-...` and is deliberately not matched.
         Some("deepseek_v4_generation_is_retired")
+    } else if model == RETIRED_OPUS_5_MODEL {
+        // Exact match: `claude-opus-5-5` is the successor, never retired here.
+        Some("opus_5_is_replaced_by_opus_5_5")
     } else {
         None
     }

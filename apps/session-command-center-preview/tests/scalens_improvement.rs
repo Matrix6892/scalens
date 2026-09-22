@@ -541,7 +541,7 @@ fn selection_request() -> Value {
         "policy_namespace": "fixture-policy-v1",
         "task_family": "automatic-failure-improvement",
         "provider": "anthropic",
-        "model": "claude-opus-5",
+        "model": "claude-opus-5-5",
         "harness": "claude-code",
         "profile": "opus-bridge-worker",
         "reasoning": "xhigh",
@@ -621,7 +621,7 @@ fn manifest() -> Value {
         "modelTargets": {
             "anthropic-claude-opus-5-xhigh": {
                 "provider": "anthropic",
-                "model": "claude-opus-5",
+                "model": "claude-opus-5-5",
                 "reasoning": "xhigh",
             },
         },

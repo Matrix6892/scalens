@@ -42,7 +42,7 @@ fn manifest() -> Value {
         "modelTargets": {
             "anthropic-claude-opus-5-xhigh": {
                 "provider": "anthropic",
-                "model": "claude-opus-5",
+                "model": "claude-opus-5-5",
                 "reasoning": "xhigh",
             },
         },
@@ -99,7 +99,7 @@ fn selection_request() -> Value {
         "policy_namespace": "fixture-policy-v1",
         "task_family": "prepared-opus-dispatch",
         "provider": "anthropic",
-        "model": "claude-opus-5",
+        "model": "claude-opus-5-5",
         "harness": "claude-code",
         "profile": "opus-bridge-worker",
         "reasoning": "xhigh",
@@ -176,7 +176,7 @@ impl ExecutionProvider for MutatingPreflight {
                 api_provider: "firstParty".into(),
                 subscription_type: "max".into(),
             },
-            required_model: "claude-opus-5".into(),
+            required_model: "claude-opus-5-5".into(),
             billing_mode: "claude.ai_subscription".into(),
             subscription_usage: SubscriptionUsageSnapshot {
                 checked_at: chrono::Utc::now().to_rfc3339(),
@@ -284,7 +284,7 @@ fn root_actual_snapshot_must_match_the_prepared_epoch_after_preflight() {
     let PrepareOutcome::Ready(prepared) = outcome else {
         panic!("fixture preparation blocked")
     };
-    let args = json!({"task":"scalens-b-fixture","cwd":source,"model":"claude-opus-5","effort":"xhigh","filesystem_access":"isolated-worktree","claude_workflow":"none","fanout":"none","phase":"understanding","prepared_delegation":prepared.into_value()});
+    let args = json!({"task":"scalens-b-fixture","cwd":source,"model":"claude-opus-5-5","effort":"xhigh","filesystem_access":"isolated-worktree","claude_workflow":"none","fanout":"none","phase":"understanding","prepared_delegation":prepared.into_value()});
     let calls = Rc::new(Cell::new(0));
     let store = ProfileStore::new(base.join("bridge"));
     store.initialize().unwrap();

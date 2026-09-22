@@ -10,7 +10,7 @@ use serde_json::{Value, json};
 use session_command_center_preview::opus::claude::{
     AuthStatus, ClaudePreflight, ClaudeRequest, ClaudeStreamGuard, DEFAULT_OPUS_MODEL, ExtraUsage,
     MAX_CONCURRENT_SUBAGENTS, MAX_CONTROLLED_PROMPT_BYTES, MAX_SUBAGENTS,
-    NATIVE_TMPDIR_BUDGET_BYTES, OPUS_5_MODEL, SubscriptionUsageSnapshot, UsageWindow,
+    NATIVE_TMPDIR_BUDGET_BYTES, SubscriptionUsageSnapshot, UsageWindow,
     assert_prompt_within_context_budget, assert_quota_available, blocked_billing_environment,
     build_claude_args, build_claude_settings, build_claude_usage_args, call_claude,
     combine_subscription_usage, credential_store_for_platform, enabled_claude_tools,
@@ -775,10 +775,11 @@ fn fable_is_explicit_exact_and_never_an_opus_fallback() {
 }
 
 #[test]
-fn opus_5_5_is_the_exact_default_and_never_confused_with_opus_5() {
+fn opus_5_5_is_the_exact_default_and_opus_5_is_retired() {
     use session_command_center_preview::opus::claude::{
         OPUS_5_5_MODEL, selected_model, validate_models_for,
     };
+    use session_command_center_preview::routing::RETIRED_OPUS_5_MODEL as OPUS_5_MODEL;
     assert_eq!(OPUS_5_5_MODEL, "claude-opus-5-5");
     assert_eq!(DEFAULT_OPUS_MODEL, OPUS_5_5_MODEL);
     assert_eq!(
@@ -786,9 +787,11 @@ fn opus_5_5_is_the_exact_default_and_never_confused_with_opus_5() {
         OPUS_5_5_MODEL
     );
     assert_eq!(selected_model(None).unwrap(), OPUS_5_5_MODEL);
-    // Opus 5 stays selectable, but only by its exact identity.
+    // Opus 5 is fully replaced: naming it is refused, never mapped to 5.5.
     assert_eq!(OPUS_5_MODEL, "claude-opus-5");
-    assert_eq!(selected_model(Some(OPUS_5_MODEL)).unwrap(), OPUS_5_MODEL);
+    let retired = selected_model(Some(OPUS_5_MODEL)).expect_err("Opus 5 is retired");
+    assert_eq!(retired.code, "model_not_allowed");
+    assert!(retired.message.contains("opus_5_is_replaced_by_opus_5_5"));
     for alias in [
         "opus-5.5",
         "claude-opus-5.5",

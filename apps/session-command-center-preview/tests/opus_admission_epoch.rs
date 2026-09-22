@@ -105,7 +105,7 @@ fn manifest() -> Value {
         "modelTargets": {
             "anthropic-claude-opus-5-xhigh": {
                 "provider": "anthropic",
-                "model": "claude-opus-5",
+                "model": "claude-opus-5-5",
                 "reasoning": "xhigh",
             },
         },
@@ -166,7 +166,7 @@ fn selection_request() -> Value {
         "policy_namespace": "fixture-policy-v1",
         "task_family": "prepared-opus-dispatch",
         "provider": "anthropic",
-        "model": "claude-opus-5",
+        "model": "claude-opus-5-5",
         "harness": "claude-code",
         "profile": "opus-bridge-worker",
         "reasoning": "xhigh",
@@ -287,7 +287,7 @@ fn prepared(base: &Path, source_epoch: &str) -> Value {
 fn delegation(prepared: Value, cwd: &Path) -> Value {
     json!({
         "task": PACKET_ID,
-        "model": "claude-opus-5",
+        "model": "claude-opus-5-5",
         "phase": "understanding",
         "prepared_delegation": prepared,
         "cwd": cwd.to_string_lossy(),
@@ -482,7 +482,7 @@ fn work_the_admission_check_does_not_own_is_admitted_as_before() {
 
     let legacy = json!({
         "task": "bounded legacy work",
-        "model": "claude-opus-5",
+        "model": "claude-opus-5-5",
         "cwd": not_a_checkout(fixture.path()).to_string_lossy(),
         "filesystem_access": "isolated-worktree",
     });

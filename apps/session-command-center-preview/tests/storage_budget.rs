@@ -631,7 +631,7 @@ fn a_blocked_admission_creates_no_job_index_or_worker() {
         "storage-budget-key",
         json!({
             "task": "build something",
-            "model": "claude-opus-5",
+            "model": "claude-opus-5-5",
             // read-only access without a cwd cannot name a project to bound.
             "filesystem_access": "read-only",
         }),
@@ -671,7 +671,7 @@ fn a_repeated_key_is_retrieved_without_new_cleanup_or_dispatch() {
     let root = checkout(source.path());
     let submission = json!({
         "task": "bounded work",
-        "model": "claude-opus-5",
+        "model": "claude-opus-5-5",
         "cwd": root.to_string_lossy(),
         "filesystem_access": "isolated-worktree",
     });
@@ -996,7 +996,7 @@ fn a_first_request_over_the_default_budget_is_refused_before_any_job() {
         "first-ever-request",
         json!({
             "task": "build something",
-            "model": "claude-opus-5",
+            "model": "claude-opus-5-5",
             "cwd": root.to_string_lossy(),
             "filesystem_access": "isolated-worktree",
         }),

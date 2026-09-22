@@ -553,7 +553,7 @@ fn a_corrupted_durable_job_names_its_path_and_still_refuses_submission() {
         "cell-release-recovery",
         json!({
             "task": "bounded work",
-            "model": "claude-opus-5",
+            "model": "claude-opus-5-5",
             "cwd": text(&source),
             "filesystem_access": "isolated-worktree",
         }),

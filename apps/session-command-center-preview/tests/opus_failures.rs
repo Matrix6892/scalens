@@ -65,7 +65,7 @@ fn failed_after_the_call(state: &Path) -> PathBuf {
                     "attempt_cost_recorded": true,
                     "delegation_id": "initiated-call",
                     "retained_worktree": "/retained-worktree",
-                    "observed_cost": {"actual_models": ["claude-opus-5"], "list_price_estimate_usd": 0.42},
+                    "observed_cost": {"actual_models": ["claude-opus-5-5"], "list_price_estimate_usd": 0.42},
                 },
             },
         }),

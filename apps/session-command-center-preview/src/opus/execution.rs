@@ -194,7 +194,7 @@ mod rejected_cost_tests {
                 session_id: "retained-session".into(),
                 cwd: "/retained-worktree".into(),
                 filesystem_access: "isolated-worktree".into(),
-                actual_models: vec!["claude-opus-5".into()],
+                actual_models: vec!["claude-opus-5-5".into()],
                 duration_ms: Some(1200.0),
                 token_usage: Some(usage.as_object().unwrap().clone()),
                 list_price_estimate_usd: Some(0.12),

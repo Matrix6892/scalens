@@ -16,7 +16,7 @@ use session_command_center_preview::opus::profile::{
     StoredPreparedBinding,
 };
 
-const REQUESTED_MODEL: &str = "claude-opus-5";
+const REQUESTED_MODEL: &str = "claude-opus-5-5";
 const FAILED_JOB: &str = "11111111-1111-4111-8111-111111111111";
 const STALE_JOB: &str = "22222222-2222-4222-8222-222222222222";
 const RUNNING_JOB: &str = "33333333-3333-4333-8333-333333333333";
@@ -153,7 +153,7 @@ fn the_backlog_reads_the_error_the_provider_path_really_produces() {
             "Review the task boundary.",
             [(
                 "observed_cost",
-                json!({"actual_models": ["claude-opus-5"], "list_price_estimate_usd": 0.11}),
+                json!({"actual_models": ["claude-opus-5-5"], "list_price_estimate_usd": 0.11}),
             )],
         ),
         "provider_call_after_initiation",

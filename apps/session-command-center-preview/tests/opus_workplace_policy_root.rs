@@ -6,7 +6,7 @@ use session_command_center_preview::opus::claude::{
 #[test]
 fn root_edit_only_removes_the_executable_tool_and_preserves_exact_writes() {
     let request: ClaudeRequest = serde_json::from_value(json!({
-        "model":"claude-opus-5", "prompt":"root fixture", "cwd":"/fixture/cell",
+        "model":"claude-opus-5-5", "prompt":"root fixture", "cwd":"/fixture/cell",
         "sessionId":"11111111-1111-4111-8111-111111111111", "resumeSession":false,
         "effort":"xhigh", "filesystemAccess":"isolated-worktree", "workflow":"none",
         "fanout":"none", "webEnabled":false,"timeoutSeconds":30,

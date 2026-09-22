@@ -255,11 +255,10 @@ matching oracle ([scoped rows](references/known-failures-2026-09-08.md)).
 Use only the local `opus_subscription` MCP tools: `opus_status`,
 `get_opus_profile`, `delegate_to_opus`, `record_opus_feedback`,
 `start_claude_job`, `get_claude_job` and `finalize_opus_worktree`. Default to
-exact `claude-opus-5-5`; select `claude-opus-5` only explicitly and
-`claude-fable-5-1` only on an explicit user request. A prepared delegation runs
-only on the model it was prepared for, so a packet prepared for `claude-opus-5`
-needs `model: "claude-opus-5"` or a new preparation. Records naming
-`claude-opus-5` stay readable history. Never invoke `claude` directly, add a
+exact `claude-opus-5-5`; select `claude-fable-5-1` only on an explicit user
+request. `claude-opus-5` is retired: records naming it stay readable history,
+but every new call, route or preparation naming it is refused; prepare such a
+packet again on Opus 5.5. Never invoke `claude` directly, add a
 fallback model, supply an Anthropic API key, enable usage credits, or route
 through Console, Bedrock, Vertex, Foundry or Sonnet, and always report the
 model that actually answered.

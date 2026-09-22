@@ -426,6 +426,18 @@ fn load_route(manifest: &Value, route_id: &str) -> Result<LoadedRoute> {
     let mode = manifest_entry(manifest, "agentModes", &mode_id)?;
     let model = manifest_entry(manifest, "modelTargets", &model_id)?;
     let profile = manifest_entry(manifest, "capabilityProfiles", &profile_id)?;
+    // A new preparation never binds a retired identity; stored packets that
+    // name one stay readable because they are parsed, not loaded, here.
+    if let Some(reason) = crate::routing::retired_model_identity(
+        model
+            .get("model")
+            .and_then(Value::as_str)
+            .unwrap_or_default(),
+    ) {
+        return Err(contract(format!(
+            "route {route_id} targets a retired model identity: {reason}"
+        )));
+    }
     if mode.get("status").and_then(Value::as_str) != Some("proven") {
         return Err(contract(format!("agent mode {mode_id} is not proven")));
     }

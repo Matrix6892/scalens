@@ -37,19 +37,20 @@ use super::policy::{
 pub const OPUS_5_5_MODEL: &str = "claude-opus-5-5";
 /// The model a call uses when it names none.
 pub const DEFAULT_OPUS_MODEL: &str = OPUS_5_5_MODEL;
-/// Opus 5, selectable only by its exact identity. Historical receipts and
-/// packets that name it stay readable and still execute only on it.
-pub const OPUS_5_MODEL: &str = "claude-opus-5";
 pub const FABLE_MODEL: &str = "claude-fable-5-1";
 pub fn selected_model(value: Option<&str>) -> Result<&'static str, BridgeError> {
     match value.unwrap_or(DEFAULT_OPUS_MODEL) {
         OPUS_5_5_MODEL => Ok(OPUS_5_5_MODEL),
-        OPUS_5_MODEL => Ok(OPUS_5_MODEL),
         FABLE_MODEL => Ok(FABLE_MODEL),
-        _ => Err(BridgeError::new(
+        other => Err(BridgeError::new(
             "model_not_allowed",
-            "Choose exact claude-opus-5-5 (default), claude-opus-5 or claude-fable-5-1.",
-            "No aliases or fallback models are accepted.",
+            match crate::routing::retired_model_identity(other) {
+                Some(reason) => format!(
+                    "{other} is retired ({reason}); choose exact claude-opus-5-5 (default) or claude-fable-5-1."
+                ),
+                None => "Choose exact claude-opus-5-5 (default) or claude-fable-5-1.".to_owned(),
+            },
+            "No aliases, retired models or fallback models are accepted.",
         )),
     }
 }

@@ -37,7 +37,7 @@ use session_command_center_preview::opus::profile::{ProfileStore, StoredEvent};
 use tempfile::TempDir;
 use uuid::Uuid;
 
-const MODEL: &str = "claude-opus-5";
+const MODEL: &str = "claude-opus-5-5";
 const CLAUDE_PATH: &str = "OPUS_BRIDGE_CLAUDE_PATH";
 /// Test plumbing for the controller-death case: the parent test names the exact
 /// state directory and job of the child controller it is going to kill, and the
@@ -45,7 +45,7 @@ const CLAUDE_PATH: &str = "OPUS_BRIDGE_CLAUDE_PATH";
 const CONTROLLER_STATE: &str = "OPUS_DELIVERY_CONTROLLER_STATE";
 const CONTROLLER_JOB: &str = "OPUS_DELIVERY_CONTROLLER_JOB";
 const CONTROLLER_TEST: &str = "case_1_controller_child";
-const INIT: &str = r#"{"type":"system","subtype":"init","model":"claude-opus-5"}"#;
+const INIT: &str = r#"{"type":"system","subtype":"init","model":"claude-opus-5-5"}"#;
 const WRONG_INIT: &str = r#"{"type":"system","subtype":"init","model":"claude-sonnet-5"}"#;
 /// The aggregate bound the runner keeps across stdout and stderr, in bytes.
 const OUTPUT_BOUND: u64 = 8_000_000;
@@ -66,7 +66,7 @@ use std::process::Command;
 use std::thread::sleep;
 use std::time::{Duration, Instant};
 
-const INIT: &str = r#"{"type":"system","subtype":"init","model":"claude-opus-5"}"#;
+const INIT: &str = r#"{"type":"system","subtype":"init","model":"claude-opus-5-5"}"#;
 const WRONG_INIT: &str = r#"{"type":"system","subtype":"init","model":"claude-sonnet-5"}"#;
 
 fn marker(prompt: &str, key: &str) -> String {
@@ -79,7 +79,7 @@ fn marker(prompt: &str, key: &str) -> String {
 
 fn result_line(session: &str) -> String {
     format!(
-        r#"{{"type":"result","subtype":"success","is_error":false,"result":"price €","session_id":"{session}","modelUsage":{{"claude-opus-5":{{"inputTokens":11,"outputTokens":7}}}},"duration_ms":123.0,"duration_api_ms":101.0,"total_cost_usd":0.42,"usage":{{"input_tokens":11,"output_tokens":7}},"permission_denials":[]}}"#
+        r#"{{"type":"result","subtype":"success","is_error":false,"result":"price €","session_id":"{session}","modelUsage":{{"claude-opus-5-5":{{"inputTokens":11,"outputTokens":7}}}},"duration_ms":123.0,"duration_api_ms":101.0,"total_cost_usd":0.42,"usage":{{"input_tokens":11,"output_tokens":7}},"permission_denials":[]}}"#
     )
 }
 

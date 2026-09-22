@@ -52,8 +52,8 @@ Max requires an explicit request. No nested fan-out; at most two Workers.
   `orch learning score|record|select|prepare|settle|evaluate-lessons`. One
   anecdote never changes routing; recommendations are prospective, Root-owned
   and versioned.
-- The Scalens subscription bridge currently passes exact `claude-opus-5-5` by
-  default (`claude-opus-5` only when explicitly selected), Claude.ai
+- The Scalens subscription bridge currently passes exact `claude-opus-5-5`
+  (`claude-opus-5` is retired and refused), Claude.ai
   Max and disabled-extra-usage preflight for bounded isolated implementation
   and analysis. Explicit-phase prepared calls and recoverable local durable
   jobs are implemented; broader H00/H1 claims still need their own evidence.
@@ -169,8 +169,8 @@ because an unmeasured directory is never counted as zero.
   work but never widen parent intent, Quality Contract, GateBundle, routes,
   surfaces, cumulative budget or authority.
 - Claude access is Claude.ai Max subscription only, exact
-  `claude-opus-5-5` by default, exact `claude-opus-5` only when explicitly
-  selected, or explicitly requested `claude-fable-5-1`, with no API billing,
+  `claude-opus-5-5`, or explicitly requested `claude-fable-5-1`, with no API
+  billing,
   fallback provider, or usage credits.
 - Unknown billing, model, quota, credential, or sandbox state fails closed.
 - Muse is allowed only when the packet explicitly declares public data; private
