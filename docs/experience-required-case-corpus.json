@@ -1,0 +1,236 @@
+{
+  "schema_version": 1,
+  "kind": "tested_synthetic_examples_not_production_observations",
+  "baseline": {
+    "catalog": {
+      "schema_version": 2,
+      "candidates": [
+        {
+          "card_id": "card-fixture-source",
+          "card_version": 1,
+          "project": "scalens",
+          "task_family": "backlog-execution",
+          "scope": "transferable_hypothesis",
+          "direction_source_experience_id": null,
+          "when": "During the current supervised pilot",
+          "instruction": "Если правило применимо, то Supply actual source text and helper contracts when tools are unavailable; stop with the missing fact instead of guessing.",
+          "failure_prevented": "Recurrence of the sourced failure",
+          "evidence_ids": [
+            "fixture-evidence-001"
+          ],
+          "evidence_strength": "not_tested_hypothesis",
+          "uncertainty": "гипотеза: benefit outside the observed task remains unmeasured",
+          "tags": [
+            "advisory-capsule",
+            "working-default"
+          ]
+        }
+      ],
+      "required_cards": [
+        {
+          "card_id": "card-fixture-source",
+          "card_version": 1
+        }
+      ]
+    },
+    "request": {
+      "schema_version": 1,
+      "target": {
+        "project": "scalens",
+        "task_family": "backlog-execution",
+        "direction": null
+      },
+      "byte_budget": 16384
+    }
+  },
+  "evidence_record_id": "fixture-evidence-001",
+  "evidence_project": "scalens",
+  "evidence_task_family": "runtime-preflight",
+  "cases": [
+    {
+      "id": "canary-budget-high",
+      "passed": true,
+      "expected_reason": "exceeds_byte_budget",
+      "exit": 2,
+      "stderr": "scalens: catalog.required_cards[0] requires card card-fixture-source version 1, but the compiled capsule did not select it: exceeds_byte_budget\n",
+      "case": {
+        "case_id": "case-required-card-min-budget-reject-v2",
+        "request_patch": {
+          "byte_budget": 256
+        },
+        "catalog_patch": {
+          "required_cards": [
+            {
+              "card_id": "card-fixture-source",
+              "card_version": 1
+            }
+          ]
+        },
+        "expected": "reject",
+        "reason": "Контракт задаёт минимум byte_budget = 256, а полная требуемая карточка в фикстуре больше 256 байт. После компиляции точная требуемая версия не попадает в selected по exceeds_byte_budget, поэтому требуется reject."
+      }
+    },
+    {
+      "id": "canary-budget-max",
+      "passed": true,
+      "expected_reason": "exceeds_byte_budget",
+      "exit": 2,
+      "stderr": "scalens: catalog.required_cards[0] requires card card-fixture-source version 1, but the compiled capsule did not select it: exceeds_byte_budget\n",
+      "case": {
+        "case_id": "prep-v2-required-card-over-budget-min-256",
+        "request_patch": {
+          "byte_budget": 256
+        },
+        "catalog_patch": {
+          "required_cards": [
+            {
+              "card_id": "card-fixture-source",
+              "card_version": 1
+            }
+          ]
+        },
+        "expected": "reject",
+        "reason": "Контракт задаёт минимум byte_budget 256; при нём требуемая карточка (>256 байт) не попадает в selected из-за превышения бюджета, а требуемая точная версия должна быть в selected после компиляции, иначе reject."
+      }
+    },
+    {
+      "id": "expanded-version",
+      "passed": true,
+      "expected_reason": "superseded_by_higher_version",
+      "exit": 2,
+      "stderr": "scalens: catalog.required_cards[0] requires card card-fixture-source version 1, but the compiled capsule did not select it: superseded_by_higher_version\n",
+      "case": {
+        "case_id": "case-fixture-superseded-required-v1-by-v2",
+        "request_patch": {
+        },
+        "catalog_patch": {
+          "candidates": [
+            {
+              "card_id": "card-fixture-source",
+              "card_version": 1,
+              "project": "scalens",
+              "task_family": "backlog-execution",
+              "scope": "transferable_hypothesis",
+              "direction_source_experience_id": null,
+              "when": "During the current supervised pilot",
+              "instruction": "Если правило применимо, то Supply actual source text and helper contracts when tools are unavailable; stop with the missing fact instead of guessing.",
+              "failure_prevented": "Recurrence of the sourced failure",
+              "evidence_ids": [
+                "fixture-evidence-001"
+              ],
+              "evidence_strength": "not_tested_hypothesis",
+              "uncertainty": "гипотеза: benefit outside the observed task remains unmeasured",
+              "tags": [
+                "advisory-capsule",
+                "working-default"
+              ]
+            },
+            {
+              "card_id": "card-fixture-source",
+              "card_version": 2,
+              "project": "scalens",
+              "task_family": "backlog-execution",
+              "scope": "transferable_hypothesis",
+              "direction_source_experience_id": null,
+              "when": "During the current supervised pilot",
+              "instruction": "Если правило применимо, то Supply actual source text and helper contracts when tools are unavailable; stop with the missing fact instead of guessing.",
+              "failure_prevented": "Recurrence of the sourced failure",
+              "evidence_ids": [
+                "fixture-evidence-001"
+              ],
+              "evidence_strength": "not_tested_hypothesis",
+              "uncertainty": "гипотеза: benefit outside the observed task remains unmeasured",
+              "tags": [
+                "advisory-capsule",
+                "working-default"
+              ]
+            }
+          ]
+        },
+        "expected": "reject",
+        "reason": "Требуемая версия 1 не попадает в selected: для того же card_id выбрана версия 2, а версия 1 вытеснена как superseded_by_higher_version. Контракт задаёт выбор высшей версии, поэтому исход reject."
+      }
+    },
+    {
+      "id": "expanded-evidence",
+      "passed": true,
+      "expected_reason": "evidence_not_in_history",
+      "exit": 2,
+      "stderr": "scalens: catalog.required_cards[0] requires card card-fixture-source version 1, but the compiled capsule did not select it: evidence_not_in_history\n",
+      "case": {
+        "case_id": "case-fixture-evidence-absent-v2",
+        "request_patch": {
+        },
+        "catalog_patch": {
+          "candidates": [
+            {
+              "card_id": "card-fixture-source",
+              "card_version": 1,
+              "project": "scalens",
+              "task_family": "backlog-execution",
+              "scope": "transferable_hypothesis",
+              "direction_source_experience_id": null,
+              "when": "During the current supervised pilot",
+              "instruction": "Если правило применимо, то Supply actual source text and helper contracts when tools are unavailable; stop with the missing fact instead of guessing.",
+              "failure_prevented": "Recurrence of the sourced failure",
+              "evidence_ids": [
+                "fixture-evidence-absent"
+              ],
+              "evidence_strength": "not_tested_hypothesis",
+              "uncertainty": "гипотеза: benefit outside the observed task remains unmeasured",
+              "tags": [
+                "advisory-capsule",
+                "working-default"
+              ]
+            }
+          ]
+        },
+        "expected": "reject",
+        "reason": "project и task_family карточки совпадают с целью, но evidence_id fixture-evidence-absent отсутствует в поданной истории; требуемая версия не попадает в selected, исход reject по коду evidence_not_in_history."
+      }
+    },
+    {
+      "id": "expanded-scope",
+      "passed": true,
+      "expected_reason": "task_family_mismatch",
+      "exit": 2,
+      "stderr": "scalens: catalog.required_cards[0] requires card card-fixture-source version 1, but the compiled capsule did not select it: task_family_mismatch\n",
+      "case": {
+        "case_id": "synthetic-task-family-mismatch-v2",
+        "request_patch": {
+          "target": {
+            "project": "scalens",
+            "task_family": "other-family",
+            "direction": null
+          }
+        },
+        "catalog_patch": {
+        },
+        "expected": "reject",
+        "reason": "task_family карточки backlog-execution не совпадает с target.task_family other-family, поэтому карточка не отбирается с закрытым кодом task_family_mismatch; требуемая версия 1 отсутствует в selected."
+      }
+    },
+    {
+      "passed": true,
+      "exit": 2,
+      "stderr": "scalens: catalog.required_cards[0] requires card card-fixture-source version 1, but the compiled capsule did not select it: exceeds_byte_budget\n",
+      "case": {
+        "case_id": "reg-prep2-budget-min-001",
+        "request_patch": {
+          "byte_budget": 256
+        },
+        "catalog_patch": {
+          "required_cards": [
+            {
+              "card_id": "card-fixture-source",
+              "card_version": 1
+            }
+          ]
+        },
+        "expected": "reject",
+        "reason": "Контракт задаёт минимум byte_budget равным 256 (integer 256..65536), а фикстура декларирует карточку больше 256 байт, поэтому с патчем требуемая карточка выпадает по превышению бюджета (exceeds_byte_budget) и точная требуемая версия не попадает в selected; усечение и частичная выдача запрещены, исход reject."
+      },
+      "id": "glm-budget"
+    }
+  ]
+}

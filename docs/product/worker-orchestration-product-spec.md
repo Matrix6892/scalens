@@ -623,9 +623,10 @@ routes/topologies исследуются отдельно; основную по
 AttemptReceipt → Sol verdict → settle`: сохраняет и хорошие, и пустые, и
 отклонённые попытки; перед похожей делегацией находит все Candidate Lessons
 только из того же deployment/owner/project/policy и exact
-model/harness-release scope. До трёх применимых lessons включаются все. При
-четырёх и более подготовка сохраняет `PreparationBlocked`, не создаёт Brief и
-не запускает Worker. Затем готовая ветка digest-ами связывает selection,
+model/harness-release scope. Все применимые lessons остаются в coverage; только
+`instruction_required` занимают Brief. Больше трёх таких lessons или больше
+4096 байт их канонического JSON дают `PreparationBlocked` без Brief и Worker;
+проверенные `machine_covered` учитываются отдельно. Затем готовая ветка digest-ами связывает selection,
 packet, staged skills, принятый UnderstandingReceipt, exact route и
 AttemptReceipt. Это помогает не терять ошибки, не подмешивать чужой опыт и не
 отбрасывать известную ошибку ради лимита. Запись ничего не активирует. Статус
@@ -660,9 +661,10 @@ counterevidence или смена зависимого model/harness/skill/Brief
 блокирует затронутую операцию до атомарной замены или повторного доказательства,
 поэтому защита не исчезает молча.
 
-Текущий H0 допускает до трёх применимых lessons в одном Brief. Превышение
-лимита блокирует packet с `lesson_capacity_conflict`; четвёртый lesson больше
-не исключается молча. Sol может объединить повторяемое правило в машинный
+Текущий H0 допускает до трёх `instruction_required` lessons и 4096 байт
+канонического JSON их массива в Brief. Превышение даёт `lesson_capacity_conflict`
+или `lesson_context_budget_conflict`; применимые lessons не исключаются молча,
+а проверенные `machine_covered` не расходуют этот бюджет. Sol может объединить повторяемое правило в машинный
 guard, сузить scope или разделить задачу.
 
 В S08 динамическое `N` применяется только к экспериментальным улучшениям:

@@ -467,7 +467,7 @@ fn create_collision_safe_ref(
                 &[
                     "update-ref",
                     "-m",
-                    "Orch P00 trusted local delivery",
+                    "Scalens P00 trusted local delivery",
                     &reference,
                     commit,
                     zero,

@@ -601,27 +601,13 @@ impl CommandCenterApp {
                 .ok_or_else(|| anyhow::anyhow!("registry unavailable"))
                 .and_then(|registry| registry.unarchive(&stable_id))
         } else {
-            match (&self.snapshots, Self::source_path(record)) {
-                (Some(store), Some(source)) => store
-                    .capture(
-                        format!(
-                            "{}:{}",
-                            record.locator.provider(),
-                            record.locator.native_id()
-                        ),
-                        &source,
-                    )
-                    .and_then(|snapshot| {
-                        self.registry
-                            .as_mut()
-                            .ok_or_else(|| anyhow::anyhow!("registry unavailable"))?
-                            .archive_with_snapshot(
-                                &stable_id,
-                                &snapshot.digest,
-                                snapshot.size_bytes,
-                            )
-                    }),
-                _ => Err(anyhow::anyhow!("source bytes are unavailable")),
+            // Capture and binding belong to one Registry-owned transition: the
+            // Preview never publishes bytes it has not yet bound.
+            match (self.registry.as_mut(), self.snapshots.as_ref()) {
+                (Some(registry), Some(store)) => {
+                    registry.archive_with_capture(store, &stable_id).map(|_| ())
+                }
+                _ => Err(anyhow::anyhow!("local storage is unavailable")),
             }
         };
         match result {
@@ -640,7 +626,7 @@ impl CommandCenterApp {
                 true
             }
             Err(error) => {
-                self.status = format!("Archive change blocked: {error}");
+                self.status = format!("Archive change blocked: {error:#}");
                 false
             }
         }
@@ -784,10 +770,17 @@ impl CommandCenterApp {
                 return;
             };
             let record = &self.records[index];
-            let snapshot_binding = self
+            // An unreadable binding hides export and cleanup, so it is named
+            // here instead of silently looking like a session without one.
+            let (snapshot_binding, unreadable_binding) = match self
                 .registry
                 .as_ref()
-                .and_then(|registry| registry.snapshot_binding(&record.stable_id).ok().flatten());
+                .map(|registry| registry.snapshot_binding(&record.stable_id))
+            {
+                Some(Err(error)) => (None, Some(format!("Unreadable snapshot: {error:#}"))),
+                Some(Ok(binding)) => (binding, None),
+                None => (None, None),
+            };
             ui.heading(record.title.as_deref().unwrap_or("Untitled session"));
             egui::Grid::new("details").striped(true).show(ui, |ui| {
                 detail(ui, "Provider", record.locator.provider());
@@ -813,6 +806,9 @@ impl CommandCenterApp {
             if let Some(attention) = &record.attention {
                 ui.colored_label(egui::Color32::YELLOW, attention);
             }
+            if let Some(unreadable) = &unreadable_binding {
+                ui.colored_label(egui::Color32::YELLOW, unreadable);
+            }
             if let Some(path) = Self::source_path(record) {
                 ui.label(format!("Provider source (unreviewed): {}", path.display()));
             }
@@ -834,7 +830,7 @@ impl CommandCenterApp {
             }
             if !self.show_archived
                 && Self::source_path(record).is_some_and(|path| path.is_file())
-                && let Some(binding) = &snapshot_binding
+                && snapshot_binding.is_some()
                 && ui
                     .add_enabled(
                         self.refreshing.is_none(),
@@ -842,19 +838,20 @@ impl CommandCenterApp {
                     )
                     .clicked()
             {
-                self.status = match (&self.snapshots, self.registry.as_mut()) {
-                    (Some(store), Some(registry)) => store
-                        .cleanup(&binding.digest)
-                        .and_then(|receipt| {
-                            registry.remove_snapshot_binding(&record.stable_id)?;
-                            Ok(receipt)
-                        })
-                        .map_or_else(
-                            |error| format!("Snapshot cleanup blocked: {error}"),
-                            |receipt| {
-                                format!("Cleaned up {} snapshot bytes", receipt.removed_bytes)
-                            },
-                        ),
+                self.status = match (self.snapshots.as_ref(), self.registry.as_mut()) {
+                    (Some(store), Some(registry)) => {
+                        match registry.cleanup_snapshot(store, &record.stable_id) {
+                            Ok(Some(cleanup)) if cleanup.retained => {
+                                "Released this snapshot binding; another session still keeps the bytes"
+                                    .into()
+                            }
+                            Ok(Some(cleanup)) => {
+                                format!("Cleaned up {} snapshot bytes", cleanup.removed_bytes)
+                            }
+                            Ok(None) => "No local snapshot to clean up".into(),
+                            Err(error) => format!("Snapshot cleanup stopped: {error:#}"),
+                        }
+                    }
                     _ => "Snapshot cleanup blocked: storage unavailable".into(),
                 };
             }
@@ -1054,6 +1051,54 @@ mod audit_tests {
                 .session
                 .stable_id,
             id
+        );
+        assert_eq!(
+            fs::read(dir.path().join("one.jsonl")).unwrap(),
+            b"preserve exact provider bytes\n"
+        );
+    }
+
+    #[test]
+    fn cleanup_button_releases_one_binding_and_keeps_bytes_the_archive_still_needs() {
+        let dir = tempdir().unwrap();
+        let mut app = stored_app(dir.path());
+        let one = app.records[0].stable_id.clone();
+        let two = app.records[1].stable_id.clone();
+        let store = SnapshotStore::new(dir.path().join("snapshots")).unwrap();
+        // Both transcripts hold the same bytes, so one snapshot backs both
+        // bindings: "two" stays archived, "one" is active and still bound.
+        let registry = app.registry.as_mut().unwrap();
+        let binding = registry.archive_with_capture(&store, &two).unwrap();
+        registry.archive_with_capture(&store, &one).unwrap();
+        registry.unarchive(&one).unwrap();
+        app.records = app.registry.as_ref().unwrap().list().unwrap();
+        assert_eq!(app.records.len(), 1);
+
+        app.select_session(0);
+        let ctx = egui::Context::default();
+        click(&mut app, &ctx, "Cleanup local snapshot");
+        assert!(
+            app.status()
+                .contains("another session still keeps the bytes"),
+            "{}",
+            app.status()
+        );
+
+        let restarted = Registry::open(dir.path().join("registry.sqlite")).unwrap();
+        assert_eq!(restarted.snapshot_binding(&one).unwrap(), None);
+        assert_eq!(
+            restarted.snapshot_binding(&two).unwrap(),
+            Some(binding.clone())
+        );
+        let export = dir.path().join("export.jsonl");
+        assert_eq!(
+            store.export(&binding.digest, &export).unwrap(),
+            b"preserve exact provider bytes\n".len() as u64
+        );
+        assert_eq!(
+            fs::read(&export).unwrap(),
+            b"preserve exact provider bytes\n",
+            "the archived session still exports its exact bytes"
         );
         assert_eq!(
             fs::read(dir.path().join("one.jsonl")).unwrap(),

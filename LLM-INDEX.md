@@ -6,9 +6,43 @@ host still selects it — one host-selected final authority.
 Sol-exclusive model wording in older authority documents; historical evidence
 keeps its original author.
 
-**Snapshot:** 2026-09-09
+**Snapshot:** 2026-09-10
+**Latest accepted intent:** [IA-0005](docs/product/worker-orchestration-intent-amendment-0005-quality-throughput-and-rust.md)
+adds quality growth, throughput, full-cost learning and owned-workflow Rust.
+Read it before the older product route. [Next wave](docs/product/scalens-wave-quality-and-rust-20260910.md)
+separates the running Sloy task from not-yet-dispatched Scalens packets.
 **Audience:** a model entering without conversation history
 **Goal:** load the smallest authoritative context needed for the current task.
+
+**Current bounded implementation, 2026-09-20:** [directional experience and SQLite](docs/architecture-experience.md) records the owner-authorized backlog pilot, Opus work and Flash budget of about $5. This additive slice does not activate the broader plan.
+
+Next-task advice: [experience-prepare CLI](docs/architecture-experience-prepare-cli.md)
+loads reviewed source IDs from SQLite and produces bounded sourced advice. It
+does not activate lessons, qualify Flash or modify sealed prepared envelopes.
+
+Batch fact evaluation: [preflight reducer](docs/worker-preflight.md) describes the
+pure Rust rule and CLI. Caller-supplied validity is not a live credential probe
+or production route qualification.
+
+Latest measured coordination: [five Opus groups and25 Flash](docs/five-pods-results-20260920.md).
+Follow-on bounded work: [receipt mapping proposal](docs/experience-receipt-ingestion-cases.md)
+and [selection cases](docs/experience-selection-cases.md). These two documents
+are proposals; only the separately checked preflight slice is implemented.
+
+**Design checkpoint, 2026-09-20:** the user requested a documentation-only
+architecture review and simpler economical routing. Start that discussion with
+[target architecture](docs/architecture.md), [migration plan](docs/architecture-plan.md),
+[product decisions](docs/architecture-decisions.md) and, only for cited facts,
+[evidence](docs/architecture-evidence.md). Explicit answers are separated from
+recommendations. These proposals do not activate new runtime policy or lift the
+implementation pause.
+
+**Later clarification, 2026-09-20:** [adaptive direction](docs/architecture-adaptive.md)
+and the updated [decision register](docs/architecture-decisions.md) supersede
+mandatory peer review, fixed retry recommendations and a public-only pilot.
+The user explicitly authorized Opus recovery and useful bounded Opus/Flash
+experiments. [Today's pilot](docs/architecture-pilot-20260920.md) records actual
+results; this is not activation of the full proposed controller.
 
 ## Always read first
 
@@ -70,7 +104,7 @@ wrappers and are not a second product runtime.
   [delegation guidance](plugins/scalens/skills/scalens/references/delegation-guidance.md).
 - Boundary contract, ambiguous term or receipt mapping change:
   [boundary and terminology](plugins/scalens/skills/scalens/references/boundary-and-terminology.md).
-- Internal Worker skill change: the canonical
+- Scalens Worker skill change (stable binding ID `orch-worker`): the canonical
   [Worker contract](src/deepseek-worker-skills/orch-worker/SKILL.md).
 - Git snapshot, fingerprint or local delivery change:
   [trusted local Git](docs/DEVELOPMENT.md#trusted-local-git); configured content
@@ -89,7 +123,7 @@ Do not silently blend incompatible statements. Use this order:
 
 1. accepted Product Alignment plus accepted Intent Amendments and external
    Product Owner receipts;
-2. `AGENTS.md` and the runtime skill contract for current Delegate Opus
+2. `AGENTS.md` and the runtime skill contract for current Scalens
    behavior; future-product bullets in `AGENTS.md` are a derived safety summary
    and never override accepted Product Alignment, ADRs or the technical
    specification;
@@ -105,7 +139,7 @@ the Product Owner; never make a Worker guess.
 
 ## Before acting, answer these checks
 
-1. Is this current Delegate Opus or future Worker Orchestration?
+1. Is this current Scalens or future Worker Orchestration?
 2. Is Worker Orchestration still planning-only for this scope?
 3. Which accepted product artifact and ADR own the requested behavior?
 4. Can its user-visible consequence be explained without decision-bearing

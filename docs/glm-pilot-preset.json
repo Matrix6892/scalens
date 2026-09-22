@@ -1,0 +1,30 @@
+{
+  "schema_version": 1,
+  "status": "supervised_response_only_pilot",
+  "model": "z-ai/glm-5.3-flash",
+  "roles": [
+    "worker",
+    "critic"
+  ],
+  "reasoning": {
+    "effort": "high"
+  },
+  "provider": {
+    "only": [
+      "gmicloud/fp8"
+    ],
+    "allow_fallbacks": false,
+    "require_parameters": true,
+    "quantizations": [
+      "fp8"
+    ],
+    "max_price": {
+      "prompt": 0.075,
+      "completion": 0.25
+    }
+  },
+  "max_tokens": 16384,
+  "qualification": "not_production_qualified",
+  "evidence": "GMICloud observed successful; DeepInfra429 excluded from current pilot. No automatic fallback. Prices USD per1M; snapshot20260920.",
+  "cache": "Unknown support for this workload; two identical1281-token calls reported0cached tokens. No cache savings assumed."
+}

@@ -3,12 +3,7 @@
 #![allow(dead_code)]
 #![allow(unused_imports)]
 
-#[path = "../src/opus/error.rs"]
-mod error;
-#[path = "../src/opus/policy.rs"]
-mod policy;
-#[path = "../src/opus/profile.rs"]
-mod profile;
+use session_command_center_preview::opus::{policy, profile};
 
 use std::fs;
 

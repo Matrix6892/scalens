@@ -1,9 +1,22 @@
 //! Durable local jobs. A detached Rust worker owns execution; MCP connections
 //! only submit and retrieve. A repeated key never starts the provider twice.
-use super::{error::BridgeError, mcp::McpServer, profile::FailureCause};
+//!
+//! The durable states of a job and the events that move them are the frozen
+//! `scalens.durable-job-state.v1` contract in [`state`]. Every writer here moves
+//! a job with [`Record::apply`] and every reader observes one with
+//! [`Record::read`], so a state this contract does not allow is never written
+//! and a record it cannot read is never acted on.
+mod state;
+
+use super::{
+    error::BridgeError,
+    execution::ExecutionService,
+    profile::{FailureCause, ProfileStore},
+};
 use fs2::FileExt;
-use serde_json::{Value, json};
+use serde_json::{Map, Value, json};
 use sha2::{Digest, Sha256};
+use state::{Event, Record, Status};
 use std::{
     fs::{self, File, OpenOptions},
     io::Write,
@@ -51,11 +64,13 @@ fn atomic(path: &Path, value: &Value) -> Result<()> {
         .sync_all()
         .map_err(io)
 }
-/// Read one durable record, naming the exact local file when it cannot be read.
+/// Read one local JSON file, naming the exact path when it cannot be read.
 ///
-/// A corrupt record is reported with its path and left exactly as it is: it is
+/// A corrupt file is reported with its path and left exactly as it is: it is
 /// never deleted, repaired, adopted or retried here, and the caller that hit it
-/// keeps refusing the work it was asked to admit.
+/// keeps refusing the work it was asked to admit. A durable job record is read
+/// through [`Record::read`], which validates the contract on top of this; the
+/// submission key index has its own schema and is read as plain JSON.
 fn read(path: &Path) -> Result<Value> {
     let bytes =
         fs::read(path).map_err(|cause| io(format!("{} is unreadable: {cause}", path.display())))?;
@@ -98,7 +113,9 @@ pub(crate) fn submit_lock(state: &Path) -> Result<File> {
 ///
 /// This is a plain read. Unlike [`get`] it never rewrites a status, so the
 /// read-only cache plan cannot turn a running job into an interrupted one, and
-/// an incomplete job is never silently classified as terminal.
+/// an incomplete job is never silently classified as terminal. It observes the
+/// same validated states every other consumer does, so a record this contract
+/// cannot read stops the accounting instead of being classified at all.
 pub(crate) struct JobRecord {
     pub terminal: bool,
     /// The worktree this record itself registered, if it reached a terminal
@@ -128,14 +145,15 @@ pub(crate) fn records(state: &Path) -> Result<Vec<JobRecord>> {
         if path.extension().and_then(|value| value.to_str()) != Some("json") {
             continue;
         }
-        let is_job = path
+        let Some(id) = path
             .file_stem()
             .and_then(|value| value.to_str())
-            .is_some_and(|stem| Uuid::parse_str(stem).is_ok());
-        if !is_job {
+            .filter(|stem| Uuid::parse_str(stem).is_ok())
+        else {
             continue;
-        }
-        let job = read(&path)?;
+        };
+        let record = Record::read(&path, id)?;
+        let job = record.value();
         let string = |value: &Value| value.as_str().map(str::to_owned);
         let mut sources = Vec::new();
         for candidate in [
@@ -149,7 +167,7 @@ pub(crate) fn records(state: &Path) -> Result<Vec<JobRecord>> {
             }
         }
         jobs.push(JobRecord {
-            terminal: TERMINAL_STATES.contains(&job["status"].as_str().unwrap_or_default()),
+            terminal: record.status().terminal(),
             worktree: string(&job["result"]["worktree"]["path"])
                 .or_else(|| string(&job["error"]["details"]["retained_worktree"])),
             delegation: string(&job["result"]["delegation_id"])
@@ -163,15 +181,7 @@ fn job_path(state: &Path, id: &str) -> Result<PathBuf> {
     Uuid::parse_str(id).map_err(io)?;
     Ok(directory(state)?.join(format!("{id}.json")))
 }
-fn public(mut job: Value) -> Value {
-    job.as_object_mut().unwrap().remove("arguments");
-    job
-}
 
-const FAILURE_STATES: [&str; 2] = ["failed", "interrupted"];
-/// A job that no longer owns a worker. Anything else, including an unknown
-/// status, counts as active.
-const TERMINAL_STATES: [&str; 3] = ["completed", "failed", "interrupted"];
 const REVIEW_STATES: [&str; 2] = ["investigate", "verified_prevention"];
 const REVIEW_FIELDS: [&str; 6] = [
     "failure_digest",
@@ -406,7 +416,7 @@ pub fn failure_backlog(state: &Path) -> Result<Value> {
         // The same recovery `get` performs: a running job whose worker is gone
         // becomes interrupted instead of being missing from the backlog.
         let job = get(state, &id)?;
-        if !FAILURE_STATES.contains(&job["status"].as_str().unwrap_or_default()) {
+        if !Status::parse(&job["status"]).is_some_and(Status::failure) {
             continue;
         }
         let digest = failure_digest(&job)?;
@@ -464,7 +474,7 @@ pub fn review_failure(state: &Path, job_id: &str, review: Value) -> Result<Value
     // review holds it.
     let recovered = get(state, job_id)?;
     let status = recovered["status"].as_str().unwrap_or_default().to_owned();
-    if !FAILURE_STATES.contains(&status.as_str()) {
+    if !Status::parse(&recovered["status"]).is_some_and(Status::failure) {
         return Err(BridgeError::new(
             "job_not_failed",
             format!("Job {job_id} is {status}, so it carries no failure to review."),
@@ -475,8 +485,9 @@ pub fn review_failure(state: &Path, job_id: &str, review: Value) -> Result<Value
     let normalized = validate_review(&review, &digest)?;
     let review_digest = hex::encode(Sha256::digest(serde_json::to_vec(&normalized).map_err(io)?));
     let _lock = lock(&path.with_extension("worker.lock"))?;
-    let mut job = read(&path)?;
-    if failure_digest(&job)? != digest {
+    let mut record = Record::read(&path, job_id)?;
+    let job = record.value();
+    if failure_digest(job)? != digest {
         return Err(BridgeError::new(
             "failure_digest_stale",
             "The failure changed while the review was being validated.",
@@ -499,11 +510,11 @@ pub fn review_failure(state: &Path, job_id: &str, review: Value) -> Result<Value
                 "Reopen the work as a new job instead of rewriting a closed review.",
             ));
         }
-        let mut record = normalized;
-        let record_map = record.as_object_mut().expect("normalized review");
-        record_map.insert("review_digest".into(), json!(review_digest));
-        record_map.insert("reviewed_at".into(), json!(now()));
-        record_map.insert(
+        let mut entry = normalized;
+        let entry_map = entry.as_object_mut().expect("normalized review");
+        entry_map.insert("review_digest".into(), json!(review_digest));
+        entry_map.insert("reviewed_at".into(), json!(now()));
+        entry_map.insert(
             "supersedes".into(),
             existing
                 .as_ref()
@@ -512,11 +523,13 @@ pub fn review_failure(state: &Path, job_id: &str, review: Value) -> Result<Value
         );
         // The superseded review is retained in full, so its attribution and
         // evidence survive both a refined investigation and a changed failure.
-        record_map.insert("history".into(), Value::Array(review_history(existing)));
-        job["review"] = record;
-        atomic(&path, &job)?;
+        entry_map.insert("history".into(), Value::Array(review_history(existing)));
+        // The review lifecycle is separate from the job's own state: recording
+        // one never moves the failure it attributes.
+        record.set_review(entry);
+        atomic(&path, record.value())?;
     }
-    let stored = &job["review"];
+    let stored = &record.value()["review"];
     Ok(json!({
         "schema": 1,
         "job_id": job_id,
@@ -531,6 +544,300 @@ pub fn review_failure(state: &Path, job_id: &str, review: Value) -> Result<Value
         "retained_reviews": stored["history"].as_array().map_or(0, Vec::len),
         "note": "A review records Root's attribution and its prevention evidence. It never scores a model and never promotes a lesson.",
     }))
+}
+
+/// Submission key index schema 2.
+const INDEX_SCHEMA: u64 = 2;
+
+/// The exact fields of a schema 2 index. The admission time and the cache
+/// admission proof travel with the reserved intent, so finishing a publication
+/// never admits the request a second time.
+const INDEX_FIELDS: [&str; 6] = [
+    "schema",
+    "submission_state",
+    "job_id",
+    "request_digest",
+    "created_at",
+    "cache_admission",
+];
+
+/// A submission whose publication may not have finished.
+struct Reservation {
+    job_id: String,
+    request_digest: String,
+    /// When the request was admitted, and the cache admission that admitted it.
+    created_at: Value,
+    cache_admission: Value,
+}
+
+impl Reservation {
+    fn index(&self, submission_state: &str) -> Value {
+        json!({
+            "schema": INDEX_SCHEMA,
+            "submission_state": submission_state,
+            "job_id": self.job_id,
+            "request_digest": self.request_digest,
+            "created_at": self.created_at,
+            "cache_admission": self.cache_admission,
+        })
+    }
+}
+
+/// What one submission key index establishes.
+enum KeyIndex {
+    Reserved(Reservation),
+    /// A ready schema 2 index, or the historical two-field index, which was
+    /// always written after its job record.
+    Published {
+        job_id: String,
+        request_digest: String,
+    },
+}
+
+/// A submission index that exists but cannot be read as either schema.
+///
+/// Like an unreadable job record, it is named and left exactly as it is.
+fn index_invalid(path: &Path, problem: &str) -> BridgeError {
+    BridgeError::with_detail_values(
+        "job_index_invalid",
+        format!("{} {problem}.", path.display()),
+        "Inspect this exact submission index. The bridge never repairs, replaces or re-admits one.",
+        [("index", json!(path.display().to_string()))],
+    )
+}
+
+impl KeyIndex {
+    /// Read one submission index, refusing anything it cannot establish.
+    ///
+    /// A reserved intent without its admission time or admitted cache plan is
+    /// refused, not completed with a new one: the proof is historical evidence.
+    fn read(path: &Path) -> Result<Self> {
+        let value = read(path)?;
+        let Some(map) = value.as_object() else {
+            return Err(index_invalid(path, "is not a submission index object"));
+        };
+        let job_id = map.get("job_id").and_then(Value::as_str);
+        let request_digest = map.get("request_digest").and_then(Value::as_str);
+        let (Some(job_id), Some(request_digest)) = (job_id, request_digest) else {
+            return Err(index_invalid(path, "names no job or request digest"));
+        };
+        if Uuid::parse_str(job_id).is_err() {
+            return Err(index_invalid(path, "names no valid job identity"));
+        }
+        let published = || KeyIndex::Published {
+            job_id: job_id.to_owned(),
+            request_digest: request_digest.to_owned(),
+        };
+        if map.len() == 2 {
+            return Ok(published());
+        }
+        if map.get("schema") != Some(&json!(INDEX_SCHEMA))
+            || map.len() != INDEX_FIELDS.len()
+            || INDEX_FIELDS.iter().any(|field| !map.contains_key(*field))
+        {
+            return Err(index_invalid(
+                path,
+                "is neither submission index schema 2 nor the historical two-field index",
+            ));
+        }
+        let created_at = &map["created_at"];
+        if !created_at
+            .as_str()
+            .is_some_and(|time| chrono::DateTime::parse_from_rfc3339(time).is_ok())
+        {
+            return Err(index_invalid(path, "does not record its admission time"));
+        }
+        let cache_admission = &map["cache_admission"];
+        if cache_admission.get("decision") != Some(&json!("admit")) {
+            return Err(index_invalid(path, "records no admitted cache plan"));
+        }
+        match map["submission_state"].as_str() {
+            Some("ready") => Ok(published()),
+            Some("reserved") => Ok(KeyIndex::Reserved(Reservation {
+                job_id: job_id.to_owned(),
+                request_digest: request_digest.to_owned(),
+                created_at: created_at.clone(),
+                cache_admission: cache_admission.clone(),
+            })),
+            _ => Err(index_invalid(path, "carries an unknown submission state")),
+        }
+    }
+}
+
+/// Whether a job record exists. Only a proven absence answers no: a record
+/// that cannot be inspected is reported, never treated as missing.
+fn record_exists(path: &Path) -> Result<bool> {
+    match fs::symlink_metadata(path) {
+        Ok(_) => Ok(true),
+        Err(cause) if cause.kind() == std::io::ErrorKind::NotFound => Ok(false),
+        Err(cause) => Err(io(format!("{} is unreadable: {cause}", path.display()))),
+    }
+}
+
+/// Whether a stored job records exactly this request.
+fn same_request(job: &Value, digest: &str, arguments: &Value) -> bool {
+    job.get("request_digest").and_then(Value::as_str) == Some(digest)
+        && job.get("arguments") == Some(arguments)
+}
+
+fn record_mismatch(index: &Path, record: &Path) -> BridgeError {
+    BridgeError::with_detail_values(
+        "job_index_mismatch",
+        format!(
+            "{} does not record the request its submission index {} names.",
+            record.display(),
+            index.display()
+        ),
+        "Inspect both exact files. The bridge never repairs, replaces or dispatches either one.",
+        [
+            ("index", json!(index.display().to_string())),
+            ("record", json!(record.display().to_string())),
+        ],
+    )
+}
+
+fn record_missing(index: &Path, record: &Path) -> BridgeError {
+    BridgeError::with_detail_values(
+        "job_record_missing",
+        format!(
+            "{} names a published job, but {} does not exist.",
+            index.display(),
+            record.display()
+        ),
+        "The outcome cannot be established: the job may have run and been deleted. Inspect the index. The bridge never recreates a published job.",
+        [
+            ("index", json!(index.display().to_string())),
+            ("record", json!(record.display().to_string())),
+        ],
+    )
+}
+
+/// Answer a request key that already has an index, without admitting it again.
+///
+/// A reserved intent finishes its own publication. A published one returns
+/// its job only while that job records this exact request. A published job
+/// that is missing is refused: nothing distinguishes a deletion after execution
+/// from incomplete storage, so no new job and no new effect is authorized.
+fn replay(
+    state: &Path,
+    index: &Path,
+    digest: &str,
+    request_identity: Value,
+    arguments: Value,
+) -> Result<Value> {
+    let recorded = KeyIndex::read(index)?;
+    let recorded_digest = match &recorded {
+        KeyIndex::Reserved(reservation) => &reservation.request_digest,
+        KeyIndex::Published { request_digest, .. } => request_digest,
+    };
+    if recorded_digest != digest {
+        return Err(BridgeError::new(
+            "request_key_conflict",
+            "This key belongs to a different request.",
+            "Retrieve the existing job or choose a key for genuinely new work.",
+        ));
+    }
+    match recorded {
+        KeyIndex::Reserved(reservation) => {
+            publish(state, index, &reservation, request_identity, arguments)
+        }
+        KeyIndex::Published { job_id, .. } => {
+            let path = job_path(state, &job_id)?;
+            if !record_exists(&path)? {
+                return Err(record_missing(index, &path));
+            }
+            // The job keeps its own lifecycle and result, but a key never
+            // returns a different request than the one it published.
+            let record = Record::read(&path, &job_id)?;
+            if !same_request(record.value(), digest, &arguments) {
+                return Err(record_mismatch(index, &path));
+            }
+            get(state, &job_id)
+        }
+    }
+}
+
+/// Finish publishing a reserved submission under its exact recorded identity.
+///
+/// A missing job record is written from the reservation with its original
+/// admission time and proof. An existing record is adopted unchanged only while
+/// it is still queued and records the same request, identity, admission time
+/// and proof. Only then is the index marked ready and the worker launched, so a
+/// crash anywhere in between leaves an intent the same request finishes: never
+/// a second job, a second admission or a launch of work that already ran.
+fn publish(
+    state: &Path,
+    index: &Path,
+    reservation: &Reservation,
+    request_identity: Value,
+    arguments: Value,
+) -> Result<Value> {
+    let Reservation {
+        job_id,
+        request_digest,
+        created_at,
+        cache_admission,
+    } = reservation;
+    let path = job_path(state, job_id)?;
+    let record = if record_exists(&path)? {
+        let record = Record::read(&path, job_id)?;
+        let job = record.value();
+        let adopted = record.status() == Status::Queued
+            && same_request(job, request_digest, &arguments)
+            && job.get("request_identity") == Some(&request_identity)
+            && job.get("created_at") == Some(created_at)
+            && job.get("cache_admission") == Some(cache_admission);
+        if !adopted {
+            return Err(record_mismatch(index, &path));
+        }
+        record
+    } else {
+        // `Record::queued` stamps the current time. This job was admitted at
+        // the reserved time, so that exact value replaces it before anything is
+        // written. Its state and identity still come from the contract.
+        let queued = Record::queued(
+            job_id,
+            Map::from_iter([
+                ("request_digest".into(), json!(request_digest)),
+                ("request_identity".into(), request_identity),
+                ("cache_admission".into(), cache_admission.clone()),
+                ("arguments".into(), arguments),
+            ]),
+        );
+        let mut job = queued.value().clone();
+        job["created_at"] = created_at.clone();
+        atomic(&path, &job)?;
+        Record::read(&path, job_id)?
+    };
+    atomic(index, &reservation.index("ready"))?;
+    launch(state, job_id, &path, record)
+}
+
+/// Launch the detached worker of a published job.
+fn launch(state: &Path, id: &str, path: &Path, mut record: Record) -> Result<Value> {
+    let launch = Command::new(std::env::current_exe().map_err(io)?)
+        .args(["opus", "job-run", "--state-dir"])
+        .arg(state)
+        .args(["--job-id", id])
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .process_group(0)
+        .spawn();
+    match launch {
+        Ok(mut child) => {
+            std::thread::spawn(move || {
+                let _ = child.wait();
+            });
+        }
+        // The launch failed before any worker, credential preflight or provider
+        // call existed, so the queued job fails durably with the exact reason.
+        Err(error) => {
+            record.apply(Event::LaunchFailed(json!(error.to_string())))?;
+            atomic(path, record.value())?;
+        }
+    }
+    Ok(record.into_public())
 }
 
 pub fn start(state: &Path, key: &str, arguments: Value) -> Result<Value> {
@@ -551,21 +858,22 @@ pub fn start(state: &Path, key: &str, arguments: Value) -> Result<Value> {
         hex::encode(Sha256::digest(key.as_bytes()))
     ));
     let digest = hex::encode(Sha256::digest(serde_json::to_vec(&arguments).map_err(io)?));
-    if index.exists() {
-        let prior = read(&index)?;
-        if prior["request_digest"] != digest {
-            return Err(BridgeError::new(
-                "request_key_conflict",
-                "This key belongs to a different request.",
-                "Retrieve the existing job or choose a key for genuinely new work.",
-            ));
-        }
-        return get(
-            state,
-            prior["job_id"]
-                .as_str()
-                .ok_or_else(|| io("Invalid job index"))?,
-        );
+    if record_exists(&index)? {
+        // The key index is not a job record: it has its own schema and is read
+        // as plain JSON. The job it names is read as a job.
+        return replay(state, &index, &digest, request_identity, arguments);
+    }
+    // Admission observes the prepared source before consuming a new request key.
+    // Execution repeats this check when it creates the frozen snapshot. Replays
+    // return above; resumed sessions keep their already pinned worktree.
+    if let Some(args) = arguments.as_object()
+        && args.get("session_id").is_none_or(Value::is_null)
+        && let Some(cwd) = args.get("cwd").and_then(Value::as_str)
+        && let Some(request) = super::prepared::parse(args)?
+    {
+        let source = super::claude::resolve_working_directory(Some(cwd))?;
+        let observed = super::worktree::capture_git_source_epoch(Path::new(&source))?;
+        request.assert_source_epoch(&observed)?;
     }
     // Only genuinely new work reaches admission: the idempotent branch above
     // returned the existing job without cleanup, billing or a second dispatch.
@@ -573,66 +881,77 @@ pub fn start(state: &Path, key: &str, arguments: Value) -> Result<Value> {
     // file, the key index and the worker exist, so the provider is never
     // initiated and no pretend completed job is created. The submission lock is
     // already held here, which is why the seam must not take it again.
-    let admission = crate::storage::admit_new_job(state, &arguments)?.to_json();
-    let id = Uuid::new_v4().to_string();
-    let path = job_path(state, &id)?;
-    let mut job = json!({"schema":1,"job_id":id,"request_digest":digest,"request_identity":request_identity,"status":"queued","created_at":now(),"cache_admission":admission,"arguments":arguments});
-    atomic(&path, &job)?;
-    atomic(&index, &json!({"job_id":id,"request_digest":digest}))?;
-    let launch = Command::new(std::env::current_exe().map_err(io)?)
-        .args(["opus", "job-run", "--state-dir"])
-        .arg(state)
-        .args(["--job-id", &id])
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .process_group(0)
-        .spawn();
-    match launch {
-        Ok(mut child) => {
-            std::thread::spawn(move || {
-                let _ = child.wait();
-            });
-        }
-        Err(error) => {
-            job["status"] = json!("failed");
-            job["error"] = json!(error.to_string());
-            atomic(&path, &job)?;
-        }
-    }
-    Ok(public(job))
+    let cache_admission = crate::storage::admit_new_job(state, &arguments)?.to_json();
+    let reservation = Reservation {
+        job_id: Uuid::new_v4().to_string(),
+        request_digest: digest,
+        created_at: json!(now()),
+        cache_admission,
+    };
+    // The reserved intent is durable before the job record. A crash after this
+    // write is finished by the same request under the same job, with this
+    // admission time and proof, and is never admitted a second time.
+    atomic(&index, &reservation.index("reserved"))?;
+    publish(state, &index, &reservation, request_identity, arguments)
 }
 
+/// Retrieve one durable job, recovering a job whose worker is provably gone.
+///
+/// Capturing the worker lease is the proof: while the lease is held the job is
+/// still owned and is returned exactly as it stands, however long its heartbeat
+/// has been silent. A queued job is never recovered on a timer here, because
+/// nothing in this read proves whether its worker was launched.
 pub fn get(state: &Path, id: &str) -> Result<Value> {
     let path = job_path(state, id)?;
-    let mut job = read(&path)?;
-    if job["status"] == "running" {
+    let mut record = Record::read(&path, id)?;
+    if record.status() == Status::Running {
         let lock_path = path.with_extension("worker.lock");
         if let Ok(_lock) = lock(&lock_path) {
-            job = read(&path)?;
-            if job["status"] == "running" {
-                job["status"] = json!("interrupted");
-                job["error"] = json!(
-                    "Worker exited without a terminal receipt. Execution is not automatically repeated."
-                );
-                atomic(&path, &job)?;
+            // The lease was free: re-read, because the owner may have written a
+            // terminal receipt between the two observations.
+            record = Record::read(&path, id)?;
+            if record.status() == Status::Running {
+                record.apply(Event::OwnerLost)?;
+                atomic(&path, record.value())?;
             }
         }
     }
-    Ok(public(job))
+    Ok(record.into_public())
 }
 
+/// Run one queued job with the production execution application.
 pub fn run(state: &Path, id: &str) -> Result<()> {
+    run_with_executor(state, id, |arguments| {
+        let profile_store = ProfileStore::new(state);
+        profile_store.initialize()?;
+        ExecutionService::new(profile_store).execute(arguments)
+    })
+}
+
+/// The one durable lifecycle of a job: claim it, invoke `executor` at most
+/// once, and record its outcome.
+///
+/// The worker lease and the durable running record precede the invocation.
+/// Queued work is the only work invoked: a replayed, executed, failed,
+/// interrupted or still owned job returns before the executor is called. A
+/// returned result or error, or a panic, becomes the terminal record, and an
+/// owner lost mid-call is recovered by [`get`] as interrupted, never re-run.
+pub fn run_with_executor<F>(state: &Path, id: &str, executor: F) -> Result<()>
+where
+    F: FnOnce(&Map<String, Value>) -> Result<Value>,
+{
     let path = job_path(state, id)?;
     let _worker_lock = lock(&path.with_extension("worker.lock"))?;
-    let mut job = read(&path)?;
-    if job["status"] != "queued" {
+    let mut record = Record::read(&path, id)?;
+    // Only queued work is dispatched. A replayed, already executed or already
+    // recovered job returns here, before the delegation seam exists.
+    if record.status() != Status::Queued {
         return Ok(());
     }
-    job["status"] = json!("running");
-    job["started_at"] = json!(now());
-    job["worker_pid"] = json!(std::process::id());
-    atomic(&path, &job)?;
+    record.apply(Event::Claimed {
+        worker_pid: std::process::id(),
+    })?;
+    atomic(&path, record.value())?;
     let heartbeat = path.with_extension("heartbeat.json");
     let (stop, stopped) = std::sync::mpsc::channel();
     let beat = std::thread::spawn(move || {
@@ -644,28 +963,26 @@ pub fn run(state: &Path, id: &str) -> Result<()> {
         }
     });
     let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-        let mut server = McpServer::with_options(state.to_path_buf(), false, false, id);
-        server.initialize()?;
-        server.call_tool(
-            "delegate_to_opus",
-            job["arguments"]
-                .as_object()
-                .ok_or_else(|| io("Invalid arguments"))?,
-        )
+        let arguments = record.value()["arguments"]
+            .as_object()
+            .ok_or_else(|| io("Invalid arguments"))?;
+        executor(arguments)
     }))
     .unwrap_or_else(|_| Err(io("Worker panic; execution was not retried")));
     let _ = stop.send(());
     let _ = beat.join();
-    job["finished_at"] = json!(now());
-    match result {
-        Ok(value) => {
-            job["status"] = json!("completed");
-            job["result"] = value;
+    // Either outcome is durable: a returned result is stored as delivered, and a
+    // failure keeps the error exactly as the attempt reported it, including the
+    // usage that attempt already observed.
+    record.apply(match result {
+        Ok(Value::Object(delivered)) => Event::Completed(delivered),
+        // The delegation seam returns an object. Anything else could not be read
+        // back as a completed record, so it is recorded as a failure that keeps
+        // what was returned instead of being written into an unreadable receipt.
+        Ok(other) => {
+            Event::Failed(io(format!("Worker returned a non-object result: {other}")).as_json())
         }
-        Err(error) => {
-            job["status"] = json!("failed");
-            job["error"] = error.as_json();
-        }
-    }
-    atomic(&path, &job)
+        Err(error) => Event::Failed(error.as_json()),
+    })?;
+    atomic(&path, record.value())
 }

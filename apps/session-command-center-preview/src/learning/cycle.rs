@@ -277,8 +277,35 @@ impl LearningCycle {
             "selection_digest": selection_digest,
             "selected": selected,
         });
-        let attempt_result =
-            brief::validate_attempt(attempt, Some(packet), Some(selection_digest))?;
+        // The validated compiler prefix owns the assigned skill IDs. Worker
+        // role text cannot remove a required skill, and no historical skill
+        // invocation is invented to accommodate a prose-only assignment.
+        let stable: Value = serde_json::from_str(
+            compiled["stable_prefix"]
+                .as_str()
+                .expect("validated prefix"),
+        )
+        .map_err(|_| contract("compiled Brief stable prefix must be JSON"))?;
+        let expected_skills = stable["skills"]
+            .as_array()
+            .filter(|skills| !skills.is_empty())
+            .ok_or_else(|| contract("compiled Brief must bind assigned skills"))?
+            .iter()
+            .map(|skill| text(skill, "compiled Brief assigned skill", MAX_TEXT_CHARS))
+            .collect::<Result<Vec<_>>>()?;
+        if selection["request"]["task_role"] == "implementation"
+            && !expected_skills.iter().any(|skill| skill == "ponytail")
+        {
+            return Err(contract(
+                "implementation settlement requires assigned ponytail",
+            ));
+        }
+        let attempt_result = brief::validate_attempt_with_skills(
+            attempt,
+            Some(packet),
+            Some(selection_digest),
+            Some(&expected_skills),
+        )?;
         let invocation = object(
             &attempt["invocation_plan"],
             "AttemptReceipt invocation_plan",
@@ -322,7 +349,7 @@ impl LearningCycle {
         ] {
             if event.get(field) != provenance.get(field) {
                 return Err(contract(
-                    "Sol event does not bind prepared and attempt provenance",
+                    "Root event does not bind prepared and attempt provenance",
                 ));
             }
         }
@@ -346,44 +373,44 @@ impl LearningCycle {
         ] {
             if event.get(field) != request.get(field) {
                 return Err(contract(
-                    "Sol event identity does not match LessonSelectionReceipt",
+                    "Root event identity does not match LessonSelectionReceipt",
                 ));
             }
         }
         if event["context_digest"] != compiled["context_digest"] {
-            return Err(contract("Sol event context_digest mismatch"));
+            return Err(contract("Root event context_digest mismatch"));
         }
         if event.get("source_epoch") != request.get("source_epoch") {
             return Err(contract(
-                "Sol event source_epoch does not match the prepared snapshot",
+                "Root event source_epoch does not match the prepared snapshot",
             ));
         }
         if event["skill_digest"] != compiled["skill_digest"] {
-            return Err(contract("Sol event skill_digest mismatch"));
+            return Err(contract("Root event skill_digest mismatch"));
         }
         if event["outcome"] != attempt["status"] {
             return Err(contract(
-                "Sol event outcome does not match AttemptReceipt status",
+                "Root event outcome does not match AttemptReceipt status",
             ));
         }
         let understanding = event
             .get("understanding")
             .and_then(Value::as_object)
-            .ok_or_else(|| contract("Sol event lacks understanding evidence"))?;
+            .ok_or_else(|| contract("Root event lacks understanding evidence"))?;
         if understanding["packet_digest"] != prepared["resolved_packet_digest"] {
-            return Err(contract("Sol event packet_digest mismatch"));
+            return Err(contract("Root event packet_digest mismatch"));
         }
         if let Some(bound) = bound_understanding
             && understanding["final_receipt_digest"] != bound
         {
             return Err(contract(
-                "Sol event final UnderstandingReceipt digest mismatch",
+                "Root event final UnderstandingReceipt digest mismatch",
             ));
         }
         if let Some(route_id) = request.get("runtime_host_route_id")
             && understanding["runtime_host_route_id"] != *route_id
         {
-            return Err(contract("Sol event runtime_host_route_id mismatch"));
+            return Err(contract("Root event runtime_host_route_id mismatch"));
         }
         let recorded = self.record_internal(&event, Some(&lesson_application))?;
         Ok(json!({

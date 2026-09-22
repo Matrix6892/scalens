@@ -1,126 +1,89 @@
-# Current handoff — Scalens
+# Current: reliable cycle implementation, 2026-09-22
 
-**Checkpoint: 2026-09-09, local release acceptance.** Git lineage and
-documentation are reconciled. The storage repair is integrated; 398 repository
-tests and six independent Root regressions pass. All release Worker jobs are
-terminal; no packet awaits another repair turn.
-The accumulated in-flight handoff that
-used to live here is preserved verbatim in
-[wave handoff history](docs/audits/scalens-wave-handoff-history-20260909.md);
-every operational instruction in that archive is obsolete.
+The user explicitly requested implementation of the accepted
+[reliable-cycle plan](docs/architecture/scalens-reliable-cycle-v1.md).
+One Worker at a time, no fan-out. Root owns verification/integration/acceptance.
+Initial baseline gate: 496 passed, 0 failed, 1 ignored, Clippy/release/
+activation and 97 XML definitions GREEN, but shared Cargo target contamination
+was later reproduced. The final gate must rebuild primary source; check.sh now
+touches src/lib.rs before checks. Dirty preexisting work is preserved.
+Inherited coordinator job fcc6c4f8-2b4b-40b6-9b29-4d8ddbad3540 actually failed on
+1800-second timeout; its worktree is partial, not an accepted implementation.
+Journal contention candidate is integrated: rebuilt baseline RED, fixed public
+tests 4/4 and unit tests 3/3 GREEN. Understanding prompt now exposes the future
+write scope while denying present writes: regression RED then suite 24/24 GREEN.
+Early source-epoch admission patch reused from retained partial work: regression
+RED then 5/5 GREEN. No final full gate or live canaries yet.
+Slice A delivered and Root accepted: job e3e81d4b-cd75-4288-90e5-f5a4230b754c,
+session e6c25e12-4bb7-4a0a-999a-d843c25711f7,
+worktree ~/.codex/state/delegate-to-opus/worktrees/9354f964-0a71-4f87-8823-ea480d3fd152.
+Six A paths integrated; the early epoch patch in jobs.rs is preserved. Root
+consumer tests and all compatibility checks passed: 67 targeted tests. Fresh
+full gate 511 passed, 0 failed, 1 ignored, Clippy/release/activation and 98 XML
+definitions GREEN. A execution feedback recorded once:
+d86cb847-cbd4-4148-bcef-57c2f543e7c9. Formal settlement is recorded:
+83e5f8495bbe8efdef58618355e52cce62e9d2dc45562d1d894e6791a9f7d14a.
+Usage includes three observed turns; final cumulative modelUsage cross-checks
+the sum. B preparation preceded A settlement (Root ordering deviation retained
+in the receipt); future cycle closure must prevent that manual ordering gap.
+B is integrated and accepted after a one-line Root fix: unreadable existing
+submission indexes refuse instead of authorizing fresh admission. Reserved
+publication preserves ID/time/admission proof; ready/legacy missing jobs refuse.
+Controlled ExecutionProvider and run_with_executor use the real owners.
+111 targeted checks passed. Full Root gate: 526 passed, 0 failed, 1 ignored,
+Clippy/release/activation and 99 XML definitions GREEN. A compiled mutant that
+removed the index guard failed the independent behavioral assertion.
+Root repaired its own temporary fixture race separately; no additional model
+correction turn occurred. B execution job 77c47915-5ce8-4223-9f66-634454da03a7
+is completed. Same-session 3 turn usage and cumulative session usage disagree;
+retain raw cost-observations.json and unknown reconciliation.
+B formal settlement: 58b6523f717651cebc3766118e86e95e2e52837e33a3eb63e08983011ab179f3.
+B feedback recorded once: 28b694af-0d01-439e-b98c-14922d9fb519.
+B SQLite experience: reliable-cycle-20260922-b-packet.
+C is integrated and accepted without semantic rework or rebrief (Root formatting
+only). Job 4d8391f3-1977-45bf-b14a-898807ba92a0 is completed. 79 targeted tests
+and full gate 536 passed, 0 failed, 1 ignored; Clippy/release/activation and 100
+XML definitions GREEN. Both independent controls were RED before repair; compiled
+mutants removing epoch binding or edit-only enforcement each failed the expected
+behavioral assertion. Private controls are now tests/opus_workplace_epoch_root.rs
+and tests/opus_workplace_policy_root.rs. Scope: optional bound workplace/edit-only,
+actual snapshot prerequisites and source race closure. Legacy behavior passes.
+C settlement: 79c4a82d2ff12130137f489588af8b0770da31c9744d67669dc736fb99debc7a.
+Feedback: 805d0e9d-248e-485f-8289-9fa9431c6534.
+SQLite experience: reliable-cycle-20260922-c-packet. Two reported turn outputs
+sum to 170224, cumulative session output is 179584; reconciliation stays unknown.
+Astra is stopped at the user’s explicit request due to limits. User will
+resume manually after adding capacity; do not create an automatic wakeup.
+D1 contract (durable partial task output) is now frozen in the plan. Root's real
+process UTF-8 control reproduced corruption, evidence d-delivery/utf8-red.log;
+temporary source injection was restored exactly. D1 execution is RUNNING under job
+7f4551b6-5551-43b3-b380-feee617bd5f8, timeout 7200 seconds. Preserve that ID.
+Session c2cc36ec-d65e-4bd8-88d6-751b2b3c2c9c; worktree
+~/.codex/state/delegate-to-opus/worktrees/254c09da-a7b6-481c-a8ea-9af93ef2fc14.
+Understanding 6d431a34-4310-488f-8790-ada99128fc41 and single rebrief
+d1cfa0e3-46bd-4853-9bc0-183efb27cc58 are completed. Root accepted receipt
+3dde7be97555dee29c9c359377ea6b9b7f93c3c657d128a6da1d1c6d38d264b7.
+Rebrief clarified Root’s inaccurate MiB label: preserve exactly 8,000,000 bytes,
+sync every retained chunk before parsing and treat outcome publication failure
+as a preserved post-output failure. One implementation correction remains.
+Execution uses nine paths recorded in d-delivery/packet.json, no descendants or
+Bash/build/test authority. No D1 changes are integrated or accepted.
+On resume: retrieve that job; if running, keep its ID and wait. If delivered,
+review exact scoped diff, baseline-compare before integration, run independent
+stream/job controls (including real controller death), relevant mutants and full
+gate, then settle/feedback/experience before the next packet.
+Read d-delivery/resume-note.md and execution-request.json for exact dispatch.
+The primary changed only in handoff/contracts after D1 snapshot creation; resume
+must continue using its retained snapshot, not reprepare against primary.
+Shared 429 and full cycle/acceptance/learning composition remain unimplemented.
+Persistent MCP processes predate C's release: activation checks validate paths,
+not loaded process bytes. Refresh and verify the actual process before final
+canaries. No final real canary sequence has started.
+Source-navigation and partial coordinator candidates remain retained evidence.
+Artifacts: ~/.codex/tmp/scalens-reliability-20260922/.
 
-Read this file for the current state, then
-[the release status](docs/product/scalens-release-status-20260909.md) for what
-"production-ready local release" does and does not mean today.
+## Historical evidence
 
-## Repository and preservation state
-
-- Canonical repository and skill are Scalens. The `delegate-to-opus`
-  compatibility symlink, stable state paths and MCP identifiers stay unchanged.
-- All 41 preexisting worktrees remain readable, with three release Worker
-  snapshots added (44 total). No history/index reset or worktree deletion.
-  Four already-applied historical branches were reconciled without changing the
-  source tree; see the [Git audit](docs/audits/scalens-git-reconciliation-20260909.md).
-  There is no configured remote and no remote effect.
-- Local commit and integration are Root's, and the user has authorized Root to
-  perform them. The earlier "no primary commit" wording was a prior-wave scope,
-  not a permanent prohibition. Workers still never commit, merge or push.
-- Runtime learning state, jobs and receipts live outside Git and are not
-  committed.
-
-## What runs today
-
-One Rust release binary,
-`apps/session-command-center-preview/target/release/scalens`, with `orch` as a
-compatibility alias of the same implementation. Executable surfaces:
-`learning`, `brief`, `route`, `critic`, `checkpoint`, `source`, `storage`,
-`storage cells`, `worker luna|opencode|deepseek`, `credential`, `profiles`,
-`validate`, `receipt`, `activate`, `doctor`, `p00`, `opus mcp|failures|review-failure`.
-
-- Route and effort: exact `claude-opus-5` at `high` for substantive work and
-  `xhigh` for financial, recovery and complex code. `max` is never automatic and
-  needs an explicit user request. Cheap objectively checkable work runs on
-  qualified Luna/max, read-only or exact-cell isolated write.
-- Phases: `route select` → `learning prepare` → understanding turn →
-  `learning accept-understanding` → execution in the same sealed envelope →
-  Root checks plus independent review when warranted → `learning settle`.
-- Beta Flash production dispatch stays disabled. The manifest entry
-  `dsh-flash-beta-native` keeps `selectionEnabled: false` pending a clean pinned
-  Harness artifact and exact beta overlay digest, so cheap work lands on Luna.
-  Administrative admission ends 2026-09-09T21:00Z and is not extended silently.
-  The user-authorized price parity with V4 is a provisional operating
-  assumption, never a V4 substitution.
-- Retired identities: Ox Alpha and the whole `deepseek-v4-` generation are out of
-  the active catalog. Their receipts and ledger records stay readable through the
-  manifest's `retiredRouteEvidence` and `Route::parse_historical`, and
-  `routing::retired_model_identity` refuses any new dispatch that names them.
-
-## Storage lifecycle (integrated)
-
-Opus job cache admission and DSH/Luna cell admission are both integrated and
-covered by the repository gate.
-
-- Budgets are admission checkpoints: 8 GiB per project within each relevant
-  Opus state or cell store, 12 GiB shared-volume reserve and 1 GiB next-job
-  headroom. They are neither a global host cache cap nor a continuous quota.
-- Store-owned `.orch-cells/<cell-name>` holds the activity lease and lifecycle
-  record outside Worker-writable paths. Schema 2 binds the actual filesystem
-  incarnation, so a replaced same-path cell, symlinked anchor, unknown owner or
-  unreadable subtree confers no deletion authority.
-- Dispatch leases are exclusive per cell: a same-cell concurrent run is refused,
-  and collection re-checks state under the actual lease.
-- A start validates authority and initializes proven-empty build surfaces before
-  publishing running ownership. Failure removes only its new markers and keeps
-  previous terminal evidence. The target directory survives collection; an
-  unconventional cache name retains its marker for discovery. Unmanaged
-  dispatch invalidates prior terminal eligibility while preserving usage.
-- An unreadable size blocks admission on its own, independently of the cache
-  class: unmeasured is never read as zero. `plan` and `enforce` print the
-  accounting and exit 3 when blocked.
-
-## Validation
-
-- Root's release gate `/tmp/scalens-release-final-gate2.log` passed: 398 Rust
-  tests, Clippy, release build, activation and 77 XML eval definitions. The XML
-  check validates definitions, not model behavior.
-- A separate release preflight is recorded by Root in
-  `/tmp/scalens-release-preflight.log`. Gate logs are Root-owned evidence; a path
-  quoted here is not a reading grant for a Worker.
-- Six independent Root checks went red before repair and green after it.
-  A fresh CLI MCP process advertises the corrected effort/session descriptions
-  and retrieves completed job `c446631f-45ac-4e8d-b4d9-3649d9794ea4` unchanged,
-  with observed `claude-opus-5` / `xhigh`. This is not a fresh GUI-session proof.
-  Mechanisms and evidence: [release verification](docs/audits/scalens-release-verification-20260909.md).
-- Always quote fresh gate output. Do not copy these numbers into a later
-  completion claim after changing code.
-- Model evidence stays separate from gate evidence. The shared-meaning practice
-  is integrated in the main and Worker skills and uses only existing receipt
-  fields plus `prep-controls-v2`. On its last prediction packet Luna/max was
-  accepted and Opus/high was stopped after one rebrief that gave correct numbers
-  but narrowed the semantic oracle. The instructional refinement written from
-  that observation has no later live success to cite. Details:
-  [shared meaning](docs/product/scalens-shared-meaning-20260909.md) and
-  [improvement status](docs/product/scalens-improvement-status-20260909.md).
-- Documentation packet `scalens-release-docs-20260909` (Opus/high, isolated
-  worktree) produced the current documentation reconciliation and
-  [the drift inventory](docs/audits/scalens-documentation-drift-20260909.md).
-  Root corrected its inaccurate lesson-limit/review claims and reran verification.
-
-## Remaining limitations, with the action each needs
-
-| Limitation | Real state | Next action, Root-owned |
-| --- | --- | --- |
-| Fresh GUI session and tool refresh | Unverified: CUA app access was denied. Do not bypass the denial or claim a restart happened | Ask the user to restart `/Applications/ChatGPT.app`, then re-check tools and skills |
-| Beta Flash production route | Disabled, `selectionEnabled: false`, dirty Harness observation is not qualification | Produce a clean pinned Harness artifact and overlay digest, or let the admission window lapse |
-| D and G unknown-cause investigations | Open history, not closed defects; `scalens opus failures` lists the durable backlog | Close only with a matching `verified_prevention` review |
-| Session Manager, H00/H1, Git automation, GEPA promotion | Roadmap. Local bounded jobs and prepared calls grant no broader authority | Separate explicit user authorization per scope |
-
-Overnight automation is off. Proving delegation ROI is not a completion
-requirement: observed attempts, tokens, time and costs keep being recorded so the
-user can decide, and unknown stays `unknown` rather than zero.
-
-## Next safe action
-
-Use `$scalens` for bounded work on the qualified routes. Run the full gate after
-any later source or skill change. Handle the desktop refresh with the user,
-since app access was denied here; retain the beta and roadmap boundaries above.
+Older waves and their then-current statements are preserved in
+[handoff history](docs/audits/scalens-handoff-history-20260922.md). They do not
+authorize a new launch or override the current state above.

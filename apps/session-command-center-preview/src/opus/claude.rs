@@ -26,7 +26,8 @@ use serde_json::{Map, Value, json};
 
 use super::error::BridgeError;
 use super::policy::{
-    ClaudeWorkflow, EffortLevel, FanoutMode, FilesystemAccess, workflow_needs_fanout,
+    ClaudeWorkflow, EffortLevel, ExecutionPolicy, FanoutMode, FilesystemAccess,
+    workflow_needs_fanout,
 };
 
 pub const REQUIRED_MODEL: &str = "claude-opus-5";
@@ -213,6 +214,19 @@ pub struct ClaudeRequest {
     /// edit, such as the skill files a prepared delegation is bound to.
     #[serde(default)]
     pub protected_paths: Vec<String>,
+    /// None is legacy authority; Some(empty) is a response-only prepared turn.
+    /// Paths are absolute and validated against the retained snapshot by Root's
+    /// prepared binding before the provider call.
+    #[serde(default)]
+    pub prepared_writable_paths: Option<Vec<String>>,
+    /// None is the historical tool policy. edit_only_v1 offers Read/Glob/Grep
+    /// and, only with nonempty prepared writes, scoped Edit/Write.
+    #[serde(default)]
+    pub execution_policy: Option<ExecutionPolicy>,
+    /// Absolute snapshot paths the worker may not read, such as Root-only gate
+    /// sources. They are denied in native permissions and the sandbox.
+    #[serde(default)]
+    pub read_denied_paths: Vec<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -342,7 +356,7 @@ fn parse_window(value: Option<&Value>, name: &str) -> Result<UsageWindow, Bridge
         return Err(bridge_error(
             "subscription_usage_unknown",
             format!("Claude subscription usage did not include a valid {name} utilization."),
-            "Run `claude auth login --claudeai`, confirm Max is active, and retry. The bridge fails closed when quota cannot be proven.",
+            "Retry the usage check. If the response still lacks a valid quota window, inspect the subscription usage schema. The bridge fails closed when quota cannot be proven.",
         ));
     };
     Ok(UsageWindow {
@@ -403,7 +417,11 @@ pub fn parse_subscription_usage<T: Serialize>(
 
     let model_utilization = root
         .iter()
-        .filter(|(key, value)| key.starts_with("seven_day_") && !value.is_null())
+        .filter(|(key, value)| {
+            // Client shares (e.g. 100% Claude Code) describe the usage mix,
+            // not a quota window. Keep validating all other model windows.
+            key.starts_with("seven_day_") && *key != "seven_day_breakdown" && !value.is_null()
+        })
         .map(|(key, value)| parse_window(Some(value), key).map(|window| window.utilization))
         .collect::<Result<Vec<_>, _>>()?
         .into_iter()
@@ -1082,6 +1100,32 @@ pub fn build_claude_settings(request: &ClaudeRequest) -> Value {
     claude_settings(request, None)
 }
 
+fn assert_literal_permission_paths(request: &ClaudeRequest) -> Result<(), BridgeError> {
+    let settings = build_claude_settings(request);
+    for field in ["allowRead", "allowWrite", "denyRead", "denyWrite"] {
+        for path in settings["sandbox"]["filesystem"][field]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(Value::as_str)
+        {
+            if path
+                .chars()
+                .any(|c| c.is_control() || "*?[]{}()\\!".contains(c))
+            {
+                return Err(BridgeError::new(
+                    "claude_permission_path_unrepresentable",
+                    format!(
+                        "Filesystem policy path cannot be represented as a literal tool permission: {path}"
+                    ),
+                    "Use a source and environment with literal permission paths. Do not drop or weaken a deny rule.",
+                ));
+            }
+        }
+    }
+    Ok(())
+}
+
 fn claude_settings(request: &ClaudeRequest, scratch: Option<&Path>) -> Value {
     let credentials = credential_paths();
     let mut temporary_paths = Vec::new();
@@ -1100,6 +1144,8 @@ fn claude_settings(request: &ClaudeRequest, scratch: Option<&Path>) -> Value {
     {
         denied_read_paths.push(source_root.to_owned());
     }
+    denied_read_paths.extend(request.read_denied_paths.iter().cloned());
+    let is_edit_only = edit_only(request);
     let mut denied_write_paths = Vec::new();
     match request.filesystem_access {
         FilesystemAccess::ReadOnly => denied_write_paths.push(request.cwd.clone()),
@@ -1155,13 +1201,29 @@ fn claude_settings(request: &ClaudeRequest, scratch: Option<&Path>) -> Value {
     if request.filesystem_access == FilesystemAccess::IsolatedWorktree
         && let Some(worktree_root) = request.worktree_root.as_deref()
     {
-        allow_rules.push(format!("Edit({}/**)", permission_path(worktree_root)));
+        match &request.prepared_writable_paths {
+            // edit_only_v1 never grants the whole worktree.
+            None if is_edit_only => {}
+            None => allow_rules.push(format!("Edit({}/**)", permission_path(worktree_root))),
+            Some(paths) => {
+                for path in paths {
+                    allow_rules.push(format!("Edit({})", permission_path(path)));
+                    allow_rules.push(format!("Edit({}/**)", permission_path(path)));
+                }
+            }
+        }
     }
-    if request.filesystem_access != FilesystemAccess::None {
+    if request.filesystem_access != FilesystemAccess::None
+        && !response_only(request)
+        && !is_edit_only
+    {
         allow_rules.push("Bash".to_owned());
     }
 
-    let mut allow_write = if request.filesystem_access == FilesystemAccess::IsolatedWorktree {
+    let mut allow_write = if request.filesystem_access == FilesystemAccess::IsolatedWorktree
+        && request.prepared_writable_paths.is_none()
+        && !is_edit_only
+    {
         request.worktree_root.iter().cloned().collect::<Vec<_>>()
     } else {
         Vec::new()
@@ -1170,11 +1232,27 @@ fn claude_settings(request: &ClaudeRequest, scratch: Option<&Path>) -> Value {
     // cwd bookkeeping here, so the directory has to be writable without opening
     // any host temp root or relaxing a deny rule above.
     allow_write.extend(scratch.map(|path| path.display().to_string()));
-    let allow_read = if request.filesystem_access == FilesystemAccess::IsolatedWorktree {
+    // Native Claude adds cwd and --add-dir to its write grants. Merely omitting
+    // allowWrite therefore does not narrow Bash. Deny source writes at the
+    // sandbox layer, while scoped Edit/Write permissions remain independent.
+    // Build/test output belongs to the per-call scratch, never the source tree.
+    if request.prepared_writable_paths.is_some() || is_edit_only {
+        denied_write_paths.extend(request.worktree_root.iter().cloned());
+    }
+    let mut allow_read = if request.filesystem_access == FilesystemAccess::IsolatedWorktree {
         request.git_common_dir.iter().cloned().collect::<Vec<_>>()
     } else {
         Vec::new()
     };
+    // Native Read/Grep may need the current call's scratch, for example a
+    // spilled tool result. Only that exact path is readable, never its parent
+    // or a sibling call's scratch.
+    if is_edit_only && let Some(scratch) = scratch {
+        let scratch = scratch.display().to_string();
+        allow_rules.push(format!("Read({})", permission_path(&scratch)));
+        allow_rules.push(format!("Read({}/**)", permission_path(&scratch)));
+        allow_read.push(scratch);
+    }
     let credential_files = credentials
         .iter()
         .map(|path| json!({"path": path, "mode": "deny"}))
@@ -1221,7 +1299,14 @@ fn claude_settings(request: &ClaudeRequest, scratch: Option<&Path>) -> Value {
     })
 }
 
+fn edit_only(request: &ClaudeRequest) -> bool {
+    request.execution_policy == Some(ExecutionPolicy::EditOnlyV1)
+}
+
 fn bash_enabled(request: &ClaudeRequest) -> bool {
+    if response_only(request) || edit_only(request) {
+        return false;
+    }
     request.filesystem_access == FilesystemAccess::IsolatedWorktree
         || (request.filesystem_access == FilesystemAccess::ReadOnly
             && matches!(
@@ -1230,12 +1315,32 @@ fn bash_enabled(request: &ClaudeRequest) -> bool {
             ))
 }
 
+fn response_only(request: &ClaudeRequest) -> bool {
+    request
+        .prepared_writable_paths
+        .as_ref()
+        .is_some_and(Vec::is_empty)
+}
+
 pub fn enabled_claude_tools(request: &ClaudeRequest) -> Vec<String> {
     let mut tools = Vec::new();
     if request.filesystem_access != FilesystemAccess::None {
         tools.extend(["Read", "Glob", "Grep"].into_iter().map(str::to_owned));
     }
-    if request.filesystem_access == FilesystemAccess::IsolatedWorktree {
+    // edit_only_v1: no shell, fanout, workflow or web tool, whatever else the
+    // request says. Edit/Write exist only for nonempty prepared writes.
+    if edit_only(request) {
+        if request.filesystem_access == FilesystemAccess::IsolatedWorktree
+            && request
+                .prepared_writable_paths
+                .as_ref()
+                .is_some_and(|paths| !paths.is_empty())
+        {
+            tools.extend(["Edit", "Write"].into_iter().map(str::to_owned));
+        }
+        return tools;
+    }
+    if request.filesystem_access == FilesystemAccess::IsolatedWorktree && !response_only(request) {
         tools.extend(["Edit", "Write"].into_iter().map(str::to_owned));
     }
     if bash_enabled(request) {
@@ -1761,10 +1866,10 @@ fn parse_stream_line(line: &str) -> Result<Value, BridgeError> {
 }
 
 #[derive(Debug)]
-struct ProcessResult {
-    stdout: String,
-    stderr: String,
-    exit_code: Option<i32>,
+pub(crate) struct ProcessResult {
+    pub(crate) stdout: String,
+    pub(crate) stderr: String,
+    pub(crate) exit_code: Option<i32>,
 }
 
 #[derive(Debug)]
@@ -1779,6 +1884,7 @@ fn read_pipe<R: Read>(
     mut pipe: R,
     is_stdout: bool,
     output_count: Arc<AtomicUsize>,
+    output_limit: usize,
     mut callback: Option<StdoutCallback>,
     sender: mpsc::Sender<ReaderMessage>,
 ) {
@@ -1791,7 +1897,7 @@ fn read_pipe<R: Read>(
             Ok(0) => break,
             Ok(size) => {
                 let total = output_count.fetch_add(size, Ordering::Relaxed) + size;
-                if total > MAX_PROCESS_OUTPUT_BYTES {
+                if total > output_limit {
                     failure = Some(bridge_error(
                         "claude_output_too_large",
                         "Claude Code exceeded the bridge's 8 MB output limit.",
@@ -1863,6 +1969,53 @@ fn run_process(
     environment: &BTreeMap<String, String>,
     callback: Option<StdoutCallback>,
 ) -> Result<ProcessResult, BridgeError> {
+    run_process_with_limit(
+        executable,
+        args,
+        cwd,
+        timeout,
+        stdin,
+        environment,
+        callback,
+        MAX_PROCESS_OUTPUT_BYTES,
+    )
+}
+
+/// One bounded controller command with its own combined output limit, such as
+/// a readiness probe. It kills the whole process group on timeout or overflow.
+/// The timeout and overflow codes are this runner's, `claude_timeout` and
+/// `claude_output_too_large`; a caller maps them to its own refusal.
+pub(crate) fn run_bounded_process(
+    executable: &Path,
+    args: &[String],
+    cwd: &Path,
+    timeout: Duration,
+    environment: &BTreeMap<String, String>,
+    output_limit: usize,
+) -> Result<ProcessResult, BridgeError> {
+    run_process_with_limit(
+        executable,
+        args,
+        Some(cwd),
+        timeout,
+        None,
+        environment,
+        None,
+        output_limit,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+fn run_process_with_limit(
+    executable: &Path,
+    args: &[String],
+    cwd: Option<&Path>,
+    timeout: Duration,
+    stdin: Option<&str>,
+    environment: &BTreeMap<String, String>,
+    callback: Option<StdoutCallback>,
+    output_limit: usize,
+) -> Result<ProcessResult, BridgeError> {
     let started = Instant::now();
     let mut command = Command::new(executable);
     command
@@ -1901,12 +2054,12 @@ fn run_process(
     let stdout_thread = {
         let sender = sender.clone();
         let count = Arc::clone(&count);
-        thread::spawn(move || read_pipe(stdout, true, count, callback, sender))
+        thread::spawn(move || read_pipe(stdout, true, count, output_limit, callback, sender))
     };
     let stderr_thread = {
         let sender = sender.clone();
         let count = Arc::clone(&count);
-        thread::spawn(move || read_pipe(stderr, false, count, None, sender))
+        thread::spawn(move || read_pipe(stderr, false, count, output_limit, None, sender))
     };
 
     let mut stdout_text = String::new();
@@ -2263,6 +2416,8 @@ pub fn call_claude(
 ) -> Result<ClaudeResponse, BridgeError> {
     selected_model(Some(&request.model))?;
     assert_prompt_within_context_budget(&request.prompt)?;
+    // Validate denials as well as grants before even a preflight/provider call.
+    assert_literal_permission_paths(request)?;
     let status = if let Some(status) = checked_status {
         let fresh = chrono::DateTime::parse_from_rfc3339(&status.subscription_usage.checked_at)
             .map(|checked| {
@@ -2292,6 +2447,12 @@ pub fn call_claude(
         let scratch = create_provider_scratch(&scratch_base()?)?;
         for key in ["CLAUDE_CODE_TMPDIR", "TMPDIR"] {
             environment.insert(key.into(), scratch.path().to_string_lossy().into_owned());
+        }
+        if request.prepared_writable_paths.is_some() {
+            environment.insert(
+                "CARGO_TARGET_DIR".into(),
+                scratch.path().join("target").display().to_string(),
+            );
         }
         Some(scratch)
     } else {

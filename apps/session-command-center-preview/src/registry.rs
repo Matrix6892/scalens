@@ -1,12 +1,17 @@
 use std::path::{Path, PathBuf};
+use std::time::Duration;
 
 use anyhow::{Context, Result, bail};
-use rusqlite::{Connection, OptionalExtension, Row, params};
+use rusqlite::{Connection, OptionalExtension, Row, TransactionBehavior, params};
 
 use crate::{
     ExecutionState, NativeLocator, PreservationState, ProjectRef, RawHistoryHandle, SessionRecord,
-    StableSessionId, TokenUsage,
+    SnapshotStore, StableSessionId, TokenUsage,
 };
+
+mod preservation;
+
+use preservation::{Event, Preservation};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct SessionClosureReceipt {
@@ -40,6 +45,16 @@ pub struct SnapshotBinding {
     pub size_bytes: u64,
 }
 
+/// What [`Registry::cleanup_snapshot`] did to the local snapshot bytes.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SnapshotCleanup {
+    pub digest: String,
+    /// Bytes removed from the snapshot store; zero when they were retained.
+    pub removed_bytes: u64,
+    /// The bytes stayed because another session still references this digest.
+    pub retained: bool,
+}
+
 pub struct Registry {
     connection: Connection,
     path: PathBuf,
@@ -52,6 +67,11 @@ impl Registry {
             std::fs::create_dir_all(parent).context("create registry directory")?;
         }
         let connection = Connection::open(path).context("open registry")?;
+        // One SQLite owner serializes preservation changes across connections:
+        // wait for the current writer instead of failing the transition.
+        connection
+            .busy_timeout(Duration::from_secs(5))
+            .context("configure registry busy timeout")?;
         connection
             .execute_batch(
                 "PRAGMA journal_mode=WAL;
@@ -370,69 +390,121 @@ impl Registry {
         digest: &str,
         size_bytes: u64,
     ) -> Result<()> {
-        let size_bytes = i64::try_from(size_bytes).context("snapshot exceeds SQLite INTEGER")?;
-        let transaction = self.connection.transaction()?;
-        transaction.execute(
-            "INSERT INTO session_snapshots(session_id,digest,size_bytes) VALUES (?1,?2,?3)
-             ON CONFLICT(session_id) DO UPDATE SET digest=excluded.digest,size_bytes=excluded.size_bytes",
-            params![session_id.as_str(), digest, size_bytes],
-        )?;
-        let changed = transaction.execute(
-            "UPDATE sessions SET archived=1,preservation='snapshotted' WHERE id=?1",
-            [session_id.as_str()],
-        )?;
-        if changed == 0 {
-            bail!("session not found")
-        }
+        let binding = preservation::checked_binding(digest, size_bytes)?;
+        let transaction = self
+            .connection
+            .transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let state = load_preservation(&transaction, session_id)?;
+        let archived = state.clone().apply(Event::Archive(binding))?;
+        persist(&transaction, session_id, &state, &archived)?;
         transaction.commit().context("archive with snapshot")
     }
 
+    /// Capture the provider transcript and archive the session under one SQLite
+    /// write lock, so a concurrent cleanup can never see the bytes without the
+    /// binding that keeps them. The safe archive path for Preview.
+    pub fn archive_with_capture(
+        &mut self,
+        store: &SnapshotStore,
+        session_id: &StableSessionId,
+    ) -> Result<SnapshotBinding> {
+        let transaction = self
+            .connection
+            .transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let state = load_preservation(&transaction, session_id)?;
+        let (identity, source) = provider_source(&transaction, session_id)?;
+        let snapshot = store.capture(identity, &source)?;
+        let binding = preservation::checked_binding(&snapshot.digest, snapshot.size_bytes)?;
+        let archived = state.clone().apply(Event::Archive(binding.clone()))?;
+        persist(&transaction, session_id, &state, &archived)?;
+        transaction
+            .commit()
+            .context("archive with captured snapshot")?;
+        Ok(binding)
+    }
+
+    /// Release the local snapshot of one session: the safe cleanup path for
+    /// Preview. Unbinding commits before a single byte is removed, and bytes
+    /// another session still references are kept. Returns `None` when the
+    /// session holds no local snapshot.
+    pub fn cleanup_snapshot(
+        &mut self,
+        store: &SnapshotStore,
+        session_id: &StableSessionId,
+    ) -> Result<Option<SnapshotCleanup>> {
+        let transaction = self
+            .connection
+            .transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let state = load_preservation(&transaction, session_id)?;
+        let Some(binding) = state.binding().cloned() else {
+            return Ok(None);
+        };
+        let unbound = state
+            .clone()
+            .apply(Event::Unbind)
+            .with_context(|| format!("cleanup of session {session_id}"))?;
+        // Removing the only local copy needs a transcript to fall back on.
+        provider_source(&transaction, session_id)
+            .with_context(|| format!("cleanup of session {session_id}"))?;
+        persist(&transaction, session_id, &state, &unbound)?;
+        transaction.commit().context("release snapshot binding")?;
+
+        // The unbinding above is durable. This second write lock keeps the
+        // reference check and the removal together, so a capture+bind on
+        // another connection cannot slip a new reference between them. A
+        // failure here leaves safe orphan bytes, never a binding without bytes.
+        let transaction = self
+            .connection
+            .transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let retained = digest_is_referenced(&transaction, &binding.digest)?;
+        let removed_bytes = if retained {
+            0
+        } else {
+            store
+                .cleanup(&binding.digest)
+                .with_context(|| {
+                    format!(
+                        "released the snapshot binding of session {session_id}, but its bytes could not be removed"
+                    )
+                })?
+                .removed_bytes
+        };
+        transaction.commit().context("release snapshot bytes")?;
+        Ok(Some(SnapshotCleanup {
+            digest: binding.digest,
+            removed_bytes,
+            retained,
+        }))
+    }
+
     pub fn unarchive(&self, session_id: &StableSessionId) -> Result<()> {
-        self.set_archived(session_id, false)
+        // Unarchiving removes no bytes, so it keeps its shared-borrow API and
+        // takes the write lock only for the transition itself.
+        let transaction = self.connection.unchecked_transaction()?;
+        let state = load_preservation(&transaction, session_id)?;
+        let active = state.clone().apply(Event::Unarchive)?;
+        persist(&transaction, session_id, &state, &active)?;
+        transaction.commit().context("unarchive")
     }
 
     pub fn snapshot_binding(
         &self,
         session_id: &StableSessionId,
     ) -> Result<Option<SnapshotBinding>> {
-        self.connection
-            .query_row(
-                "SELECT digest,size_bytes FROM session_snapshots WHERE session_id=?1",
-                [session_id.as_str()],
-                |row| {
-                    let size_bytes: i64 = row.get(1)?;
-                    Ok(SnapshotBinding {
-                        digest: row.get(0)?,
-                        size_bytes: u64::try_from(size_bytes).unwrap_or_default(),
-                    })
-                },
-            )
-            .optional()
-            .context("read snapshot binding")
+        load_binding(&self.connection, session_id)
     }
 
     pub fn remove_snapshot_binding(&mut self, session_id: &StableSessionId) -> Result<()> {
-        let transaction = self.connection.transaction()?;
-        transaction.execute(
-            "DELETE FROM session_snapshots WHERE session_id=?1",
-            [session_id.as_str()],
-        )?;
-        transaction.execute(
-            "UPDATE sessions SET preservation='provider_only' WHERE id=?1 AND archived=0",
-            [session_id.as_str()],
-        )?;
+        let transaction = self
+            .connection
+            .transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let state = load_preservation(&transaction, session_id)?;
+        let unbound = state
+            .clone()
+            .apply(Event::Unbind)
+            .with_context(|| format!("session {session_id}"))?;
+        persist(&transaction, session_id, &state, &unbound)?;
         transaction.commit().context("remove snapshot binding")
-    }
-
-    fn set_archived(&self, session_id: &StableSessionId, archived: bool) -> Result<()> {
-        let changed = self.connection.execute(
-            "UPDATE sessions SET archived=?1 WHERE id=?2",
-            params![archived as i64, session_id.as_str()],
-        )?;
-        if changed == 0 {
-            bail!("session not found")
-        }
-        Ok(())
     }
 
     pub fn start_operation(&self, name: &str) -> Result<()> {
@@ -467,6 +539,140 @@ const SESSION_COLUMNS_PREFIXED: &str =
     "s.id,s.provider,s.native_id,s.project_namespace,s.project_root,s.title,
 s.workstream,s.run,s.parent,s.execution,s.preservation,s.model,s.input_tokens,s.cached_input_tokens,
 s.output_tokens,s.reasoning_tokens,s.raw_kind,s.raw_value,s.attention";
+
+/// The persisted preservation state of one session. Data that cannot be read as
+/// a state is an error naming the session, so a destructive transition stops
+/// instead of guessing.
+fn load_preservation(
+    connection: &Connection,
+    session_id: &StableSessionId,
+) -> Result<Preservation> {
+    let stored = connection
+        .query_row(
+            "SELECT archived,preservation FROM sessions WHERE id=?1",
+            [session_id.as_str()],
+            |row| Ok((row.get::<_, i64>(0)?, row.get::<_, String>(1)?)),
+        )
+        .optional()
+        .context("read session preservation")?;
+    let Some((archived, state)) = stored else {
+        bail!("session not found")
+    };
+    let binding = load_binding(connection, session_id)?;
+    if binding.is_some() && preservation_from_string(&state) == PreservationState::Unknown {
+        bail!("session {session_id} holds a snapshot binding in an unknown preservation state")
+    }
+    Ok(Preservation::new(archived != 0, binding))
+}
+
+fn load_binding(
+    connection: &Connection,
+    session_id: &StableSessionId,
+) -> Result<Option<SnapshotBinding>> {
+    let stored = connection
+        .query_row(
+            "SELECT digest,size_bytes FROM session_snapshots WHERE session_id=?1",
+            [session_id.as_str()],
+            |row| Ok((row.get::<_, String>(0)?, row.get::<_, i64>(1)?)),
+        )
+        .optional()
+        .context("read snapshot binding")?;
+    stored
+        .map(|(digest, size_bytes)| {
+            preservation::stored_binding(digest, size_bytes)
+                .with_context(|| format!("snapshot binding of session {session_id}"))
+        })
+        .transpose()
+}
+
+/// Write one decided state. The `preservation` column follows the binding and is
+/// left untouched when this transition neither adds nor removes one, because an
+/// imported value is external evidence this registry does not own.
+fn persist(
+    connection: &Connection,
+    session_id: &StableSessionId,
+    from: &Preservation,
+    to: &Preservation,
+) -> Result<()> {
+    match to.binding() {
+        Some(binding) => connection.execute(
+            "INSERT INTO session_snapshots(session_id,digest,size_bytes) VALUES (?1,?2,?3)
+             ON CONFLICT(session_id) DO UPDATE SET digest=excluded.digest,size_bytes=excluded.size_bytes",
+            params![
+                session_id.as_str(),
+                binding.digest,
+                i64::try_from(binding.size_bytes).context("snapshot exceeds SQLite INTEGER")?,
+            ],
+        )?,
+        None => connection.execute(
+            "DELETE FROM session_snapshots WHERE session_id=?1",
+            [session_id.as_str()],
+        )?,
+    };
+    let changed = match (from.binding(), to.binding()) {
+        (_, Some(_)) => connection.execute(
+            "UPDATE sessions SET archived=?1,preservation='snapshotted' WHERE id=?2",
+            params![to.archived() as i64, session_id.as_str()],
+        )?,
+        (Some(_), None) => connection.execute(
+            "UPDATE sessions SET archived=?1,preservation='provider_only' WHERE id=?2",
+            params![to.archived() as i64, session_id.as_str()],
+        )?,
+        (None, None) => connection.execute(
+            "UPDATE sessions SET archived=?1 WHERE id=?2",
+            params![to.archived() as i64, session_id.as_str()],
+        )?,
+    };
+    if changed == 0 {
+        bail!("session not found")
+    }
+    Ok(())
+}
+
+/// The provider transcript a session can still be read from. Archiving copies
+/// it, and cleanup removes the only local copy, so both need it to exist.
+fn provider_source(
+    connection: &Connection,
+    session_id: &StableSessionId,
+) -> Result<(String, PathBuf)> {
+    let (provider, native_id, raw_kind, raw_value) = connection
+        .query_row(
+            "SELECT provider,native_id,raw_kind,raw_value FROM sessions WHERE id=?1",
+            [session_id.as_str()],
+            |row| {
+                Ok((
+                    row.get::<_, String>(0)?,
+                    row.get::<_, String>(1)?,
+                    row.get::<_, String>(2)?,
+                    row.get::<_, String>(3)?,
+                ))
+            },
+        )
+        .context("read provider source")?;
+    if raw_kind != "provider" {
+        bail!("session has no provider transcript: its history is the snapshot itself")
+    }
+    let source = PathBuf::from(raw_value);
+    if !source.is_file() {
+        bail!("provider transcript is unavailable: {}", source.display())
+    }
+    Ok((format!("{provider}:{native_id}"), source))
+}
+
+/// Another session still needs these bytes: an active or archived binding, or a
+/// record whose only history is the snapshot itself.
+fn digest_is_referenced(connection: &Connection, digest: &str) -> Result<bool> {
+    connection
+        .query_row(
+            "SELECT EXISTS(SELECT 1 FROM session_snapshots WHERE digest=?1 COLLATE NOCASE)
+                 OR EXISTS(SELECT 1 FROM sessions
+                           WHERE raw_kind='snapshot' AND raw_value=?1 COLLATE NOCASE)",
+            [digest],
+            |row| row.get::<_, i64>(0),
+        )
+        .map(|found| found != 0)
+        .context("check shared snapshot references")
+}
 
 fn rebuild_search(connection: &Connection, session_id: &str) -> rusqlite::Result<()> {
     let document: Option<String> = connection

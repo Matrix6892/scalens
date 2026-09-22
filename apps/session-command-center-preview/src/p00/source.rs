@@ -210,7 +210,7 @@ pub fn create_snapshot(
             &workspace,
             &[
                 "-c",
-                "user.name=Sol Orch",
+                "user.name=Scalens",
                 "-c",
                 "user.email=local@invalid",
                 "commit",
@@ -218,7 +218,7 @@ pub fn create_snapshot(
                 "--no-verify",
                 "--no-gpg-sign",
                 "-m",
-                "Temporary baseline for Sol Orch delegation",
+                "Temporary baseline for Scalens delegation",
             ],
             None,
         )?;

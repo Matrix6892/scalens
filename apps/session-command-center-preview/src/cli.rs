@@ -441,13 +441,66 @@ fn learning_cycle(state_root: Option<String>) -> Result<learning::LearningCycle>
 fn command_learning(args: &[String]) -> Result<i32> {
     let Some(command) = args.first().map(String::as_str) else {
         bail!(usage_line(
-            "learning <score|record|activate|deactivate|select|evaluate-lessons|prepare|accept-understanding|settle>"
+            "learning <score|record|activate|deactivate|select|evaluate-lessons|prepare|accept-understanding|settle|experience-record|experience-query|experience-capsule|experience-prepare>"
         ));
     };
     let mut flags = parse_multi_flags(&args[1..])?;
     let state_root = take_one(&mut flags, "--state-root", false)?;
     let cycle = learning_cycle(state_root)?;
     let (result, blocked) = match command {
+        "experience-prepare" => {
+            let request_path = take_one(&mut flags, "--request", true)?.expect("required");
+            let catalog_path = take_one(&mut flags, "--catalog", true)?.expect("required");
+            let format = take_one(&mut flags, "--format", false)?.unwrap_or_else(|| "json".into());
+            reject_unknown_multi(&flags)?;
+            if !matches!(format.as_str(), "json" | "text") {
+                bail!("experience-prepare --format must be json or text");
+            }
+            let request =
+                learning::read_json(Path::new(&request_path), "experience preparation request")?;
+            let catalog =
+                learning::read_json(Path::new(&catalog_path), "reviewed experience catalog")?;
+            let prepared = cycle.prepare_experience(&request, &catalog)?;
+            if format == "text" {
+                println!(
+                    "{}",
+                    prepared["brief_text"]
+                        .as_str()
+                        .expect("validated preparation text")
+                );
+                return Ok(0);
+            }
+            (prepared, false)
+        }
+        "experience-capsule" => {
+            let history_path = take_one(&mut flags, "--history", true)?.expect("required");
+            let request_path = take_one(&mut flags, "--request", true)?.expect("required");
+            let format = take_one(&mut flags, "--format", false)?.unwrap_or_else(|| "json".into());
+            reject_unknown_multi(&flags)?;
+            if !matches!(format.as_str(), "json" | "text") {
+                bail!("experience-capsule --format must be json or text");
+            }
+            let history = learning::read_json(Path::new(&history_path), "experience history")?;
+            let request = learning::read_json(Path::new(&request_path), "capsule request")?;
+            let capsule = learning::compile_experience_capsule(&history, &request)?;
+            if format == "text" {
+                println!("{}", learning::render_capsule_text(&capsule)?);
+                return Ok(0);
+            }
+            (capsule, false)
+        }
+        "experience-record" => {
+            let path = take_one(&mut flags, "--event", true)?.expect("required");
+            reject_unknown_multi(&flags)?;
+            let event = learning::read_json(Path::new(&path), "experience")?;
+            (cycle.record_experience(&event)?, false)
+        }
+        "experience-query" => {
+            let path = take_one(&mut flags, "--query", true)?.expect("required");
+            reject_unknown_multi(&flags)?;
+            let query = learning::read_json(Path::new(&path), "experience query")?;
+            (cycle.query_experiences(&query)?, false)
+        }
         "score" => {
             let path = take_one(&mut flags, "--path", false)?
                 .map(PathBuf::from)
@@ -564,7 +617,7 @@ fn command_learning(args: &[String]) -> Result<i32> {
             (cycle.settle(&prepared, &attempt, &event)?, false)
         }
         _ => bail!(usage_line(
-            "learning <score|record|activate|deactivate|select|evaluate-lessons|prepare|accept-understanding|settle>"
+            "learning <score|record|activate|deactivate|select|evaluate-lessons|prepare|accept-understanding|settle|experience-record|experience-query|experience-capsule|experience-prepare>"
         )),
     };
     reject_unknown_multi(&flags)?;
@@ -828,11 +881,43 @@ fn command_source(args: &[String]) -> Result<i32> {
 
 fn command_worker(args: &[String]) -> Result<i32> {
     match args.first().map(String::as_str) {
+        Some("preflight-evaluate") => {
+            let mut flags = parse_multi_flags(&args[1..])?;
+            let path = take_one(&mut flags, "--request", true)?.expect("required");
+            reject_unknown_multi(&flags)?;
+            let request = learning::read_json(Path::new(&path), "worker preflight facts")?;
+            let decision = worker::preflight::evaluate(&request).map_err(anyhow::Error::msg)?;
+            println!("{}", serde_json::to_string_pretty(&decision)?);
+            Ok(if decision["decision"] == "admit" {
+                0
+            } else {
+                3
+            })
+        }
+        Some("pilot-prepare") => {
+            let mut flags = parse_multi_flags(&args[1..])?;
+            let path = take_one(&mut flags, "--request", true)?.expect("required");
+            reject_unknown_multi(&flags)?;
+            let request = learning::read_json(Path::new(&path), "pilot preparation request")?;
+            match worker::pilot_preparation::prepare_pilot(&request) {
+                Ok(preparation) => {
+                    print_json(&preparation)?;
+                    Ok(0)
+                }
+                // The refusal carries its frozen class, and stdout stays empty.
+                Err(refusal) => {
+                    eprintln!("{refusal}");
+                    Ok(2)
+                }
+            }
+        }
         Some("deepseek") => command_deepseek_worker(&args[1..]),
         Some("deepseek-probe") => command_deepseek_probe(&args[1..]),
         Some("luna") => command_luna_worker(&args[1..]),
         Some("opencode") => command_opencode_worker(&args[1..]),
-        _ => bail!(usage_line("worker <deepseek|luna|opencode> [options]")),
+        _ => bail!(usage_line(
+            "worker <deepseek|luna|opencode|pilot-prepare|preflight-evaluate> [options]"
+        )),
     }
 }
 
@@ -1245,6 +1330,30 @@ fn command_opus(args: &[String]) -> Result<i32> {
             opus::jobs::run(std::path::Path::new(&state_dir), &job_id)?;
             Ok(0)
         }
+        Some("execute") => {
+            let mut flags = parse_multi_flags(&args[1..])?;
+            let state_dir = take_one(&mut flags, "--state-dir", true)?.expect("required");
+            let request = take_one(&mut flags, "--request", true)?.expect("required");
+            reject_unknown_multi(&flags)?;
+            // The same delegation argument object delegate_to_opus receives.
+            let arguments: serde_json::Map<String, serde_json::Value> =
+                serde_json::from_slice(&fs::read(request)?)?;
+            let profile_store = opus::profile::ProfileStore::new(state_dir);
+            let mut service = opus::execution::ExecutionService::new(profile_store.clone());
+            let result = profile_store
+                .initialize()
+                .and_then(|()| service.execute(&arguments));
+            match result {
+                Ok(value) => {
+                    print_json(&value)?;
+                    Ok(0)
+                }
+                Err(error) => {
+                    print_json(&serde_json::json!({"ok": false, "error": error.as_json()}))?;
+                    Ok(2)
+                }
+            }
+        }
         Some("e3-complete") => {
             let mut flags = parse_multi_flags(&args[1..])?;
             let state_dir = take_one(&mut flags, "--state-dir", true)?.expect("required");
@@ -1256,7 +1365,7 @@ fn command_opus(args: &[String]) -> Result<i32> {
             Ok(0)
         }
         _ => bail!(usage_line(
-            "opus <mcp|failures|review-failure|e3-complete> [--state-dir DIR --job-id UUID --review FILE --worker-id ID]"
+            "opus <mcp|failures|review-failure|execute|e3-complete> [--state-dir DIR --job-id UUID --review FILE --request FILE --worker-id ID]"
         )),
     }
 }

@@ -1064,6 +1064,129 @@ fn missing_or_corrupt_ledger_blocks_preparation() {
 }
 
 #[test]
+fn missing_coverage_name_refuses_without_writing_and_corrected_event_replays() {
+    let temporary = temporary();
+    let cycle = LearningCycle::new(temporary.path());
+    cycle.record(&observation(1, "coverage-recovery")).unwrap();
+    for (flag, name) in [
+        ("gate_covered", "gate_name"),
+        ("critic_covered", "critic_name"),
+    ] {
+        let ledger = temporary.path().join("delegation-events.jsonl");
+        let before = fs::read(&ledger).unwrap();
+        let mut event = observation(2, "coverage-recovery");
+        event[flag] = json!(true);
+        event.as_object_mut().unwrap().remove(name);
+        let error = cycle
+            .record(&event)
+            .expect_err("missing coverage name must refuse");
+        assert!(error.to_string().contains(name), "{error}");
+        assert_eq!(fs::read(&ledger).unwrap(), before);
+
+        event[name] = json!("Root coverage consumer");
+        let recorded = cycle.record(&event).expect("corrected event");
+        assert_eq!(recorded["appended"], true);
+        let after = fs::read(&ledger).unwrap();
+        let replay = cycle.record(&event).expect("exact replay");
+        assert_eq!(replay["appended"], false);
+        assert_eq!(fs::read(&ledger).unwrap(), after);
+    }
+}
+
+#[test]
+fn every_required_event_field_can_be_missing_without_panicking_or_writing() {
+    let temporary = temporary();
+    let cycle = LearningCycle::new(temporary.path());
+    let v2 = observation(1, "missing-field-recovery");
+    cycle.record(&v2).unwrap();
+    let ledger = temporary.path().join("delegation-events.jsonl");
+    let before = fs::read(&ledger).unwrap();
+    let mut v1 = v2.clone();
+    v1["schema_version"] = json!(1);
+    for field in [
+        "reasoning",
+        "harness_release",
+        "agent_mode",
+        "brief_version",
+        "context_digest",
+        "skill_digest",
+        "understanding_policy",
+        "understanding",
+    ] {
+        v1.as_object_mut().unwrap().remove(field);
+    }
+    for valid in [v1, v2] {
+        for field in valid.as_object().unwrap().keys() {
+            let mut incomplete = valid.clone();
+            incomplete.as_object_mut().unwrap().remove(field);
+            assert!(cycle.record(&incomplete).is_err(), "missing {field}");
+            assert_eq!(fs::read(&ledger).unwrap(), before, "missing {field}");
+        }
+    }
+}
+
+#[test]
+fn settlement_uses_frozen_assigned_skills_instead_of_actor_role_or_a_global_pair() {
+    let temporary = temporary();
+    let cycle = LearningCycle::new(temporary.path());
+    seed(&cycle, "project-a", 0);
+    let mut selection = request("project-a", "flow-family");
+    selection["task_role"] = json!("review");
+    let PrepareOutcome::Ready(prose) = cycle
+        .prepare(
+            &packet("prose-packet", "flow-family"),
+            &selection,
+            &manifest(),
+            ROUTE,
+            &["orch-worker".to_owned()],
+            &json!({}),
+            &staged_skills(temporary.path()),
+            Some("cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"),
+            Some(NOW),
+        )
+        .unwrap()
+    else {
+        panic!("prose preparation blocked");
+    };
+    let mut prose_attempt = attempt(prose.value(), "accepted_after_rework");
+    prose_attempt["actors"][0]["role"] = json!("review");
+    prose_attempt["actors"][0]["required_skills"] = json!(["orch-worker"]);
+    prose_attempt["actors"][0]["skills_invoked"] = json!(["orch-worker"]);
+    let event = settled_event(prose.value(), &prose_attempt);
+    let first = cycle.settle(&prose, &prose_attempt, &event).unwrap();
+    assert_eq!(first["settled"], true);
+    assert_eq!(
+        cycle.settle(&prose, &prose_attempt, &event).unwrap()["idempotent"],
+        true
+    );
+
+    let implementation = prepare(&cycle, temporary.path());
+    let mut forged_role = attempt(implementation.value(), "accepted_first_pass");
+    forged_role["actors"][0]["role"] = json!("review");
+    forged_role["actors"][0]["required_skills"] = json!(["orch-worker"]);
+    forged_role["actors"][0]["skills_invoked"] = json!(["orch-worker"]);
+    assert!(
+        cycle
+            .settle(
+                &implementation,
+                &forged_role,
+                &settled_event(implementation.value(), &forged_role)
+            )
+            .is_err()
+    );
+    forged_role["actors"][0]["required_skills"] = json!(["ponytail", "orch-worker"]);
+    assert!(
+        cycle
+            .settle(
+                &implementation,
+                &forged_role,
+                &settled_event(implementation.value(), &forged_role)
+            )
+            .is_err()
+    );
+}
+
+#[test]
 fn packet_route_or_selection_mutation_invalidates_prepared_receipt() {
     let temporary = temporary();
     let cycle = LearningCycle::new(temporary.path().join("state"));

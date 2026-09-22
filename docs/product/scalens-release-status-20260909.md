@@ -23,11 +23,19 @@
 | Единый runtime | Один Rust runtime, release-команды `scalens` и совместимый `orch` | Shell-обёртки `bootstrap`/`check` запускают существующие инструменты; активацией владеет Rust |
 | Маршруты и усилие | exact `claude-opus-5` на `high`, `xhigh` для финансов, восстановления и сложного кода; `max` только по явному запросу пользователя; квалифицированная Luna/max для дешёвой объективно проверяемой работы (read-only и изолированная запись по exact-cell `WriteQualification`); Muse/xhigh только для явно публичных данных | Смена Worker — новое решение Root, а не скрытый provider fallback |
 | Фазы делегирования | `route select` → `learning prepare` → understanding → `learning accept-understanding` → исполнение в том же конверте → проверки Root, при необходимости независимое review → `learning settle` | Rust проверяет изменения tracked и nonignored файлов; игнорируемые build/scratch-файлы не входят в fingerprint. Содержательное понимание принимает Root |
-| Обучение и восстановление | Подготовка покрывает все применимые активные lessons. При превышении бюджета контекста возвращает `PreparationBlocked`; фиксированного лимита «три урока» нет. Неудачи и неизвестные расходы сохраняются отдельно от принятого исполнения | `active` означает допуск к ограниченному Candidate Lesson trial, а не H1 Active Policy; рекомендации требуют сопоставимых cohorts |
+| Обучение и восстановление | Подготовка рассматривает все применимые активные lessons и делит их на `machine_covered` (в prompt не попадают) и `instruction_required`. Против лимитов считается только вторая группа: больше трёх таких уроков или больше 4096 байт их канонического JSON дают `PreparationBlocked` с причиной `lesson_capacity_conflict` или `lesson_context_budget_conflict`, Brief не собирается. Ни один применимый урок при этом не теряется: он остаётся в `applicable`, `coverage` и счётчиках `blocking`. Неудачи и неизвестные расходы сохраняются отдельно от принятого исполнения | `active` означает допуск к ограниченному Candidate Lesson trial, а не H1 Active Policy; рекомендации требуют сопоставимых cohorts |
 | Хранилище | Общий Rust-код admission, отдельный учёт Opus-кэшей и ячеек DSH/Luna: `scalens storage plan\|enforce` и `scalens storage cells plan\|enforce` | 8 GiB применяется отдельно к проекту в каждом соответствующем state/store. Общий запас диска — 12 GiB плюс 1 GiB на запуск. Это не общий лимит кэшей хоста и не непрерывная квота |
 | Мост к подписке Opus | Ограниченные вызовы exact `claude-opus-5` и локальные durable-задания с устойчивым `job_id` через `scalens opus mcp`; незакрытые сбои видны в `scalens opus failures` | Локальные durable-задания не доказывают широкий H00/H1 transport и не дают прав на merge/push/PR/deploy |
 | P00 | Один принятый повтор `scalens p00 plan → prepare → status → finalize` с проверенным локальным commit и Closure; полностью rust_native | P00 не выполняет Product Alignment, dispatch, работу Worker/Critic и adjudication и не удовлетворяет H00/S00–S10 |
 | Preview | Локальное приложение Session Command Center: обнаружение сессий, поиск, reviewed Closure, archive со снимком расшифровки | Provider resume, fork, trash и delete отключены |
+
+Лимиты уроков заданы в `apps/session-command-center-preview/src/learning/mod.rs`
+(`MAX_SELECTED_LESSONS = 3`, `LESSON_CONTEXT_BUDGET_BYTES = 4096`, отбор в
+`selection_receipt`) и закреплены тестами
+`apps/session-command-center-preview/tests/learning_cycle.rs`. Прежняя строка
+этого документа утверждала, что «фиксированного лимита „три урока“ нет»: это
+неточная прежняя формулировка; она сохранена как история и текущим правилом
+не является. Поведение runtime этой правкой не менялось.
 
 Проверка Root: `/tmp/scalens-release-final-gate2.log` — 398 Rust-тестов, Clippy,
 release, активация и 77 XML-определений evals. Отдельный release preflight

@@ -1,12 +1,13 @@
 //! Bounded delegation learning with no policy self-promotion.
 //!
 //! The public surface is intentionally small.  [`LearningCycle`] prepares a
-//! delegation, settles one Sol-adjudicated attempt, and evaluates lessons.
-//! Registry activation remains an explicit Sol operation and is not exposed by
+//! delegation, settles one Root-adjudicated attempt, and evaluates lessons.
+//! Registry activation remains an explicit Root operation and is not exposed by
 //! the prepare/settle wrapper.
 
 mod confidence;
 mod cycle;
+mod experience;
 mod store;
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -24,6 +25,7 @@ use store::{LEDGER_NAME, REGISTRY_NAME};
 
 pub use confidence::{score_event_log, score_records};
 pub use cycle::{PrepareOutcome, PreparedDelegation};
+pub use experience::{compile_experience_capsule, render_capsule_text};
 
 pub const MAX_SELECTED_LESSONS: usize = 3;
 /// Finite prompt budget for injected lesson text, in canonical JSON bytes.
@@ -248,6 +250,8 @@ pub enum LearningError {
     },
     #[error(transparent)]
     Brief(#[from] brief::BriefError),
+    #[error(transparent)]
+    Sqlite(#[from] rusqlite::Error),
 }
 
 pub type Result<T> = std::result::Result<T, LearningError>;
@@ -1003,7 +1007,9 @@ fn validate_lesson_application(value: &Value, name: &str) -> Result<Value> {
 
 fn validate_event(value: &Value, allow_lesson_application: bool) -> Result<Value> {
     let event = object(value, "event")?;
-    let version = event["schema_version"]
+    let version = event
+        .get("schema_version")
+        .unwrap_or(&Value::Null)
         .as_u64()
         .filter(|version| matches!(version, 1 | 2))
         .ok_or_else(|| contract("schema_version must be 1 or 2"))?;
@@ -1043,7 +1049,10 @@ fn validate_event(value: &Value, allow_lesson_application: bool) -> Result<Value
     }
     map.insert(
         "ts".to_owned(),
-        Value::String(timestamp_text(&map["ts"], "event.ts")?),
+        Value::String(timestamp_text(
+            map.get("ts").unwrap_or(&Value::Null),
+            "event.ts",
+        )?),
     );
     for field in [
         "task_family",
@@ -1057,7 +1066,11 @@ fn validate_event(value: &Value, allow_lesson_application: bool) -> Result<Value
         "project_namespace",
         "policy_namespace",
     ] {
-        text(&map[field], field, MAX_TEXT_CHARS)?;
+        text(
+            map.get(field).unwrap_or(&Value::Null),
+            field,
+            MAX_TEXT_CHARS,
+        )?;
     }
     for field in [
         "migrated_from_record_digest",
@@ -1079,7 +1092,11 @@ fn validate_event(value: &Value, allow_lesson_application: bool) -> Result<Value
             "skill_digest",
             "understanding_policy",
         ] {
-            text(&map[field], field, MAX_TEXT_CHARS)?;
+            text(
+                map.get(field).unwrap_or(&Value::Null),
+                field,
+                MAX_TEXT_CHARS,
+            )?;
         }
         if !matches!(
             map["understanding_policy"].as_str(),
@@ -1105,7 +1122,7 @@ fn validate_event(value: &Value, allow_lesson_application: bool) -> Result<Value
                 "prepared_delegation_digest",
                 "lesson_selection_digest",
             ] {
-                digest_text(&map[field], field)?;
+                digest_text(map.get(field).unwrap_or(&Value::Null), field)?;
             }
             if application["selection_digest"] != map["lesson_selection_digest"] {
                 return Err(contract(
@@ -1115,7 +1132,10 @@ fn validate_event(value: &Value, allow_lesson_application: bool) -> Result<Value
         }
         map.insert("lesson_application".to_owned(), application);
     }
-    let outcome = map["outcome"].as_str().unwrap_or_default();
+    let outcome = map
+        .get("outcome")
+        .and_then(Value::as_str)
+        .unwrap_or_default();
     if !matches!(
         outcome,
         "accepted_first_pass" | "accepted_after_rework" | "rejected"
@@ -1125,7 +1145,7 @@ fn validate_event(value: &Value, allow_lesson_application: bool) -> Result<Value
         ));
     }
     for field in ["gate_covered", "critic_covered"] {
-        if !map[field].is_boolean() {
+        if !map.get(field).is_some_and(Value::is_boolean) {
             return Err(contract(format!("{field} must be a boolean")));
         }
     }
@@ -1134,17 +1154,25 @@ fn validate_event(value: &Value, allow_lesson_application: bool) -> Result<Value
         "critic_findings_rejected",
         "escaped_defects",
     ] {
-        if map[field].as_u64().is_none() {
+        if map.get(field).and_then(Value::as_u64).is_none() {
             return Err(contract(format!("{field} must be a non-negative integer")));
         }
     }
     if map["gate_covered"] == true {
-        text(&map["gate_name"], "gate_name", MAX_TEXT_CHARS)?;
+        text(
+            map.get("gate_name").unwrap_or(&Value::Null),
+            "gate_name",
+            MAX_TEXT_CHARS,
+        )?;
     } else {
         map.remove("gate_name");
     }
     if map["critic_covered"] == true {
-        text(&map["critic_name"], "critic_name", MAX_TEXT_CHARS)?;
+        text(
+            map.get("critic_name").unwrap_or(&Value::Null),
+            "critic_name",
+            MAX_TEXT_CHARS,
+        )?;
     } else {
         map.remove("critic_name");
     }

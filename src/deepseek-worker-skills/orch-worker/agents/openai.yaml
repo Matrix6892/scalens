@@ -1,0 +1,6 @@
+interface:
+  display_name: "Scalens Worker"
+  short_description: "Executes one Scalens packet and returns evidence"
+  default_prompt: "Use $scalens-worker to execute this frozen Scalens Work Packet and return evidence for Root acceptance."
+policy:
+  allow_implicit_invocation: false

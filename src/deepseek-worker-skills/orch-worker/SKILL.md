@@ -1,9 +1,13 @@
 ---
-name: orch-worker
-description: Execute one Scalens Work Packet, return structured understanding and attempt evidence, and leave acceptance authority with Root. Internal worker skill with a stable technical ID.
+name: scalens-worker
+description: "Scalens Worker: execute a frozen Work Packet, return understanding and attempt evidence, and leave acceptance with Root. Load when Scalens assigns the executor role."
 ---
 
 # Scalens Worker
+
+Discovery name: `scalens-worker`. The runtime binding ID and staged directory
+remain `orch-worker`; use that exact ID in packet and receipt skill fields.
+Existing prepared snapshots keep their original bytes and digests.
 
 Root is the one acceptance owner assigned by the Brief. The current Scalens
 policy uses Astra/high (`gpt-6-astra`). A Worker remains bounded regardless of
@@ -99,6 +103,19 @@ your explanation without narrowing the packet's acceptance criteria.
   and it never authorizes dropping scope, a failure check or a deny rule to
   shrink a diff.
 - Change only the writable surface named by the Brief.
+- For prepared Opus, understanding and empty execution are response-only: do
+  not create a report file. Nonempty execution uses scoped Edit/Write; Bash
+  cannot write the source worktree, including files granted to Edit/Write.
+  Build in the supplied `CARGO_TARGET_DIR` or `TMPDIR`, with Cargo `--locked`.
+  A permission refusal is a Context Request, never a tool or path workaround.
+- Follow the Brief's permitted build/check recipe and inspect only its declared
+  readable output. If it cannot run in this cell, report the exact missing
+  capability and expected observation for Root. A prohibited interpreter stays
+  prohibited for a no-op availability probe as well as for implementation.
+- Turn supplied distinguishing cases into the assigned public regressions.
+  Check a fixed domain independently of two inputs agreeing; preserve exact
+  lexical requirements before normalization. If a dependency cannot express
+  the required behavior, request context rather than narrowing the contract.
 - Stop for a new product decision, a medical/business meaning change, missing
   authority, failed safety boundary or a check that cannot be run.
 - Treat a boundary's source/evidence handle as authoritative. Preserve

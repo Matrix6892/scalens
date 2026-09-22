@@ -865,7 +865,7 @@ pub fn compile_brief_for_role(
         .cloned()
         .unwrap_or_default();
     let mut lines = vec![
-        "# Orch Adaptive Brief".to_owned(),
+        "# Scalens Adaptive Brief".to_owned(),
         String::new(),
         "## Stable cache prefix".to_owned(),
         String::new(),
@@ -1220,6 +1220,17 @@ pub fn validate_attempt(
     packet: Option<&Value>,
     lesson_selection_digest: Option<&str>,
 ) -> Result<Value> {
+    validate_attempt_with_skills(receipt, packet, lesson_selection_digest, None)
+}
+
+/// Prepared settlement supplies the compiler's frozen assignment, never an
+/// actor's self-declared role. Standalone legacy validation keeps its pair.
+pub(crate) fn validate_attempt_with_skills(
+    receipt: &Value,
+    packet: Option<&Value>,
+    lesson_selection_digest: Option<&str>,
+    expected_skills: Option<&[String]>,
+) -> Result<Value> {
     let receipt = object(receipt, "AttemptReceipt")?;
     exact_fields(
         receipt,
@@ -1375,10 +1386,19 @@ pub fn validate_attempt(
         )?
         .into_iter()
         .collect::<BTreeSet<_>>();
-        if !required.contains("ponytail") || !required.contains("orch-worker") {
-            return Err(contract(format!(
-                "{prefix} must require ponytail and orch-worker"
-            )));
+        let expected = expected_skills
+            .map(|skills| skills.iter().map(String::as_str).collect::<BTreeSet<_>>())
+            .unwrap_or_else(|| BTreeSet::from(["ponytail", "orch-worker"]));
+        if expected.is_empty() || expected.iter().any(|skill| !required.contains(*skill)) {
+            let requirement = if expected_skills.is_none() {
+                "ponytail and orch-worker".to_owned()
+            } else {
+                format!(
+                    "the assigned skills: {}",
+                    expected.into_iter().collect::<Vec<_>>().join(", ")
+                )
+            };
+            return Err(contract(format!("{prefix} must require {requirement}")));
         }
         let missing = required.difference(&invoked).cloned().collect::<Vec<_>>();
         if !missing.is_empty() {

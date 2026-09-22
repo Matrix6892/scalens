@@ -138,7 +138,7 @@ pub(crate) fn lock(root: &Path, create: bool) -> Result<LockedState> {
     Ok(LockedState { root, lock })
 }
 
-fn validate_root(root: &Path, create: bool) -> Result<PathBuf> {
+pub(super) fn validate_root(root: &Path, create: bool) -> Result<PathBuf> {
     if !root.is_absolute() {
         return Err(LearningError::Contract(
             "state root must be an absolute path".to_owned(),

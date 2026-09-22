@@ -101,8 +101,8 @@ Route/Packet/Capsule/Request/Attempt/Value records, а не новым серв�
 ### 1.1 Текущий Orch H0 — bootstrap-контракты, не H1 runtime
 
 До H1 текущий Orch реализует локальный provider-neutral precursor. Чтобы не
-смешивать два разных контракта, компактный schema-v1 input
-Исторический Python Brief compiler здесь называется
+смешивать два разных контракта, компактный schema-v1 input текущего Rust
+Brief compiler здесь называется
 **CurrentOrchBriefInputV1**; прежнее
 имя «Work Packet» в current-Orch коде не означает нормативный H1 `WorkPacket`
 из §6. `CurrentOrchBriefInputV1` может содержать optional
@@ -111,19 +111,21 @@ Route/Packet/Capsule/Request/Attempt/Value records, а не новым серв�
 Поле отсутствует у internal change; каждую переданную boundary обязан точно
 отобразить UnderstandingReceipt.
 
-Текущий enforceable цикл использует два bootstrap artifacts:
+Текущий enforceable цикл использует три bootstrap artifacts:
 
-- **LessonSelectionReceipt v2** связывает normalized deployment/owner/project/
+- **LessonSelectionReceipt v3** связывает normalized deployment/owner/project/
   policy namespace, task family и exact provider/model/harness release/
   reasoning/agent-mode/runtime-host route request со `status: ready | blocked`,
   полным ordered `applicable` list, selected IDs/versions/evidence handles,
   exclusions, optional blocking reason, bounded-mechanism flags,
-  `request_digest` и digest всего receipt. При `ready` каждый применимый lesson
-  выбран; lesson prose в resolved input совпадает с receipt байт-в-байт. При
-  количестве больше трёх receipt имеет `status: blocked`, пустые selected/prose
-  lists и `lesson_capacity_conflict`; причина `cap` в exclusions запрещена.
-  Новые `prepare` создают только v2; settlement продолжает dual-read старых v1
-  receipts и PreparedDelegation без переписывания runtime history.
+  `request_digest` и digest всего receipt. В текущем runtime каждый применимый lesson
+  остаётся в coverage. При `ready` выбраны все `instruction_required`, а
+  `machine_covered` проверены отдельно; prose совпадает с receipt байт-в-байт.
+  Больше трёх instruction lessons или 4096 байт канонического JSON их массива
+  дают `status: blocked`, пустые selected/prose и `lesson_capacity_conflict`
+  либо `lesson_context_budget_conflict`; silent `cap` exclusion запрещён.
+  Текущий selector выдаёт schema 3 с coverage; исторические receipts
+  остаются читаемыми без переписывания runtime history.
 - **PreparationBlocked** связывает source input ID/digest, blocked
   LessonSelectionReceipt, exact route identity и route-manifest digest. Он
   создаётся до Brief/AttemptReceipt, печатается CLI и завершает `prepare` кодом
@@ -152,8 +154,9 @@ registry/ledger scope и возвращает non-mutating `keep | narrow | reti
 guard_candidate`; stale lesson не может получить guard recommendation.
 
 Три lessons — временная H0 вместимость Brief, а не основание отбросить
-четвёртое известное правило. До трёх применимых active trials включаются все;
-превышение блокирует packet. S08 вводит Sol-frozen
+четвёртое известное правило. Все применимые trials учитываются; лимиты три и
+4096 canonical JSON bytes относятся только к `instruction_required`,
+`machine_covered` бюджет не расходуют. Превышение блокирует packet. S08 вводит Sol-frozen
 `lesson_context_budget_bytes` только для optional experimental improvements.
 Mandatory guards и validated ordinary rules находятся вне `N`. Если их
 невозможно совместить, selector возвращает typed block и предлагает merge,

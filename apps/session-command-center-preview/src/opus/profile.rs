@@ -1,16 +1,18 @@
 //! Durable, backward-compatible behavioural evidence for the Opus bridge.
 //!
 //! The journal is deliberately boring JSONL (one JSON object per line).  It
-//! remains readable by the existing TypeScript bridge and by older state
-//! directories, while the Rust implementation adds no new authority: only
-//! Sol-authored feedback changes the profile snapshot.
+//! preserves the legacy event shapes when reading older state directories.
+//! Running controllers must be refreshed before using new finalization events;
+//! old binaries cannot interpret their authority. Only Root-authored feedback
+//! changes the derived profile snapshot.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::env;
-use std::fs::{self, OpenOptions};
-use std::io::{BufRead, BufReader, Write};
+use std::fs::{self, File, OpenOptions};
+use std::io::{BufRead, BufReader, Read, Seek, SeekFrom, Write};
 use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
 use std::path::PathBuf;
+use std::time::{Duration, Instant};
 
 use chrono::{SecondsFormat, Utc};
 use serde::{Deserialize, Serialize};
@@ -28,7 +30,7 @@ pub const COMPACT_AT_BYTES: u64 = 2_000_000;
 /// compares the two lists so they cannot drift apart.
 pub const COHORT_PHASES: &[&str] = &["understanding", "execution", "correction"];
 
-/// The outcome recorded by Sol after reviewing a delegation.
+/// The outcome recorded by Root after reviewing a delegation.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Outcome {
@@ -471,6 +473,16 @@ pub struct WorktreeFinalizedEvent {
     pub reviewed_diff_sha256: String,
 }
 
+/// Root's exact reviewed intent, durable before the first removal effect.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct WorktreeFinalizingEvent {
+    pub delegation_id: String,
+    pub timestamp: String,
+    pub owner: WorktreeCreatedEvent,
+    pub reviewed: super::worktree::WorktreeSnapshot,
+}
+
 /// Tagged at the `event` field to accept the exact legacy JSONL shape.
 #[allow(clippy::large_enum_variant)]
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -479,6 +491,7 @@ pub enum StoredEvent {
     Delegation(DelegationEvent),
     Feedback(FeedbackEvent),
     WorktreeCreated(WorktreeCreatedEvent),
+    WorktreeFinalizing(WorktreeFinalizingEvent),
     WorktreeFinalized(WorktreeFinalizedEvent),
 }
 
@@ -488,6 +501,7 @@ impl StoredEvent {
             Self::Delegation(_) => "delegation",
             Self::Feedback(_) => "feedback",
             Self::WorktreeCreated(_) => "worktree_created",
+            Self::WorktreeFinalizing(_) => "worktree_finalizing",
             Self::WorktreeFinalized(_) => "worktree_finalized",
         }
     }
@@ -497,6 +511,7 @@ impl StoredEvent {
             Self::Delegation(event) => Some(&event.delegation_id),
             Self::Feedback(event) => Some(&event.delegation_id),
             Self::WorktreeCreated(event) => Some(&event.delegation_id),
+            Self::WorktreeFinalizing(event) => Some(&event.delegation_id),
             Self::WorktreeFinalized(event) => Some(&event.delegation_id),
         }
     }
@@ -506,6 +521,7 @@ impl StoredEvent {
             Self::Delegation(event) => &event.timestamp,
             Self::Feedback(event) => &event.timestamp,
             Self::WorktreeCreated(event) => &event.timestamp,
+            Self::WorktreeFinalizing(event) => &event.timestamp,
             Self::WorktreeFinalized(event) => &event.timestamp,
         }
     }
@@ -924,6 +940,7 @@ pub struct CombinationEvidence {
 pub struct SessionContext {
     pub delegation: Option<DelegationEvent>,
     pub worktree: Option<WorktreeCreatedEvent>,
+    pub finalizing: bool,
 }
 
 #[derive(Clone, Debug)]
@@ -931,6 +948,43 @@ pub struct ProfileStore {
     pub state_dir: PathBuf,
     pub events_path: PathBuf,
     pub snapshot_path: PathBuf,
+}
+
+// Closing only our descriptor can leave a flock alive in a briefly inherited
+// child descriptor. Explicit unlock releases our completed critical section.
+struct JournalLease(File);
+
+impl Drop for JournalLease {
+    fn drop(&mut self) {
+        let _ = fs2::FileExt::unlock(&self.0);
+    }
+}
+
+// Root-chosen experimental parameters, revisable on evidence and not a product
+// guarantee: a transient holder finishes one short append well within them.
+const JOURNAL_LOCK_WAIT: Duration = Duration::from_secs(5);
+const JOURNAL_LOCK_RETRY: Duration = Duration::from_millis(10);
+
+/// Retry would-block contention until `wait` elapses on the monotonic clock,
+/// then return that contention error. Every other lock error returns at once
+/// with its original cause. Never blocks indefinitely.
+fn lock_within(
+    mut try_lock: impl FnMut() -> std::io::Result<()>,
+    wait: Duration,
+) -> std::io::Result<()> {
+    let deadline = Instant::now() + wait;
+    loop {
+        match try_lock() {
+            Err(cause) if cause.kind() == std::io::ErrorKind::WouldBlock => {
+                let remaining = deadline.saturating_duration_since(Instant::now());
+                if remaining.is_zero() {
+                    return Err(cause);
+                }
+                std::thread::sleep(JOURNAL_LOCK_RETRY.min(remaining));
+            }
+            other => return other,
+        }
+    }
 }
 
 pub type Result<T> = std::result::Result<T, BridgeError>;
@@ -1041,6 +1095,77 @@ impl ProfileStore {
         Ok(event)
     }
 
+    pub fn finalization_intent(
+        &self,
+        owner: &WorktreeCreatedEvent,
+    ) -> Result<Option<WorktreeFinalizingEvent>> {
+        let mut found: Option<WorktreeFinalizingEvent> = None;
+        for event in self.read_events()? {
+            if let StoredEvent::WorktreeFinalizing(intent) = event
+                && intent.delegation_id == owner.delegation_id
+            {
+                if &intent.owner != owner
+                    || intent.reviewed.path != owner.path
+                    || intent.reviewed.cwd != owner.cwd
+                    || intent.reviewed.baseline_commit != owner.baseline_commit
+                    || found.as_ref().is_some_and(|old| old != &intent)
+                {
+                    return Err(internal(
+                        "Conflicting worktree finalization identity; preserve the journal.",
+                    ));
+                }
+                found = Some(intent);
+            }
+        }
+        Ok(found)
+    }
+
+    pub fn begin_worktree_finalization(
+        &self,
+        owner: &WorktreeCreatedEvent,
+        reviewed: super::worktree::WorktreeSnapshot,
+    ) -> Result<WorktreeFinalizingEvent> {
+        if self
+            .find_worktree_for_delegation(&owner.delegation_id)?
+            .as_ref()
+            != Some(owner)
+            || reviewed.path != owner.path
+            || reviewed.cwd != owner.cwd
+            || reviewed.baseline_commit != owner.baseline_commit
+        {
+            return Err(internal(
+                "Finalization must bind the current managed owner and reviewed snapshot.",
+            ));
+        }
+        if let Some(existing) = self.finalization_intent(owner)? {
+            if existing.reviewed != reviewed {
+                return Err(internal(
+                    "Finalization intent cannot be replaced by another review.",
+                ));
+            }
+            return Ok(existing);
+        }
+        let actual = super::worktree::inspect_isolated_worktree(
+            std::path::Path::new(&owner.path),
+            std::path::Path::new(&owner.cwd),
+            &self.state_dir,
+            &owner.baseline_commit,
+        )?;
+        if actual != reviewed {
+            return Err(internal(
+                "The worktree changed before its reviewed intent was recorded.",
+            ));
+        }
+        let intent = WorktreeFinalizingEvent {
+            delegation_id: owner.delegation_id.clone(),
+            timestamp: now_string(),
+            owner: owner.clone(),
+            reviewed,
+        };
+        self.append_event(StoredEvent::WorktreeFinalizing(intent.clone()))?;
+        Ok(intent)
+    }
+
     pub fn append_worktree_finalized(
         &self,
         delegation_id: &str,
@@ -1054,10 +1179,20 @@ impl ProfileStore {
                 "Use a delegation_id returned for an isolated-worktree session.",
             ));
         };
+        let reviewed_diff_sha256 = reviewed_diff_sha256.into();
+        let intent = self
+            .finalization_intent(&ownership)?
+            .ok_or_else(|| internal("Finalization completion requires durable reviewed intent."))?;
+        if intent.reviewed.diff_sha256 != reviewed_diff_sha256 {
+            return Err(internal(
+                "Completion digest differs from the durable finalization intent.",
+            ));
+        }
+        super::worktree::assert_finalization_removed(&ownership, &self.state_dir)?;
         let event = WorktreeFinalizedEvent {
             delegation_id: ownership.delegation_id,
             timestamp: now_string(),
-            reviewed_diff_sha256: reviewed_diff_sha256.into(),
+            reviewed_diff_sha256,
         };
         self.append_event(StoredEvent::WorktreeFinalized(event.clone()))?;
         Ok(event)
@@ -1176,9 +1311,14 @@ impl ProfileStore {
         });
         let finalized = finalized_worktree_ids(&events);
         let worktree = direct_worktree.filter(|value| !finalized.contains(&value.delegation_id));
+        let finalizing = match &worktree {
+            Some(owner) => self.finalization_intent(owner)?.is_some(),
+            None => false,
+        };
         Ok(SessionContext {
             delegation,
             worktree,
+            finalizing,
         })
     }
 
@@ -1383,7 +1523,7 @@ impl ProfileStore {
             observed_strengths: rank_observations(&selected, |event| &event.strengths),
             observed_weaknesses: rank_observations(&selected, |event| &event.weaknesses),
             prompt_lessons: rank_observations(&selected, |event| &event.prompt_lessons),
-            evidence_rule: "Recommendations and injected notes change only after 3 observations in the exact same project, model, harness release, effective effort and phase cohort. Untyped legacy history and any other cohort stay readable evidence only. Sol still reviews every result.".to_owned(),
+            evidence_rule: "Recommendations and injected notes change only after 3 observations in the exact same project, model, harness release, effective effort and phase cohort. Untyped legacy history and any other cohort stay readable evidence only. Root still reviews every result.".to_owned(),
             by_cohort,
             comparable_evidence,
         })
@@ -1481,7 +1621,7 @@ impl ProfileStore {
         }
         for item in &evidence.prompt_lessons {
             notes.push(format!(
-                "Apply Sol's prompt lesson ({}): {}",
+                "Apply Root's prompt lesson ({}): {}",
                 item.confidence, item.text
             ));
         }
@@ -1532,9 +1672,30 @@ impl ProfileStore {
     }
 
     fn append_event(&self, event: StoredEvent) -> Result<()> {
+        self.append_event_within(event, JOURNAL_LOCK_WAIT)
+    }
+
+    fn append_event_within(&self, event: StoredEvent, lock_wait: Duration) -> Result<()> {
         self.initialize()?;
+        // Serialize append/compaction; the controller lease separately excludes
+        // provider execution during finalization. Never lock inside a cache.
+        let journal_lease = OpenOptions::new()
+            .read(true)
+            .write(true)
+            .create(true)
+            .truncate(false)
+            .custom_flags(libc::O_NOFOLLOW)
+            .mode(0o600)
+            .open(self.state_dir.join("profile.lease"))
+            .map_err(|cause| internal(format!("cannot open profile lease: {cause}")))?;
+        // Brief contention must not discard this durable record at once.
+        let try_lock = || fs2::FileExt::try_lock_exclusive(&journal_lease);
+        lock_within(try_lock, lock_wait)
+            .map_err(|cause| internal(format!("profile journal is busy: {cause}")))?;
+        let _journal_lease = JournalLease(journal_lease);
         let mut options = OpenOptions::new();
         options
+            .read(true)
             .create(true)
             .append(true)
             .custom_flags(libc::O_NOFOLLOW)
@@ -1542,15 +1703,40 @@ impl ProfileStore {
         let mut file = options
             .open(&self.events_path)
             .map_err(|cause| internal(format!("cannot append profile event: {cause}")))?;
-        let line = serde_json::to_string(&event)
+        let mut line = serde_json::to_string(&event)
             .map_err(|cause| internal(format!("cannot encode profile event: {cause}")))?;
+        // A torn tail must never swallow a later durable intent/completion.
+        if file
+            .metadata()
+            .map_err(|cause| internal(cause.to_string()))?
+            .len()
+            > 0
+        {
+            file.seek(SeekFrom::End(-1))
+                .map_err(|cause| internal(cause.to_string()))?;
+            let mut tail = [0];
+            file.read_exact(&mut tail)
+                .map_err(|cause| internal(cause.to_string()))?;
+            if tail[0] != b'\n' {
+                return Err(internal(
+                    "Incomplete profile journal tail; preserve and review it before appending.",
+                ));
+            }
+        }
+        line.push('\n');
         file.write_all(line.as_bytes())
-            .and_then(|()| file.write_all(b"\n"))
-            .and_then(|()| file.flush())
+            .and_then(|()| file.sync_all())
             .map_err(|cause| internal(format!("cannot persist profile event: {cause}")))?;
         fs::set_permissions(&self.events_path, fs::Permissions::from_mode(0o600))
             .map_err(|cause| internal(format!("cannot secure profile events: {cause}")))?;
+        self.sync_journal_directory()?;
         self.compact_if_needed()
+    }
+
+    fn sync_journal_directory(&self) -> Result<()> {
+        File::open(&self.state_dir)
+            .and_then(|directory| directory.sync_all())
+            .map_err(|cause| internal(format!("cannot sync profile journal directory: {cause}")))
     }
 
     fn compact_if_needed(&self) -> Result<()> {
@@ -1586,7 +1772,7 @@ impl ProfileStore {
                     internal(format!("cannot write compacted profile events: {cause}"))
                 })?;
         }
-        file.flush()
+        file.sync_all()
             .map_err(|cause| internal(format!("cannot flush compacted profile events: {cause}")))?;
         drop(file);
         fs::rename(&temporary, &self.events_path).map_err(|cause| {
@@ -1595,7 +1781,7 @@ impl ProfileStore {
         fs::set_permissions(&self.events_path, fs::Permissions::from_mode(0o600)).map_err(
             |cause| internal(format!("cannot secure compacted profile events: {cause}")),
         )?;
-        Ok(())
+        self.sync_journal_directory()
     }
 
     fn write_snapshot(&self, snapshot: &ProfileSnapshot) -> Result<()> {
@@ -1715,6 +1901,7 @@ fn retained_older_events(events: &[StoredEvent]) -> Vec<StoredEvent> {
         .iter()
         .filter(|event| match event {
             StoredEvent::WorktreeCreated(value) => owners.contains(&value.delegation_id),
+            StoredEvent::WorktreeFinalizing(value) => owners.contains(&value.delegation_id),
             StoredEvent::Delegation(value) => owned_delegation_ids.contains(&value.delegation_id),
             StoredEvent::Feedback(value) => owned_delegation_ids.contains(&value.delegation_id),
             StoredEvent::WorktreeFinalized(_) => false,
@@ -1728,6 +1915,101 @@ fn confidence(count: u32) -> Confidence {
         0 | 1 => Confidence::Tentative,
         2 => Confidence::Emerging,
         _ => Confidence::Established,
+    }
+}
+
+#[cfg(test)]
+mod journal_lease_tests {
+    use super::*;
+
+    #[test]
+    fn completed_append_releases_lease_even_with_an_inherited_descriptor() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = ProfileStore::new(dir.path());
+        store.initialize().unwrap();
+        let file = OpenOptions::new()
+            .read(true)
+            .write(true)
+            .create_new(true)
+            .open(dir.path().join("profile.lease"))
+            .unwrap();
+        fs2::FileExt::try_lock_exclusive(&file).unwrap();
+        let inherited = file.try_clone().unwrap();
+        let lease = JournalLease(file);
+        drop(lease);
+        // Actual next consumer succeeds while the inherited descriptor lives.
+        store.append_delegation(DelegationInput::default()).unwrap();
+        assert_eq!(store.read_events().unwrap().len(), 1);
+        drop(inherited);
+    }
+
+    #[test]
+    fn contention_outlasting_the_wait_returns_the_busy_error_without_appending() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = ProfileStore::new(dir.path());
+        store.initialize().unwrap();
+        let holder = OpenOptions::new()
+            .read(true)
+            .write(true)
+            .create_new(true)
+            .open(dir.path().join("profile.lease"))
+            .unwrap();
+        fs2::FileExt::try_lock_exclusive(&holder).unwrap();
+        // The holder outlasts the short injected wait. A blocking lock would
+        // wait for this release and append, so it fails here instead of hanging.
+        let held = Duration::from_millis(500);
+        let releaser = std::thread::spawn(move || {
+            std::thread::sleep(held);
+            fs2::FileExt::unlock(&holder).unwrap();
+        });
+        let event = StoredEvent::WorktreeFinalized(WorktreeFinalizedEvent {
+            delegation_id: "synthetic-expired".into(),
+            timestamp: now_string(),
+            reviewed_diff_sha256: "a".repeat(64),
+        });
+        let wait = Duration::from_millis(50);
+        let started = Instant::now();
+        let error = store.append_event_within(event, wait).unwrap_err();
+        let waited = started.elapsed();
+        releaser.join().unwrap();
+        assert_eq!(error.code, "internal_error");
+        assert!(error.message.starts_with("profile journal is busy"));
+        assert!(waited >= wait, "retried until the deadline");
+        assert!(waited < held, "bounded, never blocking");
+        assert!(store.read_events().unwrap().is_empty());
+        // The expired attempt never held the lease: the next append proceeds.
+        store.append_delegation(DelegationInput::default()).unwrap();
+        assert_eq!(store.read_events().unwrap().len(), 1);
+    }
+
+    #[test]
+    fn only_would_block_contention_is_retried() {
+        let mut attempts = 0;
+        let error = lock_within(
+            || {
+                attempts += 1;
+                Err(std::io::Error::from_raw_os_error(libc::ENOLCK))
+            },
+            JOURNAL_LOCK_WAIT,
+        )
+        .unwrap_err();
+        assert_eq!(attempts, 1, "a non-contention error returns at once");
+        assert_eq!(error.raw_os_error(), Some(libc::ENOLCK));
+
+        let mut attempts = 0;
+        lock_within(
+            || {
+                attempts += 1;
+                if attempts < 3 {
+                    Err(std::io::Error::from_raw_os_error(libc::EWOULDBLOCK))
+                } else {
+                    Ok(())
+                }
+            },
+            JOURNAL_LOCK_WAIT,
+        )
+        .unwrap();
+        assert_eq!(attempts, 3, "contention is retried until it clears");
     }
 }
 

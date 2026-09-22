@@ -127,7 +127,7 @@ for Root reconciliation instead of guessing whether to retry.
 
 P00 is fully rust_native. Product Alignment, model dispatch, Worker/Critic
 execution, bounded repair and Root adjudication still happen through current
-Orch outside this command. Rust may call the external `git` CLI for one checked
+Scalens outside this command. Rust may call the external `git` CLI for one checked
 local commit, but P00 state, snapshot, checkpoint and evidence validation stay
 inside the Rust binary.
 

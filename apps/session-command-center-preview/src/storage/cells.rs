@@ -17,8 +17,9 @@
 //! inside the store holds its cell's anchored lock, but only a dispatch that
 //! proved its own boundary writes an anchored record, and only such a record can
 //! make a cache collectable. A cell with no record, or with a malformed, still
-//! running or foreign one, is report-only: it is measured and reported, and it
-//! is never touched. One successful new dispatch is not a recovery.
+//! running, foreign or unmanaged-invalidated one, is report-only: it is measured
+//! and reported, and it is never touched. One successful new dispatch is not a
+//! recovery.
 //!
 //! # What is removed
 //!
@@ -85,8 +86,41 @@ pub const OWNER_DEEPSEEK: &str = "deepseek";
 const STATE_SCHEMA: u64 = 2;
 const STATE_TEMPORARY: &str = ".orch-cell-state.json.tmp";
 const MAX_STATE_BYTES: u64 = 64 * 1024;
-const RUNNING: &str = "running";
-const TERMINAL: &str = "terminal";
+
+/// The known lifecycle states of one cell, shared by every writer and reader.
+///
+/// Exactly the three states `scalens.cell-lifecycle.v1` defines, spelled once so
+/// a state this controller writes can never be a state it then reads back as
+/// unknown. Any other spelling in a record is unknown, and an unknown grants
+/// nothing.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Lifecycle {
+    /// A dispatch owns this cell right now.
+    Running,
+    /// The dispatch that opened the record left no live work behind. The only
+    /// state under which a cache may ever be collected.
+    Terminal,
+    /// An unmanaged dispatch ran in this cell: known, preserved evidence that
+    /// whatever cleanup qualification existed before is invalid. It is not a
+    /// malformed record and not a running one, and it is never a recovery.
+    ReportOnlyUnmanaged,
+}
+
+impl Lifecycle {
+    const fn as_str(self) -> &'static str {
+        match self {
+            Self::Running => "running",
+            Self::Terminal => "terminal",
+            Self::ReportOnlyUnmanaged => "report_only_unmanaged_dispatch",
+        }
+    }
+
+    fn parse(state: &str) -> Option<Self> {
+        [Self::Running, Self::Terminal, Self::ReportOnlyUnmanaged]
+            .into_iter()
+            .find(|known| known.as_str() == state)
+    }
+}
 
 /// Cargo's own directory name. A directory with this name is reported even when
 /// it carries no marker, so an unknown build location stays visible.
@@ -233,11 +267,23 @@ pub fn record_started(
     match read_record(&activity.anchor, root) {
         Record::Malformed(reason) => return Err(not_adoptable(reason)),
         Record::Present(previous) => {
-            if previous.state != TERMINAL {
-                return Err(not_adoptable(format!(
-                    "the previous {} lifecycle never recorded a terminal state, so the cell stays protected",
-                    previous.owner
-                )));
+            match previous.state {
+                Lifecycle::Terminal => (),
+                Lifecycle::Running => {
+                    return Err(not_adoptable(format!(
+                        "the previous {} lifecycle never recorded a terminal state, so the cell stays protected",
+                        previous.owner
+                    )));
+                }
+                // Known invalidation evidence, named as such: the cell is not
+                // unknown and not running, and this start is refused because an
+                // unmanaged dispatch has already written inside it.
+                Lifecycle::ReportOnlyUnmanaged => {
+                    return Err(not_adoptable(format!(
+                        "an unmanaged dispatch invalidated the cleanup qualification of this {} cell, so no managed start continues it",
+                        previous.owner
+                    )));
+                }
             }
             if previous.owner != owner {
                 return Err(not_adoptable(format!(
@@ -285,7 +331,7 @@ pub fn record_started(
             "cell_identity": identity,
             "owner": owner,
             "source_root": source.as_deref().map(|path| path.display().to_string()),
-            "state": RUNNING,
+            "state": Lifecycle::Running.as_str(),
             "session": activity.session,
             "started_at": Utc::now().to_rfc3339(),
             "finished_at": Value::Null,
@@ -378,7 +424,12 @@ pub fn record_terminal(activity: &CellActivity, usage: &Value) -> Result<()> {
         }
         Record::Malformed(reason) => return Err(not_adoptable(reason)),
     };
-    if current.session != activity.session || current.state != RUNNING {
+    if current.state == Lifecycle::ReportOnlyUnmanaged {
+        return Err(not_adoptable(
+            "an unmanaged dispatch invalidated this cell's cleanup qualification, so no dispatch turns it terminal",
+        ));
+    }
+    if current.session != activity.session || current.state != Lifecycle::Running {
         return Err(not_adoptable(
             "the persistent state was not started by this dispatch, so it is not turned terminal",
         ));
@@ -391,7 +442,7 @@ pub fn record_terminal(activity: &CellActivity, usage: &Value) -> Result<()> {
             "cell_identity": cell_identity(&activity.cell_root).map_err(io)?,
             "owner": current.owner,
             "source_root": current.source_root.as_deref().map(|path| path.display().to_string()),
-            "state": TERMINAL,
+            "state": Lifecycle::Terminal.as_str(),
             "session": current.session,
             "started_at": current.started_at,
             "finished_at": Utc::now().to_rfc3339(),
@@ -403,6 +454,14 @@ pub fn record_terminal(activity: &CellActivity, usage: &Value) -> Result<()> {
 /// An uncontained/legacy dispatch invalidates a previous cleanup qualification.
 /// Preserve its prior usage and provenance, but never inherit terminal authority
 /// after an actor with broader writable surfaces has run in the cell.
+///
+/// Every known state is invalidated, including a state a previous unmanaged
+/// dispatch already wrote: the evidence then names *this* activity, while the
+/// usage, identity and provenance of the managed lifecycle it replaced are
+/// carried over byte for byte. An absent record has no qualification to
+/// invalidate, and a malformed one is preexisting unknown content, so both are
+/// left exactly as they are rather than rewritten into a state this controller
+/// would then appear to own.
 pub fn record_unmanaged(activity: &CellActivity) -> Result<()> {
     match read_record(&activity.anchor, &activity.cell_root) {
         Record::Absent | Record::Malformed(_) => return Ok(()),
@@ -412,7 +471,7 @@ pub fn record_unmanaged(activity: &CellActivity) -> Result<()> {
         .map_err(io)?
         .ok_or_else(|| not_adoptable("controller record disappeared"))?;
     let mut record: Value = serde_json::from_slice(&bytes).map_err(io)?;
-    record["state"] = json!("report_only_unmanaged_dispatch");
+    record["state"] = json!(Lifecycle::ReportOnlyUnmanaged.as_str());
     record["cleanup_invalidation"] = json!({"session":activity.session,
         "reason":"dispatch boundary was not proven", "at":Utc::now().to_rfc3339()});
     write_record(&activity.anchor, &record)
@@ -546,8 +605,11 @@ fn recheck(
     let Record::Present(record) = read_record(&anchor, &cell) else {
         return Err("the controller record disappeared or became unreadable".to_owned());
     };
-    if record.state != TERMINAL {
-        return Err("the cell lifecycle is no longer terminal".to_owned());
+    if record.state != Lifecycle::Terminal {
+        return Err(format!(
+            "the cell lifecycle is {} instead of terminal",
+            record.state.as_str()
+        ));
     }
     let source = request.source_root.as_deref().and_then(project_root);
     if record.source_root.is_none() || record.source_root != source {
@@ -759,22 +821,34 @@ fn classify(found: &Probe, record: &Record, own_cell: bool, live: bool) -> (Cach
             );
         }
         Record::Malformed(reason) => return (CacheClass::UnknownOwner, reason.clone()),
-        Record::Present(state) => {
-            if state.state != TERMINAL {
+        Record::Present(state) => match state.state {
+            Lifecycle::Running => {
                 return (
                     CacheClass::ActiveJob,
                     "the controller lifecycle of this cell is still running, so it stays protected until an explicit verified recovery"
                         .to_owned(),
                 );
             }
-            if state.source_root.is_none() {
+            // Known evidence, not an unknown record and not a running one: the
+            // cache is measured and reported under the named invalidation, and
+            // it leaves the lifecycle that could ever make it collectable.
+            Lifecycle::ReportOnlyUnmanaged => {
                 return (
-                    CacheClass::UnknownOwner,
-                    "the record names no checkout, so ownership is unknown and the cache is preserved"
+                    CacheClass::Unregistered,
+                    "an unmanaged dispatch invalidated this cell's cleanup qualification, so the cache is measured, reported and preserved until an explicit verified recovery"
                         .to_owned(),
                 );
             }
-        }
+            Lifecycle::Terminal => {
+                if state.source_root.is_none() {
+                    return (
+                        CacheClass::UnknownOwner,
+                        "the record names no checkout, so ownership is unknown and the cache is preserved"
+                            .to_owned(),
+                    );
+                }
+            }
+        },
     }
     if found.bytes.is_none() {
         return (
@@ -999,13 +1073,16 @@ enum Record {
 struct State {
     owner: String,
     source_root: Option<PathBuf>,
-    state: String,
+    state: Lifecycle,
     session: String,
     started_at: Value,
 }
 
 impl Record {
     /// The checkout this cell is proven to belong to, or nothing.
+    ///
+    /// This is provenance, not permission: a state that forbids collection still
+    /// names the checkout whose budget these bytes are accounted against.
     fn attribution(&self) -> Option<&Path> {
         match self {
             Self::Present(state) => state.source_root.as_deref(),
@@ -1056,11 +1133,11 @@ fn read_record(anchor: &Path, cell: &Path) -> Record {
     {
         return Record::Malformed("unknown owner or replaced cell incarnation".to_owned());
     }
-    if state != RUNNING && state != TERMINAL {
+    let Some(lifecycle) = Lifecycle::parse(state) else {
         return Record::Malformed(format!(
             "the controller record names the unknown state {state}, so ownership is unknown"
         ));
-    }
+    };
     let source_root = match &value["source_root"] {
         Value::Null => None,
         Value::String(recorded) => Some(PathBuf::from(recorded)),
@@ -1074,7 +1151,7 @@ fn read_record(anchor: &Path, cell: &Path) -> Record {
     Record::Present(State {
         owner: owner.to_owned(),
         source_root,
-        state: state.to_owned(),
+        state: lifecycle,
         session: session.to_owned(),
         started_at: value["started_at"].clone(),
     })

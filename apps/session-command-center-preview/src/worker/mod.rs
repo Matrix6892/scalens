@@ -3,6 +3,8 @@
 pub mod deepseek;
 pub mod luna;
 pub mod opencode;
+pub mod pilot_preparation;
+pub mod preflight;
 mod process;
 
 use std::fs::{self, OpenOptions};

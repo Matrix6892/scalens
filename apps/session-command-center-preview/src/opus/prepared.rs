@@ -16,7 +16,7 @@ use sha2::{Digest, Sha256};
 
 use super::claude;
 use super::error::BridgeError;
-use super::policy::{EffortInput, EffortLevel};
+use super::policy::{EffortInput, EffortLevel, ExecutionPolicy, WorkplaceSpec};
 use super::profile::{StoredPreparedBinding, StoredSkillBinding};
 use crate::brief;
 use crate::learning::PreparedDelegation;
@@ -33,6 +33,9 @@ const MAX_BOUND_SKILLS: usize = 24;
 const MAX_WRITABLE_PATHS: usize = 32;
 const MAX_RELATIVE_PATH_CHARS: usize = 400;
 const BINDING_FIELDS: &[&str] = &["source_epoch", "skills", "writable_paths"];
+/// Optional `scalens.workplace.v1` fields. Absent keeps the historical policy;
+/// a supplied value is parsed strictly and never defaulted.
+const OPTIONAL_BINDING_FIELDS: &[&str] = &["execution_policy", "workplace"];
 
 /// One explicit delegation phase.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -123,6 +126,11 @@ pub struct PhaseRequest {
     /// historical envelope compiled before controls existed, and for a new
     /// preparation whose declared role is not an implementation.
     pub preparation_controls: Value,
+    /// None for a historical packet. Bound by the envelope digest, so a
+    /// resumed phase cannot change it.
+    pub execution_policy: Option<ExecutionPolicy>,
+    /// Declared mechanical workplace; present only with edit_only_v1.
+    pub workplace: Option<WorkplaceSpec>,
 }
 
 /// Read the optional phase inputs from MCP arguments.
@@ -280,7 +288,13 @@ impl PhaseRequest {
                 ));
             }
         }
-        let (source_epoch, skills, writable_paths) = parse_execution_binding(packet)?;
+        let ExecutionBinding {
+            source_epoch,
+            skills,
+            writable_paths,
+            execution_policy,
+            workplace,
+        } = parse_execution_binding(packet)?;
         assert_compiled_skill_set(compiled, &skills)?;
         // The dispatch seam re-checks the control binding: the envelope this
         // bridge is about to send must carry exactly the controls its compiled
@@ -310,6 +324,8 @@ impl PhaseRequest {
             source_epoch,
             skills,
             writable_paths,
+            execution_policy,
+            workplace,
             brief_markdown: text(compiled, "markdown")?,
             preparation_controls: controls.cloned().unwrap_or_else(|| json!([])),
             acceptance_oracles: packet["acceptance_oracles"]
@@ -532,6 +548,62 @@ impl PhaseRequest {
             protected.push(resolved.to_string_lossy().into_owned());
         }
         Ok(protected)
+    }
+
+    /// Resolve the effective phase authority before dispatch. Existing symlink
+    /// components and permission-pattern metacharacters cannot become grants.
+    pub fn resolve_writable_paths(&self, snapshot_root: &Path) -> Result<Vec<String>, BridgeError> {
+        if self.phase == DelegationPhase::Understanding {
+            return Ok(Vec::new());
+        }
+        let root = snapshot_root.canonicalize().map_err(|error| {
+            invalid_binding(format!(
+                "cannot resolve snapshot for write authority: {error}"
+            ))
+        })?;
+        if root
+            .to_string_lossy()
+            .chars()
+            .any(|c| c.is_control() || "*?[]{}()\\!".contains(c))
+        {
+            return Err(invalid_binding(
+                "snapshot path cannot be represented as a literal permission".to_owned(),
+            ));
+        }
+        let mut paths = Vec::new();
+        for value in &self.writable_paths {
+            let relative = safe_relative(value)?;
+            if value
+                .chars()
+                .any(|c| c.is_control() || "*?[]{}()\\!".contains(c))
+                || value.split('/').any(|part| part.is_empty() || part == ".")
+            {
+                return Err(invalid_binding(format!(
+                    "writable path is not a literal path: {value}"
+                )));
+            }
+            let mut candidate = root.clone();
+            for component in relative.components() {
+                candidate.push(component);
+                match std::fs::symlink_metadata(&candidate) {
+                    Ok(meta) if meta.file_type().is_symlink() => {
+                        return Err(invalid_binding(format!(
+                            "writable path has a symlink: {value}"
+                        )));
+                    }
+                    Ok(_) => (),
+                    Err(error) if error.kind() == std::io::ErrorKind::NotFound => (),
+                    Err(error) => {
+                        return Err(invalid_binding(format!(
+                            "cannot inspect writable path {value}: {error}"
+                        )));
+                    }
+                }
+            }
+            reject_write_symlinks(&candidate)?;
+            paths.push(candidate.to_string_lossy().into_owned());
+        }
+        Ok(paths)
     }
 
     /// Check the produced worktree changes against the frozen contract.
@@ -787,17 +859,98 @@ impl PhaseRequest {
                     .join(", ")
             ));
         }
-        if !self.writable_paths.is_empty() {
+        if self.phase == DelegationPhase::Understanding || self.writable_paths.is_empty() {
+            lines.push("Destination: response only. No report files, source writes or shell tools are authorized in this phase.".to_owned());
+            if self.phase == DelegationPhase::Understanding && !self.writable_paths.is_empty() {
+                lines.push(format!(
+                    "Execution write scope after Root acceptance: {}. Check this scope now; it grants no writes during understanding.",
+                    self.writable_paths.join(", ")
+                ));
+            }
+        } else {
             lines.push(format!(
                 "writable paths: {}",
                 self.writable_paths.join(", ")
             ));
+            if self.execution_policy == Some(ExecutionPolicy::EditOnlyV1) {
+                lines.push("Use Edit/Write only on those paths. edit_only_v1 offers no Bash, build or test tool; Root runs formatting, builds and tests. Never retry a denied write through another tool.".to_owned());
+            } else {
+                lines.push("Use Edit/Write only on those paths. Bash is source-read-only; build and test output uses the private TMPDIR scratch (CARGO_TARGET_DIR=$TMPDIR/target). Never retry a denied write through another tool.".to_owned());
+            }
+        }
+        if let Some(policy) = self.execution_policy {
+            lines.push(format!("execution policy: {policy}"));
+        }
+        if let Some(workplace) = &self.workplace {
+            lines.extend(navigation_map(workplace));
         }
         lines.push(
             "The compiled brief above is the authoritative task. Narrow phase instructions cannot change accepted criteria.".to_owned(),
         );
         lines.join("\n")
     }
+}
+
+/// A short map of the bound workplace. It names what readiness checks
+/// mechanically; it is never evidence that the worker understood the task.
+fn navigation_map(workplace: &WorkplaceSpec) -> Vec<String> {
+    fn listed(items: &[String]) -> String {
+        if items.is_empty() {
+            "none".to_owned()
+        } else {
+            items.join(", ")
+        }
+    }
+    vec![
+        "WORKPLACE MAP (checked mechanically before this turn; not evidence of understanding)"
+            .to_owned(),
+        format!("working directory: {}", workplace.working_directory),
+        format!("required files: {}", listed(&workplace.required_files)),
+        format!(
+            "required tools (checked against the execution tool set): {}",
+            listed(&workplace.required_tools)
+        ),
+        format!(
+            "Cargo manifests resolved offline by the bridge: {}",
+            listed(&workplace.cargo_manifests)
+        ),
+        format!(
+            "Root-only paths, reads denied: {}",
+            listed(&workplace.protected_read_paths)
+        ),
+        "Checks and tests: Root runs them. Report what you could not verify.".to_owned(),
+    ]
+}
+
+fn reject_write_symlinks(path: &Path) -> Result<(), BridgeError> {
+    let metadata = match std::fs::symlink_metadata(path) {
+        Ok(metadata) => metadata,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+        Err(error) => {
+            return Err(invalid_binding(format!(
+                "cannot inspect write surface {}: {error}",
+                path.display()
+            )));
+        }
+    };
+    if metadata.file_type().is_symlink() {
+        return Err(invalid_binding(format!(
+            "write surface contains a symlink: {}",
+            path.display()
+        )));
+    }
+    if metadata.is_dir() {
+        for child in std::fs::read_dir(path)
+            .map_err(|error| invalid_binding(format!("cannot enumerate write surface: {error}")))?
+        {
+            reject_write_symlinks(
+                &child
+                    .map_err(|error| invalid_binding(error.to_string()))?
+                    .path(),
+            )?;
+        }
+    }
+    Ok(())
 }
 
 /// Result evidence for a bound turn, so later cohorts can be scoped.
@@ -927,9 +1080,15 @@ fn assert_compiled_skill_set(
     Ok(())
 }
 
-fn parse_execution_binding(
-    packet: &Value,
-) -> Result<(String, Vec<StoredSkillBinding>, Vec<String>), BridgeError> {
+struct ExecutionBinding {
+    source_epoch: String,
+    skills: Vec<StoredSkillBinding>,
+    writable_paths: Vec<String>,
+    execution_policy: Option<ExecutionPolicy>,
+    workplace: Option<WorkplaceSpec>,
+}
+
+fn parse_execution_binding(packet: &Value) -> Result<ExecutionBinding, BridgeError> {
     let binding = packet.get("execution_binding").ok_or_else(|| {
         BridgeError::new(
             "execution_binding_missing",
@@ -941,7 +1100,9 @@ fn parse_execution_binding(
         .as_object()
         .ok_or_else(|| invalid_binding("execution_binding must be an object"))?;
     for field in binding.keys() {
-        if !BINDING_FIELDS.contains(&field.as_str()) {
+        if !BINDING_FIELDS.contains(&field.as_str())
+            && !OPTIONAL_BINDING_FIELDS.contains(&field.as_str())
+        {
             return Err(invalid_binding(format!(
                 "execution_binding has an unsupported field: {field}"
             )));
@@ -999,7 +1160,41 @@ fn parse_execution_binding(
         safe_relative(path)?;
         writable_paths.push(path.to_owned());
     }
-    Ok((source_epoch, skills, writable_paths))
+    // A supplied null, number or unknown name is refused, never read as absent.
+    let execution_policy = binding
+        .get("execution_policy")
+        .map(|value| {
+            value
+                .as_str()
+                .and_then(|policy| policy.parse::<ExecutionPolicy>().ok())
+                .ok_or_else(|| {
+                    invalid_binding("execution_binding.execution_policy must be edit_only_v1")
+                })
+        })
+        .transpose()?;
+    let workplace = binding
+        .get("workplace")
+        .map(|value| {
+            if execution_policy != Some(ExecutionPolicy::EditOnlyV1) {
+                return Err(invalid_binding(
+                    "execution_binding.workplace requires execution_policy edit_only_v1",
+                ));
+            }
+            let skill_paths = skills
+                .iter()
+                .map(|skill| skill.relative_path.clone())
+                .collect::<Vec<_>>();
+            WorkplaceSpec::parse(value, &writable_paths, &skill_paths)
+                .map_err(|cause| invalid_binding(format!("execution_binding.workplace {cause}")))
+        })
+        .transpose()?;
+    Ok(ExecutionBinding {
+        source_epoch,
+        skills,
+        writable_paths,
+        execution_policy,
+        workplace,
+    })
 }
 
 fn safe_relative(value: &str) -> Result<PathBuf, BridgeError> {

@@ -7,6 +7,9 @@ use serde_json::{Value, json};
 use session_command_center_preview::opus::mcp::{
     MCP_PROTOCOL_VERSION, McpServer, SERVER_NAME, SERVER_VERSION, handle_request,
 };
+use session_command_center_preview::opus::profile::{
+    DelegationInput, FailureCause, Outcome, ProfileStore, StoredEvent,
+};
 use std::io::Write;
 use std::process::{Command, Stdio};
 use tempfile::tempdir;
@@ -415,6 +418,92 @@ fn detached_job_failure_survives_stdio_disconnect_and_idempotent_resubmission() 
         std::fs::metadata(receipt).unwrap().permissions().mode() & 0o777,
         0o600
     );
+}
+
+/// Root's feedback keeps its own reviewed vocabulary. Experience statuses, the
+/// job's delivery status, a settlement status and an unattributed cause are
+/// refused by the tool's parser before anything is appended, so none of them can
+/// reach the profile journal; only a reviewed verdict is recorded, once. A parser
+/// that let such a value through would fail later on the journal instead, as a
+/// tool error rather than invalid params, or would append it.
+#[test]
+fn feedback_records_only_its_own_reviewed_vocabulary() {
+    let state = tempdir().unwrap();
+    let store = ProfileStore::new(state.path());
+    let delegation = store
+        .append_delegation(DelegationInput {
+            session_id: "feedback-vocabulary-session".into(),
+            cwd: "/retained-worktree".into(),
+            filesystem_access: "isolated-worktree".into(),
+            requested_effort: Some("high".into()),
+            effective_effort: Some("xhigh".into()),
+            actual_models: vec!["claude-opus-5".into()],
+            ..Default::default()
+        })
+        .unwrap();
+    let mut server = McpServer::with_options(
+        state.path().to_path_buf(),
+        false,
+        false,
+        "feedback-vocabulary-connection",
+    );
+    server.initialize().unwrap();
+    let call = |server: &mut McpServer, id: u64, arguments: Value| {
+        handle_request(
+            server,
+            request(
+                id,
+                "tools/call",
+                json!({"name": "record_opus_feedback", "arguments": arguments}),
+            ),
+        )
+        .unwrap()
+    };
+
+    for (id, outcome, cause) in [
+        (1, "failed", Value::Null),
+        (2, "abandoned", Value::Null),
+        (3, "completed", Value::Null),
+        (4, "accepted_first_pass", Value::Null),
+        (5, "revised", json!("unknown")),
+    ] {
+        let mut arguments = json!({
+            "delegation_id": delegation.delegation_id,
+            "outcome": outcome,
+            "score": 3,
+        });
+        if !cause.is_null() {
+            arguments["cause"] = cause;
+        }
+        let response = call(&mut server, id, arguments);
+        assert_eq!(response["error"]["code"], -32602, "{outcome}: {response}");
+        assert_eq!(
+            response["error"]["data"]["code"], "invalid_params",
+            "{outcome}"
+        );
+    }
+    assert_eq!(
+        store.read_events().unwrap().len(),
+        1,
+        "a refused verdict reached the journal"
+    );
+
+    let recorded = tool_text(call(
+        &mut server,
+        6,
+        json!({"delegation_id": delegation.delegation_id, "outcome": "revised",
+            "score": 3, "cause": "brief"}),
+    ));
+    assert_eq!(recorded["ok"], true);
+    let events = store.read_events().unwrap();
+    assert_eq!(events.len(), 2);
+    match &events[1] {
+        StoredEvent::Feedback(feedback) => {
+            assert_eq!(feedback.outcome, Outcome::Revised);
+            assert_eq!(feedback.cause, Some(FailureCause::Brief));
+        }
+        other => panic!("unexpected event {other:?}"),
+    }
 }
 
 #[test]

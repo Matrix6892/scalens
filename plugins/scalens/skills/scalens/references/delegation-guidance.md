@@ -30,7 +30,7 @@ Write the control layer in English and prefer this compact order:
 4. **Deliverable:** exact artifact, structure, language, and approximate size.
 5. **Constraints:** technical, tonal, visual, accessibility, and scope limits.
 6. **Acceptance criteria:** observable checks Root will perform.
-7. **Uncertainty rule:** label assumptions and ask no follow-up unless the missing fact makes the result unsafe.
+7. **Uncertainty rule:** label assumptions; return a named Context Request when a missing fact changes correctness, scope, authority or a required check. Resolve incidental details from the permitted source without unnecessary questions.
 
 Keep quoted source material in its original language. Tell Opus to plan privately in English without revealing chain-of-thought and to return only the requested artifact plus concise assumptions or evidence. Default the artifact to idiomatic Russian unless Root explicitly requires another language.
 
@@ -66,7 +66,7 @@ the declared writable paths or touching a bound skill.
 
 ## Understanding Gate
 
-Reuse the existing Orch [UnderstandingReceipt and oracle coverage rules](../../../../../src/deepseek-worker-skills/orch-worker/SKILL.md#before-execution),
+Reuse the existing Scalens [UnderstandingReceipt and oracle coverage rules](../../../../../src/deepseek-worker-skills/orch-worker/SKILL.md#before-execution),
 not a new receipt schema. The [executed Understanding Wave](../../../../../docs/research/orch-next-wave-understanding-luna-unlazy-2026-08-20.md#packet-0--refine-the-existing-understanding-gate)
 defines the separate-attempt, one-rebrief protocol. Root applies this protocol
 either through ordinary freeform bridge turns and project artifacts, or through
@@ -137,7 +137,7 @@ Promote only an evidence-backed transferable Brief rule to this skill, with the
 existing three-comparable-observation threshold for routing/effort changes.
 One observation stays tentative; an explicit user-authorized process rule can
 apply now without being reported as a learned model-performance result. Reuse
-Orch's existing learning route when it owns the packet; add no parallel learning
+Scalens' existing learning route when it owns the packet; add no parallel learning
 store, score or automatic policy promoter.
 
 ## Implementation review reminders
@@ -145,6 +145,11 @@ store, score or automatic policy promoter.
 Apply these when the assigned component contains the corresponding boundary;
 this is prompt guidance from an attributed implementation wave, not a routing
 or effort-policy change.
+
+For a recurring mechanism, use [recurrence review](recurrence-review.md) before
+dispatch. Put the relevant distinguishing case and executable public regression
+in the existing packet; accepted understanding is not evidence of implemented
+behavior. Root also checks its own oracle and publication consumer.
 
 - **Limits and progress:** distinguish finite test exploration budgets from
   product policy. A runtime retry/history cap needs a specified continuation

@@ -87,6 +87,19 @@ The usage preflight must report zero API duration, zero turns, zero tokens, no m
 
 Use `isolated-worktree` for `/simplify`, `/verify`, `/code-review --fix`, or any requested file edit. The bridge creates a detached worktree from the current `HEAD`, transfers the tracked diff and nonignored untracked files, and commits a temporary baseline.
 
+Prepared calls bind the exact writable surface before the provider turn.
+Understanding and empty execution omit Bash/Edit/Write entirely. Nonempty
+execution permits Edit/Write only on validated literal paths; symlink grants
+and permission-pattern metacharacters are refused. Paths used for denials
+(source, credentials, protected skills and sandbox paths) also must be literal;
+unrepresentable paths refuse before the provider call. Bash is source-read-only,
+including paths granted to Edit/Write: native cwd and additional-directory
+grants cannot override the explicit source deny. Compile into the per-call
+`CARGO_TARGET_DIR` or `TMPDIR`, and use `--locked` for Cargo. A permission
+refusal is a Context Request, never permission to try another tool or path.
+Legacy calls without a prepared binding retain their worktree-wide semantics.
+Post-output fingerprint and protected-skill validation remain required.
+
 Inside that worktree:
 
 - allow writes only to the isolated copy;
@@ -95,7 +108,7 @@ Inside that worktree:
 - forbid Git push, PR operations, credential helpers, and external applications;
 - do not commit, merge, or copy changes back automatically.
 
-The bridge retains the worktree after success or failure. Review its diff and fingerprint. Finalize it only through the approval-required cleanup tool with the exact reviewed SHA-256.
+The bridge retains the worktree after success or failure. Review its diff and fingerprint. Explicit Root-authorized finalization uses the exact reviewed SHA-256: retained → finalizing → finalized. Durable intent precedes removal; a finalizing session cannot resume. After interruption, only the same reviewed intent plus a proven absent directory and Git registration can complete reconciliation. An unknown outcome stays blocked. No global Git prune or automatic finalization occurs.
 
 For a non-Git project, return a draft only. Root performs any file changes.
 

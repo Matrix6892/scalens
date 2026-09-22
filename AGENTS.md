@@ -49,7 +49,7 @@ Max requires an explicit request. No nested fan-out; at most two Workers.
   `orch learning score|record|select|prepare|settle|evaluate-lessons`. One
   anecdote never changes routing; recommendations are prospective, Root-owned
   and versioned.
-- The Delegate Opus bridge currently passes exact `claude-opus-5`, Claude.ai
+- The Scalens subscription bridge currently passes exact `claude-opus-5`, Claude.ai
   Max and disabled-extra-usage preflight for bounded isolated implementation
   and analysis. Explicit-phase prepared calls and recoverable local durable
   jobs are implemented; broader H00/H1 claims still need their own evidence.
@@ -81,8 +81,8 @@ Max requires an explicit request. No nested fan-out; at most two Workers.
 - The intermediate `repos/orch` alias and both old active skills are retired.
 - Subscription adapter: `apps/session-command-center-preview/src/opus/`;
   Claude/DeepSeek instructions are internal references of `$scalens`.
-- Orch learning state: `/Users/mshkurat/.codex/state/orch/`
-- Delegate Opus state: `/Users/mshkurat/.codex/state/delegate-to-opus/`
+- Scalens learning state (legacy path): `/Users/mshkurat/.codex/state/orch/`
+- Scalens bridge state (legacy path): `/Users/mshkurat/.codex/state/delegate-to-opus/`
 - MCP (протокол вызова инструментов) configuration:
   `/Users/mshkurat/.codex/config.toml`, server name `opus_subscription`; the
   command is `scalens opus mcp`; existing tool IDs stay unchanged.
@@ -128,7 +128,7 @@ missing skills and validator rejection remain durable rejected attempts.
 
 Rust owns the product contracts and checks. It launches the external `git`,
 Claude Code, Codex CLI, OpenCode CLI and DSH Node CLI only as bounded adapters;
-those programs do not become Orch authorities. Shell remains only for the
+those programs do not become Scalens authorities. Shell remains only for the
 short repository build and aggregate check entry points.
 
 ## Build cache discipline
@@ -233,9 +233,9 @@ overrides them.
   boundary fakes and consumer contracts before parallel real modules. Fakes
   never satisfy final eligibility for a Product-Owner-accepted `real_required`
   adapter, effect or product promise.
-- One accepted real P00 repeat has completed through the current-Orch path and
+- One accepted real P00 repeat has completed through the current Scalens path and
   produced a verified local commit plus Closure without primary or remote
-  effects. The bounded Rust `orch p00` command composes
+  effects. The bounded Rust `scalens p00` command composes
   `plan`, two-phase `prepare`, read-only `status` and `finalize` around the
   implemented Understanding/skill, durable receipt, review/adjudication,
   guarded learning and trusted local-Git contracts. Product Alignment, model

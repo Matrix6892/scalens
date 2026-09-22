@@ -1,0 +1,429 @@
+{
+  "schema_version": 2,
+  "candidates": [
+    {
+      "card_id": "card-rule-source-access",
+      "card_version": 2,
+      "project": "scalens",
+      "task_family": "backlog-execution",
+      "scope": "transferable_hypothesis",
+      "direction_source_experience_id": null,
+      "when": "During the current supervised pilot",
+      "instruction": "Если правило применимо, то Before novel tests, supply actual APIs/reexports/helpers AND existing behavior tests. pilot-prepare proves readable bytes, not completeness. Missing facts => named request.",
+      "failure_prevented": "Recurrence of the sourced failure",
+      "evidence_ids": [
+        "tenpods-20260920-p08-v2-coverage-gap",
+        "tenpods-20260920-p02-contract-draft"
+      ],
+      "evidence_strength": "not_tested_hypothesis",
+      "uncertainty": "гипотеза: scope-limited precaution; benefit not yet measured",
+      "tags": [
+        "advisory-capsule",
+        "working-default"
+      ]
+    },
+    {
+      "card_id": "card-rule-current-mcp",
+      "card_version": 1,
+      "project": "scalens",
+      "task_family": "backlog-execution",
+      "scope": "transferable_hypothesis",
+      "direction_source_experience_id": null,
+      "when": "During the current supervised pilot",
+      "instruction": "Если правило применимо, то Use fresh installed Scalens MCP for guarded Opus calls; never retry the known stale desktop process or weaken billing/quota guards.",
+      "failure_prevented": "Recurrence of the sourced failure",
+      "evidence_ids": [
+        "fivepods-20260920-stale-mcp",
+        "incident-20260920-quota-breakdown"
+      ],
+      "evidence_strength": "not_tested_hypothesis",
+      "uncertainty": "гипотеза: benefit outside the observed task remains unmeasured",
+      "tags": [
+        "advisory-capsule",
+        "working-default"
+      ]
+    },
+    {
+      "card_id": "card-rule-serial-admission",
+      "card_version": 1,
+      "project": "scalens",
+      "task_family": "backlog-execution",
+      "scope": "transferable_hypothesis",
+      "direction_source_experience_id": null,
+      "when": "During the current supervised pilot",
+      "instruction": "Если правило применимо, то Serialize durable admission, keep request_key on busy/timeout, retrieve existing jobs; execution may remain parallel.",
+      "failure_prevented": "Recurrence of the sourced failure",
+      "evidence_ids": [
+        "fivepods-20260920-admission-lock"
+      ],
+      "evidence_strength": "not_tested_hypothesis",
+      "uncertainty": "гипотеза: benefit outside the observed task remains unmeasured",
+      "tags": [
+        "advisory-capsule",
+        "working-default"
+      ]
+    },
+    {
+      "card_id": "card-rule-credential",
+      "card_version": 1,
+      "project": "scalens",
+      "task_family": "backlog-execution",
+      "scope": "transferable_hypothesis",
+      "direction_source_experience_id": null,
+      "when": "During the current supervised pilot",
+      "instruction": "Если правило применимо, то Check credential independently before a new paid wave; after401 require a changed, rechecked credential before retry. Never expose secrets.",
+      "failure_prevented": "Recurrence of the sourced failure",
+      "evidence_ids": [
+        "next-20260920-flash-auth-a03-registry-state-fixtures"
+      ],
+      "evidence_strength": "not_tested_hypothesis",
+      "uncertainty": "гипотеза: benefit outside the observed task remains unmeasured",
+      "tags": [
+        "advisory-capsule",
+        "working-default"
+      ]
+    },
+    {
+      "card_id": "card-rule-small-artifact",
+      "card_version": 1,
+      "project": "scalens",
+      "task_family": "backlog-execution",
+      "scope": "transferable_hypothesis",
+      "direction_source_experience_id": null,
+      "when": "During the current supervised pilot",
+      "instruction": "Если правило применимо, то One small deliverable or at most two cases per initial Flash task; shared reasoning/output cap is separate from final bytes. After max-tokens change scope or cap.",
+      "failure_prevented": "Recurrence of the sourced failure",
+      "evidence_ids": [
+        "fivepods-20260920-flash-batch-preflight-5",
+        "wave-20260920-card-precheck-max"
+      ],
+      "evidence_strength": "not_tested_hypothesis",
+      "uncertainty": "гипотеза: benefit outside the observed task remains unmeasured",
+      "tags": [
+        "advisory-capsule",
+        "working-default"
+      ]
+    },
+    {
+      "card_id": "card-rule-exact-contract",
+      "card_version": 2,
+      "project": "scalens",
+      "task_family": "backlog-execution",
+      "scope": "transferable_hypothesis",
+      "direction_source_experience_id": null,
+      "when": "During the current supervised pilot",
+      "instruction": "Если правило применимо, то Give setter and worker the same validated full fixture, exact enums/lexical rules and helper contracts. If a schema lacks a status, name the open decision; do not invent it.",
+      "failure_prevented": "Recurrence of the sourced failure",
+      "evidence_ids": [
+        "rules-20260920-card-format",
+        "rules-20260920-coordinator-source-gap"
+      ],
+      "evidence_strength": "not_tested_hypothesis",
+      "uncertainty": "гипотеза: benefit outside the observed task remains unmeasured",
+      "tags": [
+        "advisory-capsule",
+        "working-default"
+      ]
+    },
+    {
+      "card_id": "card-rule-review-evidence",
+      "card_version": 2,
+      "project": "scalens",
+      "task_family": "backlog-execution",
+      "scope": "transferable_hypothesis",
+      "direction_source_experience_id": null,
+      "when": "During the current supervised pilot",
+      "instruction": "Если правило применимо, то Supply full relevant contract functions plus referenced constants, final prompt/settings and finish reason. Missing source is uncertainty, never proof of an absent feature.",
+      "failure_prevented": "Recurrence of the sourced failure",
+      "evidence_ids": [
+        "rules-20260920-peer-source-gap",
+        "incident-20260920-review-missing-diff"
+      ],
+      "evidence_strength": "not_tested_hypothesis",
+      "uncertainty": "гипотеза: benefit outside the observed task remains unmeasured",
+      "tags": [
+        "advisory-capsule",
+        "working-default"
+      ]
+    },
+    {
+      "card_id": "card-rule-acceptance",
+      "card_version": 1,
+      "project": "scalens",
+      "task_family": "backlog-execution",
+      "scope": "transferable_hypothesis",
+      "direction_source_experience_id": null,
+      "when": "During the current supervised pilot",
+      "instruction": "Если правило применимо, то Provider completion is not accepted work. Run independent API/CLI consumer checks; verify oracle against existing behavior. Keep failed attempts.",
+      "failure_prevented": "Recurrence of the sourced failure",
+      "evidence_ids": [
+        "fivepods-20260920-root-oracle-exit",
+        "wave-20260920-capsule-implementation"
+      ],
+      "evidence_strength": "not_tested_hypothesis",
+      "uncertainty": "гипотеза: benefit outside the observed task remains unmeasured",
+      "tags": [
+        "advisory-capsule",
+        "working-default"
+      ]
+    },
+    {
+      "card_id": "card-rule-record-facts",
+      "card_version": 1,
+      "project": "scalens",
+      "task_family": "backlog-execution",
+      "scope": "transferable_hypothesis",
+      "direction_source_experience_id": null,
+      "when": "During the current supervised pilot",
+      "instruction": "Если правило применимо, то Use exact closed status/cause enums; integer wall_ms; real UTC once then immutable replay; source-qualified identity; unknown stays unknown.",
+      "failure_prevented": "Recurrence of the sourced failure",
+      "evidence_ids": [
+        "fivepods-20260920-event-duration-type",
+        "incident-20260920-observation-time-literal",
+        "fivepods-20260920-correction-result-receipt-ingestion"
+      ],
+      "evidence_strength": "not_tested_hypothesis",
+      "uncertainty": "гипотеза: benefit outside the observed task remains unmeasured",
+      "tags": [
+        "advisory-capsule",
+        "working-default"
+      ]
+    },
+    {
+      "card_id": "card-rule-runner",
+      "card_version": 2,
+      "project": "scalens",
+      "task_family": "backlog-execution",
+      "scope": "transferable_hypothesis",
+      "direction_source_experience_id": null,
+      "when": "During the current supervised pilot",
+      "instruction": "Если правило применимо, то Validate inputs and unique IDs before dispatch. Bind each thread task. Use absolute state-root, git -C actual repo and rg-discovered paths; do not blame checker errors on workers.",
+      "failure_prevented": "Recurrence of the sourced failure",
+      "evidence_ids": [
+        "rules-20260920-oracle-absolute-path",
+        "rules-20260920-root-tooling",
+        "incident-20260920-parallel-task-capture"
+      ],
+      "evidence_strength": "not_tested_hypothesis",
+      "uncertainty": "гипотеза: benefit outside the observed task remains unmeasured",
+      "tags": [
+        "advisory-capsule",
+        "working-default"
+      ]
+    },
+    {
+      "card_id": "card-rule-attribution",
+      "card_version": 2,
+      "project": "scalens",
+      "task_family": "backlog-execution",
+      "scope": "transferable_hypothesis",
+      "direction_source_experience_id": null,
+      "when": "During the current supervised pilot",
+      "instruction": "Если правило применимо, то Read each setter/executor/reviewer model and effective effort from its receipt. Opus high is a lower bound, not exact. Never hardcode observed effort or double-count metadata corrections.",
+      "failure_prevented": "Recurrence of the sourced failure",
+      "evidence_ids": [
+        "incident-20260920-opus-effort-resolution",
+        "rules-20260920-canary-budget-high-actors-corrected"
+      ],
+      "evidence_strength": "not_tested_hypothesis",
+      "uncertainty": "гипотеза: benefit outside the observed task remains unmeasured",
+      "tags": [
+        "advisory-capsule",
+        "working-default"
+      ]
+    },
+    {
+      "card_id": "card-rule-explain",
+      "card_version": 1,
+      "project": "scalens",
+      "task_family": "backlog-execution",
+      "scope": "transferable_hypothesis",
+      "direction_source_experience_id": null,
+      "when": "During the current supervised pilot",
+      "instruction": "Если правило применимо, то Use product language for user decisions; Jev confidence is not calibrated worker success. A rendered verified edge represents its exact tested configuration, not universal correctness.",
+      "failure_prevented": "Recurrence of the sourced failure",
+      "evidence_ids": [
+        "incident-20260920-opus-language",
+        "next-20260920-jev-live"
+      ],
+      "evidence_strength": "not_tested_hypothesis",
+      "uncertainty": "гипотеза: benefit outside the observed task remains unmeasured",
+      "tags": [
+        "advisory-capsule",
+        "working-default"
+      ]
+    },
+    {
+      "card_id": "card-rule-oracle-scope",
+      "card_version": 1,
+      "project": "scalens",
+      "task_family": "backlog-execution",
+      "scope": "transferable_hypothesis",
+      "direction_source_experience_id": null,
+      "when": "During the current supervised pilot",
+      "instruction": "Если правило применимо, то Require error class only where the contract freezes it; do not invent exact error text/order. Verify the actual public consumer.",
+      "failure_prevented": "Recurrence of the sourced failure",
+      "evidence_ids": [
+        "fivepods-20260920-flash-batch-preflight-3"
+      ],
+      "evidence_strength": "not_tested_hypothesis",
+      "uncertainty": "гипотеза: benefit outside the observed task remains unmeasured",
+      "tags": [
+        "advisory-capsule",
+        "working-default"
+      ]
+    },
+    {
+      "card_id": "card-rule-fixture-identity",
+      "card_version": 1,
+      "project": "scalens",
+      "task_family": "backlog-execution",
+      "scope": "transferable_hypothesis",
+      "direction_source_experience_id": null,
+      "when": "During the current supervised pilot",
+      "instruction": "Если правило применимо, то Use synthetic identities for changed synthetic records. Keep actual immutable observations intact; deliberate replay-conflict tests are explicitly scoped.",
+      "failure_prevented": "Recurrence of the sourced failure",
+      "evidence_ids": [
+        "fivepods-20260920-flash-experience-selection-2"
+      ],
+      "evidence_strength": "not_tested_hypothesis",
+      "uncertainty": "гипотеза: benefit outside the observed task remains unmeasured",
+      "tags": [
+        "advisory-capsule",
+        "working-default"
+      ]
+    },
+    {
+      "card_id": "card-rule-thresholds",
+      "card_version": 1,
+      "project": "scalens",
+      "task_family": "backlog-execution",
+      "scope": "transferable_hypothesis",
+      "direction_source_experience_id": null,
+      "when": "During the current supervised pilot",
+      "instruction": "Если правило применимо, то A numeric workflow threshold must cite its source or be marked as a chosen revisable experiment parameter, never an inferred product guarantee.",
+      "failure_prevented": "Recurrence of the sourced failure",
+      "evidence_ids": [
+        "wave-20260920-t-doc-guide"
+      ],
+      "evidence_strength": "not_tested_hypothesis",
+      "uncertainty": "гипотеза: benefit outside the observed task remains unmeasured",
+      "tags": [
+        "advisory-capsule",
+        "working-default"
+      ]
+    },
+    {
+      "card_id": "card-rule-canonical-local-roots",
+      "card_version": 1,
+      "project": "scalens",
+      "task_family": "backlog-execution",
+      "scope": "transferable_hypothesis",
+      "direction_source_experience_id": null,
+      "when": "During the current supervised pilot",
+      "instruction": "Если правило применимо, то Canonicalize host temporary repo/state roots before checks: macOS /var aliases /private/var. Keep runtime symlink refusals. Attribute fixture path mistakes to controller.",
+      "failure_prevented": "Recurrence of the sourced failure",
+      "evidence_ids": [
+        "tenpods-20260920-root-canonical-temp-repeat",
+        "tenpods-20260920-p01-execution"
+      ],
+      "evidence_strength": "not_tested_hypothesis",
+      "uncertainty": "гипотеза: scope-limited precaution; benefit not yet measured",
+      "tags": [
+        "advisory-capsule",
+        "working-default"
+      ]
+    },
+    {
+      "card_id": "card-rule-admission-cooldown",
+      "card_version": 1,
+      "project": "scalens",
+      "task_family": "backlog-execution",
+      "scope": "transferable_hypothesis",
+      "direction_source_experience_id": null,
+      "when": "During the current supervised pilot",
+      "instruction": "Если правило применимо, то After usage429 pause admissions; retrieve existing jobs. Status is not a reservation. Pilot spacing>=180s is experimental; recurring429 stops retries until availability changes.",
+      "failure_prevented": "Recurrence of the sourced failure",
+      "evidence_ids": [
+        "tenpods-20260920-p03-admission-v2-429",
+        "tenpods-20260920-p06-admission-v3-429"
+      ],
+      "evidence_strength": "not_tested_hypothesis",
+      "uncertainty": "гипотеза: scope-limited precaution; benefit not yet measured",
+      "tags": [
+        "advisory-capsule",
+        "working-default"
+      ]
+    }
+  ],
+  "required_cards": [
+    {
+      "card_id": "card-rule-source-access",
+      "card_version": 2
+    },
+    {
+      "card_id": "card-rule-current-mcp",
+      "card_version": 1
+    },
+    {
+      "card_id": "card-rule-serial-admission",
+      "card_version": 1
+    },
+    {
+      "card_id": "card-rule-credential",
+      "card_version": 1
+    },
+    {
+      "card_id": "card-rule-small-artifact",
+      "card_version": 1
+    },
+    {
+      "card_id": "card-rule-exact-contract",
+      "card_version": 2
+    },
+    {
+      "card_id": "card-rule-review-evidence",
+      "card_version": 2
+    },
+    {
+      "card_id": "card-rule-acceptance",
+      "card_version": 1
+    },
+    {
+      "card_id": "card-rule-record-facts",
+      "card_version": 1
+    },
+    {
+      "card_id": "card-rule-runner",
+      "card_version": 2
+    },
+    {
+      "card_id": "card-rule-attribution",
+      "card_version": 2
+    },
+    {
+      "card_id": "card-rule-explain",
+      "card_version": 1
+    },
+    {
+      "card_id": "card-rule-oracle-scope",
+      "card_version": 1
+    },
+    {
+      "card_id": "card-rule-fixture-identity",
+      "card_version": 1
+    },
+    {
+      "card_id": "card-rule-thresholds",
+      "card_version": 1
+    },
+    {
+      "card_id": "card-rule-canonical-local-roots",
+      "card_version": 1
+    },
+    {
+      "card_id": "card-rule-admission-cooldown",
+      "card_version": 1
+    }
+  ]
+}

@@ -3,7 +3,122 @@
 Read this reference when promoting, expiring or selecting a lesson, or when a
 Worker attempt needs repair.
 
+## Shared execution entry points
+
+MCP delegation, durable jobs and `scalens opus execute --state-dir DIR --request
+FILE` use `opus::execution::ExecutionService`. The file contains the same
+delegation argument object as MCP. The synchronous CLI returns the existing
+result JSON, or a BridgeError as `{"ok":false,"error":...}` with exit 2; malformed
+JSON/file errors follow the CLI's stderr convention. It has no durable request
+key. Keep long work on `start_claude_job` and retrieve its original ID after a
+lost response. A common execution owner preserves the guards; it does not make
+delivery into acceptance or establish the full reliable cycle by itself.
+
+## Bound workplace
+
+Optional `execution_binding.execution_policy: "edit_only_v1"` limits the actual
+native tools to Read/Glob/Grep, plus Edit/Write only for nonempty execution or
+correction grants. Understanding remains read-only. Workflow, fanout and web
+combinations refuse. Omitting the policy preserves legacy behavior.
+
+Optional `execution_binding.workplace` requires that policy and exactly these
+fields: `schema_version: 1`, `working_directory` (`.` or a literal relative
+directory), `required_files` (at most 64), `required_tools` (at most 5 from those
+native tools), `cargo_manifests` (at most 8 Cargo.toml paths),
+`protected_read_paths` (at most 64) and `check_owner: "root"`. All lists are
+required and unique; null, unknown fields, unsafe paths and contradictory read,
+write or skill requirements refuse. These bytes are frozen with preparation.
+
+The common execution owner verifies the actual snapshot, readable regular files,
+working directory, prospective execution tools and offline locked Cargo
+dependencies before invoking the model. Each metadata probe has a 30-second and
+1 MiB combined-output bound. Root runs builds and tests. Protected paths receive
+native read denials. Missing facts about task meaning still require a named
+Context Request; readiness does not prove understanding.
+
+Keep the private `workplace_readiness.evidence_path` with delivery evidence.
+Its normalized configuration digest excludes generated scratch and is explicitly
+not a captured native invocation or a real harness qualification. The copied
+epoch must match the prepared epoch even when primary source changes during
+preflight; a continued session uses its retained snapshot. Changing bound policy
+or workplace requires new preparation. Missing prerequisites return
+`workplace_not_ready` with a concrete reason before any model call.
+
+## Opus incident discovery
+
+Before preparing another Opus packet, or after Root confirms an understanding,
+execution or review error, consult the task-family rows in the
+[Opus evidence register](../../../../../docs/audits/scalens-opus-interaction-memory-20260910.md).
+Read the relevant original adjudication and exact model/effort/harness/project
+scope; the register is a discovery index, not a selectable lesson registry.
+Keep Root/Brief/source/validator/environment causes separate from Worker causes,
+and retain successful corrections alongside rejected turns and actual cost.
+Pending findings remain provisional. Record reviewed feedback once and settle
+truthful receipts through the existing loop; preserve a validator block rather
+than manufacturing observations to complete settlement.
+
+If the same still-applicable mechanism recurs after correction or a prevention
+claim, follow [recurrence review](recurrence-review.md) before another exposed
+packet. This Root instruction distinguishes accounted work from verified
+prevention; it does not add an executable admission guard or activate a lesson.
+
+Prepared settlement recovers assigned skill IDs from the validated compiler's
+`stable_prefix.skills`; actor role text cannot omit an assigned skill.
+Implementation still requires assigned Ponytail. For a truthful prose-only
+packet, use `learning settle` with the original sealed preparation and observed
+receipt. The standalone legacy `brief validate-attempt` retains its two-skill
+contract and is not that recovery path. An event missing a required field must
+return a typed rejection before recording; after fixing the event, replay the
+same reviewed observation rather than manufacture a second attempt.
+
+Use relevant evidence to design the next packet's contract and independent
+checks. Do not copy the register wholesale into Worker context or use it to
+bypass lesson selection, context limits or activation evidence. A model or
+harness change requires checking applicability again. This reference adds
+discovery and recording discipline, not automatic policy promotion or proof of ROI.
+
 ## Current H0 contract
+
+### Directional experience
+
+The additive `learning experience-record --event FILE` and
+`learning experience-query --query FILE` commands store/query new exploratory
+observations in `experience.sqlite3` under the same LearningCycle root.
+The [schema and examples](../../../../../docs/architecture-experience.md)
+bind the ordered setter/editor chain, executor and reviewers with roles,
+requested/observed identity, prediction, outcome and separate cost fields.
+The exact query is relevant history, not automatically comparable evidence.
+Unknown observed effort remains unknown even when max was requested.
+Failed attempts remain; a later success links its predecessor without replacing
+it. Same-ID identical replay is a no-op; a conflicting payload is an error.
+These commands neither modify the old ledger/lesson registry nor settle a
+prepared attempt. They provide no route qualification or policy promotion.
+Curate a relevant observation into a scoped card, record the proposed intervention and
+prediction before a trial, and assess the outcome outside the Worker. Do not
+paste the database or raw transcripts into every Brief.
+
+For reviewed advice, `learning experience-capsule --history FILE --request FILE
+--format json|text` calls pure Rust functions with no DB mutation. The
+[capsule contract](../../../../../docs/architecture-experience-capsule.md)
+defines closed card inputs, actual source IDs, exact-direction versus explicit
+transfer hypotheses, deterministic whole-card selection and visible omissions.
+Its byte budget covers selected canonical card payloads, not the full prompt.
+The caller reviews advice meaning; the compiler validates structure and source
+membership only. It never inserts advice into PreparedDelegation or activates
+lessons. Model output ending at max_tokens without an artifact remains failed
+delivery; reserve enough shared reasoning/output budget and do not infer model
+incorrectness. See [preparation](../../../../../docs/architecture-experience-preparation.md)
+for how dispatch incidents, task partitioning and formulation differ.
+
+For repeated preparation, `learning experience-prepare --request FILE --catalog
+FILE --format json|text` automatically loads the reviewed catalog's source IDs
+from SQLite across families within the target project. It then reuses the capsule
+compiler/renderer. Preserve its request/catalog/history digests and the selected
+card IDs with the next attempt. This is catalog-driven retrieval, not discovery
+of unseen lessons or modification of sealed prepared envelopes; see the
+[implemented contract](../../../../../docs/architecture-experience-prepare-cli.md).
+
+### Existing prepared observations
 
 Every Root-adjudicated material attempt is settled before the next Brief.
 Selection is limited to the same deployment, owner, project and policy
@@ -254,6 +369,72 @@ Apply none of a partial artifact. If durable evidence proves no effect, Root may
 issue one fresh strict-subset packet with unchanged intent and gates. A second
 output limit, an indivisible unit or exhausted budget switches to another
 proven contained-write route or stops; it never starts recursive retries.
+
+## Durable job state
+
+A durable job moves through five states and nothing writes them besides the
+frozen `scalens.durable-job-state.v1` contract in
+`docs/product/scalens-fsm-20260910.md`:
+
+| Event | From | Result |
+| --- | --- | --- |
+| A new request is submitted | no record | `queued`, durable before anything is launched |
+| A worker claims it under the lease it holds | `queued` | `running` |
+| The worker could not be launched | `queued` | `failed`, launch error kept, no cost observed |
+| The delegation returned its result | `running` | `completed`, result object kept |
+| The worker failed or panicked | `running` | `failed`, keeping the usage that attempt observed |
+| Capturing the worker lease proved the owner is gone | `running` | `interrupted`, never dispatched again |
+
+`completed` means the bridge delivered a result. It is not acceptance: a
+delivered result stays unaccepted until Root judges it, and no runtime path
+promotes delivery into a verdict. Any other event is refused without touching
+the record, so a terminal job is never rewound and never re-executed.
+
+Every read is validated. A record that is not a job object, declares another
+schema, carries another job identity than the one requested, carries an unknown
+state string, or is `completed` without a result object is refused by its exact
+file path and left byte for byte as it is - in retrieval, in the detached
+worker, in a replayed request key, in the failure backlog and in the read-only
+storage accounting alike. Nothing repairs, deletes, adopts or retries such a
+record, and the work it blocks stays refused. Valid schema-1 records stay
+readable: a field added later is optional, actual costs and extra metadata are
+preserved, and a legacy call is never asked for a newer prepared binding.
+`key-<digest>.json` is the submission index, has its own schema and is never
+read as a job record.
+
+New submissions persist a schema-2 index in `reserved` state before the queued
+record, then mark it `ready` before launch. Repeating the same key and arguments
+can finish a reserved publication under the original job ID, creation time and
+cache admission proof. It does not repeat admission or pruning. A matching
+queued record is adopted unchanged; conflicting evidence is refused. A `ready`
+or historical two-field index whose job is missing is refused, because that
+job may already have executed. An unreadable index is not absence and never
+authorizes a new admission. Existing schema-1 jobs and legacy indexes remain
+readable.
+
+Recovery claims only what is proven. Capturing the worker lease is the proof
+that a running job lost its owner; a silent heartbeat is a diagnostic and moves
+nothing on its own, and an interrupted job records no finish time and no
+invented cost. Once publication is ready, `queued` is never retried on a timer:
+the explicit `job-run` command can claim that same job under its worker lease.
+Repeating a published request key returns the same job through the same
+validated read, without a second admission, dispatch or provider call.
+
+```
+scalens opus job-run --state-dir DIR --job-id UUID
+```
+
+That is the detached worker entry point a submission spawns; it dispatches
+queued work only and returns without a provider call for anything else. Its
+public regressions:
+
+```
+cd apps/session-command-center-preview
+CARGO_PROFILE_DEV_DEBUG=0 CARGO_PROFILE_TEST_DEBUG=0 CARGO_INCREMENTAL=0 \
+  cargo test --offline --locked --lib --test opus_jobs_fsm --test opus_failures \
+  --test opus_mcp --test opus_failure_workflow --test storage_budget \
+  --test cell_release_recovery --test opus_prepared_phase
+```
 
 ## Durable failure backlog
 

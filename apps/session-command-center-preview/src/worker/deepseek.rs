@@ -2129,7 +2129,9 @@ fn validate_write_boundary(
         return Ok(());
     }
     if workspace.starts_with(source_root) {
-        return Err(error("refusing write access to the primary Orch checkout"));
+        return Err(error(
+            "refusing write access to the primary Scalens checkout",
+        ));
     }
     if workspace.starts_with(&request.cell_root) {
         return Ok(());
@@ -2391,7 +2393,7 @@ fn check_skill_sources(request: &DispatchRequest) -> Result<(), DeepSeekError> {
         ("Ponytail source", request.ponytail_source.as_path()),
         ("RTK skill source", request.rtk_skill_source.as_path()),
         (
-            "Orch Worker skill source",
+            "Scalens Worker skill source",
             request.orch_worker_source.as_path(),
         ),
     ] {

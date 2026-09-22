@@ -1,5 +1,34 @@
 # Development guide
 
+**2026-09-22 shared execution slice.** `opus::execution::ExecutionService` now
+owns the delegation scenario. MCP, durable jobs and `opus execute --state-dir
+DIR --request FILE` call it directly. Parsing/wire errors and old public MCP
+helper paths remain compatible. The accepted reliable-cycle implementation
+and its remaining acceptance conditions are tracked in
+[one current plan](architecture/scalens-reliable-cycle-v1.md).
+
+**2026-09-20 directional experience slice.** New exploratory records live in
+SQLite owned by `learning/experience.rs`; see the
+[contract and next steps](architecture-experience.md). CLI commands are
+`learning experience-record --event FILE` and
+`learning experience-query --query FILE`, both with optional `--state-root`.
+They do not settle prepared attempts or activate lessons. The DB is primary
+state, not a disposable index. Tests: `cargo test --test learning_experience`.
+
+**2026-09-20 quota compatibility fix.** The authenticated usage endpoint's
+`seven_day_breakdown` contains client shares (`rows[].percent`), not quota
+utilization. The parser excludes only that descriptive key and still validates
+all other non-null `seven_day_*` windows. Schema errors suggest inspecting the
+response contract; auth errors retain the login instruction. The guard was not
+disabled. A rebuilt binary and fresh MCP process passed live preflight and an
+Opus 5/high job; an already-running desktop MCP may retain the old executable
+until reconnected. See [pilot evidence](architecture-pilot-20260920.md).
+
+The Rust-first source gate now runs before Cargo and covers owned `apps`, `src`,
+plugin and script trees, pruning build/dependency directories. It rejects
+Python/JS/TS source, including JSX; it does not inspect or rewrite third-party
+OpenCode/DSH installations. A future frontend exception must be explicit.
+
 **Root** is the host-selected Astra (`gpt-6-astra`) at `high`, or Sol
 (`gpt-5.6-sol`) where a host still selects it.
 See [IA-0004](product/worker-orchestration-intent-amendment-0004-root-model-compatibility.md)
@@ -14,7 +43,7 @@ local durable jobs work today; they establish no broader H00 or H1 transport
 authority. Scalens' canonical orchestration skill lives at
 `plugins/scalens/`.
 
-This guide governs the **implemented runtime, Delegate Opus skill and MCP
+This guide governs the **implemented runtime, Scalens skill and MCP
 bridge**. The H1 Worker Orchestration product is still planning-only beyond the implemented
 Preview and separately authorized bounded P00 proof components; its accepted
 v4 semantic/architectural foundation lives in
@@ -27,7 +56,7 @@ N-level delegation without reducing H1. Bounded P00 authority was exercised on
 on 2026-08-23; H1 still requires separate Product Owner permission. Do not
 turn planned Worker behavior into current bridge behavior by implication.
 
-Delegate Opus lets Root obtain one bounded pass from exact Claude Opus 5
+The Scalens subscription bridge lets Root obtain one bounded pass from exact Claude Opus 5
 through the user's Claude.ai Max subscription. Root retains planning,
 validation, FUSE reduction, integration and final authority.
 
@@ -71,7 +100,9 @@ config/nono/                         pinned provider-specific Worker Cell polici
 src/deepseek-worker-skills/          cell-staged support skills, separate from the public skill
 ```
 
-## Current Orch Worker flow
+<a id="current-orch-worker-flow"></a>
+
+## Current Scalens Worker flow
 
 The anchor name `current-orch-worker-flow` is kept for existing links.
 
@@ -128,6 +159,10 @@ The anchor name `current-orch-worker-flow` is kept for existing links.
    for a typed zero-byte/no-effect failure. The next attempt still needs a fresh
    selector call and Brief; the policy cannot launch, activate lessons, widen
    budget or replay partial/possibly effective work.
+   For a confirmed recurrence, Root additionally follows the canonical
+   [recurrence review](../plugins/scalens/skills/scalens/references/recurrence-review.md).
+   Closing accounting does not prove prevention. This is an orchestration
+   instruction, not an implemented runtime recurrence/admission guard.
 7. Failed jobs are recorded durably and stay recorded; the backlog is the view
    of the ones Root has not closed. `scalens opus failures --state-dir DIR`
    lists them and `scalens opus review-failure --state-dir DIR --job-id UUID
@@ -148,7 +183,7 @@ state/effect boundary, typed evidence validation, structural review/adjudication
 and deterministic Closure persistence. P00 is fully rust_native. Rust may invoke
 the external `git` CLI for the final local commit, but no external script owns a
 P00 stage. Product Alignment, model dispatch, Worker/Critic execution, repair
-and Root adjudication remain current-Orch responsibilities outside the command.
+and Root adjudication remain current Scalens responsibilities outside the command.
 
 Before recording a delivery intent or creating Git objects or refs, P00
 `finalize` requires the accepted artifact manifest's `baseline_commit` to equal
@@ -158,11 +193,15 @@ Closure accept full lowercase SHA-1 or SHA-256 Git object IDs; baseline, commit
 and tree must use the same format within a receipt. Evidence digests remain
 SHA-256 independently of the repository's Git object format.
 
-Use `scalens learning settle` for prepared work; use
-`scalens brief validate-attempt` for the lower-level receipt check. Every actor
-must have actual `ponytail` and `orch-worker`
-skill calls plus its task-specific skills in the durable log; a model's
-`skills_invoked` prose alone is not evidence. Current registry `active` means
+Use `scalens learning settle` for prepared work. It derives required skill IDs
+from the validated compiler's frozen `stable_prefix.skills`, never the actor's
+self-declared role. Implementation settlement still requires assigned Ponytail;
+unrelated prose may bind only its assigned Worker skill. Every assigned skill
+must have actual durable-log evidence; a model's `skills_invoked` prose alone
+is not evidence. Standalone `scalens brief validate-attempt` preserves the legacy
+Ponytail+Worker check, so it is not the prose recovery path. Missing required
+event fields return typed errors before journal writes; corrected replay keeps
+the existing idempotence contract. Current registry `active` means
 only selection-eligible bounded Candidate Lesson trial under single-user
 host/skill authority, not H1 Active Policy.
 
@@ -180,7 +219,7 @@ being accepted or run a program during inspection.
 Trusted Git operations reject any effective local configuration defining
 `filter.<name>.clean`, `.smudge` or `.process`, including unused or empty
 settings. Use a repository without configured content filters for this path;
-Orch does not bypass them and silently commit transformed or untransformed
+Scalens does not bypass them and silently commit transformed or untransformed
 bytes. Conditional includes are checked too: snapshots first create an empty
 worktree with `--no-checkout`, then inspect that worktree's effective
 configuration before checkout. A filter enabled only for the destination
@@ -244,7 +283,7 @@ execution, read the Claude Code playbook. For a shared component edge or an
 ambiguous term, read the boundary and terminology reference. Load other
 references only when the change touches them.
 
-The internal Worker skill at `src/deepseek-worker-skills/orch-worker/SKILL.md`
+The internal Scalens Worker skill (stable binding ID `orch-worker`) at `src/deepseek-worker-skills/orch-worker/SKILL.md`
 is a bound input when assigned to a packet. Its hash is checked after execution,
 so that packet cannot also edit it. For skill maintenance, assign a separate
 immutable authoring skill or let the Worker propose bytes in an allowed output;
@@ -272,7 +311,7 @@ The last Root-run wave gate finished green with 390 Rust tests, Clippy, the
 release build, activation and 77 XML eval definitions. Treat that as the current
 baseline to compare against, never as a substitute for your own fresh run.
 
-`check.sh` validates Orch learning, guarded Critic corpus, Brief, Luna,
+`check.sh` validates Scalens learning, guarded Critic corpus, Brief, Luna,
 OpenCode-receipt, P00 checkpoint/Git, identity and profile contracts; runs Rust
 fmt/test/clippy and release builds; validates skills, profiles and eval XML.
 It does not run a dependency vulnerability audit. Before tests, it runs
@@ -336,7 +375,7 @@ overlay digest exist, so cheap work currently lands on Luna; read-only research
 in an isolated cell is not production qualification. The retired `deepseek-v4-`
 generation is never its successor. The
 DSH connector requires a prepared directory under `~/.dsh/worker-cells/`, pinned
-Harness/nono/RTK/patch identities, cell-local Ponytail and Orch Worker skills
+Harness/nono/RTK/patch identities, cell-local Ponytail and Scalens Worker skills
 and a passing per-dispatch preflight. Workers may not receive this repository
 as their writable cell.
 
@@ -413,7 +452,7 @@ Diagnose the local prerequisites with the built binary:
 
 ```bash
 apps/session-command-center-preview/target/release/scalens doctor
-apps/session-command-center-preview/target/release/scalens doctor --json --repository-root /path/to/orch
+apps/session-command-center-preview/target/release/scalens doctor --json --repository-root /path/to/scalens
 ```
 
 `scalens doctor [--json] [--repository-root DIR]` performs local inspections and

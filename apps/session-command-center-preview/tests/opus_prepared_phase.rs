@@ -310,6 +310,26 @@ fn valid_binding() -> Value {
     binding_with(compiled_skills(), json!([WRITABLE_PATH]))
 }
 
+#[test]
+fn understanding_exposes_future_write_scope_without_authorizing_current_writes() {
+    let root = temporary();
+    let request = phase_request(
+        "understanding",
+        prepared_value(root.path(), valid_binding(), None),
+    );
+    let prompt = request.prompt_binding();
+    assert!(
+        prompt.contains(&format!(
+            "Execution write scope after Root acceptance: {WRITABLE_PATH}"
+        )),
+        "the worker must be able to check the actual execution scope during understanding"
+    );
+    assert!(
+        prompt
+            .contains("No report files, source writes or shell tools are authorized in this phase")
+    );
+}
+
 /// A single-entry binding used only for path and digest shape checks.
 fn binding(sha256: &str, relative_path: &str) -> Value {
     binding_with(
@@ -939,6 +959,9 @@ fn bound_skill_paths_are_denied_for_writes() {
         git_common_dir: Some("/source/repository/.git".to_owned()),
         heavy_execution: false,
         protected_paths: vec![skill.to_owned()],
+        prepared_writable_paths: None,
+        execution_policy: None,
+        read_denied_paths: Vec::new(),
     };
     let settings = build_claude_settings(&request);
     let contains = |value: &Value, needle: &str| {
@@ -1341,4 +1364,54 @@ fn harness_release_and_compiled_brief_bind_the_turn() {
             .starts_with("CORRECTION TURN")
     );
     assert!(request.prompt_binding().contains(SKILL_PATH));
+}
+
+#[test]
+fn phase_authority_is_response_only_during_understanding_and_literal_during_execution() {
+    let root = temporary();
+    let prepared = prepared_value(root.path(), valid_binding(), Some(ACCEPTED_DIGEST));
+    let understanding = phase_request(
+        "understanding",
+        prepared_value(root.path(), valid_binding(), None),
+    );
+    assert!(
+        understanding
+            .resolve_writable_paths(root.path())
+            .unwrap()
+            .is_empty()
+    );
+    assert!(understanding.prompt_binding().contains("response only"));
+    let mut execution = phase_request("execution", prepared);
+    execution.writable_paths = vec!["new/allowed.rs".into()];
+    assert_eq!(
+        execution.resolve_writable_paths(root.path()).unwrap(),
+        vec![
+            root.path()
+                .canonicalize()
+                .unwrap()
+                .join("new/allowed.rs")
+                .display()
+                .to_string()
+        ]
+    );
+    for path in [
+        "../outside",
+        "new/*",
+        "new//wide",
+        "new/./wide",
+        "new/evil)rule",
+    ] {
+        execution.writable_paths = vec![path.into()];
+        assert!(
+            execution.resolve_writable_paths(root.path()).is_err(),
+            "unsafe grant {path}"
+        );
+    }
+    std::os::unix::fs::symlink(root.path(), root.path().join("redirect")).unwrap();
+    execution.writable_paths = vec!["redirect/report.md".into()];
+    assert!(execution.resolve_writable_paths(root.path()).is_err());
+    fs::create_dir(root.path().join("nested")).unwrap();
+    std::os::unix::fs::symlink(root.path(), root.path().join("nested/link")).unwrap();
+    execution.writable_paths = vec!["nested".into()];
+    assert!(execution.resolve_writable_paths(root.path()).is_err());
 }

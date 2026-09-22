@@ -23,6 +23,33 @@ use session_command_center_preview::opus::policy::{
 
 static CLAUDE_ENV_LOCK: OnceLock<Mutex<()>> = OnceLock::new();
 
+#[test]
+fn ambiguous_deny_paths_refuse_before_any_provider_or_preflight() {
+    let _lock = claude_environment_lock();
+    let dir = tempfile::tempdir().unwrap();
+    let missing = dir.path().join("no-provider-executable");
+    let _env = ScopedEnvironment::new(&[("OPUS_BRIDGE_CLAUDE_PATH", &missing)]);
+    for path in [
+        "/tmp/pro[j]ect",
+        "/tmp/project(old)",
+        "/tmp/pro*ject",
+        "/tmp/pro\nject",
+    ] {
+        for protected in [false, true] {
+            let request = request(|r| {
+                r.filesystem_access = FilesystemAccess::IsolatedWorktree;
+                if protected {
+                    r.protected_paths = vec![path.into()];
+                } else {
+                    r.source_root = Some(path.into());
+                }
+            });
+            let error = call_claude(&request, None).expect_err("policy path must refuse");
+            assert_eq!(error.code, "claude_permission_path_unrepresentable");
+        }
+    }
+}
+
 struct ScopedEnvironment {
     previous: Vec<(String, Option<OsString>)>,
 }
@@ -209,6 +236,9 @@ fn request(overrides: impl FnOnce(&mut ClaudeRequest)) -> ClaudeRequest {
         git_common_dir: Some("/source/repository/.git".to_owned()),
         heavy_execution: false,
         protected_paths: Vec::new(),
+        prepared_writable_paths: None,
+        execution_policy: None,
+        read_denied_paths: Vec::new(),
     };
     overrides(&mut request);
     request
@@ -750,6 +780,43 @@ fn model_specific_usage_is_included_in_reserve_guard() {
 }
 
 #[test]
+fn client_share_breakdown_is_not_a_subscription_quota_window() {
+    // Shape observed from the authenticated usage endpoint on 2026-09-20:
+    // 100% Claude Code is the share of usage, not 100% of the quota consumed.
+    let mut payload = usage_payload(json!({
+        "five_hour": {"utilization": 0, "resets_at": null},
+        "seven_day": {"utilization": 51, "resets_at": "week"},
+        "seven_day_opus": null,
+        "seven_day_breakdown": {
+            "as_of": "2026-09-20T14:11:36Z",
+            "window_started_at": "2026-09-14T13:59:59Z",
+            "rows": [
+                {"key": "claude_code", "display_name": "Claude Code", "percent": 100},
+                {"key": "chat", "display_name": "Chats", "percent": 0},
+                {"key": "cowork", "display_name": "Cowork", "percent": 0},
+                {"key": "other", "display_name": "Other", "percent": 0}
+            ]
+        }
+    }));
+    let usage = parse_subscription_usage(&payload, "max", "now").unwrap();
+    assert_eq!(usage.maximum_relevant_utilization, 51.0);
+    assert!(assert_quota_available(&usage, false).is_ok());
+
+    // Excluding this one descriptive field must not hide real model limits.
+    payload["seven_day_fable"] = json!({"utilization": 96, "resets_at": null});
+    let usage = parse_subscription_usage(&payload, "max", "now").unwrap();
+    assert_eq!(usage.maximum_relevant_utilization, 96.0);
+    assert!(assert_quota_available(&usage, false).is_err());
+    payload["seven_day_fable"]["utilization"] = json!("unknown");
+    assert_eq!(
+        parse_subscription_usage(&payload, "max", "now")
+            .unwrap_err()
+            .code,
+        "subscription_usage_unknown"
+    );
+}
+
+#[test]
 fn native_temp_budget_rejects_an_in_cell_scratch_and_accepts_a_short_home() {
     // The consumer, not the variable: Claude Code 2.1.266 measures the temp
     // root it was handed joined with claude-<uid>, and quietly substitutes the
@@ -1052,4 +1119,64 @@ fn permission_denial_preserves_observed_cost_without_returning_reasoning() {
         !rendered.contains("reasoning-secret"),
         "permission-denial response exposed provider reasoning"
     );
+}
+
+#[test]
+fn prepared_response_only_removes_every_mutating_tool_but_legacy_keeps_them() {
+    let legacy = request(|_| {});
+    let scoped = request(|r| r.prepared_writable_paths = Some(Vec::new()));
+    let tools = enabled_claude_tools(&scoped);
+    for name in ["Edit", "Write", "Bash"] {
+        assert!(enabled_claude_tools(&legacy).contains(&name.to_owned()));
+        assert!(
+            !tools.contains(&name.to_owned()),
+            "response-only exposed {name}"
+        );
+    }
+    let args = build_claude_args(&scoped, Some(std::path::Path::new("/private-call-scratch")));
+    let advertised = &args[args.iter().position(|a| a == "--tools").unwrap() + 1];
+    assert!(
+        !advertised
+            .split(',')
+            .any(|t| ["Edit", "Write", "Bash"].contains(&t))
+    );
+    let settings: serde_json::Value =
+        serde_json::from_str(&args[args.iter().position(|a| a == "--settings").unwrap() + 1])
+            .unwrap();
+    assert!(
+        settings["sandbox"]["filesystem"]["denyWrite"]
+            .as_array()
+            .unwrap()
+            .contains(&json!("/bridge/worktree")),
+        "native implicit cwd grant needs an explicit sandbox deny"
+    );
+    assert_eq!(
+        settings["sandbox"]["filesystem"]["allowWrite"],
+        json!(["/private-call-scratch"])
+    );
+}
+
+#[test]
+fn prepared_edits_are_scoped_and_bash_cannot_write_the_source_even_via_implicit_cwd() {
+    let bounded = request(|r| {
+        r.prepared_writable_paths = Some(vec!["/bridge/worktree/src/allowed.rs".into()])
+    });
+    let settings = build_claude_settings(&bounded);
+    let allow = settings["permissions"]["allow"].as_array().unwrap();
+    assert!(allow.contains(&json!("Edit(//bridge/worktree/src/allowed.rs)")));
+    assert!(!allow.contains(&json!("Edit(//bridge/worktree/**)")));
+    assert!(
+        settings["sandbox"]["filesystem"]["denyWrite"]
+            .as_array()
+            .unwrap()
+            .contains(&json!("/bridge/worktree"))
+    );
+    assert!(
+        !settings["permissions"]["deny"]
+            .as_array()
+            .unwrap()
+            .contains(&json!("Edit(//bridge/worktree/**)")),
+        "source-only Bash deny must not cancel explicitly granted Edit"
+    );
+    assert!(enabled_claude_tools(&bounded).contains(&"Bash".to_owned()));
 }

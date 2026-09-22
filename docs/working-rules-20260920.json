@@ -1,0 +1,194 @@
+{
+  "schema_version": 1,
+  "version": "20260920.5",
+  "authority": "Explicit user request: use observations as working rules before next wave, and deliberately retest them.",
+  "status": "active_working_defaults",
+  "scope": "Current Scalens supervised response-only pilots; domain rules only in named project.",
+  "rules": [
+    {
+      "id": "source-access",
+      "version": 2,
+      "instruction": "Supply actual sources, public reexports/helpers and existing tests of the targeted behavior before assigning novel tests. Check declared files with pilot-prepare; it proves bytes/readability, not semantic completeness. Missing facts require a named request; do not claim absence of coverage without its suite.",
+      "evidence_ids": [
+        "tenpods-20260920-p08-v2-coverage-gap",
+        "tenpods-20260920-p02-contract-draft"
+      ],
+      "retest": "On relevant model/harness/contract change or observed counterexample; freeze one changed variable and expected outcome before trial. No security/billing/permission or financial invariant bypass."
+    },
+    {
+      "id": "current-mcp",
+      "version": 1,
+      "instruction": "Use fresh installed Scalens MCP for guarded Opus calls; never retry the known stale desktop process or weaken billing/quota guards.",
+      "evidence_ids": [
+        "fivepods-20260920-stale-mcp",
+        "incident-20260920-quota-breakdown"
+      ],
+      "retest": "On relevant model/harness/contract change or observed counterexample; freeze one changed variable and expected outcome before trial. No security/billing/permission or financial invariant bypass."
+    },
+    {
+      "id": "serial-admission",
+      "version": 1,
+      "instruction": "Serialize durable admission, keep request_key on busy/timeout, retrieve existing jobs; execution may remain parallel.",
+      "evidence_ids": [
+        "fivepods-20260920-admission-lock"
+      ],
+      "retest": "On relevant model/harness/contract change or observed counterexample; freeze one changed variable and expected outcome before trial. No security/billing/permission or financial invariant bypass."
+    },
+    {
+      "id": "credential",
+      "version": 1,
+      "instruction": "Check credential independently before a new paid wave; after401 require a changed, rechecked credential before retry. Never expose secrets.",
+      "evidence_ids": [
+        "next-20260920-flash-auth-a03-registry-state-fixtures"
+      ],
+      "retest": "On relevant model/harness/contract change or observed counterexample; freeze one changed variable and expected outcome before trial. No security/billing/permission or financial invariant bypass."
+    },
+    {
+      "id": "small-artifact",
+      "version": 1,
+      "instruction": "One small deliverable or at most two cases per initial Flash task; shared reasoning/output cap is separate from final bytes. After max-tokens change scope or cap.",
+      "evidence_ids": [
+        "fivepods-20260920-flash-batch-preflight-5",
+        "wave-20260920-card-precheck-max"
+      ],
+      "retest": "On relevant model/harness/contract change or observed counterexample; freeze one changed variable and expected outcome before trial. No security/billing/permission or financial invariant bypass."
+    },
+    {
+      "id": "exact-contract",
+      "version": 2,
+      "instruction": "Give setter and worker the same validated full fixture, exact enums/lexical rules and helper contracts. If a schema lacks a status, name the open decision; do not invent it.",
+      "evidence_ids": [
+        "rules-20260920-card-format",
+        "rules-20260920-coordinator-source-gap"
+      ],
+      "retest": "On relevant model/harness/contract change or observed counterexample; freeze one changed variable and expected outcome before trial. No security/billing/permission or financial invariant bypass."
+    },
+    {
+      "id": "review-evidence",
+      "version": 2,
+      "instruction": "Supply full relevant contract functions plus referenced constants, final prompt/settings and finish reason. Missing source is uncertainty, never proof of an absent feature.",
+      "evidence_ids": [
+        "rules-20260920-peer-source-gap",
+        "incident-20260920-review-missing-diff"
+      ],
+      "retest": "On relevant model/harness/contract change or observed counterexample; freeze one changed variable and expected outcome before trial. No security/billing/permission or financial invariant bypass."
+    },
+    {
+      "id": "acceptance",
+      "version": 1,
+      "instruction": "Provider completion is not accepted work. Run independent API/CLI consumer checks; verify oracle against existing behavior. Keep failed attempts.",
+      "evidence_ids": [
+        "fivepods-20260920-root-oracle-exit",
+        "wave-20260920-capsule-implementation"
+      ],
+      "retest": "On relevant model/harness/contract change or observed counterexample; freeze one changed variable and expected outcome before trial. No security/billing/permission or financial invariant bypass."
+    },
+    {
+      "id": "record-facts",
+      "version": 1,
+      "instruction": "Use exact closed status/cause enums; integer wall_ms; real UTC once then immutable replay; source-qualified identity; unknown stays unknown.",
+      "evidence_ids": [
+        "fivepods-20260920-event-duration-type",
+        "incident-20260920-observation-time-literal",
+        "fivepods-20260920-correction-result-receipt-ingestion"
+      ],
+      "retest": "On relevant model/harness/contract change or observed counterexample; freeze one changed variable and expected outcome before trial. No security/billing/permission or financial invariant bypass."
+    },
+    {
+      "id": "runner",
+      "version": 2,
+      "instruction": "Validate inputs and unique IDs before dispatch. Bind each thread task. Use absolute state-root, git -C actual repo and rg-discovered paths; do not blame checker errors on workers.",
+      "evidence_ids": [
+        "rules-20260920-oracle-absolute-path",
+        "rules-20260920-root-tooling",
+        "incident-20260920-parallel-task-capture"
+      ],
+      "retest": "On relevant model/harness/contract change or observed counterexample; freeze one changed variable and expected outcome before trial. No security/billing/permission or financial invariant bypass."
+    },
+    {
+      "id": "attribution",
+      "version": 2,
+      "instruction": "Read each setter/executor/reviewer model and effective effort from its receipt. Opus high is a lower bound, not exact. Never hardcode observed effort or double-count metadata corrections.",
+      "evidence_ids": [
+        "incident-20260920-opus-effort-resolution",
+        "rules-20260920-canary-budget-high-actors-corrected"
+      ],
+      "retest": "On relevant model/harness/contract change or observed counterexample; freeze one changed variable and expected outcome before trial. No security/billing/permission or financial invariant bypass."
+    },
+    {
+      "id": "partner",
+      "version": 1,
+      "instruction": "Partner registry: preserve aggregate revision and persisted intent; distinguish known conflict from unknown native outcome; same-path idempotent create/resolve may be valid.",
+      "evidence_ids": [
+        "fivepods-20260920-review-result-partner-registry"
+      ],
+      "retest": "On relevant model/harness/contract change or observed counterexample; freeze one changed variable and expected outcome before trial. No security/billing/permission or financial invariant bypass."
+    },
+    {
+      "id": "shifter",
+      "version": 1,
+      "instruction": "Delivery markers differ from financial processing; canonical financial dedup is not consumer idempotency. Concurrent intake needs independent expected deltas; checkpoint alone does not prove causality.",
+      "evidence_ids": [
+        "fivepods-20260920-review-result-shifter-outbox"
+      ],
+      "retest": "On relevant model/harness/contract change or observed counterexample; freeze one changed variable and expected outcome before trial. No security/billing/permission or financial invariant bypass."
+    },
+    {
+      "id": "explain",
+      "version": 1,
+      "instruction": "Use product language for user decisions; Jev confidence is not calibrated worker success. A rendered verified edge represents its exact tested configuration, not universal correctness.",
+      "evidence_ids": [
+        "incident-20260920-opus-language",
+        "next-20260920-jev-live"
+      ],
+      "retest": "On relevant model/harness/contract change or observed counterexample; freeze one changed variable and expected outcome before trial. No security/billing/permission or financial invariant bypass."
+    },
+    {
+      "id": "oracle-scope",
+      "version": 1,
+      "instruction": "Require error class only where the contract freezes it; do not invent exact error text/order. Verify the actual public consumer.",
+      "evidence_ids": [
+        "fivepods-20260920-flash-batch-preflight-3"
+      ],
+      "retest": "On relevant model/harness/contract change or observed counterexample; freeze one changed variable and expected outcome before trial. No security/billing/permission or financial invariant bypass."
+    },
+    {
+      "id": "fixture-identity",
+      "version": 1,
+      "instruction": "Use synthetic identities for changed synthetic records. Keep actual immutable observations intact; deliberate replay-conflict tests are explicitly scoped.",
+      "evidence_ids": [
+        "fivepods-20260920-flash-experience-selection-2"
+      ],
+      "retest": "On relevant model/harness/contract change or observed counterexample; freeze one changed variable and expected outcome before trial. No security/billing/permission or financial invariant bypass."
+    },
+    {
+      "id": "thresholds",
+      "version": 1,
+      "instruction": "A numeric workflow threshold must cite its source or be marked as a chosen revisable experiment parameter, never an inferred product guarantee.",
+      "evidence_ids": [
+        "wave-20260920-t-doc-guide"
+      ],
+      "retest": "On relevant model/harness/contract change or observed counterexample; freeze one changed variable and expected outcome before trial. No security/billing/permission or financial invariant bypass."
+    },
+    {
+      "id": "canonical-local-roots",
+      "retest": "Recheck on changed harness/environment or counterexample with one named change; never bypass guards.",
+      "version": 1,
+      "instruction": "Canonicalize host-owned temporary repo/state roots before local checks on macOS (File.realpath or equivalent); /var may alias /private/var. Preserve the runtime symlink refusal. Root fixture mistakes are separate from worker defects.",
+      "evidence_ids": [
+        "tenpods-20260920-root-canonical-temp-repeat",
+        "tenpods-20260920-p01-execution"
+      ]
+    },
+    {
+      "id": "admission-cooldown",
+      "retest": "Recheck on changed harness/environment or counterexample with one named change; never bypass guards.",
+      "version": 1,
+      "instruction": "After usage-endpoint429 pause new admissions, retrieve active durable jobs, retain failed-before-model receipts. A successful status is not a reserved admission. This pilot controller spaces admissions >=180 seconds experimentally; if429 recurs, stop retries pending changed availability rather than weakening guards.",
+      "evidence_ids": [
+        "tenpods-20260920-p03-admission-v2-429",
+        "tenpods-20260920-p06-admission-v3-429"
+      ]
+    }
+  ]
+}

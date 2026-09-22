@@ -1,0 +1,135 @@
+{
+  "plan_id": "trialplan-20260920-capsule-v1",
+  "project": "scalens",
+  "task_family": "experience-storage",
+  "question": "Даёт ли наличие advisory capsule в brief измеримое преимущество на следующем сопоставимом задании по сравнению с brief без capsule, если всё остальное зафиксировано?",
+  "manipulated_variable": "Одна переменная: присутствие или отсутствие advisory capsule как отдельного блока в brief.",
+  "held_constant": [
+    "Одинаковые новая задача, исходник и критерии приёмки.",
+    "Новые независимые сессии; одинаковые requested model/effort, harness и версия.",
+    "Общий output cap включая reasoning:16384 в двух вариантах.",
+    "Deadline1200s: предел исполнения, не критерий корректности.",
+    "Все инструкции кроме капсулы одинаковы.",
+    "Один frozen history/request snapshot; raw history не подменяет капсулу.",
+    "Одинаковая проверка; по возможности скрыть вариант от проверяющего."
+  ],
+  "arms": [
+    {
+      "arm": "no_capsule",
+      "brief_contains": "Исходный brief без advisory capsule; остальные блоки и инструкции идентичны."
+    },
+    {
+      "arm": "with_capsule",
+      "brief_contains": "Тот же исходный brief плюс одна advisory capsule, выбранная Root до вызова; capsule не меняет routing и не активирует уроки."
+    }
+  ],
+  "predictions": [
+    "Если capsule полезна, доля записей с outcome.status=accepted в руке with_capsule будет выше, чем в no_capsule, при одинаковом дедлайне.",
+    "Если capsule полезна, reviewer edit count в руке with_capsule будет ниже, чем в no_capsule, без изменения задачи.",
+    "Если capsule бесполезна или вредна, различие по accepted и reviewer edit count исчезнет или изменится в обратную сторону.",
+    "Capsule не должна увеличивать wall_ms настолько, чтобы вызывать остановку по дедлайну чаще, чем в no_capsule."
+  ],
+  "measurements": [
+    "outcome.status: accepted, revised, failed, abandoned; учитывать все запуски.",
+    "outcome.cause каждой записи как предварительная атрибуция, включая environment при остановке контроллером.",
+    "outcome.summary: какие правки Root перечислены; reviewer edit count считается отдельно.",
+    "cost.wall_ms каждой записи как wall time.",
+    "cost.estimated_usd и cost.reported_usd читаются по одной записи; null не подставляется нулём и не суммируется поверх null.",
+    "cost.root_review_ms, если заполнен; null остаётся null.",
+    "prediction и intervention каждой записи: был ли прогноз записан до вызова.",
+    "evidence_refs и tags каждой записи для проверки, что capsule и результат не подменены.",
+    "reviewer edit count: число правок Root в артефакте после вызова, наблюдаемое вручную и записываемое в outcome.summary или отдельным счётчиком вне денежных полей.",
+    "Дедлайн-остановка фиксируется как abandoned/environment и не считается correctness verdict."
+  ],
+  "stopping_rules": [
+    "Не более4 запущенных попыток, максимум2 на вариант; ошибки тоже расходуют предел.",
+    "Deadline1200s; остановка без артефакта — abandoned/environment, без вердикта корректности.",
+    "При изменении исходника, критериев или условий остановить сравнение и сохранить причины.",
+    "При превышении утверждённого общего бюджета новые вызовы не запускать."
+  ],
+  "confounds_to_avoid": [
+    "Не менять effort и дедлайн вместе: это уже цензурировало прошлое сравнение max/high.",
+    "Не смешивать деньги API, оценку по прайсу и подписочный лимит.",
+    "Не считать неизвестную стоимость нулём и не делать SUM по записям с null cost.",
+    "Не фильтровать failed и abandoned попытки при подведении итогов.",
+    "Не заявлять межмодельное превосходство и не выводить сопоставимость из unknown identity.",
+    "Не менять capsule, acceptance criteria или порядок reviewers внутри одной пары.",
+    "Не включать автоактивацию уроков, routing change или скрытое влияние на PreparedDelegation.",
+    "Requested identity можно выбрать для новой попытки; unknown observed не подменять requested."
+  ],
+  "record_stub": {
+    "schema_version": 1,
+    "experience_id": "PLACEHOLDER_experience_id",
+    "recorded_at": "PLACEHOLDER_recorded_at_ISO8601",
+    "project": "scalens",
+    "task_family": "experience-storage",
+    "task_contract_digest": "PLACEHOLDER_sha256_task_contract",
+    "brief_digest": "PLACEHOLDER_sha256_brief",
+    "direction": {
+      "setters": [
+        {
+          "role": "set_brief",
+          "manufacturer": "unknown",
+          "provider": "unknown",
+          "model_requested": "unknown",
+          "model_observed": "unknown",
+          "effort_requested": "unknown",
+          "effort_observed": "unknown",
+          "harness": "unknown",
+          "harness_version": "unknown"
+        }
+      ],
+      "executor": {
+        "role": "PLACEHOLDER_executor_role",
+        "manufacturer": "unknown",
+        "provider": "unknown",
+        "model_requested": "unknown",
+        "model_observed": "unknown",
+        "effort_requested": "unknown",
+        "effort_observed": "unknown",
+        "harness": "unknown",
+        "harness_version": "unknown"
+      },
+      "reviewers": [
+        {
+          "role": "accept",
+          "manufacturer": "unknown",
+          "provider": "unknown",
+          "model_requested": "unknown",
+          "model_observed": "unknown",
+          "effort_requested": "unknown",
+          "effort_observed": "unknown",
+          "harness": "unknown",
+          "harness_version": "unknown"
+        }
+      ]
+    },
+    "prior_experience_id": null,
+    "intervention": "PLACEHOLDER_intervention_description",
+    "prediction": "PLACEHOLDER_prediction_written_before_run",
+    "outcome": {
+      "status": "PLACEHOLDER_accepted_revised_failed_or_abandoned",
+      "cause": "PLACEHOLDER_cause_or_unknown",
+      "summary": "PLACEHOLDER_observed_summary_and_reviewer_edits"
+    },
+    "cost": {
+      "reported_usd": null,
+      "estimated_usd": null,
+      "wall_ms": null,
+      "root_review_ms": null
+    },
+    "evidence_refs": [
+      "PLACEHOLDER_evidence_ref"
+    ],
+    "tags": [
+      "PLACEHOLDER_tag",
+      "advisory-capsule",
+      "trial-plan"
+    ]
+  },
+  "what_would_falsify": [
+    "Отсутствие различия по outcome.status и reviewer edit count между руками при сопоставимых условиях ослабляет утверждение о пользе capsule.",
+    "Рука with_capsule чаще останавливается по дедлайну без artifact, чем no_capsule.",
+    "Рука with_capsule даёт больше правок Root, чем no_capsule, при одинаковой задаче."
+  ]
+}

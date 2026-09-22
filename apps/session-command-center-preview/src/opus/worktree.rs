@@ -108,6 +108,49 @@ pub fn create_isolated_worktree(
     state_dir: &Path,
     workspace_id: &str,
 ) -> Result<IsolatedWorktree, BridgeError> {
+    create_worktree(source_candidate, state_dir, workspace_id, None)
+}
+
+/// Create an isolated worktree whose copied source must be the prepared epoch.
+///
+/// A source that is stable during copying can still be the wrong epoch, for
+/// example when the primary checkout changed after the prepared epoch was
+/// admitted. The epoch observed before copying and the epoch of the actual
+/// copy must both equal `source_epoch`; otherwise nothing is retained and the
+/// typed stale-source refusal names both epochs.
+pub fn create_pinned_isolated_worktree(
+    source_candidate: &Path,
+    state_dir: &Path,
+    workspace_id: &str,
+    source_epoch: &str,
+) -> Result<IsolatedWorktree, BridgeError> {
+    create_worktree(
+        source_candidate,
+        state_dir,
+        workspace_id,
+        Some(source_epoch),
+    )
+}
+
+fn stale_source_epoch(expected: &str, actual: &str) -> BridgeError {
+    BridgeError::with_detail_values(
+        "phase_source_epoch_mismatch",
+        "The source checkout is not the source epoch this delegation was prepared for.",
+        "Prepare the delegation against the current source epoch, or restore the prepared epoch before the first snapshot. Nothing was sent to the model.",
+        [
+            ("field", json!("source_epoch")),
+            ("expected", json!(expected)),
+            ("actual", json!(actual)),
+        ],
+    )
+}
+
+fn create_worktree(
+    source_candidate: &Path,
+    state_dir: &Path,
+    workspace_id: &str,
+    pinned_epoch: Option<&str>,
+) -> Result<IsolatedWorktree, BridgeError> {
     assert_safe_workspace_id(workspace_id)?;
     let source_cwd = canonicalize_path(source_candidate, "source working directory")?;
     let root_result = git_run(
@@ -165,6 +208,11 @@ pub fn create_isolated_worktree(
     }
 
     let source_epoch_before = capture_git_source_epoch(&source_root)?;
+    if let Some(expected) = pinned_epoch
+        && expected != source_epoch_before
+    {
+        return Err(stale_source_epoch(expected, &source_epoch_before));
+    }
     let worktree_arg = worktree_path.to_string_lossy().into_owned();
     let mut created = false;
     let result = (|| {
@@ -236,6 +284,13 @@ pub fn create_isolated_worktree(
                 "Wait for concurrent edits to stop, then retry the delegation.",
             ));
         }
+        // The epoch the snapshot actually copied is the prepared one, not
+        // merely a stable one.
+        if let Some(expected) = pinned_epoch
+            && snapshot_epoch != expected
+        {
+            return Err(stale_source_epoch(expected, &snapshot_epoch));
+        }
 
         git_run(
             &["-C", worktree_path.to_string_lossy().as_ref(), "add", "-A"],
@@ -251,11 +306,11 @@ pub fn create_isolated_worktree(
                 "--no-verify",
                 "--no-gpg-sign",
                 "-m",
-                "Temporary baseline for Sol Opus delegation",
+                "Temporary baseline for Scalens delegation",
             ],
             None,
             &[0],
-            &["user.name=Sol Opus Bridge", "user.email=local@invalid"],
+            &["user.name=Scalens Bridge", "user.email=local@invalid"],
         )?;
         let baseline_commit = git_text(&worktree_path, &["rev-parse", "HEAD"], None)?;
         let git_common_dir = git_text(
@@ -388,6 +443,88 @@ pub fn inspect_isolated_worktree(
     })
 }
 
+/// Prove the exact intended removal on explicit reconciliation. Absence of a
+/// directory alone is insufficient: the original Git owner must still attest
+/// its common directory and the worktree registration must also be absent.
+pub fn assert_finalization_removed(
+    owner: &super::profile::WorktreeCreatedEvent,
+    state_dir: &Path,
+) -> Result<(), BridgeError> {
+    let refused = || {
+        worktree_error(
+            "worktree_removal_unproven",
+            "The recorded worktree removal is not proven.",
+            "Preserve the finalization intent and inspect its exact filesystem and Git identity; never infer completion from a missing directory alone.",
+        )
+    };
+    let state = canonicalize_path(state_dir, "state directory")?;
+    let path = Path::new(&owner.path);
+    let parent = state.join("worktrees");
+    if path.parent() != Some(parent.as_path())
+        || canonicalize_path(&parent, "worktree parent")? != parent
+        || path
+            .file_name()
+            .and_then(|name| name.to_str())
+            .and_then(|name| uuid::Uuid::parse_str(name).ok())
+            .is_none()
+    {
+        return Err(refused());
+    }
+    match fs::symlink_metadata(path) {
+        Err(cause) if cause.kind() == std::io::ErrorKind::NotFound => {}
+        _ => return Err(refused()),
+    }
+    let common = canonicalize_path(
+        Path::new(&owner.git_common_dir),
+        "recorded Git common directory",
+    )?;
+    if common != Path::new(&owner.git_common_dir) {
+        return Err(refused());
+    }
+    let actual = git_text(
+        Path::new(&owner.source_root),
+        &["rev-parse", "--path-format=absolute", "--git-common-dir"],
+        None,
+    )?;
+    if Path::new(actual.trim()) != common {
+        return Err(refused());
+    }
+    git_raw(
+        &[
+            "--git-dir",
+            &owner.git_common_dir,
+            "cat-file",
+            "-e",
+            &format!("{}^{{commit}}", owner.baseline_commit),
+        ],
+        None,
+        None,
+        &[0],
+    )?;
+    let listed = git_raw(
+        &[
+            "--git-dir",
+            &owner.git_common_dir,
+            "worktree",
+            "list",
+            "--porcelain",
+            "-z",
+        ],
+        None,
+        None,
+        &[0],
+    )?;
+    let paths = listed
+        .stdout
+        .split(|byte| *byte == 0)
+        .filter_map(|field| field.strip_prefix(b"worktree "))
+        .collect::<Vec<_>>();
+    if paths.is_empty() || paths.contains(&path.as_os_str().as_encoded_bytes()) {
+        return Err(refused());
+    }
+    Ok(())
+}
+
 /// Verify the reviewed fingerprint and remove an isolated worktree.
 pub fn remove_isolated_worktree(
     worktree_path: &Path,
@@ -400,7 +537,7 @@ pub fn remove_isolated_worktree(
     if snapshot.diff_sha256 != expected_diff_sha256 {
         return Err(BridgeError::with_detail_values(
             "worktree_diff_changed",
-            "The worktree changed after Sol reviewed it; the supplied diff fingerprint no longer matches.",
+            "The worktree changed after Root reviewed it; the supplied diff fingerprint no longer matches.",
             "Review the current diff and call finalize_opus_worktree with the new SHA-256.",
             [
                 ("expected_diff_sha256", json!(expected_diff_sha256)),
@@ -427,12 +564,8 @@ pub fn remove_isolated_worktree(
         None,
         &[0],
     )?;
-    git_raw(
-        &["--git-dir", common_dir.trim(), "worktree", "prune"],
-        None,
-        None,
-        &[0],
-    )?;
+    // `worktree remove` removes this registration itself. A global prune here
+    // would also discard unrelated missing worktrees without their review.
     Ok(snapshot)
 }
 

@@ -130,10 +130,11 @@ project/session view → user intent → plain-language recognized Product Align
 нормативный H1 `WorkPacket` ниже. Его provider-neutral
 Rust-команда `orch learning prepare` вызывает namespaced selector, добавляет только
 выбранные Candidate Lessons, компилирует Brief и создаёт
-`LessonSelectionReceipt` + `PreparedDelegation`. Selector v2 выбирает все
-применимые lessons при количестве до трёх. Четыре и более возвращают
-`PreparationBlocked`/exit 3 без Brief и AttemptReceipt; silent `cap` exclusion
-запрещён. Digests связывают весь selection receipt, resolved input, actual
+`LessonSelectionReceipt` + `PreparedDelegation`. Текущий selector schema 3 учитывает все
+применимые lessons в coverage. Больше трёх `instruction_required` или 4096
+canonical JSON bytes их массива возвращают `PreparationBlocked`/exit 3 без
+Brief и AttemptReceipt; `machine_covered` не расходуют этот бюджет,
+silent `cap` exclusion запрещён. Digests связывают весь selection receipt, resolved input, actual
 staged `SKILL.md` bytes, exact route/manifest и принятый UnderstandingReceipt
 для execution. Optional
 `boundary_contracts` передают только stable contract ID, relation, evidence

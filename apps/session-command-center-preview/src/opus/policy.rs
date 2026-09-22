@@ -5,12 +5,15 @@
 //! before it starts Claude Code, and tests can exercise the safety rules
 //! without spending a provider call.
 
+use std::collections::BTreeSet;
 use std::fmt;
+use std::path::Path;
 use std::str::FromStr;
 use std::sync::OnceLock;
 
 use regex::Regex;
 use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
 
 use super::error::BridgeError;
 
@@ -297,6 +300,252 @@ impl FromStr for FilesystemAccess {
     }
 }
 
+/// A bound tool policy for prepared execution (`scalens.workplace.v1`).
+///
+/// Absent means the historical tool policy. `edit_only_v1` offers native
+/// Read/Glob/Grep and, only for nonempty prepared writes, Edit/Write.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Hash, Serialize, Deserialize)]
+pub enum ExecutionPolicy {
+    #[serde(rename = "edit_only_v1")]
+    EditOnlyV1,
+}
+
+impl ExecutionPolicy {
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::EditOnlyV1 => "edit_only_v1",
+        }
+    }
+}
+
+impl fmt::Display for ExecutionPolicy {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(self.as_str())
+    }
+}
+
+impl FromStr for ExecutionPolicy {
+    type Err = BridgeError;
+
+    fn from_str(value: &str) -> Result<Self, Self::Err> {
+        match value {
+            "edit_only_v1" => Ok(Self::EditOnlyV1),
+            _ => Err(BridgeError::new(
+                "invalid_execution_policy",
+                format!("Unsupported execution policy: {value}."),
+                "Use edit_only_v1 or omit execution_policy for the historical policy.",
+            )),
+        }
+    }
+}
+
+/// Native tools a workplace may require, in the order they are offered.
+pub const WORKPLACE_TOOLS: &[&str] = &["Read", "Glob", "Grep", "Edit", "Write"];
+const MAX_REQUIRED_FILES: usize = 64;
+const MAX_REQUIRED_TOOLS: usize = 5;
+const MAX_CARGO_MANIFESTS: usize = 8;
+const MAX_PROTECTED_READ_PATHS: usize = 64;
+const MAX_WORKPLACE_PATH_BYTES: usize = 400;
+const WORKPLACE_FIELDS: &[&str] = &[
+    "schema_version",
+    "working_directory",
+    "required_files",
+    "required_tools",
+    "cargo_manifests",
+    "protected_read_paths",
+    "check_owner",
+];
+
+/// The declared mechanical workplace of one prepared delegation.
+///
+/// Parsing is pure: it proves the specification is well formed and free of
+/// contradictions. Whether the actual snapshot satisfies it is decided by
+/// `opus::workplace` before each model call. Checks are always Root's.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct WorkplaceSpec {
+    /// Repository-relative, `.` for the snapshot root.
+    pub working_directory: String,
+    pub required_files: Vec<String>,
+    pub required_tools: Vec<String>,
+    pub cargo_manifests: Vec<String>,
+    pub protected_read_paths: Vec<String>,
+}
+
+impl WorkplaceSpec {
+    /// Strictly parse `execution_binding.workplace`.
+    ///
+    /// A required file, write grant or bound skill that overlaps a protected
+    /// read path is contradictory: the worker could not read or write it.
+    pub fn parse(
+        value: &Value,
+        writable_paths: &[String],
+        skill_paths: &[String],
+    ) -> Result<Self, String> {
+        let map = value.as_object().ok_or("must be an object")?;
+        let actual = map.keys().map(String::as_str).collect::<BTreeSet<_>>();
+        if actual != WORKPLACE_FIELDS.iter().copied().collect::<BTreeSet<_>>() {
+            return Err(format!(
+                "must have exactly the fields {}",
+                WORKPLACE_FIELDS.join(", ")
+            ));
+        }
+        if map["schema_version"].as_u64() != Some(1) {
+            return Err("schema_version must be the integer 1".to_owned());
+        }
+        if map["check_owner"].as_str() != Some("root") {
+            return Err("check_owner must be root".to_owned());
+        }
+        let working_directory = map["working_directory"]
+            .as_str()
+            .filter(|path| *path == "." || literal_relative_path(path))
+            .ok_or("working_directory must be . or a literal relative path")?
+            .to_owned();
+        let required_files =
+            path_list(&map["required_files"], "required_files", MAX_REQUIRED_FILES)?;
+        let required_tools =
+            unique_strings(&map["required_tools"], "required_tools", MAX_REQUIRED_TOOLS)?;
+        if let Some(tool) = required_tools
+            .iter()
+            .find(|tool| !WORKPLACE_TOOLS.contains(&tool.as_str()))
+        {
+            return Err(format!(
+                "required_tools has an unsupported tool {tool}; use {}",
+                WORKPLACE_TOOLS.join(", ")
+            ));
+        }
+        let cargo_manifests = path_list(
+            &map["cargo_manifests"],
+            "cargo_manifests",
+            MAX_CARGO_MANIFESTS,
+        )?;
+        if let Some(manifest) = cargo_manifests.iter().find(|manifest| {
+            Path::new(manifest)
+                .file_name()
+                .and_then(|name| name.to_str())
+                != Some("Cargo.toml")
+        }) {
+            return Err(format!(
+                "cargo_manifests entry {manifest} is not a Cargo.toml path"
+            ));
+        }
+        let protected_read_paths = path_list(
+            &map["protected_read_paths"],
+            "protected_read_paths",
+            MAX_PROTECTED_READ_PATHS,
+        )?;
+        for (label, paths) in [
+            ("required file", required_files.as_slice()),
+            ("write grant", writable_paths),
+            ("bound skill", skill_paths),
+        ] {
+            for path in paths {
+                if let Some(protected) = protected_read_paths
+                    .iter()
+                    .find(|protected| paths_overlap(path, protected))
+                {
+                    return Err(format!(
+                        "{label} {path} overlaps protected read path {protected}"
+                    ));
+                }
+            }
+        }
+        Ok(Self {
+            working_directory,
+            required_files,
+            required_tools,
+            cargo_manifests,
+            protected_read_paths,
+        })
+    }
+
+    /// The exact bound specification, for evidence.
+    pub fn to_json(&self) -> Value {
+        json!({
+            "schema_version": 1,
+            "working_directory": self.working_directory,
+            "required_files": self.required_files,
+            "required_tools": self.required_tools,
+            "cargo_manifests": self.cargo_manifests,
+            "protected_read_paths": self.protected_read_paths,
+            "check_owner": "root",
+        })
+    }
+}
+
+/// A literal repository-relative path: no traversal, absolute root, empty or
+/// `.` segment, control character or permission-pattern metacharacter.
+pub fn literal_relative_path(value: &str) -> bool {
+    !value.is_empty()
+        && value.len() <= MAX_WORKPLACE_PATH_BYTES
+        && !value
+            .chars()
+            .any(|c| c.is_control() || "*?[]{}()\\!".contains(c))
+        && value
+            .split('/')
+            .all(|part| !part.is_empty() && part != "." && part != "..")
+}
+
+/// Component-aware containment in either direction.
+fn paths_overlap(left: &str, right: &str) -> bool {
+    Path::new(left).starts_with(right) || Path::new(right).starts_with(left)
+}
+
+fn unique_strings(value: &Value, name: &str, max: usize) -> Result<Vec<String>, String> {
+    let items = value
+        .as_array()
+        .filter(|items| items.len() <= max)
+        .ok_or_else(|| format!("{name} must be a list of at most {max} entries"))?;
+    let mut result = Vec::with_capacity(items.len());
+    for item in items {
+        let item = item
+            .as_str()
+            .ok_or_else(|| format!("{name} entries must be strings"))?;
+        if result.iter().any(|existing| existing == item) {
+            return Err(format!("{name} has a duplicate entry {item}"));
+        }
+        result.push(item.to_owned());
+    }
+    Ok(result)
+}
+
+fn path_list(value: &Value, name: &str, max: usize) -> Result<Vec<String>, String> {
+    let paths = unique_strings(value, name, max)?;
+    if let Some(path) = paths.iter().find(|path| !literal_relative_path(path)) {
+        return Err(format!(
+            "{name} entry {path} is not a literal relative path"
+        ));
+    }
+    Ok(paths)
+}
+
+/// edit_only_v1 offers no execution, fanout or web tool, so a request that
+/// needs one is refused instead of silently losing a selected capability.
+pub fn admit_execution_policy(
+    policy: ExecutionPolicy,
+    workflow: ClaudeWorkflow,
+    fanout: FanoutMode,
+    web_enabled: bool,
+) -> Result<(), BridgeError> {
+    match policy {
+        ExecutionPolicy::EditOnlyV1
+            if workflow != ClaudeWorkflow::None || fanout != FanoutMode::None || web_enabled =>
+        {
+            Err(BridgeError::with_detail_values(
+                "execution_policy_incompatible",
+                "edit_only_v1 offers no workflow, fanout or web tool.",
+                "Send claude_workflow=none without fanout or public-web tags, or prepare the packet without edit_only_v1.",
+                [
+                    ("execution_policy", json!(policy.as_str())),
+                    ("claude_workflow", json!(workflow.as_str())),
+                    ("fanout", json!(fanout.as_str())),
+                    ("web_enabled", json!(web_enabled)),
+                ],
+            ))
+        }
+        ExecutionPolicy::EditOnlyV1 => Ok(()),
+    }
+}
+
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct EffortContext {
     pub task: String,
@@ -407,7 +656,7 @@ pub fn resolve_collaboration_tags(
         return Err(BridgeError::new(
             "collaboration_tag_conflict",
             "sol-opus-fuse requires an epistemically independent Opus pass.",
-            "Add independent-opinion and withhold Sol's candidate, or remove sol-opus-fuse.",
+            "Add independent-opinion and withhold Root's candidate, or remove sol-opus-fuse.",
         ));
     }
     Ok(resolved)

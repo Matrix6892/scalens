@@ -285,13 +285,13 @@ fn routing_recommendation(state: &str, attempts: usize) -> Value {
     } else if state == "reliable" {
         (
             "consider_reuse",
-            "comparable full-coverage evidence is reliable; Sol decides whether to reuse"
+            "comparable full-coverage evidence is reliable; Root decides whether to reuse"
                 .to_owned(),
         )
     } else if state == "emerging" {
         (
             "consider_promotion",
-            "comparable evidence is emerging; Sol decides whether a bounded promotion earns value"
+            "comparable evidence is emerging; Root decides whether a bounded promotion earns value"
                 .to_owned(),
         )
     } else {

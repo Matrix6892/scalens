@@ -10,7 +10,7 @@ This context describes how frontier planners and coding workers collaborate with
 
 ### Codebase design vocabulary
 
-These words describe code shape. They do not rename established Orch product
+These words describe code shape. They do not rename established Scalens product
 artifacts below.
 
 **Module**:
@@ -57,8 +57,8 @@ _Avoid_: Physical co-location without concentrated responsibility
 
 ### Product and runtime vocabulary
 
-**Delegate Opus**:
-The existing bounded planning, critique, and independent-opinion module for collaboration between Sol and Opus. It is not the worker execution system.
+**Scalens subscription bridge** (legacy name: **Delegate Opus**):
+The existing bounded planning, critique, and independent-opinion module for collaboration between Root and Opus. It is not the worker execution system.
 _Avoid_: Agent Factory, worker runner
 
 **Worker Orchestration**:
@@ -82,7 +82,7 @@ A Session whose continuation, archive or deletion may affect an accepted decisio
 _Avoid_: Long transcript, every imported chat, model self-declaration
 
 **Session Closure Receipt**:
-The Sol-reviewed handoff from a completed or abandoned Session: goal, outcome, accepted decisions, rejected alternatives, unresolved work, dependencies, artifacts/effects and next safe action, with raw-history provenance.
+The Root-reviewed handoff from a completed or abandoned Session: goal, outcome, accepted decisions, rejected alternatives, unresolved work, dependencies, artifacts/effects and next safe action, with raw-history provenance.
 _Avoid_: Auto-summary as truth, process exit, archive flag
 
 **Project Memory View**:
@@ -107,11 +107,11 @@ Its first acceptance surface is a plain-language Decision Card and relevant Term
 _Avoid_: Prompt paraphrase, technical plan, friendly approval
 
 **Intent Demonstration**:
-Sol's concrete authored submission of how it understands the product: for whom and why, what it will and will not build, why the full chain can work, how it behaves, what done looks like, and what remains unknown. Sol presents this before asking the Product Owner to respond.
+Root's concrete authored submission of how it understands the product: for whom and why, what it will and will not build, why the full chain can work, how it behaves, what done looks like, and what remains unknown. Root presents this before asking the Product Owner to respond.
 _Avoid_: “Did I understand correctly?”, user prompt restatement, solution slogan
 
 **Decision Card**:
-The plain-language first acceptance surface for one consequential choice: useful outcome, what will and will not happen, the one current choice, Sol's recommendation and reason, consequence if wrong, and cheapest next evidence. Technical detail remains a separate expandable or specialist-verification view.
+The plain-language first acceptance surface for one consequential choice: useful outcome, what will and will not happen, the one current choice, Root's recommendation and reason, consequence if wrong, and cheapest next evidence. Technical detail remains a separate expandable or specialist-verification view.
 _Avoid_: Executive summary after a jargon-heavy proposal, glossary, full technical appendix
 
 **Comprehension Handshake**:
@@ -128,7 +128,7 @@ A decision-bearing term or phrase not yet translated into observable behavior, c
 _Avoid_: Count of technical words, ban on precise terminology, user vocabulary test
 
 **Comprehension Evidence Ladder**:
-The ordered options Sol uses to obtain the cheapest sufficient recognition evidence: plain explanation, contrasting scenarios, reversible artifact/fake/preview, confirmation after observation, and a separate stop before a difficult-to-reverse effect. Not every rung is mandatory.
+The ordered options Root uses to obtain the cheapest sufficient recognition evidence: plain explanation, contrasting scenarios, reversible artifact/fake/preview, confirmation after observation, and a separate stop before a difficult-to-reverse effect. Not every rung is mandatory.
 _Avoid_: Fixed seven-step ceremony, universal risk score, maximum caution by default
 
 **Intent Amendment**:
@@ -140,11 +140,11 @@ A frontier model responsible for architecture, task specification, or critique w
 _Avoid_: Worker, builder
 
 **Mandatory Planning Gate**:
-The boundary that prevents implementation dispatch until current Product Alignment is accepted, Sol has accepted one versioned Plan Artifact, every Work Packet is author-independently verifiable, and deterministic plan checks pass. The artifacts may be concise, but they may not be absent or implicit.
+The boundary that prevents implementation dispatch until current Product Alignment is accepted, Root has accepted one versioned Plan Artifact, every Work Packet is author-independently verifiable, and deterministic plan checks pass. The artifacts may be concise, but they may not be absent or implicit.
 _Avoid_: Planning ceremony, optional design note
 
 **Plan Artifact**:
-Sol's immutable, accepted version of the minimum-sufficient implementation plan, including the outcome, boundaries, acceptance evidence, material uncertainty, and Execution Slice graph needed for dispatch.
+Root's immutable, accepted version of the minimum-sufficient implementation plan, including the outcome, boundaries, acceptance evidence, material uncertainty, and Execution Slice graph needed for dispatch.
 _Avoid_: Conversation transcript, speculative design document
 
 **Domain Context Map**:
@@ -164,7 +164,7 @@ The traceable mapping from frozen Quality Contract criteria and invariants to th
 _Avoid_: Test count target, one universal TDD template
 
 **GateBundle**:
-The Sol-owned content-addressed acceptance package containing gate provenance, tests/evaluator, helpers, fixtures, snapshots, runner/build configuration, environment, property generator/seed/runtime/flake bounds, baseline read-set closure, and RED/final-validation receipts. The current implementation Worker cannot author it, and final validation runs outside the Worker Workspace.
+The Root-owned content-addressed acceptance package containing gate provenance, tests/evaluator, helpers, fixtures, snapshots, runner/build configuration, environment, property generator/seed/runtime/flake bounds, baseline read-set closure, and RED/final-validation receipts. The current implementation Worker cannot author it, and final validation runs outside the Worker Workspace.
 _Avoid_: Test file alone, Worker-owned test run, mutable project fixture
 
 **Context Capsule**:
@@ -172,7 +172,7 @@ The immutable, digest-bound, minimum-sufficient set of mapped contracts, invaria
 _Avoid_: Skill Capsule, conversation dump, smallest possible prompt
 
 **Context Request**:
-A typed Worker request naming the smallest missing artifact or surface, blocked acceptance ID, and insufficiency. Its frozen policy limits request count, distinct surfaces, and cumulative addenda; Rust may supply only preauthorized exact public contracts, while exhaustion or any other request goes to Sol for rebrief, replan, or stronger actor.
+A typed Worker request naming the smallest missing artifact or surface, blocked acceptance ID, and insufficiency. Its frozen policy limits request count, distinct surfaces, and cumulative addenda; Rust may supply only preauthorized exact public contracts, while exhaustion or any other request goes to Root for rebrief, replan, or stronger actor.
 _Avoid_: Repository browsing permission, many small unbounded requests, vague request for more context
 
 **Architecture Fitness Record**:
@@ -184,7 +184,7 @@ Provenance-bound evidence that a run needed unexpected context, crossed a bounda
 _Avoid_: Automatic allow rule, immediate refactor instruction, Worker complaint
 
 **Boundary Evolution Candidate**:
-A Sol-reviewed hypothesis for splitting, merging, strengthening, weakening, or removing a context boundary or contract, with recurring evidence, expected reliability/context benefit, migration and maintenance cost, tests, counterexample, finite evaluation, and rollback.
+A Root-reviewed hypothesis for splitting, merging, strengthening, weakening, or removing a context boundary or contract, with recurring evidence, expected reliability/context benefit, migration and maintenance cost, tests, counterexample, finite evaluation, and rollback.
 _Avoid_: Agent refactor suggestion, permanent DDD rule, optimizer-applied architecture
 
 **Agent-Native Project Baseline**:
@@ -200,15 +200,15 @@ The deterministic comparison between a baseline's verified source epoch and the 
 _Avoid_: Trusting an old score, automatic full rescan, model freshness claim
 
 **Leverage Candidate**:
-A Sol-reviewed proposal linking observed run or repository evidence to one agent-strength hypothesis and one reversible internal or target-project delta, with a separate upstream mechanism strategy (`reuse | adapt | build_thin | not_applicable`), unchanged Quality Contract, counterfactual, expected downstream outcome, complete lifecycle cost, gate/holdout, finite decision boundary, eventual terminal lifecycle verdict, and rollback or removal path.
+A Root-reviewed proposal linking observed run or repository evidence to one agent-strength hypothesis and one reversible internal or target-project delta, with a separate upstream mechanism strategy (`reuse | adapt | build_thin | not_applicable`), unchanged Quality Contract, counterfactual, expected downstream outcome, complete lifecycle cost, gate/holdout, finite decision boundary, eventual terminal lifecycle verdict, and rollback or removal path.
 _Avoid_: Framework recommendation, automatic refactor, lesson after one error
 
 **Leverage Portfolio**:
-The bounded project- and audit-scope-specific view of Leverage Candidates. It has a Sol-review/time/resource budget and ends either with candidates whose lifecycle outcome is `keep | narrow | merge | remove | defer | reject`, or with evidence-backed `no_change` plus a reopening condition; it is not another policy or event store.
+The bounded project- and audit-scope-specific view of Leverage Candidates. It has a Root-review/time/resource budget and ends either with candidates whose lifecycle outcome is `keep | narrow | merge | remove | defer | reject`, or with evidence-backed `no_change` plus a reopening condition; it is not another policy or event store.
 _Avoid_: Feature backlog, universal best-practice checklist, framework catalog
 
 **Delivery Route Portfolio**:
-The small bounded set of complete alternative ways Sol may compare for delivering one accepted Plan Artifact, including Worker topology, harnesses, context, Execution Cells, resources, validation, integration, and effects.
+The small bounded set of complete alternative ways Root may compare for delivering one accepted Plan Artifact, including Worker topology, harnesses, context, Execution Cells, resources, validation, integration, and effects.
 _Avoid_: Competing product plans, model leaderboard, mandatory route swarm
 
 **Delivery Route Candidate**:
@@ -220,15 +220,15 @@ The deterministic Rust boundary that recomputes and rejects a Delivery Route Can
 _Avoid_: Authorization, learned quality ranker, model-authored budget claim
 
 **Adaptive Planning Policy**:
-Sol-governed, evidence-backed guidance for constructing, challenging, checking, and slicing plans. It improves only from comparable downstream outcomes and changes independently of immutable planning invariants.
+Root-governed, evidence-backed guidance for constructing, challenging, checking, and slicing plans. It improves only from comparable downstream outcomes and changes independently of immutable planning invariants.
 _Avoid_: Self-scoring planner prompt, automatic workflow search winner
 
 **Planner Topology**:
-The policy-controlled choice of which additional planners or challengers, if any, contribute before Sol accepts a Plan Artifact. It never changes Sol's planning ownership.
+The policy-controlled choice of which additional planners or challengers, if any, contribute before Root accepts a Plan Artifact. It never changes Root's planning ownership.
 _Avoid_: Always-on model council, Worker swarm
 
 **Planning Intent Builder**:
-The Sol-owned, versioned step that strengthens an incomplete user planning request with accepted product decisions, repository evidence, and Worker execution needs without inventing product intent.
+The Root-owned, versioned step that strengthens an incomplete user planning request with accepted product decisions, repository evidence, and Worker execution needs without inventing product intent.
 _Avoid_: Prompt improver with product authority, automatic requirements generator
 
 **Execution Slice**:
@@ -272,7 +272,7 @@ The immutable Orchestrator-captured result of one Worker execution, bound to its
 _Avoid_: Worker branch, self-reported completion
 
 **Material Work**:
-Any Worker-authored Change Artifact eligible for the Integration Queue, any artifact used to promote live policy, or any operation capable of an external effect. It always requires authoritative tests, a real heterogeneous Critic, and Sol adjudication.
+Any Worker-authored Change Artifact eligible for the Integration Queue, any artifact used to promote live policy, or any operation capable of an external effect. It always requires authoritative tests, a real heterogeneous Critic, and Root adjudication.
 _Avoid_: Prose risk label, optional review mode, fixture result
 
 **Fixture-Only Attempt**:
@@ -284,7 +284,7 @@ One immutable last-known-good integrated source state produced from an ordered p
 _Avoid_: Shared mutable branch, latest Worker result
 
 **Integration Queue**:
-The single-writer, Sol-owned boundary that advances Integration Epochs only after accepted Change Artifacts merge and pass their required checks.
+The single-writer, Root-owned boundary that advances Integration Epochs only after accepted Change Artifacts merge and pass their required checks.
 _Avoid_: Worker merge race, branch free-for-all
 
 **Conflict Artifact**:
@@ -296,11 +296,11 @@ The tested, provenance-complete source result produced after accepted Worker cha
 _Avoid_: Automatically published branch, live Worker workspace
 
 **Git Autopilot**:
-The default user experience in which deterministic Rust and Sol absorb Git, publication, and proven-compensable preview or deployment mechanics, including commit, push, PR, merge, verification, and compensation, without per-action technical confirmation.
+The default user experience in which deterministic Rust and Root absorb Git, publication, and proven-compensable preview or deployment mechanics, including commit, push, PR, merge, verification, and compensation, without per-action technical confirmation.
 _Avoid_: Worker-controlled Git, confirmation maze, hidden unlimited authority
 
 **Autopilot Authority Profile**:
-The visible, versioned project policy that grants the trusted Sol/Rust control plane default target-bound Git, PR, merge, and reversible-deployment actions while keeping Workers, credentials, non-compensable effects, and permanent invariants outside that authority.
+The visible, versioned project policy that grants the trusted Root/Rust control plane default target-bound Git, PR, merge, and reversible-deployment actions while keeping Workers, credentials, non-compensable effects, and permanent invariants outside that authority.
 _Avoid_: Worker permission, global yes flag, secret autonomy
 
 **Effect Chain**:
@@ -328,19 +328,19 @@ A coding agent that executes one bounded, highly specified assignment and return
 _Avoid_: Planner, final reviewer
 
 **Peer Critic**:
-A worker model reviewing work produced by the other worker model and proposing evidence-backed defects and candidate lessons. Its findings are advisory until Sol adjudicates them.
+A worker model reviewing work produced by the other worker model and proposing evidence-backed defects and candidate lessons. Its findings are advisory until Root adjudicates them.
 _Avoid_: Final reviewer, teacher
 
 **Adaptive Worker Policy**:
-Sol-governed, evidence-backed guidance for selecting, briefing, and reviewing a particular worker and for improving its peer critic. It changes independently of the orchestration kernel.
+Root-governed, evidence-backed guidance for selecting, briefing, and reviewing a particular worker and for improving its peer critic. It changes independently of the orchestration kernel.
 _Avoid_: Self-modifying skill, model training
 
 **Candidate Lesson**:
-A scoped hypothesis derived from an observed run, including supporting evidence, applicability, and a counterexample. It does not guide future work as established policy until Sol promotes it using comparable evidence.
+A scoped hypothesis derived from an observed run, including supporting evidence, applicability, and a counterexample. It does not guide future work as established policy until Root promotes it using comparable evidence.
 _Avoid_: Rule, permanent instruction
 
 **Established Lesson**:
-A candidate lesson that Sol has promoted after comparable evidence shows recurring benefit. It remains versioned and can be retired when models or evidence change.
+A candidate lesson that Root has promoted after comparable evidence shows recurring benefit. It remains versioned and can be retired when models or evidence change.
 _Avoid_: Universal truth, hardcoded workaround
 
 **Policy Laboratory**:
@@ -352,11 +352,11 @@ A versioned Adaptive Worker Policy alternative evaluated outside live Worker Orc
 _Avoid_: Active policy, permanent experiment
 
 **Active Worker Policy**:
-The versioned Adaptive Worker Policy that Sol has approved for use by Worker Orchestration after independent evaluation.
+The versioned Adaptive Worker Policy that Root has approved for use by Worker Orchestration after independent evaluation.
 _Avoid_: Optimizer winner, automatically deployed policy
 
 **Promotion Gate**:
-The evidence-based boundary that ends a shadow experiment and lets Sol either activate or reject its policy candidate after checking effectiveness, regressions, and total cost.
+The evidence-based boundary that ends a shadow experiment and lets Root either activate or reject its policy candidate after checking effectiveness, regressions, and total cost.
 _Avoid_: Automatic rollout, fixed request count
 
 **Worker Baseline Policy**:
@@ -368,7 +368,7 @@ A group of tasks with comparable success checks and failure surfaces, allowing e
 _Avoid_: Topic tag, repository, vaguely similar work
 
 **Task Family Proposal**:
-An evidence-backed suggestion to create, split, merge, or retire a Task Family. It explains how comparability and downstream learning would change and has no effect until Sol approves it.
+An evidence-backed suggestion to create, split, merge, or retire a Task Family. It explains how comparability and downstream learning would change and has no effect until Root approves it.
 _Avoid_: Automatic clustering result, active taxonomy change
 
 **Task-Family Overlay**:
@@ -384,7 +384,7 @@ Runs for the same worker identity and task family under compatible acceptance an
 _Avoid_: All worker history, single-repository sample
 
 **Orchestrator**:
-The Sol-owned role that turns an accepted plan into one clear Worker Brief, resolves policy conflicts, selects the Worker, and retains final acceptance authority.
+The Root-owned role that turns an accepted plan into one clear Worker Brief, resolves policy conflicts, selects the Worker, and retains final acceptance authority.
 _Avoid_: Worker, Peer Critic, optimizer
 
 **Worker Brief**:
@@ -396,11 +396,11 @@ The immutable dispatch unit binding one accepted Alignment plus its external rec
 _Avoid_: Prompt alone, task ticket, open-ended autonomous job
 
 **Acceptance Oracle**:
-The frozen evaluator or Sol-owned rubric that can decide the Work Packet's declared outcome inside the bounded Attempt without requiring the author of the Brief to reinterpret it. Final semantic acceptance after the Attempt remains Sol-owned.
+The frozen evaluator or Root-owned rubric that can decide the Work Packet's declared outcome inside the bounded Attempt without requiring the author of the Brief to reinterpret it. Final semantic acceptance after the Attempt remains Root-owned.
 _Avoid_: Author intuition, Worker self-report, test count
 
 **Verification Debt**:
-Completed agent work that has not yet passed its authoritative validation, heterogeneous criticism where required, and Sol adjudication. It consumes acceptance capacity and receives backpressure; it is not usable product inventory.
+Completed agent work that has not yet passed its authoritative validation, heterogeneous criticism where required, and Root adjudication. It consumes acceptance capacity and receives backpressure; it is not usable product inventory.
 _Avoid_: Implementation backlog, harmless queue length, accepted work
 
 **Briefing Conflict**:
@@ -412,11 +412,11 @@ The Worker assigned to implement the current Worker Brief; Luna or Flash may tak
 _Avoid_: Planner, final reviewer
 
 **Critic Policy**:
-Worker-specific guidance for producing evidence-backed criticism of another Worker's result, improved from Sol's adjudication without granting the critic acceptance authority.
+Worker-specific guidance for producing evidence-backed criticism of another Worker's result, improved from Root's adjudication without granting the critic acceptance authority.
 _Avoid_: Independent objective, final-review policy
 
 **Adjudication Record**:
-Sol's evidence-backed assessment of both the Builder result and the Peer Critic's findings, including accepted, rejected, and missed defects plus candidate improvements to briefing and criticism.
+Root's evidence-backed assessment of both the Builder result and the Peer Critic's findings, including accepted, rejected, and missed defects plus candidate improvements to briefing and criticism.
 _Avoid_: Critic verdict, automatic acceptance
 
 **Aligned Improvement Loop**:
@@ -428,11 +428,11 @@ An evidence-backed success or failure pattern observed across a Comparable Cohor
 _Avoid_: Repeated wording, single anecdote
 
 **Batch Learning Review**:
-A periodic Sol-governed synthesis of Adjudication Records that identifies recurring patterns and proposes scoped Candidate Lessons without promoting them automatically.
+A periodic Root-governed synthesis of Adjudication Records that identifies recurring patterns and proposes scoped Candidate Lessons without promoting them automatically.
 _Avoid_: Lesson per run, automatic policy update
 
 **Policy Maintenance Review**:
-A bounded audit of accumulated learning material that compacts evidence, proposes Task Family changes, identifies duplicate or stale lessons, and leaves every policy-affecting action for Sol to approve. Its trigger must correspond to useful accumulated work and include a backstop against indefinite postponement.
+A bounded audit of accumulated learning material that compacts evidence, proposes Task Family changes, identifies duplicate or stale lessons, and leaves every policy-affecting action for Root to approve. Its trigger must correspond to useful accumulated work and include a backstop against indefinite postponement.
 _Avoid_: Calendar ceremony, automatic deletion, automatic policy rewrite
 
 **Maintenance Debt**:
@@ -440,7 +440,7 @@ Accumulated evidence or policy state that has not received the review needed to 
 _Avoid_: Total event count, storage size alone
 
 **Maintenance Yield**:
-The verified benefit of a Policy Maintenance Review relative to its total cost, including accepted policy or family changes, retired stale guidance, detected regressions, and traceable compaction. A review that proposes changes which Sol rejects does not count those proposals as yield.
+The verified benefit of a Policy Maintenance Review relative to its total cost, including accepted policy or family changes, retired stale guidance, detected regressions, and traceable compaction. A review that proposes changes which Root rejects does not count those proposals as yield.
 _Avoid_: Number of generated suggestions, optimizer self-score
 
 **Maintenance Backstop**:
@@ -476,15 +476,15 @@ The principal, deployment, granted namespaces, and purpose supplied to every Evi
 _Avoid_: Account system in H1, namespace without actor, storage backend self-authorization
 
 **Quality Contract**:
-The immutable pre-spend statement derived from the accepted plan, product baseline, and any stricter applicable Task Family floor, covering user outcome, acceptance criteria, authoritative validation, baseline heterogeneous criticism, Sol adjudication, severity boundary, and safety/authority/durability floors. Every arm of one mechanism comparison shares its digest; a relaxation yields unknown and cannot support promotion.
+The immutable pre-spend statement derived from the accepted plan, product baseline, and any stricter applicable Task Family floor, covering user outcome, acceptance criteria, authoritative validation, baseline heterogeneous criticism, Root adjudication, severity boundary, and safety/authority/durability floors. Every arm of one mechanism comparison shares its digest; a relaxation yields unknown and cannot support promotion.
 _Avoid_: Model quality score, mutable evaluator, cheapest-pass threshold
 
 **Product Quality Baseline**:
-The versioned Sol-owned minimum product guarantees from which every Quality Contract is derived. Weakening or deleting a prior guarantee requires an explicit ProductBaselineRelaxation with motivation, authority, affected criteria, and expected result; it starts a new cohort and cannot manufacture an efficiency win.
+The versioned Root-owned minimum product guarantees from which every Quality Contract is derived. Weakening or deleting a prior guarantee requires an explicit ProductBaselineRelaxation with motivation, authority, affected criteria, and expected result; it starts a new cohort and cannot manufacture an efficiency win.
 _Avoid_: Hidden default, mutable pre-freeze floor, permanent ban on legitimate scope change
 
 **Cost Ledger**:
-The provenance-complete record of planning, Worker, Critic, Sol review, Verification Debt wait/expiry, subscription opportunity, latency, machine and sandbox resources, retries, rework, integration, effects, rollback/failure, and amortized maintenance cost for one outcome or mechanism comparison.
+The provenance-complete record of planning, Worker, Critic, Root review, Verification Debt wait/expiry, subscription opportunity, latency, machine and sandbox resources, retries, rework, integration, effects, rollback/failure, and amortized maintenance cost for one outcome or mechanism comparison.
 _Avoid_: API token price alone, call count, estimated savings claim
 
 **Outcome Record**:
@@ -496,15 +496,15 @@ A scoped comparison binding one optional planner, Worker topology, Critic policy
 _Avoid_: Feature adoption note, benchmark headline, permanent global winner
 
 **Marginal Value Gate**:
-The Sol-adjudicated evidence boundary that keeps, narrows, removes, or promotes an optional mechanism only when its attributable accepted product value exceeds its complete additional lifecycle cost without weakening a Quality Contract or invariant.
+The Root-adjudicated evidence boundary that keeps, narrows, removes, or promotes an optional mechanism only when its attributable accepted product value exceeds its complete additional lifecycle cost without weakening a Quality Contract or invariant.
 _Avoid_: Cost-cutting gate, optimizer self-promotion, universal quality/cost score
 
 **Architecture Return**:
-The evidence-backed change in accepted reliability and total change/context surface attributable to one boundary, abstraction, contract, or test portfolio after accounting for context retrieval, rework, Sol effort, API/compile/migration cost, and maintenance under the same Quality Contract.
+The evidence-backed change in accepted reliability and total change/context surface attributable to one boundary, abstraction, contract, or test portfolio after accounting for context retrieval, rework, Root effort, API/compile/migration cost, and maintenance under the same Quality Contract.
 _Avoid_: Tokens saved, abstraction count, test count, Clean Architecture compliance score
 
 **Ledger Comparison**:
-The typed comparison `dominates | dominated | unknown | sol_trade` over declared relevant outcome and lifecycle-cost dimensions. Unknown relevant evidence stays unknown, while a trade requires Sol to record the decisive dimension.
+The typed comparison `dominates | dominated | unknown | sol_trade` over declared relevant outcome and lifecycle-cost dimensions. Unknown relevant evidence stays unknown, while a trade requires Root to record the decisive dimension.
 _Avoid_: Hidden weighted score, price ratio, treating missing cost as zero
 
 **Economics Review**:
@@ -512,7 +512,7 @@ A bounded review of Mechanism Value Records, maintenance cost, outcome drift, an
 _Avoid_: Cost dashboard, fixed ceremony, proposal-count yield
 
 **Adjudication Capacity Record**:
-The bounded semantic/review capacity and backlog of one Sol Epoch, including frozen-rubric and non-preauthorized Context Request decisions, per-artifact/per-finding demand, wait state, batch setup, and handoff pressure. It is both a feasibility resource and a lifecycle cost; batching never removes individual Sol verdicts.
+The bounded semantic/review capacity and backlog of one Root Epoch, including frozen-rubric and non-preauthorized Context Request decisions, per-artifact/per-finding demand, wait state, batch setup, and handoff pressure. It is both a feasibility resource and a lifecycle cost; batching never removes individual Root verdicts.
 _Avoid_: Unlimited reviewer, Critic acceptance, aggregate batch approval
 
 **Live Orchestration Kernel**:
@@ -532,11 +532,11 @@ The Rust-owned, demand-driven record of proven, unsupported, declared-unproven, 
 _Avoid_: README feature list, recommendation policy, universal capability ontology
 
 **Harness Invocation Plan**:
-The single Sol-authored typed selection of exact model/reasoning, allowlisted native operation, tools, Skill Capsule activation, session/context/compaction behavior, subagent budget, liveness, authority, and required receipts for one Worker Attempt.
+The single Root-authored typed selection of exact model/reasoning, allowlisted native operation, tools, Skill Capsule activation, session/context/compaction behavior, subagent budget, liveness, authority, and required receipts for one Worker Attempt.
 _Avoid_: Slash command in prompt text, harness self-configuration
 
 **Harness Usage Policy**:
-The versioned Sol-owned adaptive guidance for when a proven native harness capability is expected to improve the non-dominated accepted outcome/lifecycle-cost vector for a comparable model, task family, and execution boundary.
+The versioned Root-owned adaptive guidance for when a proven native harness capability is expected to improve the non-dominated accepted outcome/lifecycle-cost vector for a comparable model, task family, and execution boundary.
 _Avoid_: Capability truth, native-feature usage target, global harness winner
 
 **Harness Degradation Event**:
@@ -547,28 +547,28 @@ _Avoid_: Worker narrative, ignored warning
 The append-only Rust-owned record of durable orchestration state, leases, heartbeats, attempts, artifacts, decisions, and terminal outcomes used for replay and crash reconciliation.
 _Avoid_: Process memory, prose handoff
 
-**Sol Epoch**:
+**Root Epoch** (legacy term: **Sol Epoch**):
 One bounded orchestrator context holding the exclusive Orchestrator Authority Lease while canonical state remains in Rust artifacts and the Run Journal.
-_Avoid_: Permanent Sol conversation, independent competing orchestrator
+_Avoid_: Permanent Root conversation, independent competing orchestrator
 
 **Orchestrator Authority Lease**:
-The expiring exclusive right of one Sol Epoch to accept plans, promote policy, adjudicate semantic integration, and authorize external-effect intent.
-_Avoid_: Model session ownership, concurrent Sol writers
+The expiring exclusive right of one Root Epoch to accept plans, promote policy, adjudicate semantic integration, and authorize external-effect intent.
+_Avoid_: Model session ownership, concurrent Root writers
 
 **Orchestrator Handoff Capsule**:
-The compact, source-verifiable working set used to transfer authority to a fresh Sol Epoch, including accepted identities, current state, unresolved decisions, constraints, evidence links, and the next safe action.
+The compact, source-verifiable working set used to transfer authority to a fresh Root Epoch, including accepted identities, current state, unresolved decisions, constraints, evidence links, and the next safe action.
 _Avoid_: Unverified conversation summary, canonical state
 
 **Open Product Decision**:
-A first-class unresolved choice whose alternatives materially change product intent, scope, authority, or consequences and therefore blocks the affected plan or effect until Sol can resolve it from accepted intent or the user decides.
+A first-class unresolved choice whose alternatives materially change product intent, scope, authority, or consequences and therefore blocks the affected plan or effect until Root can resolve it from accepted intent or the user decides.
 _Avoid_: Engineering unknown, missing benchmark, prose note
 
-**Delegate Opus Job**:
+**Scalens subscription job** (legacy term: **Delegate Opus Job**):
 A reconnectable bridge-owned delegation identity with durable progress, heartbeat, result, failure, and cancellation state independent of one client connection.
 _Avoid_: Longer synchronous timeout, Claude session alone
 
 **Heterogeneous Worker Portfolio**:
-The replaceable set of exact cross-provider Worker identities from which Sol selects roles and execution topology using comparable quality and total-cost evidence.
+The replaceable set of exact cross-provider Worker identities from which Root selects roles and execution topology using comparable quality and total-cost evidence.
 _Avoid_: Permanent Luna/Flash roles, model swarm
 
 **Worker Portfolio Topology**:
@@ -584,7 +584,7 @@ The exact run-owned, read-only set of approved skill bytes and support files tha
 _Avoid_: Global skill installation, shared mutable catalog
 
 **Default Support Profile**:
-The Sol-owned role-specific selection of support mechanisms that applies without repeated user prompting while materializing only the exact relevant skills or evidence adapters for the current run.
+The Root-owned role-specific selection of support mechanisms that applies without repeated user prompting while materializing only the exact relevant skills or evidence adapters for the current run.
 _Avoid_: Inject every skill, one universal prompt bundle
 
 **Graph Evidence Digest**:

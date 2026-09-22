@@ -1,6 +1,6 @@
 # Route policy and qualification
 
-Read this reference when selecting, qualifying, changing or recovering an Orch
+Read this reference when selecting, qualifying, changing or recovering a Scalens
 Worker route. The exact source of truth remains
 `../../../assets/capability-profiles.json`, and the executable policy lives in
 `apps/session-command-center-preview/src/routing.rs`.
@@ -121,7 +121,7 @@ A proven route needs durable evidence for:
 
 - exact provider, model, reasoning/variant and harness release;
 - the requested and effective identity matching;
-- sequential Ponytail then Orch Worker invocation, where the profile requires
+- sequential Ponytail then Scalens Worker (`orch-worker`) invocation, where the profile requires
   both skills;
 - a small checkable text or machine result;
 - the declared sandbox and write boundary;
