@@ -52,3 +52,18 @@ fn the_binary_validates_the_canonical_skill() {
         String::from_utf8_lossy(&output.stderr)
     );
 }
+
+#[test]
+fn top_level_help_prints_usage_and_succeeds() {
+    for flag in ["--help", "-h", "help"] {
+        let output = run(&[flag]);
+        assert!(output.status.success(), "{flag}");
+        let help = String::from_utf8(output.stdout).unwrap();
+        assert!(
+            help.starts_with("usage: scalens <learning|"),
+            "{flag}: {help}"
+        );
+    }
+    // Without a command it is still a usage error.
+    assert_eq!(run(&[]).status.code(), Some(2));
+}

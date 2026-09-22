@@ -65,13 +65,13 @@ demand, not a default prompt. After the three files above, choose one route.
 ## One runtime entry point
 
 The product commands live in the Rust release binary
-`apps/session-command-center-preview/target/release/scalens`, with `orch` as a
-compatibility alias of the same implementation:
+`apps/session-command-center-preview/target/release/scalens`:
 `learning`, `brief`, `route`, `critic`, `checkpoint`, `source`, `storage`,
-`storage cells`, `worker luna`,
-`worker opencode`, `worker deepseek`, `credential`, `profiles`, `validate`,
-`receipt`, `activate`, `doctor`, `p00`, `opus mcp`, `opus failures` and
-`opus review-failure`.
+`storage cells`, `worker luna`, `worker opencode`, `worker deepseek`,
+`worker deepseek-probe`, `worker preflight-evaluate`, `worker pilot-prepare`,
+`credential`, `profiles`, `validate`, `receipt`, `activate`, `doctor`, `p00`,
+`opus mcp`, `opus execute`, `opus job-run`, `opus failures` and
+`opus review-failure`. `scalens --help` prints the top-level usage.
 Rust owns the contracts, receipts and safety checks, while bounded adapters may
 launch third-party `git`, Claude Code, Codex, OpenCode and DSH Node CLI
 processes. The shell commands used for setup and repository gates are thin

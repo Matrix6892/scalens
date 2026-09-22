@@ -39,8 +39,7 @@ for role authority and unchanged legacy wire/storage names.
 ## Scope
 
 The repository and product name is **Scalens**; this guide covers the
-implemented Rust runtime and the Opus subscription bridge, whose Delegate Opus
-name is retained as a legacy compatibility adapter. Bounded exact-Opus calls and
+implemented Rust runtime and the Scalens subscription bridge. Bounded exact-Opus calls and
 local durable jobs work today; they establish no broader H00 or H1 transport
 authority. Scalens' canonical orchestration skill lives at
 `plugins/scalens/`.
@@ -51,7 +50,7 @@ Preview and separately authorized bounded P00 proof components; its accepted
 v4 semantic/architectural foundation lives in
 Product Alignment, ADRs, the agent-native foundation, technical specification
 and executable plan. IA-0002 accepted the session-aware local application,
-staged external Rust pilots and early Delegate Opus hardening; the Preview
+staged external Rust pilots and early Scalens subscription bridge hardening; the Preview
 closed raw-history/lifecycle scope. IA-0003 adds P00 and economically adaptive
 N-level delegation without reducing H1. Bounded P00 authority was exercised on
 2026-08-22, and an accepted real repeat through the bounded command completed
@@ -69,9 +68,9 @@ validation, FUSE reduction, integration and final authority.
 - Canonical source: `plugins/scalens/skills/scalens/`.
 - Active Codex skill path: `~/.codex/skills/scalens`, a direct symlink
   to the canonical source rather than a deployed copy.
-- Runtime state, deliberately outside Git: learning `~/.codex/state/orch/`,
-  bridge jobs, worktrees and profile `~/.codex/state/delegate-to-opus/`.
-- MCP server name: `opus_subscription`.
+- Runtime state, deliberately outside Git: learning `~/.codex/state/scalens`,
+  bridge jobs, worktrees and profile `~/.codex/state/scalens-bridge`.
+- MCP server name: `scalens`.
 - Runtime command: `apps/session-command-center-preview/target/release/scalens opus mcp`.
 
 Edit only the canonical source. After MCP command or configuration changes,
@@ -85,7 +84,7 @@ each persistent MCP process keeps the old binary until it restarts.
 README.md                           canonical product explanation
 LLM-INDEX.md                        task-specific reading router
 continue.md                         current handoff only
-apps/session-command-center-preview/ Rust Preview plus the `scalens` command binary and its `orch` alias
+apps/session-command-center-preview/ Rust Preview plus the `scalens` command binary
 plugins/scalens/                    canonical plugin, skill and route manifests
   .codex-plugin/plugin.json         plugin metadata
   assets/, scripts/                 pinned capability profiles and Critic corpus
@@ -332,7 +331,7 @@ permission stay out of the receipt. Retry and reslicing remain Root decisions.
 
 ## Live testing
 
-Use only the `opus_subscription` MCP surface. Never invoke `claude` directly or
+Use only the `scalens` MCP surface. Never invoke `claude` directly or
 add an Anthropic API key to make a smoke test pass. A successful live receipt
 must prove:
 
@@ -507,7 +506,7 @@ The qualified DSH checkout is `~/.dsh/harness-checkouts/dsh-v0.1.0-rc.7` at
 `99f6f02fecdb7dff40c3fbc9470f5907c29f74ca`. Its locked dependencies and
 `build:lib:host` output must exist before the host containment gate.
 The qualified `nono 0.74.0` executable lives at
-`~/.local/share/orch/tools/nono/0.74.0/nono`, outside Homebrew's moving symlink.
+`~/.local/share/scalens/tools/nono/0.74.0/nono`, outside Homebrew's moving symlink.
 The existing SHA-256 and version checks remain mandatory. On this host, the
 exact bytes came from the Homebrew `0.74.0` `arm64_tahoe` bottle, blob
 `6258568f63774b692fc04539644b8d92faf3439f88a392ab4ca59beee3ee386d`;

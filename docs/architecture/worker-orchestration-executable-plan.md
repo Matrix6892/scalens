@@ -124,11 +124,11 @@ project/session view → user intent → plain-language recognized Product Align
     Model/harness не задаёт роль. Новый уровень проходит тот же Marginal Value
     Gate; отдельного ContextRelay service/store/artifact нет.
 
-### 2.1 Current Orch H0 boundary
+### 2.1 Current Scalens H0 boundary
 
 Текущий `orch-brief-v2` schema-v1 input — **CurrentOrchBriefInputV1**, а не
 нормативный H1 `WorkPacket` ниже. Его provider-neutral
-Rust-команда `orch learning prepare` вызывает namespaced selector, добавляет только
+Rust-команда `scalens learning prepare` вызывает namespaced selector, добавляет только
 выбранные Candidate Lessons, компилирует Brief и создаёт
 `LessonSelectionReceipt` + `PreparedDelegation`. Текущий selector schema 3 учитывает все
 применимые lessons в coverage. Больше трёх `instruction_required` или 4096
@@ -355,7 +355,7 @@ Source inspection позволяет начать подготовку пара�
 | **E0 — exact subscription routes** | Luna native Codex candidate; Flash Hermes/Pi/native OpenCode candidates; clean run-owned configs | Identity receipts plus consumer-owned common-subset contract/conformance portfolio for provider/account/model/reasoning/harness/adapter, no API/fallback, quota, requested/effective invocation and degradation | One no-op/fact Capsule returns equivalent typed identity/unsupported behavior through each viable route | Any hidden billing/fallback/model ambiguity or conformance divergence rejects that exact route; MVP may proceed with one Worker only until a second route is proven, but S03 cannot |
 | **E1 — Shell + Cell** | One E0 route; pinned P0/P1 candidates; hostile corpus | Separate Shell Containment and Execution Cell manifests/receipts, consumer-owned broker contracts, resource/startup trace | Harness sees provider but not repo; tool sees workspace but no bearer/remote; generated escape/authority cases fail for intended reason | Unbrokerable host tool or credential path rejects Invocation Plan; do not widen mount/network |
 | **E2 — durable journal** | Requirement-linked state schemas, fake adapters and independently frozen illegal transitions | Sol-owned GateBundle, append/replay/migration fixtures, idempotency/lease/heartbeat, bounded evaluator-bound generators/event classes/flake policy and replayed shrink seeds | Kill/generate interleavings; restart reaches one correct terminal/typed unknown; double-authority/effect mutants fail and rerun cannot erase failure | Duplicate effect, lost artifact, optimistic retry, unvisited event class, non-replayable shrink or Worker-authored gate blocks design |
-| **E3a/E3b — Delegate Opus job transport** | Current subscription bridge, completed deterministic credential-free fixture and Codex Desktop MCP capabilities | E3a keeps fixture durability/identity evidence; E3b adds one separately authorized live Desktop record with exact app/build/config/rollback digests and Sol verdict | Through real ChatGPT.app start one fixture job, disconnect, complete outside the client, reconnect and retrieve the same exact result/status without resubmission | Synthetic clients or longer synchronous timeout do not pass E3b; only Sol-accepted live evidence opens R04, and H00 still needs separate scope authority |
+| **E3a/E3b — Scalens subscription job transport** | Current subscription bridge, completed deterministic credential-free fixture and Codex Desktop MCP capabilities | E3a keeps fixture durability/identity evidence; E3b adds one separately authorized live Desktop record with exact app/build/config/rollback digests and Sol verdict | Through real ChatGPT.app start one fixture job, disconnect, complete outside the client, reconnect and retrieve the same exact result/status without resubmission | Synthetic clients or longer synchronous timeout do not pass E3b; only Sol-accepted live evidence opens R04, and H00 still needs separate scope authority |
 | **E4 — RTK quality/economics** | Pinned RTK release, raw corpus, candidate filter classes | Per-class raw/compact artifacts, property/round-trip recovery proof, Worker/Sol outcomes and ledger | Generated filter cases plus same tasks run raw/compact; every handle returns exact raw bytes and failing filter falls back raw | Any acceptance regression, unrecoverable evidence, tautological oracle or hidden hook rejects that class |
 | **E5 — external effects** | Test Git remote; separate secret-free Vercel test account/team/project | Target-bound effect/compensation receipts, model/state freshness/idempotency/race fixtures with replayable counterexamples | Generated apply/retry/crash/compensate sequences plus push/PR/merge and unique preview reach exact verified operational states | Unscoped credential, duplicate effect, missing exact target or unproven compensation disables that adapter |
 | **E6 — model × harness utility** | E0/E1 viable Flash routes, same exact model/Brief/Capsule/Envelope | Paired requested/effective runs, variance, outcome/cost ledgers and scoped decision | Hermes/Pi/native OpenCode common subset compared; native feature tested only on viable winner | No material difference keeps simplest route; do not build three full adapters first |
@@ -384,16 +384,16 @@ accepted. Module ownership is exclusive within an active wave.
 
 ### P00 — One real Proof Slice to a checked local commit
 
-`risk: high` · `depends: [accepted v4, current qualified Orch substrate]` ·
+`risk: high` · `depends: [accepted v4, current qualified Scalens substrate]` ·
 `does_not_satisfy: [H00, S00–S10]`
 
 **Implementation status (2026-08-23):** accepted real repeat завершён через
-bounded Rust `orch p00`, который связывает `plan`,
+bounded Rust `scalens p00`, который связывает `plan`,
 двухфазный `prepare`, read-only `status` и `finalize` с Understanding/receipt,
 review/adjudication, guarded learning и trusted local Git contracts. Node
 snapshot/source epoch и Python checkpoint/Git stage остаются fixed digest-bound
 `bootstrap_external` adapters; Product Alignment, model work, Critic/repair и
-Sol adjudication остаются внешними этапами текущего Orch. Run
+Sol adjudication остаются внешними этапами текущего Scalens. Run
 `5c0e5854-9dd0-459e-9343-5ed1359e8c5e` создал проверенный локальный commit
 `f1b0b8f183ca3f82b01bb61da303056495b60354` и Closure без primary/remote
 effects. Текущий evidence route принадлежит `continue.md`. Это не H00/S00–S10.
@@ -435,7 +435,7 @@ snapshot semantics and dirty-tree tests as prior evidence only.
     Observation with raw evidence handles.
 
 **Implementation boundary:** reuse or extract only the already-tested
-snapshot behavior needed by Orch. Do not copy Opus-specific model, subscription,
+snapshot behavior needed by Scalens. Do not copy Opus-specific model, subscription,
 cleanup or no-integration authority and do not create a generic workspace
 framework. P00 needs one thin provider-neutral seam and one runnable closed-loop
 check.
@@ -463,13 +463,13 @@ to weaken the floor.
 Deterministic repository tests remain the acceptance oracle. A different
 provider supplies the bounded challenge/negative cases where heterogeneous
 criticism is required, and Sol adjudicates each finding manually. The current
-Delegate Opus bridge may provide that challenge only under its existing exact
+Scalens subscription bridge may provide that challenge only under its existing exact
 model/subscription/sandbox guards. Manual planning, review, evidence storage
 and Sol time enter the Cost Ledger. S01/S02 then migrate these external
 artifacts into the kernel without retroactively claiming that the kernel
 enforced earlier runs.
 
-### H00 — Existing Delegate Opus durable-job hardening
+### H00 — Existing Scalens subscription job hardening
 
 `risk: high` · `depends: [E3]` · `mode: current-runtime scope only after explicit permission`
 
@@ -481,7 +481,7 @@ one attributable terminal/unknown state. Existing subscription, model, quota,
 sandbox, worktree and Sol validation behavior is unchanged.
 
 **Inputs:** current bridge, E3 contract, pinned MCP/Claude capabilities, frozen
-negative identity/billing/sandbox fixtures and existing Delegate Opus tests.
+negative identity/billing/sandbox fixtures and existing Scalens subscription bridge tests.
 
 **Required outputs:** versioned job schema/state machine, status/result/cancel
 surface, append/replay/reconcile storage, liveness policy, migration from
@@ -492,7 +492,7 @@ OAuth and redundant raw prompts are never stored; an unretrieved terminal
 result is never silently expired.
 
 **Write ownership:** existing
-`src/delegate-to-opus/scripts/mcp-server/`, synchronized runtime contract and
+the Scalens subscription bridge MCP server sources, synchronized runtime contract and
 directly relevant references/evals only. It must not create Worker
 Orchestration Rust runtime or change primary-workspace/effect authority.
 
@@ -886,7 +886,7 @@ delete cannot be verified; non-web project has no compatible capability.
 `risk: medium` · `depends: [S03,E4]` · `mode: AFK`
 
 **Outcome/demo:** Sol selects a small role-specific profile. Ponytail is
-materialized and proven active for a compatible Worker; Delegate Opus is
+materialized and proven active for a compatible Worker; Scalens subscription bridge is
 correctly rejected as host-bound; Graphify contributes only a bounded
 provenance-preserving planning digest on a relational case; RTK is shadowed per
 filter class with exact raw recovery and becomes default-on only after one
@@ -1146,18 +1146,18 @@ licenses weaker acceptance.
 MVP release requires H00, S00 and all S01–S09 complete and S10 to prove a real concurrency
 default above the single-Worker baseline or honestly prove that one Worker is
 currently dominant. In both cases the product promise must hold end to end.
-E3 is required before H00/S00 and E10 before S00. Early Delegate Opus hardening
+E3 is required before H00/S00 and E10 before S00. Early Scalens subscription bridge hardening
 is an accepted sequencing rule, not an optional H1 branch.
 
 P00 must run before new H1 implementation investment, but it satisfies none of
-these release requirements. Its local commit is proof of the current Orch
+these release requirements. Its local commit is proof of the current Scalens
 closed-loop hypothesis, not a substitute for H00, S00–S10, PR/merge, preview,
 learning promotion or measured scaling.
 
 Bounded exact-Opus planning/challenge is currently available, but H00 durable
 disconnect/reconnect transport remains unproven: complete S00 and MVP cannot be
 claimed before H00, while the existing read-only E10/S00 Preview and P00 on the
-current Orch substrate are not blocked.
+current Scalens substrate are not blocked.
 
 ### 2026-08-16 — accepted Session Command Center Preview decisions
 
@@ -1326,7 +1326,7 @@ continuing to absorb upstream ideas.
 **Value gate:** parity plus lifecycle advantage after implementation and future
 upstream maintenance; code volume and Worker dogfooding are not value.
 
-### T16 — Optional Delegate Opus Rust convergence
+### T16 — Optional Scalens subscription bridge Rust convergence
 
 Durable job hardening is already H00 before S00. This later slice exists only
 for a Rust rewrite or shared Rust session/journal substrate.

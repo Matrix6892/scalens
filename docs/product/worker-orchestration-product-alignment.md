@@ -27,10 +27,10 @@ P00 и H1 оставались planning-only; отдельная authority 2026-
 только bounded P00 proof components, не H1.
 **Дата среза:** 2026-08-22
 **Operational evidence:** 2026-08-23 принят один real repeat через bounded
-`orch p00`: проверенный локальный commit и Closure без primary/remote effects.
+`scalens p00`: проверенный локальный commit и Closure без primary/remote effects.
 Это подтверждает P00, но не изменяет accepted intent и не разрешает H1.
 **Operational authority 2026-08-23:** отдельная явная инструкция Product Owner
-разрешила текущему Orch skill всегда записывать material Sol-adjudicated
+разрешила текущему Scalens skill всегда записывать material Sol-adjudicated
 delegation attempts и перед новым Brief выбирать уже отдельно активированные
 scoped Candidate Lessons. Она не разрешает auto-activation, routing/policy
 promotion, cross-project learning, H1/S08 или GEPA. Это operational note, а не
@@ -538,7 +538,7 @@ delivery fork, ранее найденные аудитом:
    вариант A с делегированием Sol подобрать portfolio. Read-only audit выбрал
    Battleship → Entropy → Netstead и reserve vtnctl-contol с отдельными entry
    conditions; выбор не даёт разрешения менять эти repositories.
-3. **Ранний durable-job hardening Delegate Opus.** Выбран вариант A:
+3. **Ранний durable-job hardening Scalens subscription bridge.** Выбран вариант A:
    ID/status/progress/heartbeat/log/result/reconnect и liveness policy должны
    быть доказаны до Worker runtime; полный Rust rewrite остаётся отдельным
    value-gated решением.

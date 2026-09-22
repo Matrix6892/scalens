@@ -9,7 +9,7 @@ below follows that prospective amendment; historical evidence keeps its author.
 **Область:** два связанных контура: архитектура, планирование, реализация и
 проверка самого Worker Orchestration; а также agent-native анализ и обратимое
 улучшение target projects, над которыми он работает. Этот документ не меняет
-автоматически runtime-контракт текущего Delegate Opus.
+автоматически runtime-контракт текущего Scalens subscription bridge.
 
 **Основной принцип:**
 
@@ -152,7 +152,7 @@ frameworks. Результатом может быть улучшение archit
     «никогда defensive checks») и универсальные мандаты («всегда tyro»,
     «всегда uv», «всегда FastAPI», «четыре обязательных слоя», «микросервисы
     по фреймворку», «лимит 400 строк», «новейший async framework») не являются
-    политикой Orch. Target project может требовать любое из них только
+    политикой Scalens. Target project может требовать любое из них только
     собственным proven contract с наблюдаемой причиной, scope и проверкой;
     перенос по моде в Brief не входит.
 
@@ -610,7 +610,7 @@ Capsule с худшим outcome проигрывает. Большой Capsule �
 
 | Slice | Agent-native contract |
 | --- | --- |
-| **H00** | Current Delegate Opus long job получает durable identity/liveness/reconnect before the larger runtime depends on its planning/challenge evidence |
+| **H00** | Current Scalens subscription job получает durable identity/liveness/reconnect before the larger runtime depends on its planning/challenge evidence |
 | **S00** | Project/Workstream/Session boundaries, typed native adapters, closure/selective-memory contract and archive/delete state properties keep 60 sessions usable without transcript preload |
 | **S01** | Accepted Product Alignment/Intent Demonstration с plain-language Decision Card, Terminology Debt, proportional evidence rung и external recognition receipt; author-independent planning gate, provisional Domain Context Map и первый bounded `control_plane` Agent-Native Project Baseline; freeze только реально потребляемых Planning + Identity/State Kernel contracts/properties — без Manifest/Capsule будущих contexts |
 | **S02** | Pre-dispatch fixture Baseline/Audit Scope/validity receipt, первый real Execution Manifest/Context Capsule, negative insufficient-Capsule fixture, consumer-owned HostAdapter/ExecutionCell contracts, disposable target audit с over-engineered/`NO_CHANGE` cases и RED→GREEN |

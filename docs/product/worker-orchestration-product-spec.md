@@ -14,7 +14,7 @@ allows host-selected Sol or Astra as the single Root. Sol-exclusive role wording
 below follows that prospective amendment; historical evidence keeps its author.
 
 **Статус:** канонический PRD accepted v4 через Intent Amendments 0001–0003;
-Preview, bounded P00 proof components и current-Orch learning precursor
+Preview, bounded P00 proof components и current-Scalens learning precursor
 реализованы, H1 остаётся planning-only
 **Дата среза:** 2026-08-24
 
@@ -285,7 +285,7 @@ opt-out, а не основной путь.
 Долгий Worker run в MVP имеет постоянный ID, progress, heartbeat и сохранённый
 результат. Закрытие клиента не отменяет работу. После restart система знает,
 что выполнялось, что завершилось, где доказательства и какое действие безопасно
-следующее. Current Delegate Opus остаётся отдельным модулем, но его durable-job
+следующее. Current Scalens subscription bridge остаётся отдельным модулем, но его durable-job
 transport hardening выполняется до local application/Worker runtime; полный
 Rust rewrite остаётся отдельным value-gated решением.
 
@@ -618,7 +618,7 @@ Lesson → Active Policy/Solution`. Ни Worker, ни Critic, ни optimizer н�
 routes/topologies исследуются отдельно; основную пользовательскую работу нельзя
 ухудшать ради получения удобной ошибки.
 
-Текущий Orch уже реализует ограниченный предшественник этой цепочки. Его
+Текущий Scalens уже реализует ограниченный предшественник этой цепочки. Его
 локальный skill-протокол явно выполняет `record → select → prepare Brief →
 AttemptReceipt → Sol verdict → settle`: сохраняет и хорошие, и пустые, и
 отклонённые попытки; перед похожей делегацией находит все Candidate Lessons
@@ -765,7 +765,7 @@ reject. Нельзя бесконечно говорить «ещё собира
 | **Plan checker и vertical slicing** | Всегда проверяют coverage и исполнимость; дополнительная сильная модель подключается по пользе | Не вводим одинаковую длинную ceremony для каждой простой задачи |
 | **Context Capsule + executable contracts** | Каждый material Worker получает minimum-sufficient terms/contracts/invariants/tests и typed путь запроса недостающего | Не грузим весь repository «для надёжности», не режем обязательные constraints ради маленького prompt и не вводим interface/test quotas |
 | **Harness Usage Policy** | Sol автоматически выбирает минимальный доказанный режим, native operation, tools, skills и session strategy для exact Worker × harness | Не вставляем свободные slash-команды, не включаем все возможности и не верим capability self-report |
-| **Delegate Opus** | Доступен Sol для planning, challenge и independent view | Не переносим host-bound Delegate Opus в Worker и не ослабляем его Max-only guards ради portability |
+| **Scalens subscription bridge** | Доступен Sol для planning, challenge и independent view | Не переносим host-bound Scalens subscription bridge в Worker и не ослабляем его Max-only guards ради portability |
 | **Open-source guardrail patterns** | Dangerous cases, handoff evidence и weakest-model tests входят в проверки системы | Не выдаём regex hook или красивый safety skill за реальную изоляцию |
 
 Skills доставляются как immutable Skill Capsule: только нужные файлы, exact
@@ -947,14 +947,14 @@ P00 до него доказывает один реальный путь тол
   search и редактирование canonical provider transcripts;
 - cloud sync, organization tenancy, cross-user или default cross-project
   learning; local-first является MVP deployment mode, а не вечным ограничением;
-- переписывание Delegate Opus на Rust. Его durable reconnectable job hardening
+- переписывание Scalens subscription bridge на Rust. Его durable reconnectable job hardening
   выполняется раньше Worker runtime, а полный rewrite остаётся value-gated.
 
 ## 13. Evidence-based MVP roadmap продуктовым языком
 
 ### P00 — сначала доказать один полезный замкнутый путь
 
-На текущем Orch substrate trusted host до model spend снимает Git/source
+На текущем Scalens substrate trusted host до model spend снимает Git/source
 preflight и создаёт isolated immutable baseline, включая допустимое dirty и
 untracked состояние без изменения primary checkout. Короткие Product
 Alignment и plan выбирают минимальную экономически оправданную topology.
@@ -975,7 +975,7 @@ thin neutral seam, но Opus-specific authority в P00 не переноситс
 локальным commit и понятной Closure либо typed terminal failure с сохранённым
 evidence, а не только потраченными токенами.
 
-### Этап 0A — сначала перестать терять Delegate Opus
+### Этап 0A — сначала перестать терять Scalens subscription jobs
 
 До Worker runtime текущий bridge получает durable job ID, status, progress,
 heartbeat, logs, terminal result, cancel и reconnect/retrieval. Timeout
@@ -1106,7 +1106,7 @@ retry/crash/failure. Это disposable target, не production rollback.
 
 ### Этап 6 — нужные skills приходят вместе с задачей
 
-Ponytail проходит как portable success case, Delegate Opus — как правильный
+Ponytail проходит как portable success case, Scalens subscription bridge — как правильный
 host-bound отказ, Graphify доступен сложному планированию, RTK доказывает или не
 доказывает пользу на реальных задачах. Skill/Context Capsule не меняется внутри
 run, а каждый RTK compact view восстанавливает exact raw evidence.
@@ -1160,7 +1160,7 @@ abstraction или property suite и может удалить ceremony. Для 
 
 | Состояние | Что уже получает пользователь | Что сознательно ещё не обещаем | Почему архитектура не упирается в потолок |
 | --- | --- | --- | --- |
-| **Сейчас: accepted v4 + bounded P00/current-Orch proofs** | Accepted IA-0001–0003, Session Command Center Preview, accepted real repeat через bounded `orch p00` с проверенным локальным commit и Closure, evidence/review/local-Git contracts и namespaced current-Orch `record/select/prepare/settle/evaluate` seam с explicit Sol activation только для bounded Candidate Lesson trials | Product Alignment/model/Critic/Sol stages остаются внешними; Rust scheduler enforcement, H00/H1 runtime, полный S08 lifecycle `Validated Lesson → Active Policy`, GEPA/routing promotion, Git Autopilot и deploy не реализованы; P00/current seam не удовлетворяют S00–S10 | Current bootstrap receipts сохраняют digest/namespace provenance для будущего import; H1 заменяет, а не дублирует H0 activation authority |
+| **Сейчас: accepted v4 + bounded P00/current-Scalens proofs** | Accepted IA-0001–0003, Session Command Center Preview, accepted real repeat через bounded `scalens p00` с проверенным локальным commit и Closure, evidence/review/local-Git contracts и namespaced current-Scalens `record/select/prepare/settle/evaluate` seam с explicit Sol activation только для bounded Candidate Lesson trials | Product Alignment/model/Critic/Sol stages остаются внешними; Rust scheduler enforcement, H00/H1 runtime, полный S08 lifecycle `Validated Lesson → Active Policy`, GEPA/routing promotion, Git Autopilot и deploy не реализованы; P00/current seam не удовлетворяют S00–S10 | Current bootstrap receipts сохраняют digest/namespace provenance для будущего import; H1 заменяет, а не дублирует H0 activation authority |
 | **MVP: session-aware local closed loop** | Один local user/project получает session/workstream command center → deliberate alignment → plan → walking skeleton/contracts → project baseline/Context Capsule → Workers → critique/Sol → Git/preview/undo → closure/learning evidence | Cloud/team/mobile sync, production deploy, cross-project learning, автоматический rewrite frameworks | Project, Session, Intent, Context, model, harness, Cell, Skill, EvidenceStore, Effect и Policy Laboratory seams сменны; session registry не зависит от одного provider |
 | **Надёжный self-service local product** | Самостоятельные установка/обновление/recovery, несколько изолированных проектов, incremental audits, richer activity/economics/search UI, больше доказанных routes | Общая память команды и скрытая отправка evidence в cloud | Project/tenant/policy namespaces уже существуют; новые adapters/candidates не меняют Plan/Brief/Acceptance |
 | **Team product** | Авторизованная общая работа, tenant isolation, encryption/keys, роли, audit, retention/delete/export, optional явное cross-project learning | Автоматический обмен приватными уроками и authority у optimizer | Local backend заменяется deployment/storage adapter; старые artifacts мигрируются versioned, а local mode остаётся поддержан |
@@ -1288,11 +1288,11 @@ durable result и self-acceptance недопустимы.
 ## 16. Что ещё предстоит выбрать
 
 Три delivery-границы закрыты: MVP является полноценным session-aware local
-application; внешний pilot ladder начинается с Battleship; Delegate Opus
+application; внешний pilot ladder начинается с Battleship; Scalens subscription bridge
 durable-job hardening идёт до полного Worker Orchestration runtime. Эти решения
 входят в accepted v3 и сохранены accepted v4. Отдельная authority 2026-08-22
 покрыла bounded P00 proof components only; H1 остаётся planning-only. P00 может
-использовать текущий Orch substrate до H00, однако не засчитывает H00 или H1
+использовать текущий Scalens substrate до H00, однако не засчитывает H00 или H1
 contracts.
 
 Integrated challenge выявил два Product Decisions, которые раньше блокировали

@@ -221,6 +221,10 @@ pub fn main() {
 fn run() -> Result<i32> {
     let args = env::args().skip(1).collect::<Vec<_>>();
     match args.first().map(String::as_str) {
+        Some("--help" | "-h" | "help") if args.len() == 1 => {
+            println!("{}", usage());
+            return Ok(0);
+        }
         Some("learning") => return command_learning(&args[1..]),
         Some("brief") => return command_brief(&args[1..]),
         Some("critic") => return command_critic(&args[1..]),
@@ -928,7 +932,7 @@ fn command_worker(args: &[String]) -> Result<i32> {
         Some("luna") => command_luna_worker(&args[1..]),
         Some("opencode") => command_opencode_worker(&args[1..]),
         _ => bail!(usage_line(
-            "worker <deepseek|luna|opencode|pilot-prepare|preflight-evaluate> [options]"
+            "worker <deepseek|deepseek-probe|luna|opencode|pilot-prepare|preflight-evaluate> [options]"
         )),
     }
 }
@@ -1374,7 +1378,7 @@ fn command_opus(args: &[String]) -> Result<i32> {
             Ok(0)
         }
         _ => bail!(usage_line(
-            "opus <mcp|failures|review-failure|execute|e3-complete> [--state-dir DIR --job-id UUID --review FILE --request FILE --worker-id ID]"
+            "opus <mcp|failures|review-failure|execute|job-run|e3-complete> [--state-dir DIR --job-id UUID --review FILE --request FILE --worker-id ID]"
         )),
     }
 }

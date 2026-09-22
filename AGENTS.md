@@ -100,26 +100,30 @@ decision. In short:
   `plugins/scalens/skills/scalens/`; the active link
   `/Users/mshkurat/.codex/skills/scalens` points at it directly (a symlink,
   not a copy). Edit only the canonical source.
-- Temporary compatibility link: `/Users/mshkurat/repos/delegate-to-opus` ->
-  this repository, kept while historical jobs use it.
+- Compatibility symlinks outside the repository, kept for history only:
+  `/Users/mshkurat/repos/delegate-to-opus` -> this repository (the Git links
+  of 47 historical worktrees resolve through it), and the former state paths
+  `~/.codex/state/orch`, `~/.codex/state/delegate-to-opus` and
+  `~/.local/share/orch` -> their new locations, so absolute paths in old
+  records stay readable. New code and documents never use these names.
 - Subscription adapter: `apps/session-command-center-preview/src/opus/`.
   Its Claude/DeepSeek instructions are internal references of the skill.
   No overnight automation is enabled (the heartbeat automation is paused).
-- State (legacy paths): learning `/Users/mshkurat/.codex/state/orch/`, bridge
-  `/Users/mshkurat/.codex/state/delegate-to-opus/`.
-- MCP server `opus_subscription`, command `scalens opus mcp`, configured in
+- State (default paths): learning `/Users/mshkurat/.codex/state/scalens`, bridge
+  `/Users/mshkurat/.codex/state/scalens-bridge`.
+- MCP server `scalens`, command `scalens opus mcp`, configured in
   `/Users/mshkurat/.codex/config.toml` and in Claude Code (`claude mcp list`).
   After the binary or its config changes, restart `/Applications/ChatGPT.app`
   and reconnect the server in Claude Code (`/mcp`) so the persistent process
   runs the new binary.
 - Build and activate:
-  `cargo build --release --bin scalens --bin orch --manifest-path apps/session-command-center-preview/Cargo.toml`,
+  `cargo build --release --bin scalens --manifest-path apps/session-command-center-preview/Cargo.toml`,
   then `scalens activate --check`. Use `scalens activate --apply` only when a
   link is absent; it refuses to replace an occupied path.
 
 ## Runtime commands
 
-`scalens` is the command (`orch` is a compatibility alias of the same binary):
+`scalens` is the command:
 `learning`, `brief`, `route select`, `storage plan|enforce`,
 `storage cells plan|enforce`, `worker luna|opencode|deepseek`, `p00`,
 `opus mcp`. `scalens learning prepare` calls the selector before every Brief;

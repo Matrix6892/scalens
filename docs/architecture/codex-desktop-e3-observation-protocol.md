@@ -62,11 +62,11 @@ transport.
 - [ ] canonical app `/Applications/ChatGPT.app`, bundle ID `com.openai.codex`,
   точную app version и task/thread handle;
 - [ ] commit и digest собранного MCP server, прошедшие `./scripts/check.sh` и
-  `apps/session-command-center-preview/target/release/orch activate --check`;
+  `apps/session-command-center-preview/target/release/scalens activate --check`;
 - [ ] backup обычной MCP configuration, SHA-256 её точных исходных байтов
   (`baseline_config_digest`) и план восстановления;
 - [ ] новый изолированный `OPUS_BRIDGE_STATE_DIR`, не совпадающий с production
-  Delegate Opus state; directory mode `0700`, files `0600`;
+  Scalens subscription bridge state; directory mode `0700`, files `0600`;
 - [ ] временный fixture launch с точным
   `OPUS_BRIDGE_E3_FIXTURE=1`; значение `true` или отсутствие переменной не
   включает tools;
@@ -124,7 +124,7 @@ Raw prompt, OAuth, API key и transcript content не записываются.
 1. Применить только заранее проверенную временную MCP configuration.
 2. Запустить canonical app командой `open /Applications/ChatGPT.app`.
 3. В новой bounded Codex task проверить наличие `start_opus_job` и
-   `get_opus_job`. Не вызывать Delegate Opus/provider tools.
+   `get_claude_job`. Не вызывать Scalens subscription bridge/provider tools.
 
 Если tools отсутствуют или видны в обычной non-fixture configuration, run
 останавливается как `inconclusive`/configuration failure.

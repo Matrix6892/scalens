@@ -17,7 +17,7 @@ below follows that prospective amendment; historical evidence keeps its author.
 Center Preview и bounded P00 proof components реализованы, H1 production
 implementation остаётся planning-only
 **Дата среза:** 2026-08-24
-**Область:** будущий отдельный продукт Worker Orchestration. Текущий Delegate Opus остаётся самостоятельным TypeScript/MCP-модулем и не получает описанную здесь Git- или Worker-authority автоматически.
+**Область:** будущий отдельный продукт Worker Orchestration. Текущий Scalens subscription bridge остаётся самостоятельным Rust/MCP-модулем и не получает описанную здесь Git- или Worker-authority автоматически.
 
 **Основной читатель:** Sol и implementation-агенты, которым нужно построить
 продукт без повторного принятия уже согласованных архитектурных решений.
@@ -90,7 +90,7 @@ tenant/project/policy namespace и уже имеет export/delete/storage seams
 неизменяемого Quality Contract, поэтому экономия не может купить худшее
 качество, а лишнее «качество ради качества» не становится вечной ceremony.
 
-До широкого H1 отдельный P00 использует текущий Orch substrate, чтобы доказать
+До широкого H1 отдельный P00 использует текущий Scalens substrate, чтобы доказать
 один real path от Git/source snapshot и двух reverse brief до checked local
 commit и Closure. Он не засчитывает H00/S00–S10. Внутри любого route роли
 относительны: Sol остаётся единственным root/final authority, а bounded
@@ -98,13 +98,13 @@ coordinator может создавать children только внутри fro
 Глубина и progressive context relay являются измеряемыми полями существующих
 Route/Packet/Capsule/Request/Attempt/Value records, а не новым сервисом.
 
-### 1.1 Текущий Orch H0 — bootstrap-контракты, не H1 runtime
+### 1.1 Текущий Scalens H0 — bootstrap-контракты, не H1 runtime
 
-До H1 текущий Orch реализует локальный provider-neutral precursor. Чтобы не
+До H1 текущий Scalens реализует локальный provider-neutral precursor. Чтобы не
 смешивать два разных контракта, компактный schema-v1 input текущего Rust
 Brief compiler здесь называется
 **CurrentOrchBriefInputV1**; прежнее
-имя «Work Packet» в current-Orch коде не означает нормативный H1 `WorkPacket`
+имя «Work Packet» в current-Scalens коде не означает нормативный H1 `WorkPacket`
 из §6. `CurrentOrchBriefInputV1` может содержать optional
 `boundary_contracts[]` только с `contract_id`, отношением `consumes | provides
 | changes`, точным evidence handle и индексом Sol-frozen consumer oracle.
@@ -254,7 +254,7 @@ policy authorities являются дефектом. Второй ledger, по�
 - обязательный council нескольких дорогих моделей для каждого простого плана;
 - общий mutable каталог skills, marketplace или автоматическое принятие
   upstream updates;
-- переписывание GEPA, Graphify, RTK, Hermes или Delegate Opus на Rust до
+- переписывание GEPA, Graphify, RTK, Hermes или Scalens subscription bridge на Rust до
   доказанной product value;
 - замена undocumented host compaction в Codex Desktop;
 - cloud/mobile session sync, in-place editing canonical transcripts, vector
@@ -262,7 +262,7 @@ policy authorities являются дефектом. Второй ledger, по�
   provider session semantics;
 - скрытая authority, irreversible production-data mutations, billing/account
   changes или credential exposure;
-- автоматическое изменение текущего Delegate Opus contract, где merge, push,
+- автоматическое изменение текущего Scalens subscription bridge contract, где merge, push,
   PR и worktree cleanup остаются неавтоматическими.
 - cloud sync, cross-user или cross-project learning, organization accounts и
   multi-tenant control plane в local MVP;
@@ -310,7 +310,7 @@ flowchart TB
     AN --> IB
     WP["Worker portfolio evidence"] --> IB
     IB --> SOL["Sol planning + authority"]
-    DO["Delegate Opus / optional strong planner"] --> SOL
+    DO["Scalens subscription bridge / optional strong planner"] --> SOL
     SOL --> PG["Mandatory Planning Gate"]
     PG --> PA["Accepted Plan Artifact + Slice DAG"]
     PA --> EP["Bounded delivery-route portfolio"]
@@ -685,8 +685,8 @@ Sol планирует всегда. Дополнительный planner под
 ambiguity, impact, repeated plan failure или bounded control sample обещают
 добавочную информацию:
 
-- Delegate Opus `CHALLENGE` проверяет уже видимый plan;
-- Delegate Opus `INDEPENDENT` даёт de-anchored архитектуру;
+- Scalens subscription bridge `CHALLENGE` проверяет уже видимый plan;
+- Scalens subscription bridge `INDEPENDENT` даёт de-anchored архитектуру;
 - дешёвый Worker может собрать source-bound facts, но не выводы;
 - будущая сильная модель добавляется тем же planning adapter contract.
 
@@ -937,7 +937,7 @@ self-report или наличие command в каталоге создают can
 
 Probe vocabulary растёт от реальной потребности Plan Artifact, а не от желания
 заранее описать все agent frameworks. Начальный набор повторяет уже полезные
-seams Delegate Opus: typed native command/workflow, reasoning/effort, tool
+seams Scalens subscription bridge: typed native command/workflow, reasoning/effort, tool
 allowlist, Skill Capsule activation, fresh/resume/fork lineage, compaction
 events, subagent budget, liveness, model/subscription attestation и effective
 sandbox/network policy.
@@ -1027,7 +1027,7 @@ active Capsules, а receipt доказывает activation.
 | **Planning Intent diagnostics** | Всегда до Sol planning | Нативная versioned Planning Policy, seeded идеями Prompt Master; не дополнительный каталоговый skill в каждом run. |
 | **Adaptive grilling** | Planning Intent Builder до acceptance Plan Artifact | Выявляет только настоящие unresolved product choices и заканчивается user-readable development-ready document. Не спрашивает то, что можно доказать из repository/capability evidence, и не превращает простой task в обязательное интервью. |
 | **Plan checker и slicing discipline** | Всегда в Planning Gate; дополнительный model checker адаптивно | Borrowed behavior из phase-based research/plan/check и dependency-aware slicing, а не обязательная внешняя runtime dependency. |
-| **Delegate Opus** | Опциональный strong planning/challenge module | Host-bound skill, доступен только Sol-compatible surface; правильно отклоняется для Luna/Flash Builder и Peer Critic. |
+| **Scalens subscription bridge** | Опциональный strong planning/challenge module | Host-bound skill, доступен только Sol-compatible surface; правильно отклоняется для Luna/Flash Builder и Peer Critic. |
 | **Guardrail skills из davidondrej/skills** | Fixture/evidence layer | Dangerous-command corpus, handoff fields, read-only audit discipline и weakest-model testing входят в conformance suite. Regex hook никогда не считается sandbox или authorization. |
 
 Skill Capsule использует Agent Skills как portable authoring format, exact
@@ -1536,8 +1536,8 @@ distribution и затем неизменяемы внутри experiment versio
 
 | Horizon | Что реально работает | Что остаётся выключено | Exit evidence |
 | --- | --- | --- | --- |
-| **H0 — Accepted spine + current Preview/P00/learning proofs (сейчас)** | Accepted v4/IA-0001–0003, ADR, current Orch substrate, Session Command Center Preview, accepted real repeat через bounded `orch p00`, P00 evidence/review/local-Git contracts и namespaced current-Orch `record/select/prepare/settle/evaluate` seam с bounded Candidate Lesson trials | Durable H00 transport, autonomous model/Worker execution inside `orch p00`, Rust scheduler/AccessContext, full S08 lifecycle/Active Policy/GEPA/routing promotion, full Git Autopilot and deploy | P00 repeat и current learning gates приняты; Product Alignment/model/Critic/Sol stages остаются внешними, H1 требует отдельной authority, а bootstrap proofs не заменяют H00/S00–S10 |
-| **H1 — Session-aware local closed-loop MVP** | Ранний Delegate Opus hardening; один local user/project with Workstream/Session command center; две exact heterogeneous E0-proven routes без навечно закреплённых model roles; accepted plan; Context Capsule; Shell + Cell; tests + heterogeneous Critic + Sol; journal; integration; Git/PR + disposable preview; closure/project memory; namespaced Archive; terminal GEPA decision | Cloud/team/mobile sync, cross-project learning, production deploy, automatic Sol rotation, universal harness, automatic framework ports | E3 + H00, E10 + S00, S01–S10 and required E0–E2/E4–E9; Battleship external pilot; Quality/fitness/session lifecycle contracts pass; no zero-tolerance event; one complete Economics/Architecture Return Review |
+| **H0 — Accepted spine + current Preview/P00/learning proofs (сейчас)** | Accepted v4/IA-0001–0003, ADR, current Scalens substrate, Session Command Center Preview, accepted real repeat через bounded `scalens p00`, P00 evidence/review/local-Git contracts и namespaced current-Scalens `record/select/prepare/settle/evaluate` seam с bounded Candidate Lesson trials | Durable H00 transport, autonomous model/Worker execution inside `scalens p00`, Rust scheduler/AccessContext, full S08 lifecycle/Active Policy/GEPA/routing promotion, full Git Autopilot and deploy | P00 repeat и current learning gates приняты; Product Alignment/model/Critic/Sol stages остаются внешними, H1 требует отдельной authority, а bootstrap proofs не заменяют H00/S00–S10 |
+| **H1 — Session-aware local closed-loop MVP** | Ранний Scalens subscription bridge hardening; один local user/project with Workstream/Session command center; две exact heterogeneous E0-proven routes без навечно закреплённых model roles; accepted plan; Context Capsule; Shell + Cell; tests + heterogeneous Critic + Sol; journal; integration; Git/PR + disposable preview; closure/project memory; namespaced Archive; terminal GEPA decision | Cloud/team/mobile sync, cross-project learning, production deploy, automatic Sol rotation, universal harness, automatic framework ports | E3 + H00, E10 + S00, S01–S10 and required E0–E2/E4–E9; Battleship external pilot; Quality/fitness/session lifecycle contracts pass; no zero-tolerance event; one complete Economics/Architecture Return Review |
 | **H2 — Reliable local product** | Installer/upgrades/migrations; several project namespaces without shared learning; richer search/activity/economics UI; proven additional adapters/task families; adaptive but bounded policies and recovery | Organization tenancy and implicit cross-project learning; unproven production effects | Repeated real-user cohorts, archive/delete/recovery drills, release revalidation, positive mechanism records and support burden within budget |
 | **H3 — Team product** | Authenticated multi-user deployment adapter, tenant-isolated storage/keys, roles/audit/export/deletion, policy namespaces, optional explicit cross-project cohorts, multi-host scheduling and separately approved production effect adapters | Default sharing of private evidence, optimizer authority, automatic unsafe convergence | Threat model, tenant isolation and deletion proofs, migration rehearsal, admin/user product decisions and per-adapter compensation gates |
 | **H4 — Continuous convergence** | Valuable upstream mechanisms may be wrapped, combined or ported to Rust with parity and lifecycle advantage; new Workers/harnesses compete by evidence | Rust rewrite quotas, automatic upstream merge, permanent model roles | Per-candidate Convergence Gate and continuing marginal-value evidence |
@@ -1595,7 +1595,7 @@ E7b намеренно идёт после S03, потому что real all-arm
 | **E0 — Host + harness identity/capability** | Current exact route candidates from the dispatch-time manifest; model/release/reasoning/quota/billing, no silent API-or-fallback, structured control, common minimal invocation subset (`plain`, tool allowlist, Capsule activation, receipts), requested/effective plan и degradation | Выбрать exact Worker A/Worker B routes + common subset или отказать комбинациям; current Luna/DeepSeek/Ox evidence остаётся candidate evidence, а не навсегда закреплённой ролью |
 | **E1 — Shell + Execution Cell** | Отдельные hostile probes Shell Containment (provider-only egress, no repo mount, Keychain isolation, redaction, tool broker) и Cell filesystem/network/credential/process/mount/resource/crash probes; nono P0 и Apple `container` P1 source candidates, startup/cache cost | Promote один доказанный Shell+Cell route; второй backend/P2 реализуется только по measured requirement либо slices сужаются |
 | **E2 — Durable journal** | Sol-owned GateBundle with generated crash/interleaving properties, independent seeded illegal transitions, replay/flake policy, heartbeat loss, duplicate delivery, cancellation and artifact recovery | Подтвердить embedded design and discriminating state model or show need for another runtime |
-| **E3a/E3b — Delegate Opus jobs** | E3a deterministic credential-free fixture уже доказывает durable identity/state; E3b требует один отдельно разрешённый real ChatGPT.app same-job disconnect/reconnect record с app/build/config/rollback digests и Sol verdict | Только accepted E3b открывает R04; H00 всё равно требует отдельной scope authority. Synthetic client и longer synchronous timeout не проходят |
+| **E3a/E3b — Scalens subscription jobs** | E3a deterministic credential-free fixture уже доказывает durable identity/state; E3b требует один отдельно разрешённый real ChatGPT.app same-job disconnect/reconnect record с app/build/config/rollback digests и Sol verdict | Только accepted E3b открывает R04; H00 всё равно требует отдельной scope authority. Synthetic client и longer synchronous timeout не проходят |
 | **E4 — RTK quality/economics** | Frozen raw-vs-compact tasks, exact recovery, Worker quality, Sol effort, latency и real quota evidence | Promote отдельные filter classes или оставить raw |
 | **E5 — Autopilot effects** | Test remote + separate Vercel test account/team/project, unique preview identity, credential scope, race/freshness, idempotency, exact deletion compensation и residual reporting | Зафиксировать `create_disposable_target` capability либо оставить deploy disabled; production promotion остаётся отдельным adapter class |
 | **E6 — Harness utility/economics** | Paired runs одной exact model identity через viable harness candidates и common minimal subset; затем mechanism-specific variants только для viable winner, repeated-run variance, accepted quality, Sol effort, latency, quota и maintenance cost | Принять scoped harness/operation policy или оставить несколько routes; provider/model names остаются manifest data, не source roles, и три полных adapters заранее не строятся |
@@ -1622,7 +1622,7 @@ after S01/S02 migrate the artifacts.
 
 ### P00 — One real Proof Slice to a checked local commit
 
-`risk: high` · `depends: [accepted v4, current qualified Orch substrate]` ·
+`risk: high` · `depends: [accepted v4, current qualified Scalens substrate]` ·
 `does_not_satisfy: [H00, S00–S10]`
 
 Before model spend a trusted host captures Git/source status and creates an
@@ -1630,7 +1630,7 @@ immutable isolated baseline of HEAD plus admissible tracked, staged and
 nonignored untracked state. It proves the primary checkout remains unchanged.
 The initial implementation reuses the already tested legacy isolated-worktree
 snapshot semantics and dirty-tree cases as evidence for one thin provider-
-neutral seam; it does not import Delegate Opus authority or create a second
+neutral seam; it does not import Scalens subscription bridge authority or create a second
 workspace framework.
 
 Sol completes a proportional Product Alignment and accepted plan, then chooses
@@ -1651,11 +1651,11 @@ Critic findings, repair, unresolved work, complete cost and one learning
 Observation. A typed terminal failure with durable evidence is honest failure,
 not successful proof.
 
-**После этого:** one current Orch path has delivered accepted useful work to a
+**После этого:** one current Scalens path has delivered accepted useful work to a
 local commit without user Git babysitting. No H1 runtime or depth policy is
 promoted from this single observation.
 
-### H00 — Delegate Opus durable-job hardening
+### H00 — Scalens subscription job hardening
 
 `risk: high` · `depends: [E3]` · `precedes: [S00]`
 
@@ -1666,7 +1666,7 @@ All exact Opus 5, Claude.ai Max subscription-only, quota, sandbox, worktree and
 Sol-validation gates remain unchanged. Crash/disconnect tests prove that the
 same completed result is retrieved without resubmission. This slice may be
 released separately after explicit planning-only scope permission; it does not
-pull Worker Orchestration runtime into current Delegate Opus.
+pull Worker Orchestration runtime into current Scalens subscription bridge.
 
 Bridge-owned storage records content class, byte usage, integrity, redaction
 and explicit cleanup. It never stores credentials/OAuth or a redundant raw
@@ -1851,7 +1851,7 @@ Model/property scenarios генерируют допустимые apply/retry/f
 
 `risk: medium` · `depends: [S03, E4]`
 
-Skill Capsule path доказывается на Ponytail (portable success) и Delegate Opus
+Skill Capsule path доказывается на Ponytail (portable success) и Scalens subscription bridge
 (host-bound rejection). Planner получает conditional Graphify evidence, Worker
 — только role-relevant exact skills. RTK работает shadow на promoted-candidate
 command classes, сохраняя raw recovery.
@@ -1963,7 +1963,7 @@ parallelism headroom не является release requirement. Дополнит
    policy widening;
 7. GEPA experiment обязательно заканчивается promotion или rejection;
 8. raw evidence восстанавливается после любого compact view;
-9. current Delegate Opus invariants не изменяются неявно;
+9. current Scalens subscription bridge invariants не изменяются неявно;
 10. dashboard/receipt позволяет объяснить итоговую стоимость, exact
     model/harness, requested/effective invocation, degradation, tests,
     criticism, Sol decision, Git effects и rollback.
@@ -2065,7 +2065,7 @@ promises.
   после S01/S02 compatibility, compile-cost и defect-yield evidence;
 - exact retention durations, at-rest encryption provider, team authorization и
   opt-in cross-project learning после принятого local-first namespaced MVP;
-- Rust rewrite Delegate Opus. Durable-job hardening текущего bridge идёт до
+- Rust rewrite Scalens subscription bridge. Durable-job hardening текущего bridge идёт до
   S00; rewrite остаётся отдельным Convergence Candidate после parity/lifecycle
   evidence.
 
