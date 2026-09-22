@@ -40,7 +40,7 @@ const PROPOSED_MANIFEST: &str = r##"{
       "harness": "codex-cli",
       "release": "0.148.0",
       "commit": "sha256:134063e133f0b4244fa3b251acf973d4fe4b4aeeacbdc135211bf480f59f1477",
-      "connector": "orch worker luna",
+      "connector": "scalens worker luna",
       "capabilities": {
         "freshPersistedSession": "proven",
         "durableRolloutAttestation": "proven",
@@ -54,7 +54,7 @@ const PROPOSED_MANIFEST: &str = r##"{
       "harness": "codex-cli",
       "release": "0.153.4",
       "commit": "sha256:61b0194f3bb6534439c8d26a3ed57d0805f84b884588b761795323eeb92fcf70",
-      "connector": "orch worker luna",
+      "connector": "scalens worker luna",
       "capabilities": {
         "namedPermissionProfileSandbox": "proven",
         "isolatedCellRustBuild": "proven",
@@ -75,7 +75,7 @@ const PROPOSED_MANIFEST: &str = r##"{
       "harness": "opencode-cli",
       "release": "1.18.23",
       "commit": "sha256:f7c45939a895e5a9febf141ab16307418bc41da31879aa0b2e65223190ca1c1a",
-      "connector": "orch worker opencode",
+      "connector": "scalens worker opencode",
       "capabilities": {
         "freshPersistedSession": "proven",
         "continuableHeadlessSession": "proven",
@@ -89,7 +89,7 @@ const PROPOSED_MANIFEST: &str = r##"{
       "harness": "opencode-cli",
       "release": "2.0.14",
       "commit": "sha256:f6cd2df4e09c05f4c6c9d4033f3ab2cbdd0069b11d036ebcfea5c96d0094a099",
-      "connector": "orch worker opencode",
+      "connector": "scalens worker opencode",
       "capabilities": {
         "planAgentReadOnly": "proven",
         "primaryCheckoutWrites": "unsupported"
@@ -99,7 +99,7 @@ const PROPOSED_MANIFEST: &str = r##"{
       "harness": "deepseek-harness",
       "release": "dsh-working-tree",
       "commit": "1331fa87a1fefd273f5c0390961d13e0e49538d7",
-      "connector": "orch worker deepseek",
+      "connector": "scalens worker deepseek",
       "dirty": true,
       "capabilities": {
         "exactBetaModelSupport": "declared_unproven",
@@ -111,7 +111,7 @@ const PROPOSED_MANIFEST: &str = r##"{
       "harness": "claude-code",
       "release": "2.1.266",
       "commit": "sha256:553d1b9e9e7068b275c0a783c7e139ff6503096f286e674c8c919379fb0eca62",
-      "connector": "orch opus",
+      "connector": "scalens opus",
       "capabilities": {
         "isolatedWorktreeBridge": "proven",
         "preparedDelegationBinding": "proven",

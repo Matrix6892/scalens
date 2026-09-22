@@ -823,14 +823,22 @@ fn remove_incomplete_worktree(source_root: &Path, worktree_path: &Path) -> Resul
 fn assert_managed_worktree_path(worktree_path: &Path, state_dir: &Path) -> Result<(), BridgeError> {
     let expected_root = absolute_lexical(&state_dir.join("worktrees"))?;
     let candidate = absolute_lexical(worktree_path)?;
-    if candidate == expected_root || !candidate.starts_with(&expected_root) {
+    let inside = |path: &Path, root: &Path| path != root && path.starts_with(root);
+    // The physical location decides when both paths exist: a record written
+    // before the state directory moved names the former location, now a
+    // symlink to the current one, and a symlink out of the root refuses.
+    let managed = match (expected_root.canonicalize(), candidate.canonicalize()) {
+        (Ok(root), Ok(real)) => inside(&real, &root),
+        _ => inside(&candidate, &expected_root),
+    };
+    if !managed {
         return Err(worktree_error(
             "unmanaged_worktree",
             format!(
                 "Refusing to manage a worktree outside {}.",
                 expected_root.display()
             ),
-            "Use the exact worktree returned by delegate_to_opus.",
+            "Use the exact worktree returned by run_claude_task.",
         ));
     }
     Ok(())
@@ -848,7 +856,7 @@ fn assert_safe_workspace_id(workspace_id: &str) -> Result<(), BridgeError> {
         return Err(worktree_error(
             "unsafe_worktree_path",
             format!("Refusing unsafe workspace ID: {workspace_id}"),
-            "Use the exact workspace ID returned by delegate_to_opus.",
+            "Use the exact workspace ID returned by run_claude_task.",
         ));
     }
     Ok(())
@@ -1162,4 +1170,37 @@ fn io_error(
     next_action: impl Into<String>,
 ) -> BridgeError {
     BridgeError::new(code, message, next_action)
+}
+
+#[cfg(test)]
+mod managed_path_tests {
+    use super::*;
+
+    #[cfg(unix)]
+    #[test]
+    fn a_moved_state_directory_keeps_its_records_managed_but_not_an_escape() {
+        let base = tempfile::tempdir().expect("tempdir");
+        let current = base.path().join("scalens-bridge");
+        let worktree = current.join("worktrees").join("job");
+        fs::create_dir_all(&worktree).expect("worktree");
+        let legacy = base.path().join("delegate-to-opus");
+        std::os::unix::fs::symlink(&current, &legacy).expect("legacy link");
+
+        assert!(assert_managed_worktree_path(&worktree, &current).is_ok());
+        let recorded = legacy.join("worktrees").join("job");
+        assert!(
+            assert_managed_worktree_path(&recorded, &current).is_ok(),
+            "a record naming the former location is the same worktree"
+        );
+
+        let outside = base.path().join("elsewhere");
+        fs::create_dir_all(&outside).expect("outside");
+        let escape = current.join("worktrees").join("escape");
+        std::os::unix::fs::symlink(&outside, &escape).expect("escape link");
+        let refused = assert_managed_worktree_path(&escape, &current).expect_err("escape");
+        assert_eq!(refused.code, "unmanaged_worktree");
+        let root = assert_managed_worktree_path(&current.join("worktrees"), &current)
+            .expect_err("the root itself");
+        assert_eq!(root.code, "unmanaged_worktree");
+    }
 }

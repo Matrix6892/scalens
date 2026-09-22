@@ -269,7 +269,7 @@ impl LearningCycle {
     pub fn default_local() -> Result<Self> {
         let home = env::var_os("HOME")
             .ok_or_else(|| LearningError::Contract("HOME is unavailable".to_owned()))?;
-        Ok(Self::new(PathBuf::from(home).join(".codex/state/orch")))
+        Ok(Self::new(PathBuf::from(home).join(".codex/state/scalens")))
     }
 
     pub fn root(&self) -> &Path {

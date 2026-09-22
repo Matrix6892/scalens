@@ -8,7 +8,7 @@ use sha2::{Digest, Sha256};
 use tempfile::{TempDir, tempdir};
 use walkdir::WalkDir;
 
-const ORCH: &str = env!("CARGO_BIN_EXE_orch");
+const SCALENS: &str = env!("CARGO_BIN_EXE_scalens");
 
 struct Fixture {
     _temp: TempDir,
@@ -62,7 +62,7 @@ impl Fixture {
     }
 
     fn phase_one(&self) -> Value {
-        orch_ok(&[
+        scalens_ok(&[
             "p00",
             "prepare",
             "--project",
@@ -128,32 +128,32 @@ fn command_fails(command: &mut Command) -> Output {
     output
 }
 
-fn orch_command(args: &[&str]) -> Command {
-    let mut command = Command::new(ORCH);
+fn scalens_command(args: &[&str]) -> Command {
+    let mut command = Command::new(SCALENS);
     command.args(args);
     command
 }
 
-fn orch_ok(args: &[&str]) -> Value {
-    let output = command_ok(&mut orch_command(args));
+fn scalens_ok(args: &[&str]) -> Value {
+    let output = command_ok(&mut scalens_command(args));
     assert!(output.stderr.is_empty(), "successful CLI wrote stderr");
     serde_json::from_slice(&output.stdout).unwrap_or_else(|error| {
         panic!(
-            "orch stdout is not JSON: {error}\n{}",
+            "scalens stdout is not JSON: {error}\n{}",
             String::from_utf8_lossy(&output.stdout)
         )
     })
 }
 
-fn orch_fails(args: &[&str]) -> Output {
-    command_fails(&mut orch_command(args))
+fn scalens_fails(args: &[&str]) -> Output {
+    command_fails(&mut scalens_command(args))
 }
 
 #[test]
 fn low_level_snapshot_rejects_state_inside_the_source_repository() {
     let fixture = Fixture::dirty();
     let nested_state = fixture.project.join(".unsafe-state");
-    orch_fails(&[
+    scalens_fails(&[
         "source",
         "snapshot",
         "--source",
@@ -273,7 +273,7 @@ fn phase_one_paths(result: &Value) -> (PathBuf, PathBuf, String) {
 }
 
 fn phase_two(run_dir: &Path, route_manifest: &Path) -> Value {
-    orch_ok(&[
+    scalens_ok(&[
         "p00",
         "prepare",
         "--run-dir",
@@ -289,7 +289,7 @@ fn checkpoint_advance(
     epoch: Option<&str>,
     evidence: &[(&str, &Path)],
 ) {
-    let mut command = Command::new(ORCH);
+    let mut command = Command::new(SCALENS);
     command
         .args(["checkpoint", "advance", "--checkpoint"])
         .arg(checkpoint)
@@ -423,11 +423,11 @@ fn finalize_args<'a>(
 fn help_exact_arity_shows_runnable_plan_and_stays_effect_free() {
     let fixture = Fixture::dirty();
     let before = primary_fingerprint(&fixture.project);
-    let shown_state_root = fixture._temp.path().join(".orch-p00");
+    let shown_state_root = fixture._temp.path().join(".scalens-p00");
     assert!(!fixture.state_root.exists());
     assert!(!shown_state_root.exists());
 
-    let help = command_ok(&mut orch_command(&["p00", "--help"]));
+    let help = command_ok(&mut scalens_command(&["p00", "--help"]));
     assert!(help.stderr.is_empty(), "help wrote stderr");
     let stdout = String::from_utf8(help.stdout).unwrap();
     for needle in [
@@ -444,23 +444,23 @@ fn help_exact_arity_shows_runnable_plan_and_stays_effect_free() {
 
     let plan_line = stdout
         .lines()
-        .find(|line| line.trim_start().starts_with("orch p00 plan"))
+        .find(|line| line.trim_start().starts_with("scalens p00 plan"))
         .expect("help shows a plan command");
     let shown: Vec<&str> = plan_line.split_whitespace().collect();
     assert_eq!(
         shown.as_slice(),
         [
-            "orch",
+            "scalens",
             "p00",
             "plan",
             "--project",
             ".",
             "--state-root",
-            "../.orch-p00"
+            "../.scalens-p00"
         ]
     );
 
-    let mut shown_command = Command::new(ORCH);
+    let mut shown_command = Command::new(SCALENS);
     shown_command
         .args(&shown[1..])
         .current_dir(&fixture.project);
@@ -470,12 +470,12 @@ fn help_exact_arity_shows_runnable_plan_and_stays_effect_free() {
     assert_eq!(plan["command"], "p00.plan");
     assert_eq!(plan["status"], "planned");
 
-    let trailing = orch_fails(&["p00", "--help", "unexpected-extra"]);
+    let trailing = scalens_fails(&["p00", "--help", "unexpected-extra"]);
     assert_eq!(trailing.status.code(), Some(2));
     assert!(trailing.stdout.is_empty());
     assert!(!trailing.stderr.is_empty());
 
-    let unknown = orch_fails(&["p00", "bogus"]);
+    let unknown = scalens_fails(&["p00", "bogus"]);
     assert_eq!(unknown.status.code(), Some(2));
     assert!(unknown.stdout.is_empty());
     assert!(!unknown.stderr.is_empty());
@@ -498,8 +498,8 @@ fn plan_is_byte_deterministic_and_effect_free() {
         path_text(&fixture.state_root),
     ];
 
-    let first = command_ok(&mut orch_command(&args));
-    let second = command_ok(&mut orch_command(&args));
+    let first = command_ok(&mut scalens_command(&args));
+    let second = command_ok(&mut scalens_command(&args));
     assert_eq!(first.stdout, second.stdout);
     assert_eq!(first.stderr, second.stderr);
     assert!(!fixture.state_root.exists());
@@ -568,7 +568,7 @@ fn phase_two_is_idempotent_and_status_is_read_only_and_rejects_tampering() {
     let (run_dir, _, _) = phase_one_paths(&result);
 
     let before_status = directory_snapshot(&fixture.state_root);
-    let snapshot_status = orch_ok(&["p00", "status", "--run-dir", path_text(&run_dir)]);
+    let snapshot_status = scalens_ok(&["p00", "status", "--run-dir", path_text(&run_dir)]);
     assert_eq!(snapshot_status["status"], "snapshot_prepared");
     assert_eq!(directory_snapshot(&fixture.state_root), before_status);
 
@@ -589,7 +589,7 @@ fn phase_two_is_idempotent_and_status_is_read_only_and_rejects_tampering() {
 
     let changed_route = fixture.route_manifest("changed");
     fs::write(&changed_route, b"{\"route\":\"different\"}\n").unwrap();
-    orch_fails(&[
+    scalens_fails(&[
         "p00",
         "prepare",
         "--run-dir",
@@ -604,7 +604,7 @@ fn phase_two_is_idempotent_and_status_is_read_only_and_rejects_tampering() {
     );
 
     let before_verify = directory_snapshot(&fixture.state_root);
-    let status = orch_ok(&["p00", "status", "--run-dir", path_text(&run_dir)]);
+    let status = scalens_ok(&["p00", "status", "--run-dir", path_text(&run_dir)]);
     assert_eq!(status["status"], "snapshot_bound");
     assert_eq!(status["repair_count"], 0);
     assert!(status["active_artifact_epoch"].is_null());
@@ -615,7 +615,7 @@ fn phase_two_is_idempotent_and_status_is_read_only_and_rejects_tampering() {
     let mut run_value: Value = serde_json::from_slice(&run_bytes).unwrap();
     run_value["snapshot_step"]["argv_sha256"] = Value::String("0".repeat(64));
     write_json(&run_path, &run_value);
-    orch_fails(&["p00", "status", "--run-dir", path_text(&run_dir)]);
+    scalens_fails(&["p00", "status", "--run-dir", path_text(&run_dir)]);
     fs::write(&run_path, &run_bytes).unwrap();
 
     let epoch_path = run_dir.join("source-epoch.json");
@@ -626,7 +626,7 @@ fn phase_two_is_idempotent_and_status_is_read_only_and_rejects_tampering() {
     let mut rebound_run: Value = serde_json::from_slice(&run_bytes).unwrap();
     rebound_run["source_epoch_receipt_sha256"] = Value::String(sha256_file(&epoch_path));
     write_json(&run_path, &rebound_run);
-    orch_fails(&["p00", "status", "--run-dir", path_text(&run_dir)]);
+    scalens_fails(&["p00", "status", "--run-dir", path_text(&run_dir)]);
     fs::write(&epoch_path, &epoch_bytes).unwrap();
     fs::write(&run_path, &run_bytes).unwrap();
 
@@ -635,12 +635,12 @@ fn phase_two_is_idempotent_and_status_is_read_only_and_rejects_tampering() {
     let mut init_value: Value = serde_json::from_slice(&init_bytes).unwrap();
     init_value["adapter"]["output_sha256"] = Value::String("0".repeat(64));
     write_json(&init_path, &init_value);
-    orch_fails(&["p00", "status", "--run-dir", path_text(&run_dir)]);
+    scalens_fails(&["p00", "status", "--run-dir", path_text(&run_dir)]);
     fs::write(&init_path, &init_bytes).unwrap();
 
     fs::write(run_dir.join("source-epoch.json"), b"tampered\n").unwrap();
     let tampered_before = directory_snapshot(&fixture.state_root);
-    orch_fails(&["p00", "status", "--run-dir", path_text(&run_dir)]);
+    scalens_fails(&["p00", "status", "--run-dir", path_text(&run_dir)]);
     assert_eq!(directory_snapshot(&fixture.state_root), tampered_before);
 }
 
@@ -676,7 +676,7 @@ fn finalize_rejects_invalid_inputs_before_git_then_commits_once_and_closes() {
     write_json(&request_path, &request(&epoch, &placeholder_gate));
 
     let refs_before = codex_refs(&fixture.project);
-    orch_fails(&finalize_args(&run_dir, &request_path, &manifest, &message));
+    scalens_fails(&finalize_args(&run_dir, &request_path, &manifest, &message));
     assert_eq!(codex_refs(&fixture.project), refs_before);
     assert!(!run_dir.join("git-receipt.json").exists());
     assert!(!run_dir.join("closure.json").exists());
@@ -693,7 +693,7 @@ fn finalize_rejects_invalid_inputs_before_git_then_commits_once_and_closes() {
     let mut self_accepted = request(&epoch, &gate_digest);
     self_accepted["review"]["critic"] = self_accepted["review"]["worker"].clone();
     write_json(&self_accepted_path, &self_accepted);
-    orch_fails(&finalize_args(
+    scalens_fails(&finalize_args(
         &run_dir,
         &self_accepted_path,
         &manifest,
@@ -705,7 +705,7 @@ fn finalize_rejects_invalid_inputs_before_git_then_commits_once_and_closes() {
     let mut incomplete = request(&epoch, &gate_digest);
     incomplete["cost"]["model_usage"] = Value::String(String::new());
     write_json(&incomplete_path, &incomplete);
-    orch_fails(&finalize_args(
+    scalens_fails(&finalize_args(
         &run_dir,
         &incomplete_path,
         &manifest,
@@ -717,12 +717,12 @@ fn finalize_rejects_invalid_inputs_before_git_then_commits_once_and_closes() {
     let mut stale = request(&epoch, &gate_digest);
     stale["review"]["epoch"] = Value::String("2".repeat(64));
     write_json(&stale_path, &stale);
-    orch_fails(&finalize_args(&run_dir, &stale_path, &manifest, &message));
+    scalens_fails(&finalize_args(&run_dir, &stale_path, &manifest, &message));
     assert_eq!(codex_refs(&fixture.project), refs_before);
     assert!(!run_dir.join("git-receipt.json").exists());
 
     let isolated_before = primary_fingerprint(&workspace);
-    let closure = orch_ok(&finalize_args(&run_dir, &request_path, &manifest, &message));
+    let closure = scalens_ok(&finalize_args(&run_dir, &request_path, &manifest, &message));
     let closure_bytes = fs::read(run_dir.join("closure.json")).unwrap();
     assert!(run_dir.join("git-intent.json").is_file());
     assert_eq!(
@@ -754,7 +754,7 @@ fn finalize_rejects_invalid_inputs_before_git_then_commits_once_and_closes() {
     assert_eq!(primary_fingerprint(&fixture.project), primary_before);
     assert_eq!(primary_fingerprint(&workspace), isolated_before);
 
-    let repeated = orch_ok(&finalize_args(&run_dir, &request_path, &manifest, &message));
+    let repeated = scalens_ok(&finalize_args(&run_dir, &request_path, &manifest, &message));
     assert_eq!(repeated, closure);
     assert_eq!(
         fs::read(run_dir.join("closure.json")).unwrap(),
@@ -767,7 +767,7 @@ fn finalize_rejects_invalid_inputs_before_git_then_commits_once_and_closes() {
     let mut git_adapter: Value = serde_json::from_slice(&git_adapter_bytes).unwrap();
     git_adapter["argv_sha256"] = Value::String("4".repeat(64));
     write_json(&git_adapter_path, &git_adapter);
-    orch_fails(&finalize_args(&run_dir, &request_path, &manifest, &message));
+    scalens_fails(&finalize_args(&run_dir, &request_path, &manifest, &message));
     assert_eq!(codex_refs(&fixture.project), refs_after);
     fs::write(&git_adapter_path, &git_adapter_bytes).unwrap();
 
@@ -776,11 +776,11 @@ fn finalize_rejects_invalid_inputs_before_git_then_commits_once_and_closes() {
     let mut raw_git: Value = serde_json::from_slice(&git_receipt_bytes).unwrap();
     raw_git["message_sha256"] = Value::String("5".repeat(64));
     write_json(&git_receipt_path, &raw_git);
-    orch_fails(&finalize_args(&run_dir, &request_path, &manifest, &message));
+    scalens_fails(&finalize_args(&run_dir, &request_path, &manifest, &message));
     assert_eq!(codex_refs(&fixture.project), refs_after);
     fs::write(&git_receipt_path, &git_receipt_bytes).unwrap();
 
-    orch_fails(&finalize_args(
+    scalens_fails(&finalize_args(
         &run_dir,
         &self_accepted_path,
         &manifest,
@@ -792,7 +792,7 @@ fn finalize_rejects_invalid_inputs_before_git_then_commits_once_and_closes() {
     let mut foreign_closure = closure.clone();
     foreign_closure["checkpoint"]["checkpoint_sha256"] = Value::String("3".repeat(64));
     write_json(&closure_path, &foreign_closure);
-    orch_fails(&finalize_args(&run_dir, &request_path, &manifest, &message));
+    scalens_fails(&finalize_args(&run_dir, &request_path, &manifest, &message));
     assert_eq!(codex_refs(&fixture.project), refs_after);
     fs::write(&closure_path, &closure_bytes).unwrap();
 
@@ -800,17 +800,17 @@ fn finalize_rejects_invalid_inputs_before_git_then_commits_once_and_closes() {
     fs::write(&external_closure, &closure_bytes).unwrap();
     fs::remove_file(&closure_path).unwrap();
     std::os::unix::fs::symlink(&external_closure, &closure_path).unwrap();
-    orch_fails(&finalize_args(&run_dir, &request_path, &manifest, &message));
+    scalens_fails(&finalize_args(&run_dir, &request_path, &manifest, &message));
     assert_eq!(codex_refs(&fixture.project), refs_after);
     fs::remove_file(&closure_path).unwrap();
     fs::write(&closure_path, &closure_bytes).unwrap();
 
     fs::remove_file(run_dir.join("closure.json")).unwrap();
-    orch_fails(&finalize_args(&run_dir, &request_path, &manifest, &message));
+    scalens_fails(&finalize_args(&run_dir, &request_path, &manifest, &message));
     assert_eq!(codex_refs(&fixture.project), refs_after);
 
     fs::remove_file(run_dir.join("git-receipt.json")).unwrap();
-    orch_fails(&finalize_args(&run_dir, &request_path, &manifest, &message));
+    scalens_fails(&finalize_args(&run_dir, &request_path, &manifest, &message));
     assert_eq!(codex_refs(&fixture.project), refs_after);
 }
 
@@ -866,7 +866,7 @@ fn finalize_rejects_a_manifest_from_another_baseline_before_any_git_intent() {
         &request_path,
     );
     for _ in 0..2 {
-        let output = command_output(&mut orch_command(&finalize_args(
+        let output = command_output(&mut scalens_command(&finalize_args(
             &run_dir,
             &request_path,
             &manifest,
@@ -925,7 +925,7 @@ fn sha256_repository_delivers_a_complete_closure_and_replays_without_new_effects
         &sha256_file(&manifest),
         &request_path,
     );
-    let closure = orch_ok(&finalize_args(&run_dir, &request_path, &manifest, &message));
+    let closure = scalens_ok(&finalize_args(&run_dir, &request_path, &manifest, &message));
     let committed = closure["git"]["commit"].as_str().unwrap();
     assert_eq!(committed.len(), 64);
     assert_eq!(closure["git"]["baseline_commit"], baseline);
@@ -945,7 +945,7 @@ fn sha256_repository_delivers_a_complete_closure_and_replays_without_new_effects
     );
     let refs = codex_refs(&fixture.project);
     assert_eq!(
-        orch_ok(&finalize_args(&run_dir, &request_path, &manifest, &message)),
+        scalens_ok(&finalize_args(&run_dir, &request_path, &manifest, &message)),
         closure
     );
     assert_eq!(codex_refs(&fixture.project), refs);

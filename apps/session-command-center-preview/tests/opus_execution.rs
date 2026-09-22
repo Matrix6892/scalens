@@ -128,7 +128,7 @@ fn an_invalid_prepared_envelope_is_one_refusal_from_every_transport() {
         "jsonrpc": "2.0",
         "id": 7,
         "method": "tools/call",
-        "params": {"name": "delegate_to_opus", "arguments": arguments.clone()},
+        "params": {"name": "run_claude_task", "arguments": arguments.clone()},
     });
     let response = handle_request(&mut server, call).expect("response");
     assert_eq!(response["id"], 7);

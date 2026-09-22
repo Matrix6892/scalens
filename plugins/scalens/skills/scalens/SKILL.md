@@ -11,9 +11,29 @@ skill is displayed as Scalens Worker and executes only its assigned packet;
 its runtime binding ID and staged path stay `orch-worker` for compatibility.
 
 The commands live in one Rust binary,
-`../../../../apps/session-command-center-preview/target/release/scalens`; the
-`orch` binary is a compatibility alias of the same implementation. Do not rename
-MCP tool IDs, hidden state paths, hash domains or legacy wire fields.
+`../../../../apps/session-command-center-preview/target/release/scalens`. The
+local MCP server `scalens opus mcp` identifies itself as `scalens` and is
+configured under the `scalens` server key; its synchronous tool is
+`run_claude_task`. Default state lives in `~/.codex/state/scalens` (learning,
+with P00 under `p00/`) and `~/.codex/state/scalens-bridge` (Opus bridge).
+
+These identifiers are hashed, persisted or checked against existing state, so
+they keep their exact bytes. Never rename them:
+
+- hash domains `delegate-to-opus-source-epoch-v1` and
+  `delegate-to-opus-worktree-v1`;
+- `orch-brief-v2` and `orch-adaptive-briefing`;
+- the skill binding ID `orch-worker` and its directory
+  `src/deepseek-worker-skills/orch-worker/`;
+- runner versions `orch-native-luna-rust-v1`, `orch-native-luna-write-rust-v1`
+  and `orch-opencode-durable-rust-v1`;
+- cell markers `.orch-cells`, `.orch-cells.lock`, `.orch-cell.lock`,
+  `.orch-cell-state.json` and `.orch-cell.json`;
+- the retired-entrypoint guard `src/delegate-to-opus`;
+- `OPUS_BRIDGE_*` environment variable names, legacy receipt field names and
+  the MCP tool IDs `start_claude_job`, `get_claude_job`,
+  `finalize_opus_worktree`, `get_opus_profile`, `opus_status` and
+  `record_opus_feedback`.
 
 ## Authority
 
@@ -160,7 +180,7 @@ write route or changes selection.
    `scalens learning accept-understanding --prepared FILE --receipt FILE
    [--prior-conflicts N]`; it validates the receipt, preserves the envelope and
    prints the sealed `PreparedDelegation`. Then call `start_claude_job` through
-   the `opus_subscription` MCP with that object, the same session, `phase:
+   the `scalens` MCP with that object, the same session, `phase:
    "execution"` and `task` equal to the exact packet ID or compiled Brief.
    Replacing an accepted receipt is refused, replaying the same acceptance is
    idempotent. Done when the bounded artifact and durable session evidence
@@ -281,8 +301,8 @@ matching oracle ([scoped rows](references/known-failures-2026-09-08.md)).
 
 ## Bounded Opus passes
 
-Use only the local `opus_subscription` MCP tools: `opus_status`,
-`get_opus_profile`, `delegate_to_opus`, `record_opus_feedback`,
+Use only the local `scalens` MCP tools: `opus_status`,
+`get_opus_profile`, `run_claude_task`, `record_opus_feedback`,
 `start_claude_job`, `get_claude_job` and `finalize_opus_worktree`. Default to
 exact `claude-opus-5-5`; select `claude-fable-5-1` only on an explicit user
 request. `claude-opus-5` is retired: records naming it stay readable history,

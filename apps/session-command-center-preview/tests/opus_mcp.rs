@@ -65,6 +65,7 @@ fn implements_initialize_ping_and_notifications() {
         initialized["result"]["protocolVersion"],
         MCP_PROTOCOL_VERSION
     );
+    assert_eq!(SERVER_NAME, "scalens");
     assert_eq!(initialized["result"]["serverInfo"]["name"], SERVER_NAME);
     assert_eq!(
         initialized["result"]["serverInfo"]["version"],
@@ -109,7 +110,7 @@ fn lists_only_production_tools_when_fixture_is_disabled() {
         vec![
             "opus_status",
             "get_opus_profile",
-            "delegate_to_opus",
+            "run_claude_task",
             "record_opus_feedback",
             "finalize_opus_worktree",
             "start_claude_job",
@@ -120,10 +121,10 @@ fn lists_only_production_tools_when_fixture_is_disabled() {
         .as_array()
         .unwrap()
         .iter()
-        .find(|tool| tool["name"] == "delegate_to_opus")
+        .find(|tool| tool["name"] == "run_claude_task")
         .unwrap();
     let description = delegate["description"].as_str().unwrap();
-    assert!(description.contains("gpt-5.6-sol"));
+    assert!(!description.contains("gpt-5.6-sol"));
     assert!(description.contains("gpt-6-astra"));
     assert!(description.contains("Claude Opus 5.5, claude-opus-5-5, in Claude Code"));
     assert!(description.contains("Root remains the sole reviewer"));
@@ -187,7 +188,7 @@ fn invalid_call_envelope_uses_jsonrpc_error_and_domain_failure_uses_tool_error()
         request(
             5,
             "tools/call",
-            json!({"name":"delegate_to_opus","arguments":{}}),
+            json!({"name":"run_claude_task","arguments":{}}),
         ),
     )
     .unwrap();
@@ -201,6 +202,19 @@ fn invalid_call_envelope_uses_jsonrpc_error_and_domain_failure_uses_tool_error()
     .unwrap();
     assert_eq!(unknown["result"]["isError"], true);
     assert_eq!(tool_text(unknown)["error"]["code"], "unknown_tool");
+
+    // The renamed synchronous tool keeps no alias under its retired name.
+    let retired = handle_request(
+        &mut server,
+        request(
+            7,
+            "tools/call",
+            json!({"name":"delegate_to_opus","arguments":{}}),
+        ),
+    )
+    .unwrap();
+    assert_eq!(retired["result"]["isError"], true);
+    assert_eq!(tool_text(retired)["error"]["code"], "unknown_tool");
 }
 
 #[test]
@@ -282,7 +296,7 @@ fn malformed_jsonrpc_and_unknown_method_keep_protocol_envelopes() {
 #[test]
 fn real_stdio_process_exposes_the_production_tools() {
     let state = tempdir().unwrap();
-    let mut child = Command::new(env!("CARGO_BIN_EXE_orch"))
+    let mut child = Command::new(env!("CARGO_BIN_EXE_scalens"))
         .args(["opus", "mcp"])
         .env("NODE_ENV", "test")
         .env("OPUS_BRIDGE_STATE_DIR", state.path())
@@ -334,7 +348,7 @@ fn real_stdio_process_exposes_the_production_tools() {
         vec![
             "opus_status",
             "get_opus_profile",
-            "delegate_to_opus",
+            "run_claude_task",
             "record_opus_feedback",
             "finalize_opus_worktree",
             "start_claude_job",
@@ -344,7 +358,7 @@ fn real_stdio_process_exposes_the_production_tools() {
 }
 
 fn fresh_stdio_call(state: &std::path::Path, name: &str, arguments: Value) -> Value {
-    let mut child = Command::new(env!("CARGO_BIN_EXE_orch"))
+    let mut child = Command::new(env!("CARGO_BIN_EXE_scalens"))
         .args(["opus", "mcp"])
         .env("NODE_ENV", "test")
         .env("OPUS_BRIDGE_STATE_DIR", state)

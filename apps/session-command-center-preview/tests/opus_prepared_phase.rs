@@ -465,7 +465,7 @@ fn both_mcp_schemas_expose_phase_and_prepared_inputs() {
             .cloned()
             .unwrap_or_else(|| panic!("{name} is advertised"))
     };
-    let direct = by_name("delegate_to_opus")["inputSchema"]["properties"].clone();
+    let direct = by_name("run_claude_task")["inputSchema"]["properties"].clone();
     assert_eq!(
         direct["phase"]["enum"],
         json!(["understanding", "execution", "correction"])
@@ -527,7 +527,7 @@ fn delegate_tool_rejects_bad_binding_without_preflight() {
         &mut server,
         2,
         "tools/call",
-        json!({"name": "delegate_to_opus", "arguments": {
+        json!({"name": "run_claude_task", "arguments": {
             "task": PACKET_ID,
             "phase": "sideways",
             "prepared_delegation": valid,
@@ -545,7 +545,7 @@ fn delegate_tool_rejects_bad_binding_without_preflight() {
         &mut server,
         5,
         "tools/call",
-        json!({"name": "delegate_to_opus", "arguments": {
+        json!({"name": "run_claude_task", "arguments": {
             "task": PACKET_ID,
             "model": "claude-opus-5",
             "phase": "understanding",
@@ -565,7 +565,7 @@ fn delegate_tool_rejects_bad_binding_without_preflight() {
         &mut server,
         3,
         "tools/call",
-        json!({"name": "delegate_to_opus", "arguments": {
+        json!({"name": "run_claude_task", "arguments": {
             "task": "Do something unrelated.",
             "model": "claude-opus-5-5",
             "phase": "understanding",
@@ -585,7 +585,7 @@ fn delegate_tool_rejects_bad_binding_without_preflight() {
         &mut server,
         4,
         "tools/call",
-        json!({"name": "delegate_to_opus", "arguments": {
+        json!({"name": "run_claude_task", "arguments": {
             "task": PACKET_ID,
             "model": "claude-opus-5-5",
             "phase": "understanding",

@@ -7,7 +7,6 @@ plugin_root="$repo_root/plugins/scalens"
 skill_root="$plugin_root/skills/scalens"
 preview_root="$repo_root/apps/session-command-center-preview"
 scalens_bin="$preview_root/target/release/scalens"
-orch_bin="$preview_root/target/release/orch"
 
 # Fail before the expensive gate if owned product code adds another runtime.
 # Third-party/build outputs are not Scalens source.
@@ -31,7 +30,7 @@ fi
   cargo run --quiet --bin scalens -- doctor --repository-root "$repo_root"
   cargo test
   cargo clippy --all-targets -- -D warnings
-  cargo build --release --bin scalens --bin orch
+  cargo build --release --bin scalens
 )
 
 "$scalens_bin" profiles validate \
@@ -40,8 +39,6 @@ fi
 "$scalens_bin" validate json "$plugin_root/.codex-plugin/plugin.json"
 "$scalens_bin" validate repository "$repo_root"
 "$scalens_bin" activate --check --repository-root "$repo_root"
-# The orch alias is the same implementation and must stay callable.
-"$orch_bin" validate skill "$skill_root"
 
 xmllint --noout "$skill_root/references/evals.xml"
 eval_count="$(xmllint --xpath 'count(/evals/eval)' "$skill_root/references/evals.xml")"

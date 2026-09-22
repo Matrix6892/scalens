@@ -351,7 +351,7 @@ fn the_shipped_manifest_binds_every_reviewer_read_only_without_claiming_qualific
     }
     let opencode = &manifest["harnesses"]["opencode-cli-2.0.14"];
     assert_eq!(opencode["release"], "2.0.14");
-    assert_eq!(opencode["connector"], "orch worker opencode");
+    assert_eq!(opencode["connector"], "scalens worker opencode");
     assert_eq!(
         manifest["routes"][routing::REVIEW_LUNA_ROUTE_ID]["harnessId"],
         "codex-cli-0.148.0"

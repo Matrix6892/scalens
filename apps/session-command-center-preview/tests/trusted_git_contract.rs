@@ -220,7 +220,7 @@ fn snapshot_checks_target_worktree_config_before_any_checkout() {
 #[test]
 fn cli_scrubs_hostile_git_environment_before_project_inspection() {
     let fixture = Fixture::new("");
-    let result = Command::new(env!("CARGO_BIN_EXE_orch"))
+    let result = Command::new(env!("CARGO_BIN_EXE_scalens"))
         .args(["p00", "prepare", "--project"])
         .arg(&fixture.repo)
         .arg("--state-root")

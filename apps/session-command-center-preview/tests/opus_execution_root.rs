@@ -18,7 +18,7 @@ fn root_application_mcp_and_cli_preserve_the_same_pre_provider_refusals() {
         let error = application.execute(args.as_object().unwrap()).unwrap_err();
         let expected = error.as_json();
         let mut server = McpServer::with_options(state.clone(), false, false, "root-consumer");
-        let reply = server.handle_request(json!({"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"delegate_to_opus","arguments":args}})).unwrap();
+        let reply = server.handle_request(json!({"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"run_claude_task","arguments":args}})).unwrap();
         let mcp_error = if error.code == "invalid_params" {
             reply["error"]["data"].clone()
         } else {

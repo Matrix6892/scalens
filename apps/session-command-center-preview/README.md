@@ -6,8 +6,7 @@ search includes reviewed Closure memory and explicitly requested raw-history phr
 and **Reveal source file** opens the
 exact provider transcript in Finder without changing it.
 
-The product control plane is the Rust release binary `target/release/scalens`;
-`target/release/orch` is a compatibility alias for the same implementation.
+The product control plane is the Rust release binary `target/release/scalens`.
 It owns JSON contracts, receipts, route checks, learning state, isolation and
 the local acceptance boundary. External `git`, Claude Code, Codex CLI,
 OpenCode CLI and DSH Node CLI programs are bounded adapters started by Rust;

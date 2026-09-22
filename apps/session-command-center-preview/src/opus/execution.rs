@@ -336,7 +336,7 @@ impl ExecutionProvider for ClaudeCode {
 
 /// Executes one delegation argument object against the bridge profile store.
 ///
-/// The argument object is the one `delegate_to_opus` receives. The result is
+/// The argument object is the one `run_claude_task` receives. The result is
 /// the existing result object, and a refusal is the unchanged [`BridgeError`].
 /// Initializing the store stays with the caller, as it did for MCP.
 pub struct ExecutionService {

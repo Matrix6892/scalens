@@ -578,8 +578,10 @@ fn builds_zero_tool_usage_command_and_sandboxed_request() {
     assert!(system_prompt.contains("Do not reveal chain-of-thought"));
     assert!(system_prompt.contains("natural, idiomatic Russian"));
     assert!(system_prompt.contains("Every subagent must use claude-opus-5-5."));
-    assert!(system_prompt.contains("gpt-5.6-sol"));
-    assert!(system_prompt.contains("gpt-6-astra"));
+    assert!(system_prompt.contains(
+        "Root (the host-selected GPT-6 Astra, gpt-6-astra, or Claude Opus 5.5, claude-opus-5-5, in Claude Code)"
+    ));
+    assert!(!system_prompt.contains("gpt-5.6-sol"));
     assert!(system_prompt.contains("Exactly one Root owns this task"));
     assert!(system_prompt.contains("A delegated actor never becomes Root"));
     assert!(!system_prompt.contains("reporting only to GPT-5.6 Sol"));
@@ -937,7 +939,7 @@ fn native_temp_budget_rejects_an_in_cell_scratch_and_accepts_a_short_home() {
     // injecting CLAUDE_CODE_TMPDIR alone left every Bash call reporting the
     // denied /tmp/claude-<uid>/cwd-<id> write instead of its own exit status.
     let in_cell = Path::new(
-        "/Users/example/state/delegate-to-opus/worktrees/\
+        "/Users/example/state/scalens-bridge/worktrees/\
          9072fdff-5be5-45e2-9178-b4cd5fc2de79/.scalens-provider-mH56mY",
     );
     assert!(

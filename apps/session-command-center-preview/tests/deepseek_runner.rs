@@ -308,7 +308,7 @@ fn containment_probe_rejects_paths_outside_one_control_directory_before_executio
 
 #[test]
 fn hidden_containment_subcommand_fails_closed_when_required_input_is_missing() {
-    let output = Command::new(env!("CARGO_BIN_EXE_orch"))
+    let output = Command::new(env!("CARGO_BIN_EXE_scalens"))
         .args(["worker", "deepseek-probe"])
         .output()
         .unwrap();

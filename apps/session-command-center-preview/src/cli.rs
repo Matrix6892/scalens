@@ -1,9 +1,6 @@
-//! One command-line implementation shared by the canonical `scalens` binary and
-//! its `orch` compatibility alias.
+//! The `scalens` command-line implementation.
 //!
-//! Both binaries call [`main`] with their own program label; every user-visible
-//! usage, help and guidance string is rendered from that label, so the alias
-//! keeps its historical output byte for byte.
+//! Every user-visible usage, help and guidance string names [`PROGRAM`].
 
 use std::collections::BTreeMap;
 use std::env;
@@ -11,7 +8,6 @@ use std::fs::{self, File, OpenOptions};
 use std::io::{Read, Write};
 use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
 use std::path::{Component, Path, PathBuf};
-use std::sync::OnceLock;
 use std::time::Duration;
 
 use anyhow::{Context, Result, anyhow, bail, ensure};
@@ -30,12 +26,8 @@ use crate::{
     validation, worker,
 };
 
-static PROGRAM: OnceLock<&'static str> = OnceLock::new();
-
-/// The label this process was invoked under: `scalens` or its `orch` alias.
-fn program() -> &'static str {
-    PROGRAM.get().copied().unwrap_or("scalens")
-}
+/// The one command name.
+const PROGRAM: &str = "scalens";
 
 const SCHEMA_VERSION: u8 = 1;
 const RUN_RECEIPT: &str = "run.json";
@@ -214,14 +206,13 @@ struct GitIntent {
     effects: DeliveryBoundary,
 }
 
-/// Run the shared command line under `program` and exit with its status.
-pub fn main(program: &'static str) {
-    let _ = PROGRAM.set(program);
+/// Run the command line and exit with its status.
+pub fn main() {
     match run() {
         Ok(code) if code != 0 => std::process::exit(code),
         Ok(_) => {}
         Err(error) => {
-            eprintln!("{program}: {error:#}");
+            eprintln!("{PROGRAM}: {error:#}");
             std::process::exit(2);
         }
     }
@@ -262,13 +253,12 @@ fn run() -> Result<i32> {
 }
 
 fn usage_line(tail: &str) -> String {
-    format!("usage: {} {tail}", program())
+    format!("usage: {PROGRAM} {tail}")
 }
 
 fn usage() -> String {
     format!(
-        "usage: {} <learning|brief|checkpoint|source|worker|credential|profiles|validate|receipt|critic|route|activate|doctor|opus|storage|p00> <command> [options]",
-        program()
+        "usage: {PROGRAM} <learning|brief|checkpoint|source|worker|credential|profiles|validate|receipt|critic|route|activate|doctor|opus|storage|p00> <command> [options]"
     )
 }
 
@@ -332,10 +322,9 @@ fn doctor_repository_root(
 }
 
 fn help() -> String {
-    let program = program();
     format!(
         "\
-{program} p00 - one bounded P00 proof path with durable receipts
+{PROGRAM} p00 - one bounded P00 proof path with durable receipts
 
 Purpose: compose plan, two-phase prepare, read-only status and finalize around
 the current Scalens understanding/skill contracts. Product Alignment, model
@@ -343,11 +332,11 @@ dispatch, Worker/Critic execution and Root adjudication stay external to this
 command; it never widens their authority.
 
 Start with:
-  {program} p00 plan --project . --state-root ../.orch-p00
+  {PROGRAM} p00 plan --project . --state-root ../.scalens-p00
       print the stage sequence and delivery boundary (read-only)
-  {program} p00 prepare   snapshot the dirty source, then initialize the checkpoint
-  {program} p00 status    report the verified checkpoint state without side effects
-  {program} p00 finalize  perform the checked local commit and emit Closure evidence
+  {PROGRAM} p00 prepare   snapshot the dirty source, then initialize the checkpoint
+  {PROGRAM} p00 status    report the verified checkpoint state without side effects
+  {PROGRAM} p00 finalize  perform the checked local commit and emit Closure evidence
 
 Delivery is exactly one checked local commit. No push, PR, merge, or deploy.
 "
@@ -1190,7 +1179,7 @@ fn command_profiles(args: &[String]) -> Result<i32> {
     let manifest = take_one(&mut flags, "--manifest", true)?.expect("required");
     reject_unknown_multi(&flags)?;
     profiles::validate(Path::new(&manifest))?;
-    println!("{}: profiles valid", program());
+    println!("{PROGRAM}: profiles valid");
     Ok(0)
 }
 
@@ -1358,7 +1347,7 @@ fn command_opus(args: &[String]) -> Result<i32> {
             let state_dir = take_one(&mut flags, "--state-dir", true)?.expect("required");
             let request = take_one(&mut flags, "--request", true)?.expect("required");
             reject_unknown_multi(&flags)?;
-            // The same delegation argument object delegate_to_opus receives.
+            // The same delegation argument object run_claude_task receives.
             let arguments: serde_json::Map<String, serde_json::Value> =
                 serde_json::from_slice(&fs::read(request)?)?;
             let profile_store = opus::profile::ProfileStore::new(state_dir);
@@ -1643,13 +1632,13 @@ fn command_plan(mut flags: BTreeMap<String, String>) -> Result<()> {
             PlanStage {
                 sequence: 5,
                 name: "understanding_and_execution",
-                owner: "current_orch",
+                owner: "current_scalens",
                 effect: "external_to_command",
             },
             PlanStage {
                 sequence: 6,
                 name: "deterministic_gates_critic_and_bounded_repair",
-                owner: "current_orch+sol",
+                owner: "current_scalens+sol",
                 effect: "external_to_command",
             },
             PlanStage {
@@ -1673,8 +1662,7 @@ fn command_plan(mut flags: BTreeMap<String, String>) -> Result<()> {
             deploy: false,
         },
         next_safe_action: format!(
-            "{} p00 prepare --project {} --state-root {}",
-            program(),
+            "{PROGRAM} p00 prepare --project {} --state-root {}",
             display(&project)?,
             display(&state)?
         ),
@@ -1808,8 +1796,7 @@ fn prepare_snapshot(project_arg: &str, state_arg: Option<String>) -> Result<()> 
         baseline_commit: Some(parsed.baseline_commit),
         checkpoint: None,
         next_safe_action: format!(
-            "Create Product Alignment and route, then run {} p00 prepare --run-dir {} --route-manifest PATH",
-            program(),
+            "Create Product Alignment and route, then run {PROGRAM} p00 prepare --run-dir {} --route-manifest PATH",
             run_dir.display()
         ),
     })
@@ -1914,8 +1901,7 @@ fn command_status(mut flags: BTreeMap<String, String>) -> Result<()> {
             repair_count: 0,
             active_artifact_epoch: None,
             next_safe_action: format!(
-                "{} p00 prepare --run-dir {} --route-manifest PATH",
-                program(),
+                "{PROGRAM} p00 prepare --run-dir {} --route-manifest PATH",
                 run_dir.display()
             ),
         });
@@ -2497,7 +2483,7 @@ fn resolve_state_root(explicit: Option<String>) -> Result<PathBuf> {
     let raw = match explicit {
         Some(path) => PathBuf::from(path),
         None => PathBuf::from(env::var_os("HOME").ok_or_else(|| anyhow!("HOME is unavailable"))?)
-            .join(".codex/state/orch/p00"),
+            .join(".codex/state/scalens/p00"),
     };
     canonical_for_creation(&raw)
 }
@@ -2692,10 +2678,7 @@ fn next_for_state(state: &str) -> String {
         "critic_1_bound" => "Obtain Root adjudication externally".to_owned(),
         "repair_planned" => "Execute the one authorized bounded repair externally".to_owned(),
         "gates_2_passed" => "Obtain Root acceptance externally".to_owned(),
-        "accepted" => format!(
-            "Run {} p00 finalize with Root-owned accepted evidence",
-            program()
-        ),
+        "accepted" => format!("Run {PROGRAM} p00 finalize with Root-owned accepted evidence"),
         _ => "Stop: checkpoint returned an unknown state".to_owned(),
     }
 }
@@ -2812,10 +2795,10 @@ mod doctor_root_tests {
 
     #[test]
     fn explicit_repository_survives_missing_compile_time_checkout() {
-        let root = doctor_repository_root(Some("/relocated/orch".into()), || {
+        let root = doctor_repository_root(Some("/relocated/scalens".into()), || {
             bail!("the checkout used to build this binary no longer exists")
         })
         .expect("an explicit repository must bypass the unavailable build checkout");
-        assert_eq!(root, PathBuf::from("/relocated/orch"));
+        assert_eq!(root, PathBuf::from("/relocated/scalens"));
     }
 }

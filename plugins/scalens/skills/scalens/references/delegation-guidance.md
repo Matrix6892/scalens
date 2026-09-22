@@ -239,7 +239,7 @@ Never repeat the Opus call merely to change the reducer.
 
 ## FUSE
 
-FUSE is Root's reducer, not a `delegate_to_opus` mode. Add
+FUSE is Root's reducer, not a `run_claude_task` mode. Add
 `sol-opus-fuse` only with an INDEPENDENT pass. Use it for an explicit request
 or for material ambiguity plus high impact, conflicting evidence,
 consequential trade-offs, or complementary strengths such as Root's technical

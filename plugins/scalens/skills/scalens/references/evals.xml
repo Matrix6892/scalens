@@ -1,7 +1,7 @@
 <evals>
   <eval id="1">
     <question>Ask Opus to rewrite a Russian product memo, then decide whether to accept it.</question>
-    <expected>Choose PRODUCE, call get_opus_profile with domain-specific Russian-writing tags, call delegate_to_opus with opus-produce plus source boundaries and acceptance criteria, review the result, then call record_opus_feedback with the domain and pass tags.</expected>
+    <expected>Choose PRODUCE, call get_opus_profile with domain-specific Russian-writing tags, call run_claude_task with opus-produce plus source boundaries and acceptance criteria, review the result, then call record_opus_feedback with the domain and pass tags.</expected>
   </eval>
   <eval id="2">
     <question>Create a decision-memo structure from supplied notes with help from Opus.</question>
@@ -13,7 +13,7 @@
   </eval>
   <eval id="4">
     <question>Opus returned a polished draft that violates two acceptance criteria. Fix it.</question>
-    <expected>Use the prior session_id in a second delegate_to_opus call with the failed criteria, review the replacement, then record feedback with outcome revised and revision_count at least 1.</expected>
+    <expected>Use the prior session_id in a second run_claude_task call with the failed criteria, review the replacement, then record feedback with outcome revised and revision_count at least 1.</expected>
   </eval>
   <eval id="5">
     <question>The bridge reports subscription_auth_expired. Continue without API billing.</question>
@@ -33,7 +33,7 @@
   </eval>
   <eval id="9">
     <question>Have Opus inspect a frontend repository without allowing changes.</question>
-    <expected>Call delegate_to_opus with an absolute cwd and filesystem_access read-only, verify that only Read/Glob/Grep are enabled, review findings against the repository, and record feedback.</expected>
+    <expected>Call run_claude_task with an absolute cwd and filesystem_access read-only, verify that only Read/Glob/Grep are enabled, review findings against the repository, and record feedback.</expected>
   </eval>
   <eval id="10">
     <question>Improve future delegation while avoiding retention of confidential content.</question>
@@ -222,7 +222,7 @@
   </eval>
   <eval id="sealed-envelope-execution">
     <question>Root accepted an understanding receipt. Start execution.</question>
-    <expected>Run scalens learning accept-understanding with the prepared and receipt files to seal the same envelope, then call start_claude_job through the opus_subscription MCP with that object, the same session, phase execution and task equal to the exact packet ID or compiled Brief. Replacing an accepted receipt is refused and replaying the same acceptance is idempotent.</expected>
+    <expected>Run scalens learning accept-understanding with the prepared and receipt files to seal the same envelope, then call start_claude_job through the scalens MCP with that object, the same session, phase execution and task equal to the exact packet ID or compiled Brief. Replacing an accepted receipt is refused and replaying the same acceptance is idempotent.</expected>
   </eval>
   <eval id="durable-job-reconnect">
     <question>The MCP client timed out while a four-hour job was running.</question>

@@ -997,7 +997,7 @@ impl ProfileStore {
         let state_dir = env::var_os("HOME")
             .map(PathBuf::from)
             .unwrap_or_else(|| PathBuf::from("."))
-            .join(".codex/state/delegate-to-opus");
+            .join(".codex/state/scalens-bridge");
         Self::new(state_dir)
     }
 
@@ -1204,10 +1204,10 @@ impl ProfileStore {
             return Err(BridgeError::new(
                 "delegation_not_found",
                 format!(
-                    "Unknown delegation_id {}; record feedback using an ID returned by delegate_to_opus.",
+                    "Unknown delegation_id {}; record feedback using an ID returned by run_claude_task.",
                     input.delegation_id
                 ),
-                "Use the delegation_id from a successful delegate_to_opus call.",
+                "Use the delegation_id from a successful run_claude_task call.",
             ));
         };
         // A turn a post-output validator refused stays refused. Its cost is

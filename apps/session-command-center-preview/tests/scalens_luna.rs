@@ -217,6 +217,25 @@ fn a_cell_may_not_overlap_a_protected_root() {
     assert!(PROTECTED_ROOTS.contains(&"/Users/mshkurat/.claude"));
 }
 
+/// The Scalens state moved, and its legacy location stays behind as a symlink.
+/// Both spellings are listed, so a string comparison never opens a hole.
+#[test]
+fn the_scalens_state_and_its_legacy_location_are_both_protected() {
+    for root in [
+        "/Users/mshkurat/.codex/state/scalens",
+        "/Users/mshkurat/.codex/state/orch",
+    ] {
+        assert!(PROTECTED_ROOTS.contains(&root), "{root} is not protected");
+        if Path::new(root).exists() {
+            let error = WritableCell::open(Path::new(root)).expect_err("protected state");
+            assert!(
+                error.to_string().contains("protected root"),
+                "{root}: {error}"
+            );
+        }
+    }
+}
+
 /// The hardcoded roots only describe this host.  A reusable adapter must also
 /// refuse to turn an arbitrary target project into a writable cell.
 #[test]

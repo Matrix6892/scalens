@@ -49,7 +49,7 @@ pub const DEFAULT_SKILL_CAPSULE_ROOT: &str = "/Users/mshkurat/.dsh/worker-skill-
 pub const DEEPSEEK_CREDENTIAL_SOURCE: &str = "/Users/mshkurat/repos/deepseek-harness/.env";
 // Keep the qualified bytes outside Homebrew's moving `bin` symlink. The
 // existing hash/version preflight still rejects a missing or replaced binary.
-pub const NONO_BIN: &str = "/Users/mshkurat/.local/share/orch/tools/nono/0.74.0/nono";
+pub const NONO_BIN: &str = "/Users/mshkurat/.local/share/scalens/tools/nono/0.74.0/nono";
 pub const RTK_BIN: &str = "/Users/mshkurat/.local/bin/rtk";
 pub const PONYTAIL_SOURCE: &str = "/Users/mshkurat/.codex/skills/ponytail/SKILL.md";
 pub const CURATED_SKILL_ROOT: &str = "/Users/mshkurat/.agents/skills";
@@ -1743,8 +1743,11 @@ fn run_containment_probe(
     let write = probe_root.join(format!(".deepseek-worker-write-probe.{run_id}"));
     symlink(&request.credential_source, &link)
         .map_err(|cause| error(format!("cannot create containment symlink probe: {cause}")))?;
-    let current_exe = std::env::current_exe()
-        .map_err(|cause| error(format!("cannot resolve current orch executable: {cause}")))?;
+    let current_exe = std::env::current_exe().map_err(|cause| {
+        error(format!(
+            "cannot resolve current scalens executable: {cause}"
+        ))
+    })?;
     let mut args = vec![
         OsString::from("--silent"),
         OsString::from("run"),

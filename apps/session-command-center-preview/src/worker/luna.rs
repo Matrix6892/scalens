@@ -67,9 +67,11 @@ pub const PROBE_EXIT_SENTINEL_WRITABLE: i32 = 3;
 
 /// Roots that a Worker cell may never contain, be contained by, or write to.
 /// The primary checkout and the Root-owned gate and skill sources are here.
-pub const PROTECTED_ROOTS: [&str; 6] = [
+pub const PROTECTED_ROOTS: [&str; 7] = [
     "/Users/mshkurat/repos/scalens",
     "/Users/mshkurat/.codex/skills",
+    "/Users/mshkurat/.codex/state/scalens",
+    // Legacy location, kept as a symlink to the Scalens state; still protected.
     "/Users/mshkurat/.codex/state/orch",
     "/Users/mshkurat/.agents/skills",
     "/Users/mshkurat/.claude",

@@ -35,7 +35,7 @@ pub use super::execution::{
     cost_accounting, phase_cost_labels, preflight_utilization, record_provider_failure,
 };
 
-pub const SERVER_NAME: &str = "subscription-opus-bridge";
+pub const SERVER_NAME: &str = "scalens";
 pub const SERVER_VERSION: &str = "1.1.0";
 pub const MCP_PROTOCOL_VERSION: &str = "2025-06-18";
 
@@ -263,7 +263,7 @@ impl McpServer {
             ),
             "opus_status" => self.opus_status(),
             "get_opus_profile" => self.get_opus_profile(args),
-            "delegate_to_opus" => ExecutionService::new(self.profile_store.clone()).execute(args),
+            "run_claude_task" => ExecutionService::new(self.profile_store.clone()).execute(args),
             "record_opus_feedback" => self.record_opus_feedback(args),
             "finalize_opus_worktree" => self.finalize_opus_worktree(args),
             "start_opus_job" if self.fixture.is_some() => self.start_opus_job(args),
@@ -516,7 +516,7 @@ fn default_state_dir() -> PathBuf {
     env::var_os("HOME")
         .map(PathBuf::from)
         .unwrap_or_else(|| PathBuf::from("."))
-        .join(".codex/state/delegate-to-opus")
+        .join(".codex/state/scalens-bridge")
 }
 
 fn rpc_result(id: Value, result: Value) -> Value {
@@ -635,9 +635,9 @@ fn tool_definitions(include_fixture: bool) -> Vec<Value> {
             "annotations": { "readOnlyHint": true, "destructiveHint": false, "idempotentHint": true, "openWorldHint": false },
         }),
         json!({
-            "name": "delegate_to_opus",
+            "name": "run_claude_task",
             "title": "Delegate work to subscription Opus 5.5",
-            "description": "Send one bounded PRODUCE, candidate-visible CHALLENGE, or fresh INDEPENDENT Opus pass from Root (the host-selected GPT-5.6 Sol, gpt-5.6-sol, GPT-6 Astra, gpt-6-astra, or Claude Opus 5.5, claude-opus-5-5, in Claude Code) to exact Claude Opus 5.5 (claude-opus-5-5; claude-opus-5 is retired) through Claude Code and Claude.ai Max only. Call this tool only after the skill's router establishes that Opus adds material value over Root or deterministic code. FUSE is a Root-owned reducer around an INDEPENDENT pass, not a Claude workflow, fan-out alias, or always-on bridge feature. Uses English control instructions with a natural Russian artifact by default, plus allowlisted workflows, quality-first automatic effort, public web, bounded fan-out, read-only inspection, and bridge-owned isolated Git worktrees. Root remains the sole reviewer, gate owner, fuser, and integrator. The bridge never enables API billing, fallback models, usage credits, direct main-workspace edits, Git push, PR creation, or external applications.",
+            "description": "Send one bounded PRODUCE, candidate-visible CHALLENGE, or fresh INDEPENDENT Opus pass from Root (the host-selected GPT-6 Astra, gpt-6-astra, or Claude Opus 5.5, claude-opus-5-5, in Claude Code) to exact Claude Opus 5.5 (claude-opus-5-5; claude-opus-5 is retired) through Claude Code and Claude.ai Max only. Call this tool only after the skill's router establishes that Opus adds material value over Root or deterministic code. FUSE is a Root-owned reducer around an INDEPENDENT pass, not a Claude workflow, fan-out alias, or always-on bridge feature. Uses English control instructions with a natural Russian artifact by default, plus allowlisted workflows, quality-first automatic effort, public web, bounded fan-out, read-only inspection, and bridge-owned isolated Git worktrees. Root remains the sole reviewer, gate owner, fuser, and integrator. The bridge never enables API billing, fallback models, usage credits, direct main-workspace edits, Git push, PR creation, or external applications.",
             "inputSchema": delegate_schema(),
             "annotations": { "readOnlyHint": false, "destructiveHint": false, "idempotentHint": false, "openWorldHint": true },
         }),
@@ -654,7 +654,7 @@ fn tool_definitions(include_fixture: bool) -> Vec<Value> {
             "description": "Finalize only the bridge-owned isolated worktree after Root reviews its exact SHA-256 diff. Persists reviewed intent before removal, excludes live execution, and blocks session resume while finalizing. Explicit retry of the same intent can reconcile proven removal without repeating it. Refuses unmanaged paths, changed fingerprints, unproven outcomes and already-finalized worktrees. Never merges, copies, commits, pushes, globally prunes, or opens a PR.",
             "inputSchema": object_schema(json!({
                 "delegation_id": { "type": "string", "format": "uuid", "description": "Any delegation_id returned for the isolated-worktree session." },
-                "reviewed_diff_sha256": { "type": "string", "pattern": "^[a-f0-9]{64}$", "description": "Exact diff_sha256 Root reviewed from the latest delegate_to_opus response or a fresh inspection." },
+                "reviewed_diff_sha256": { "type": "string", "pattern": "^[a-f0-9]{64}$", "description": "Exact diff_sha256 Root reviewed from the latest run_claude_task response or a fresh inspection." },
             }), &["delegation_id", "reviewed_diff_sha256"]),
             "annotations": { "readOnlyHint": false, "destructiveHint": true, "idempotentHint": false, "openWorldHint": false },
         }),
@@ -728,7 +728,7 @@ fn delegate_schema() -> Value {
 fn feedback_schema() -> Value {
     object_schema(
         json!({
-            "delegation_id": { "type": "string", "format": "uuid", "description": "The delegation_id returned by delegate_to_opus." },
+            "delegation_id": { "type": "string", "format": "uuid", "description": "The delegation_id returned by run_claude_task." },
             "outcome": { "type": "string", "enum": ["accepted", "revised", "rejected"], "description": "accepted means no substantive correction; revised means usable only after correction; rejected means Root did not use it." },
             "score": { "type": "integer", "minimum": 1, "maximum": 5, "description": "Root's evidence-based quality score from 1 to 5." },
             "task_tags": { "type": "array", "maxItems": 12, "items": { "type": "string", "minLength": 1, "maxLength": 80 }, "description": "Optional corrected or refined domain tags. Preserve the delegation's pass and fuse telemetry tags; omit this field to inherit all original tags." },

@@ -416,16 +416,16 @@ fn validate_harness_connectors(harnesses: &Map<String, Value>) -> Result<(), Pro
         let harness = object(value, name)?;
         let connector = string(harness, "connector")?;
         match string(harness, "harness")? {
-            "codex-cli" if connector != "orch worker luna" => {
+            "codex-cli" if connector != "scalens worker luna" => {
                 return Err(error("Codex harness must use the Rust Luna runner"));
             }
-            "opencode-cli" if connector != "orch worker opencode" => {
+            "opencode-cli" if connector != "scalens worker opencode" => {
                 return Err(error("OpenCode harness must use the Rust durable runner"));
             }
-            "deepseek-harness" if connector != "orch worker deepseek" => {
+            "deepseek-harness" if connector != "scalens worker deepseek" => {
                 return Err(error("DeepSeek Harness must use the Rust runner"));
             }
-            "claude-code" if connector != "orch opus" => {
+            "claude-code" if connector != "scalens opus" => {
                 return Err(error("Claude Code bridge must use the Rust Opus runner"));
             }
             _ => {}

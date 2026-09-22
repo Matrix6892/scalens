@@ -5,7 +5,7 @@ use std::process::Command;
 fn doctor_reports_all_missing_repository_dependencies_without_changing_files() {
     let root = tempfile::tempdir().unwrap();
     let before = std::fs::read_dir(root.path()).unwrap().count();
-    let output = Command::new(env!("CARGO_BIN_EXE_orch"))
+    let output = Command::new(env!("CARGO_BIN_EXE_scalens"))
         .args(["doctor", "--json", "--repository-root"])
         .arg(root.path())
         .output()

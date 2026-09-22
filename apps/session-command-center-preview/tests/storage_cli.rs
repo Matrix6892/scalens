@@ -9,41 +9,39 @@ fn cell_budget_refusal_preserves_structured_accounting_and_exit_status() {
     let source = root.path().join("project");
     fs::create_dir(&store).unwrap();
     fs::create_dir(&source).unwrap();
-    for binary in [env!("CARGO_BIN_EXE_scalens"), env!("CARGO_BIN_EXE_orch")] {
-        for action in ["plan", "enforce"] {
-            let output = Command::new(binary)
-                .args(["storage", "cells", action, "--store-root"])
-                .arg(&store)
-                .arg("--source-root")
-                .arg(&source)
-                .args([
-                    "--cache-bytes",
-                    "0",
-                    "--disk-reserve-bytes",
-                    "0",
-                    "--job-headroom-bytes",
-                    "1",
-                ])
-                .output()
-                .unwrap();
-            assert_eq!(
-                output.status.code(),
-                Some(3),
-                "{}",
-                String::from_utf8_lossy(&output.stderr)
-            );
-            let value: Value = serde_json::from_slice(&output.stdout).unwrap();
-            let plan = if action == "enforce" {
-                assert_eq!(value["error"]["code"], "cache_budget_exceeded");
-                &value["error"]["details"]["cache_plan"]
-            } else {
-                &value
-            };
-            assert_eq!(plan["decision"], "block");
-            assert_eq!(plan["unmet_cache_bytes"], 1);
-            assert_eq!(plan["budget"]["job_headroom_bytes"], 1);
-            assert_eq!(plan["removed"], serde_json::json!([]));
-        }
+    for action in ["plan", "enforce"] {
+        let output = Command::new(env!("CARGO_BIN_EXE_scalens"))
+            .args(["storage", "cells", action, "--store-root"])
+            .arg(&store)
+            .arg("--source-root")
+            .arg(&source)
+            .args([
+                "--cache-bytes",
+                "0",
+                "--disk-reserve-bytes",
+                "0",
+                "--job-headroom-bytes",
+                "1",
+            ])
+            .output()
+            .unwrap();
+        assert_eq!(
+            output.status.code(),
+            Some(3),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        let value: Value = serde_json::from_slice(&output.stdout).unwrap();
+        let plan = if action == "enforce" {
+            assert_eq!(value["error"]["code"], "cache_budget_exceeded");
+            &value["error"]["details"]["cache_plan"]
+        } else {
+            &value
+        };
+        assert_eq!(plan["decision"], "block");
+        assert_eq!(plan["unmet_cache_bytes"], 1);
+        assert_eq!(plan["budget"]["job_headroom_bytes"], 1);
+        assert_eq!(plan["removed"], serde_json::json!([]));
     }
 }
 

@@ -1,6 +1,6 @@
 //! Host-level DeepSeek Harness containment check.
 //!
-//! This test performs no provider call: `orch worker deepseek --check` runs
+//! This test performs no provider call: `scalens worker deepseek --check` runs
 //! only the pinned local preflight, sandbox assertions and Harness
 //! `--dump-config`.
 
@@ -12,7 +12,7 @@ use std::process::{Command, Output};
 const CELL_ROOT: &str = "/Users/mshkurat/.dsh/worker-cells";
 
 fn command(workspace: &Path, control: &Path) -> Command {
-    let mut command = Command::new(env!("CARGO_BIN_EXE_orch"));
+    let mut command = Command::new(env!("CARGO_BIN_EXE_scalens"));
     command.args([
         "worker",
         "deepseek",
