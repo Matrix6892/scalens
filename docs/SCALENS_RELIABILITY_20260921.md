@@ -132,7 +132,7 @@ already exists with a different record; `completed` — exit 2; query возвр
 guard-проверок (`1641-1648`, `1679-1751`) и не сохраняются. `call_claude` берёт
 `raw.result` (`2449`), `delegate_to_opus` публикует его как `result` (`opus/mcp.rs:1266`),
 а `jobs::run` сохраняет этот объект в durable job. Поэтому в job остаётся только текст
-финального события. То же видно в наблюдении `docs/night-shift-20260921.md:76-80`: у t3 в
+финального события. То же видно в наблюдении `docs/archive/2026-09-waves/night-shift-20260921.md:76-80`: у t3 в
 `result` оказались только поздние поправки, план пришлось восстанавливать из transcript.
 
 Минимальное предложение (не реализовано: `claude.rs` и `mcp.rs` вне writable-путей,

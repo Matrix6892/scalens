@@ -22,7 +22,7 @@ all other non-null `seven_day_*` windows. Schema errors suggest inspecting the
 response contract; auth errors retain the login instruction. The guard was not
 disabled. A rebuilt binary and fresh MCP process passed live preflight and an
 Opus 5/high job; an already-running desktop MCP may retain the old executable
-until reconnected. See [pilot evidence](architecture-pilot-20260920.md).
+until reconnected. See [pilot evidence](archive/2026-09-waves/architecture-pilot-20260920.md).
 
 The Rust-first source gate now runs before Cargo and covers owned `apps`, `src`,
 plugin and script trees, pruning build/dependency directories. It rejects

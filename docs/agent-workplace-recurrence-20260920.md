@@ -18,7 +18,7 @@
 | P01 FIFO source blocks ordinary open | Реализация читателя | Root добавил nonblocking/no-follow open; actual consumer check прошёл |
 | Opus admission preflight429, успешный status затем снова429 | Provider availability, не качество модели | Новые jobs нужно разрежать/останавливать, существующие получать по ID. Проверка доступности не резервирует следующий вызов |
 
-Canonical evidence: `docs/ten-pods-wave-results-20260920.md`,
+Canonical evidence: `docs/archive/2026-09-waves/ten-pods-wave-results-20260920.md`,
 `docs/working-rules-20260920.json`, `docs/working-rules-catalog.json`,
 `docs/audits/scalens-opus-interaction-memory-20260910.md`.
 Raw receipts сохранены в chat work/ten-pods-run; этот путь сам по себе не

@@ -24,7 +24,7 @@ Batch fact evaluation: [preflight reducer](docs/worker-preflight.md) describes t
 pure Rust rule and CLI. Caller-supplied validity is not a live credential probe
 or production route qualification.
 
-Latest measured coordination: [five Opus groups and25 Flash](docs/five-pods-results-20260920.md).
+Latest measured coordination: [five Opus groups and25 Flash](docs/archive/2026-09-waves/five-pods-results-20260920.md).
 Follow-on bounded work: [receipt mapping proposal](docs/experience-receipt-ingestion-cases.md)
 and [selection cases](docs/experience-selection-cases.md). These two documents
 are proposals; only the separately checked preflight slice is implemented.
@@ -41,7 +41,7 @@ implementation pause.
 and the updated [decision register](docs/architecture-decisions.md) supersede
 mandatory peer review, fixed retry recommendations and a public-only pilot.
 The user explicitly authorized Opus recovery and useful bounded Opus/Flash
-experiments. [Today's pilot](docs/architecture-pilot-20260920.md) records actual
+experiments. [Today's pilot](docs/archive/2026-09-waves/architecture-pilot-20260920.md) records actual
 results; this is not activation of the full proposed controller.
 
 ## Always read first

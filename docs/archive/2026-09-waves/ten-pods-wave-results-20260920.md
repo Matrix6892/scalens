@@ -89,7 +89,7 @@ P01: `p01/full-check-green.log`, `root-tests-green.log`, `case-results.json`,
 Два новых Opus исследовали workplace, один сделал коррекцию по реальному P08.
 По просьбе владельца активная Astra остановлена; начаты отдельный Opus/xhigh
 ночной orchestrator и независимый critic. Источник текущего статуса —
-`continue.md` и `docs/night-shift-20260920.md`; предыдущие счётчики в этом отчёте
+`continue.md` и `docs/archive/2026-09-waves/night-shift-20260920.md`; предыдущие счётчики в этом отчёте
 относятся к завершённой ранней группе и не включают ночную работу.
 Shifter final-handoff kernel завершился GREEN. Последний полный Scalens check
 также GREEN488passed/1ignored,97XML definitions; ночные предложения не реализованы.

@@ -9,7 +9,7 @@ Read root `continue.md` for the sole current handoff.
 # Night shift 2026-09-21 — historical
 
 User authorized five bounded Opus groups and asks Astra to stop after launch.
-See docs/night-shift-20260921.md for exact scope and retrieval path.
+See docs/archive/2026-09-waves/night-shift-20260921.md for exact scope and retrieval path.
 All5 groups admitted. t3/product drafts completed; Jev/backlog/source_paths execution running at 2026-09-20T21:54:42Z. Astra stops after launch, no heartbeat. Source_paths understanding was accepted; implementation remains unaccepted in isolated worktree.
 Previous night orchestrator and critic COMPLETED; their reviewed feedback and
 experience were recorded on September21. Old running/no-active statements below
@@ -18,7 +18,7 @@ are historical snapshots. New job status must be retrieved, not inferred.
 # Current handoff — Scalens
 
 **User stopped active Astra; bounded Opus night work running, 2026-09-20.**
-Read `docs/night-shift-20260920.md`. Durable exactOpus5/xhigh orchestrator:
+Read `docs/archive/2026-09-waves/night-shift-20260920.md`. Durable exactOpus5/xhigh orchestrator:
 `3a8fc616-890f-40c5-bdf7-a9f2c38b8870`; independent critic: `d3d4fd6c-3e88-42e5-bd39-3e3604e4ef7c`.
 Both observed running before handoff. Get existing jobs through fresh installed
 Scalens MCP; never duplicate admission. Native children max4total/2concurrent,
@@ -37,7 +37,7 @@ GREEN488passed/1ignored; Shifter incremental rollback→reopen→retry final-han
 kernel GREEN, report in its artifacts/tenpods-p08/final-handoff.
 
 **Ten-packet wave executing, 2026-09-20; partial delivery.**
-Read `docs/ten-pods-wave-results-20260920.md` before further dispatch. P01 Rust
+Read `docs/archive/2026-09-waves/ten-pods-wave-results-20260920.md` before further dispatch. P01 Rust
 pilot-prepare accepted after Root FIFO/temp-fixture fixes, full gate488passed/
 1ignored,9CLI cases and formal settlement. Next source bundles used P01.
 10Opus turns completed (4high/6xhigh);4admissions failed before model on usage429.
@@ -75,7 +75,7 @@ schema definitions valid. Final full-script whitespace failure corrected and
 relevant XML/skill/diff checks rerun.6 generated cases validated actual CLI.
 SQLite119 records,34 new including8 linked metadata corrections; don't double
 count corrections as model calls/cost. Preserve Root/source failures and cheap
-critic false findings. Read docs/rules-wave-results-20260920.md,
+critic false findings. Read docs/archive/2026-09-waves/rules-wave-results-20260920.md,
 docs/openrouter-routing-cache-20260920.md and docs/glm-pilot-preset.json.
 Production route qualification unchanged; pilots are response-only. No neighbor
 runtime changes, no ongoing model jobs. Next: resolved-effort preview and one Rust
@@ -101,7 +101,7 @@ SQLite now has85 observations (40 new); reviewed advice catalog8 cards. New
 preparation selects6/4077 bytes and visibly omits2 for budget. No automatic policy
 promotion or proven savings. Partner/Shifter received corrected scenario/contract
 documents, not implemented product features. See
-[results and next step](docs/five-pods-results-20260920.md),
+[results and next step](docs/archive/2026-09-waves/five-pods-results-20260920.md),
 [preflight contract](docs/worker-preflight.md),
 [receipt mapping](docs/experience-receipt-ingestion-cases.md), and
 [selection corpus](docs/experience-selection-cases.md).
@@ -117,7 +117,7 @@ digests. No policy promotion or sealed-envelope mutation. Catalog persisted at
 `~/.codex/state/orch/experience-catalog.json`; target family `backlog-execution`.
 Root added8 checks; full gate461 passed/0 failed/1 ignored, Clippy/release/activation
 and95 XML definitions GREEN. Read [contract](docs/architecture-experience-prepare-cli.md)
-and [next steps](docs/architecture-next-wave-20260920.md).
+and [next steps](docs/archive/2026-09-waves/architecture-next-wave-20260920.md).
 
 Five subscription Opus jobs finished: preparation implementation, two backlog
 decompositions, two fixture datasets. Primary first three ran in parallel.
@@ -148,7 +148,7 @@ and94 XML definitions GREEN. Total31 SQLite observations retain prior incidents,
 all current attempts, requested/effective effort and unknown costs. DSH production
 qualification is unchanged. New Flash usage estimate$0.06861, not an observed
 charge; cumulative admission reserve about$2.92 of user$5. All jobs finished.
-Read [results](docs/architecture-parallel-results-20260920.md),
+Read [results](docs/archive/2026-09-waves/architecture-parallel-results-20260920.md),
 [guide](docs/experience-capsule-guide.md),
 [preparation design](docs/architecture-experience-preparation.md), and
 [Jev research](docs/architecture-jev-experience.md). Jev is a typed decision
@@ -171,7 +171,7 @@ using a RED/GREEN test and read-only DB inspection. Flash through DSH/OpenRouter
 returned RB and high test-case draft; two max attempts hit controller deadlines
 with usage unknown. No Astra savings or effort superiority claimed. Read
 [contract](docs/architecture-experience.md) and
-[measured pilot](docs/architecture-experience-pilot-20260920.md). Next: E2 links
+[measured pilot](docs/archive/2026-09-waves/architecture-experience-pilot-20260920.md). Next: E2 links
 selected experience to a prediction frozen before the next assignment.
 All model jobs in this wave finished or were stopped; no background series.
 
@@ -190,7 +190,7 @@ Opus authored a product-note draft; Flash 4.1/max via OpenCode 1.18.31 and
 OpenRouter performed RB, quota-patch review and a corrected review in the same
 session. These were response-only useful probes, not coding-tool/write
 qualification or an equal-task benchmark. Root recorded Opus feedback and
-retained all Flash responses/cost observations. See [pilot evidence](docs/architecture-pilot-20260920.md).
+retained all Flash responses/cost observations. See [pilot evidence](docs/archive/2026-09-waves/architecture-pilot-20260920.md).
 Latest product direction: [adaptive design](docs/architecture-adaptive.md).
 Any technically suitable model can occupy a role; effectiveness is learned
 separately. RB continuation and peer review are adaptive; cross-manufacturer

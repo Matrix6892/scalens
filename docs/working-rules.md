@@ -90,4 +90,4 @@ The 180-second admission interval is a supervised controller experiment in the
 retained wave runner, not a product runtime feature or proven provider rate. A
 fresh successful status followed by a failed admission shows status is not a
 reservation. Repeated429 pauses new jobs; existing jobs are still retrieved.
-See [current results](ten-pods-wave-results-20260920.md).
+See [current results](archive/2026-09-waves/ten-pods-wave-results-20260920.md).

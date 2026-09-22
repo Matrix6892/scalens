@@ -2,14 +2,14 @@
 
 Дата: 2026-09-20. Владелец разрешил полезные задания из backlog Scalens, Opus по подписке и суммарно около $5 на Flash. Это ограниченный срез внутри существующего learning, а не включение всей будущей платформы.
 
-E1 реализован и проверен; [результат волны](architecture-experience-pilot-20260920.md) содержит 6 сохранённых наблюдений, вызовы моделей, ошибки, расходы и границы выводов.
+E1 реализован и проверен; [результат волны](archive/2026-09-waves/architecture-experience-pilot-20260920.md) содержит 6 сохранённых наблюдений, вызовы моделей, ошибки, расходы и границы выводов.
 
 Следующий срез E2 добавляет [чистый Rust-сборщик подсказок](architecture-experience-capsule.md)
-и CLI `learning experience-capsule`. [Параллельная работа](architecture-parallel-wave.md),
+и CLI `learning experience-capsule`. [Параллельная работа](archive/2026-09-waves/architecture-parallel-wave.md),
 [подготовка заданий по опыту](architecture-experience-preparation.md) и
 [исследование Jev](architecture-jev-experience.md) описаны отдельно. Новые наблюдения
 дополняют первые шесть; автоматический поиск, внедрение подсказок и routing по-прежнему
-не включены. Сводка текущих измерений — [отчёт партии](architecture-parallel-results-20260920.md).
+не включены. Сводка текущих измерений — [отчёт партии](archive/2026-09-waves/architecture-parallel-results-20260920.md).
 
 ## Пользовательский результат
 
