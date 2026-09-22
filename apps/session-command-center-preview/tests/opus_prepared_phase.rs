@@ -539,12 +539,34 @@ fn delegate_tool_rejects_bad_binding_without_preflight() {
         json!("invalid_phase")
     );
 
+    // The fixture packet was prepared for Opus 5, so it runs only when that
+    // model is named explicitly; the Opus 5.5 default is refused.
+    let default_model = rpc(
+        &mut server,
+        5,
+        "tools/call",
+        json!({"name": "delegate_to_opus", "arguments": {
+            "task": PACKET_ID,
+            "phase": "understanding",
+            "prepared_delegation": prepared_value(
+                base.path(),
+                valid_binding(),
+                None,
+            ),
+        }}),
+    );
+    assert_eq!(
+        tool_json(&default_model)["error"]["code"],
+        json!("phase_model_mismatch")
+    );
+
     let unbound = rpc(
         &mut server,
         3,
         "tools/call",
         json!({"name": "delegate_to_opus", "arguments": {
             "task": "Do something unrelated.",
+            "model": "claude-opus-5",
             "phase": "understanding",
             "prepared_delegation": prepared_value(
                 base.path(),
@@ -564,6 +586,7 @@ fn delegate_tool_rejects_bad_binding_without_preflight() {
         "tools/call",
         json!({"name": "delegate_to_opus", "arguments": {
             "task": PACKET_ID,
+            "model": "claude-opus-5",
             "phase": "understanding",
             "prepared_delegation": prepared_value(
                 base.path(),

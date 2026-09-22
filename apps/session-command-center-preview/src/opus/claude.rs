@@ -32,25 +32,29 @@ use super::policy::{
     workflow_needs_fanout,
 };
 
-pub const REQUIRED_MODEL: &str = "claude-opus-5";
-/// Opus 5.5, selectable by its exact identity. The default stays
-/// `REQUIRED_MODEL` until the route manifest migrates.
+/// Opus 5.5, the default and routed Opus identity. Runtime modelUsage must
+/// report exactly this key (observed live on Claude Code 2.1.280).
 pub const OPUS_5_5_MODEL: &str = "claude-opus-5-5";
+/// The model a call uses when it names none.
+pub const DEFAULT_OPUS_MODEL: &str = OPUS_5_5_MODEL;
+/// Opus 5, selectable only by its exact identity. Historical receipts and
+/// packets that name it stay readable and still execute only on it.
+pub const OPUS_5_MODEL: &str = "claude-opus-5";
 pub const FABLE_MODEL: &str = "claude-fable-5-1";
 pub fn selected_model(value: Option<&str>) -> Result<&'static str, BridgeError> {
-    match value.unwrap_or(REQUIRED_MODEL) {
-        REQUIRED_MODEL => Ok(REQUIRED_MODEL),
+    match value.unwrap_or(DEFAULT_OPUS_MODEL) {
         OPUS_5_5_MODEL => Ok(OPUS_5_5_MODEL),
+        OPUS_5_MODEL => Ok(OPUS_5_MODEL),
         FABLE_MODEL => Ok(FABLE_MODEL),
         _ => Err(BridgeError::new(
             "model_not_allowed",
-            "Choose exact claude-opus-5, claude-opus-5-5 or claude-fable-5-1.",
+            "Choose exact claude-opus-5-5 (default), claude-opus-5 or claude-fable-5-1.",
             "No aliases or fallback models are accepted.",
         )),
     }
 }
 fn default_model() -> String {
-    REQUIRED_MODEL.to_owned()
+    DEFAULT_OPUS_MODEL.to_owned()
 }
 
 pub const MINIMUM_VERSION: &str = "2.1.220";
@@ -854,7 +858,7 @@ where
     );
     clean.insert(
         "CLAUDE_CODE_SUBAGENT_MODEL".to_owned(),
-        REQUIRED_MODEL.to_owned(),
+        DEFAULT_OPUS_MODEL.to_owned(),
     );
     clean.insert(
         "CLAUDE_CODE_MAX_SUBAGENTS_PER_SESSION".to_owned(),
@@ -905,7 +909,7 @@ fn is_selected_model(model: &str, required: &str) -> bool {
 pub fn validate_runtime_models(
     model_usage: &Map<String, Value>,
 ) -> Result<Vec<String>, BridgeError> {
-    validate_models_for(model_usage, REQUIRED_MODEL)
+    validate_models_for(model_usage, DEFAULT_OPUS_MODEL)
 }
 pub fn validate_models_for(
     model_usage: &Map<String, Value>,
@@ -1380,7 +1384,7 @@ pub fn build_claude_usage_args() -> Vec<String> {
         "--permission-mode",
         "dontAsk",
         "--model",
-        REQUIRED_MODEL,
+        DEFAULT_OPUS_MODEL,
         "--effort",
         "low",
         "--output-format",
@@ -1654,7 +1658,7 @@ pub struct ClaudeStreamGuard {
 
 impl ClaudeStreamGuard {
     pub fn new(fanout: FanoutMode) -> Self {
-        Self::with_model(fanout, REQUIRED_MODEL)
+        Self::with_model(fanout, DEFAULT_OPUS_MODEL)
     }
     pub fn with_model(fanout: FanoutMode, model: &str) -> Self {
         Self {
@@ -2639,7 +2643,7 @@ pub fn preflight() -> Result<ClaudePreflight, BridgeError> {
         claude_path: executable.to_string_lossy().into_owned(),
         claude_version,
         auth: normalized_auth,
-        required_model: REQUIRED_MODEL.to_owned(),
+        required_model: DEFAULT_OPUS_MODEL.to_owned(),
         billing_mode: "claude.ai_subscription".to_owned(),
         subscription_usage,
     })

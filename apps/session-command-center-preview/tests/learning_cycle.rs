@@ -56,7 +56,7 @@ fn request(project: &str, task_family: &str) -> Value {
         "policy_namespace": "fixture-policy-v1",
         "task_family": task_family,
         "provider": "anthropic",
-        "model": "claude-opus-5",
+        "model": "claude-opus-5-5",
         "harness": "claude-code",
         "profile": "scalens-worker",
         "reasoning": "high",
@@ -1284,6 +1284,62 @@ fn a_prepared_delegation_written_before_coverage_still_validates() {
     legacy["prepared_delegation_digest"] = Value::String(digest_of(&unsigned));
 
     PreparedDelegation::parse(legacy).expect("a pre-coverage PreparedDelegation stays valid");
+}
+
+/// The Opus routes moved to Opus 5.5 without new route IDs. Evidence and a
+/// packet prepared for Opus 5 under the previous manifest stay valid history,
+/// while a new Opus 5 selection no longer matches the routed identity.
+#[test]
+fn opus_5_history_stays_valid_after_the_route_moves_to_opus_5_5() {
+    let temporary = temporary();
+    let cycle = LearningCycle::new(temporary.path().join("state"));
+    let mut previous = manifest();
+    for target in ["anthropic-opus-5-high", "anthropic-opus-5-xhigh"] {
+        assert_eq!(
+            previous["modelTargets"][target]["model"],
+            json!("claude-opus-5-5")
+        );
+        previous["modelTargets"][target]["model"] = json!("claude-opus-5");
+    }
+    let mut opus_5 = request("project-a", "flow-family");
+    opus_5["model"] = json!("claude-opus-5");
+    for index in 1..=2 {
+        let mut event = observation(index, "project-a");
+        event["model"] = json!("claude-opus-5");
+        cycle
+            .record(&event)
+            .expect("an Opus 5 observation is recorded");
+    }
+    let prepare_on = |manifest: &Value, request: &Value| {
+        cycle.prepare(
+            &packet("flow-packet-1", "flow-family"),
+            request,
+            manifest,
+            ROUTE,
+            &["ponytail".to_owned(), "orch-worker".to_owned()],
+            &json!({}),
+            &staged_skills(temporary.path()),
+            Some("cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"),
+            Some(NOW),
+        )
+    };
+
+    let PrepareOutcome::Ready(historical) =
+        prepare_on(&previous, &opus_5).expect("prepare under the previous manifest")
+    else {
+        panic!("unexpected block");
+    };
+    let historical = historical.into_value();
+    assert_eq!(
+        historical["route_identity"]["model"],
+        json!("claude-opus-5")
+    );
+    PreparedDelegation::parse(historical).expect("an Opus 5 PreparedDelegation stays valid");
+
+    let error = prepare_on(&manifest(), &opus_5).expect_err("Opus 5 is no longer routed");
+    assert!(error.to_string().contains("frozen route identity"));
+    let current = prepare(&cycle, temporary.path()).into_value();
+    assert_eq!(current["route_identity"]["model"], json!("claude-opus-5-5"));
 }
 
 #[test]

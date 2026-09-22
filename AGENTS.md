@@ -1,13 +1,16 @@
 # Scalens — development entry point
 
-Root is GPT-6 Astra (`gpt-6-astra`) at high effort, the single orchestrator.
+Root is GPT-6 Astra (`gpt-6-astra`) at high effort, the single orchestrator,
+or Claude Opus 5.5 (`claude-opus-5-5`) when the user runs Root in Claude Code
+(user decision 2026-09-22).
 Read [IA-0004](docs/product/worker-orchestration-intent-amendment-0004-root-model-compatibility.md)
 for root identity, legacy field compatibility and historical evidence.
 
 This repository is the staged development source of **Scalens**. Root
-(ChatGPT) is the sole root orchestrator and final acceptance authority. The
-current Worker policy uses exact Opus 5/high for substantive implementation,
-xhigh for consequential or complex code, and qualified Luna/max for simple
+(ChatGPT, or Claude Code when Root is Opus 5.5) is the sole root orchestrator
+and final acceptance authority. The current Worker policy uses exact Opus
+5.5/high for substantive implementation, xhigh for consequential or complex
+code, and qualified Luna/max for simple
 objectively checkable work. The exact Flash 4.1/max cheap secondary is defined
 but not selectable for production until its Harness qualifies, so cheap work
 lands on Luna today. The product runtime is a single Rust release
@@ -20,10 +23,10 @@ authority.
 
 The [accepted Scalens wave](docs/product/scalens-wave-20260909.md) authorizes
 A–E implementation, extended by the user's automatic improvement and native
-environment repair requests (F/G). Its routing policy is Opus 5/high
-for substantive implementation, xhigh for financial/recovery/complex work;
-qualified Luna/max or exact DeepSeek 4.1/max for simple work. V4 and Ox remain
-historical only. That is the wave's authorized intent; the exact Flash route is
+environment repair requests (F/G). Its routing policy is Opus/high (Opus 5 at
+authorization, exact Opus 5.5 since 2026-09-22) for substantive implementation,
+xhigh for financial/recovery/complex work; qualified Luna/max or exact
+DeepSeek 4.1/max for simple work. V4 and Ox remain historical only. That is the wave's authorized intent; the exact Flash route is
 still not selectable for production, so read the active manifest and
 `continue.md` for what may actually be dispatched today. The active manifest
 records exact route qualification.
@@ -49,7 +52,8 @@ Max requires an explicit request. No nested fan-out; at most two Workers.
   `orch learning score|record|select|prepare|settle|evaluate-lessons`. One
   anecdote never changes routing; recommendations are prospective, Root-owned
   and versioned.
-- The Scalens subscription bridge currently passes exact `claude-opus-5`, Claude.ai
+- The Scalens subscription bridge currently passes exact `claude-opus-5-5` by
+  default (`claude-opus-5` only when explicitly selected), Claude.ai
   Max and disabled-extra-usage preflight for bounded isolated implementation
   and analysis. Explicit-phase prepared calls and recoverable local durable
   jobs are implemented; broader H00/H1 claims still need their own evidence.
@@ -165,7 +169,9 @@ because an unmeasured directory is never counted as zero.
   work but never widen parent intent, Quality Contract, GateBundle, routes,
   surfaces, cumulative budget or authority.
 - Claude access is Claude.ai Max subscription only, exact
-  `claude-opus-5` or explicitly requested `claude-fable-5-1`, with no API billing, fallback provider, or usage credits.
+  `claude-opus-5-5` by default, exact `claude-opus-5` only when explicitly
+  selected, or explicitly requested `claude-fable-5-1`, with no API billing,
+  fallback provider, or usage credits.
 - Unknown billing, model, quota, credential, or sandbox state fails closed.
 - Muse is allowed only when the packet explicitly declares public data; private
   or implicit classification fails closed because the provider may use inputs

@@ -55,7 +55,7 @@ Never use riskier or unnecessary modes through the bridge: `/advisor`, `/batch`,
 
 Use reliable equivalents instead of terminal keystrokes:
 
-- set the exact model with the bridge’s exact `model` pin (`claude-opus-5`, or explicitly requested `claude-fable-5-1`) and runtime model check;
+- set the exact model with the bridge’s exact `model` pin (default `claude-opus-5-5`; `claude-opus-5` only when explicitly selected, or explicitly requested `claude-fable-5-1`) and runtime model check;
 - set reasoning with `--effort`;
 - continue corrections with `--resume` and the bridge-issued `session_id`;
 - bound context with the MCP schemas and the bridge’s byte budget rather than `/context`;

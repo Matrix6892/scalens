@@ -36,8 +36,9 @@ fn error(message: impl Into<String>) -> RoutingError {
 /// Root orchestrates and accepts on this exact identity.
 pub const ROOT_MODEL: &str = "gpt-6-astra";
 pub const ROOT_REASONING: &str = "high";
-/// Substantive delegated work.
-pub const OPUS_MODEL: &str = "claude-opus-5";
+/// Substantive delegated work.  Historical records that name `claude-opus-5`
+/// stay readable; that identity is not retired, only no longer routed.
+pub const OPUS_MODEL: &str = "claude-opus-5-5";
 pub const OPUS_SUBSTANTIVE_REASONING: &str = "high";
 /// Money, recovery and complex code.  This effort is never reduced for price.
 pub const OPUS_CONSEQUENTIAL_REASONING: &str = "xhigh";

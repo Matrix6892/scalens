@@ -125,6 +125,7 @@ fn lists_only_production_tools_when_fixture_is_disabled() {
     let description = delegate["description"].as_str().unwrap();
     assert!(description.contains("gpt-5.6-sol"));
     assert!(description.contains("gpt-6-astra"));
+    assert!(description.contains("Claude Opus 5.5, claude-opus-5-5, in Claude Code"));
     assert!(description.contains("Root remains the sole reviewer"));
     // Root identity is a host assignment, not a new required wire argument.
     assert_eq!(delegate["inputSchema"]["required"], json!(["task"]));
@@ -138,7 +139,11 @@ fn lists_only_production_tools_when_fixture_is_disabled() {
     );
     assert_eq!(
         delegate["inputSchema"]["properties"]["model"]["enum"],
-        json!(["claude-opus-5", "claude-opus-5-5", "claude-fable-5-1"])
+        json!(["claude-opus-5-5", "claude-opus-5", "claude-fable-5-1"])
+    );
+    assert_eq!(
+        delegate["inputSchema"]["properties"]["model"]["default"],
+        json!("claude-opus-5-5")
     );
     assert!(
         delegate["inputSchema"]["properties"]

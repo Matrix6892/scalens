@@ -13,10 +13,15 @@ machine-readable reason:
 | Work class | Executor | Model | Effort |
 |---|---|---|---|
 | `orchestration` | Root | `gpt-6-astra` | `high` |
-| `substantive` | Opus Worker | `claude-opus-5` | `high` |
-| `financial`, `recovery`, `complex_code` | Opus Worker | `claude-opus-5` | `xhigh` |
+| `substantive` | Opus Worker | `claude-opus-5-5` | `high` |
+| `financial`, `recovery`, `complex_code` | Opus Worker | `claude-opus-5-5` | `xhigh` |
 | `mechanical` | deterministic Rust | none | none |
 | `simple_checked` | Luna or exact beta Flash | `gpt-5.6-luna` or `deepseek-v4.1-flash-expires-on-0910` | `max` |
+
+The `orchestration` row is the manifest's `rootModel`. The host may run Root as
+GPT-6 Astra, GPT-5.6 Sol or, in Claude Code, Claude Opus 5.5
+(`claude-opus-5-5`, user decision 2026-09-22); legacy field names stay
+unchanged.
 
 The approved product primary is the substantive Opus Worker at `high`, so the
 manifest binds `defaultRoute` and `workerRoutePolicy.primaryRoute` to it. The
@@ -48,6 +53,12 @@ adapter. Historical receipts, ledger records and session identifiers stay
 readable: `Route::parse_historical` still resolves a retired route id and the
 manifest keeps `retiredRouteEvidence`. Neither path allows a new dispatch, and
 V4 is never a successor of the exact beta.
+
+`claude-opus-5` is not retired. It is no longer the routed or default Opus
+identity, but receipts, experience rows and prepared packets that name it stay
+readable, and an explicit `model: "claude-opus-5"` call stays dispatchable. A
+packet prepared for `claude-opus-5` still executes only on `claude-opus-5`
+(`phase_model_mismatch`).
 
 ## Cheap route admission
 
@@ -128,7 +139,10 @@ A proven route needs durable evidence for:
 - observed billing class without hidden provider fallback.
 
 A release, binary digest, provider, model or reasoning change is a new route
-that needs its own qualification. The normal repository gate validates saved
+that needs its own qualification. The Opus route IDs were kept when their
+targets moved to `claude-opus-5-5` on 2026-09-22, but their recorded
+`qualificationEvidence` (2026-09-09) was observed on `claude-opus-5`; do not
+cite it as Opus 5.5 qualification. The normal repository gate validates saved
 identities and contracts. It does not repeat paid or live provider calls, and a
 unit test never stands in for a live qualification or a billing proof.
 

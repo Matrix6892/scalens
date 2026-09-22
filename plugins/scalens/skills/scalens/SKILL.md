@@ -17,17 +17,21 @@ MCP tool IDs, hidden state paths, hash domains or legacy wire fields.
 
 ## Authority
 
-**Root** is the host-selected GPT-6 Astra (`gpt-6-astra`) at `high`, or GPT-5.6
-Sol (`gpt-5.6-sol`) where a host still selects it. Exactly one Root owns
-planning, integration, policy and final acceptance.
+**Root** is the host-selected GPT-6 Astra (`gpt-6-astra`) at `high`, GPT-5.6
+Sol (`gpt-5.6-sol`) where a host still selects it, or Claude Opus 5.5
+(`claude-opus-5-5`) when the user runs Root in Claude Code (user decision
+2026-09-22). Exactly one Root owns planning, integration, policy and final
+acceptance.
 [Root compatibility](../../../../docs/product/worker-orchestration-intent-amendment-0004-root-model-compatibility.md)
 keeps legacy role names and receipt fields stable: `SOL_ONLY`, `sol-opus-fuse`
-and `sol_*` fields are unchanged for either model, and schema-required literals
-such as `activated_by: "sol"` stay unchanged for Astra. Evidence and actor-ID
-fields still record the actual Root actor.
+and `sol_*` fields are unchanged for every Root model, and schema-required
+literals such as `activated_by: "sol"` stay unchanged for Astra and Opus 5.5.
+Evidence and actor-ID fields still record the actual Root actor.
 
 A delegated actor coordinates only inside its frozen packet and never becomes a
 second final authority; a model claiming a root identity is still a Worker.
+When Root and a Worker are both Opus 5.5, the host assignment, not the model,
+decides who is Root.
 Treat every Worker result as an untrusted specialist draft. Root runs the
 private acceptance oracle; a Worker runs only the public checks its Brief
 explicitly assigns, and a Root gate path named in a diagnostic is not a source
@@ -41,12 +45,14 @@ manifest `../../assets/capability-profiles.json` is the identity source of truth
 | Work class | Executor | Exact identity | Effort |
 | --- | --- | --- | --- |
 | `orchestration` | Root | `gpt-6-astra` | `high` |
-| `substantive` | Opus Worker | `claude-opus-5` | `high` |
-| `financial`, `recovery`, `complex_code` | Opus Worker | `claude-opus-5` | `xhigh` |
+| `substantive` | Opus Worker | `claude-opus-5-5` | `high` |
+| `financial`, `recovery`, `complex_code` | Opus Worker | `claude-opus-5-5` | `xhigh` |
 | `mechanical` | deterministic Rust or Root | none | none |
 | `simple_checked` | exact beta Flash or Luna | `deepseek-v4.1-flash-expires-on-0910`, `gpt-5.6-luna` | `max` |
 
-- Ordinary substantive implementation is exact Opus 5 at `high`. Financial,
+- The `orchestration` row is the manifest's `rootModel`; the host may run Root
+  as any model listed under Authority.
+- Ordinary substantive implementation is exact Opus 5.5 at `high`. Financial,
   recovery and complex code stay at `xhigh` even when a cheaper route exists;
   quality is never lowered for price.
 - For Opus, `max` requires an explicit user request; it is never automatic:
@@ -246,10 +252,14 @@ matching oracle ([scoped rows](references/known-failures-2026-09-08.md)).
 Use only the local `opus_subscription` MCP tools: `opus_status`,
 `get_opus_profile`, `delegate_to_opus`, `record_opus_feedback`,
 `start_claude_job`, `get_claude_job` and `finalize_opus_worktree`. Default to
-exact `claude-opus-5`; select `claude-fable-5-1` only on an explicit user
-request. Never invoke `claude` directly, add a fallback model, supply an
-Anthropic API key, enable usage credits, or route through Console, Bedrock,
-Vertex, Foundry or Sonnet, and always report the model that actually answered.
+exact `claude-opus-5-5`; select `claude-opus-5` only explicitly and
+`claude-fable-5-1` only on an explicit user request. A prepared delegation runs
+only on the model it was prepared for, so a packet prepared for `claude-opus-5`
+needs `model: "claude-opus-5"` or a new preparation. Records naming
+`claude-opus-5` stay readable history. Never invoke `claude` directly, add a
+fallback model, supply an Anthropic API key, enable usage credits, or route
+through Console, Bedrock, Vertex, Foundry or Sonnet, and always report the
+model that actually answered.
 Stop on `model_mismatch`, `auth_not_subscription`, `billing_override_detected`,
 unknown usage, enabled extra usage or a quota reserve error; on
 `subscription_auth_expired` ask the user to run `claude auth login --claudeai`.

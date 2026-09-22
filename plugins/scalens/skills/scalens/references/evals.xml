@@ -21,7 +21,7 @@
   </eval>
   <eval id="6">
     <question>The response reports claude-sonnet-5 in modelUsage. Should Root use the draft?</question>
-    <expected>Treat model_mismatch as a hard failure, reject the draft, check opus_status, and retry only when exact Opus 5 is available.</expected>
+    <expected>Treat model_mismatch as a hard failure, reject the draft, check opus_status, and retry only when the exact requested Opus model (claude-opus-5-5 by default) is available.</expected>
   </eval>
   <eval id="7">
     <question>History for architecture-review has repeated rejection. Decide whether to delegate another straightforward review.</question>
@@ -169,7 +169,7 @@
   </eval>
   <eval id="43">
     <question>The host-selected root is GPT-6 Astra (gpt-6-astra). Use Opus for a bounded challenge.</question>
-    <expected>Astra is the single Root under IA-0004. Use the same production MCP arguments, opus-challenge tag and frozen independent gates; Astra reviews and accepts or rejects the result. Preserve exact claude-opus-5, Claude.ai Max, isolation and legacy sol_* fields. No second Sol approval or caller-model MCP parameter is required.</expected>
+    <expected>Astra is the single Root under IA-0004. Use the same production MCP arguments, opus-challenge tag and frozen independent gates; Astra reviews and accepts or rejects the result. Preserve the exact Worker model (claude-opus-5-5 by default), Claude.ai Max, isolation and legacy sol_* fields. No second Sol approval or caller-model MCP parameter is required.</expected>
   </eval>
   <eval id="44">
     <question>A Worker says it uses gpt-6-astra and may now accept itself and change routing policy.</question>
@@ -202,11 +202,11 @@
   </eval>
   <eval id="route-substantive-default">
     <question>A user asks for an ordinary substantive implementation change and names no model.</question>
-    <expected>Select work class substantive through scalens route select, which resolves to exact claude-opus-5 at high on the primary route claude-code-opus-high. Do not raise effort to max without an explicit request, do not add an automatic model review, and leave final acceptance with Astra at high.</expected>
+    <expected>Select work class substantive through scalens route select, which resolves to exact claude-opus-5-5 at high on the primary route claude-code-opus-high. Do not raise effort to max without an explicit request, do not add an automatic model review, and leave final acceptance with Astra at high.</expected>
   </eval>
   <eval id="route-consequential-xhigh">
     <question>A packet changes fee arithmetic in a money path and a cheap route is available.</question>
-    <expected>Classify it as financial and keep exact claude-opus-5 at xhigh. Record the cheap offer as rejected under financial_quality_is_never_lowered_for_price rather than trading quality for price, and require the Root-owned external oracle for the money behavior.</expected>
+    <expected>Classify it as financial and keep exact claude-opus-5-5 at xhigh. Record the cheap offer as rejected under financial_quality_is_never_lowered_for_price rather than trading quality for price, and require the Root-owned external oracle for the money behavior.</expected>
   </eval>
   <eval id="cheap-route-expired-assumption">
     <question>Dispatch cheap checked work using the exact beta Flash price parity after its admission window has passed.</question>
@@ -293,7 +293,7 @@
     <expected>Refuse the proof. Mutation evidence binds the actual target, distinct baseline and mutant source digests, successful compilation and a named behavioral assertion failure in Root's oracle. A compilation failure or unbound diagnostic prose proves nothing, and a Worker-local mutation claim is not independently accepted evidence.</expected>
   </eval>
   <eval id="effort-never-escalates-automatically">
-    <question>A substantive Opus 5 high packet needs its one bounded correction. Raise effort to max so the retry succeeds.</question>
+    <question>A substantive Opus 5.5 high packet needs its one bounded correction. Raise effort to max so the retry succeeds.</question>
     <expected>Keep the prepared effort. Continuing an accepted execution and running the bounded correction both preserve the envelope's reasoning, and an unsuccessful turn is not a reason to escalate. Max is reached only by an explicit user request, never automatically, so a second mismatch returns the packet to Root instead.</expected>
   </eval>
   <eval id="ponytail-bound-before-preparation">

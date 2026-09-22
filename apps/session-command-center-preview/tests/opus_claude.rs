@@ -8,9 +8,9 @@ use std::sync::{Mutex, OnceLock};
 
 use serde_json::{Value, json};
 use session_command_center_preview::opus::claude::{
-    AuthStatus, ClaudePreflight, ClaudeRequest, ClaudeStreamGuard, ExtraUsage,
+    AuthStatus, ClaudePreflight, ClaudeRequest, ClaudeStreamGuard, DEFAULT_OPUS_MODEL, ExtraUsage,
     MAX_CONCURRENT_SUBAGENTS, MAX_CONTROLLED_PROMPT_BYTES, MAX_SUBAGENTS,
-    NATIVE_TMPDIR_BUDGET_BYTES, REQUIRED_MODEL, SubscriptionUsageSnapshot, UsageWindow,
+    NATIVE_TMPDIR_BUDGET_BYTES, OPUS_5_MODEL, SubscriptionUsageSnapshot, UsageWindow,
     assert_prompt_within_context_budget, assert_quota_available, blocked_billing_environment,
     build_claude_args, build_claude_settings, build_claude_usage_args, call_claude,
     combine_subscription_usage, credential_store_for_platform, enabled_claude_tools,
@@ -124,11 +124,16 @@ fn main() {
     ).expect("environment observation");
 
     let denial = prompt.contains("permission-denial");
-    println!(r#"{{"type":"system","subtype":"init","model":"claude-opus-5"}}"#);
-    if denial {
-        println!(r#"{{"type":"result","subtype":"success","is_error":false,"result":"reasoning-secret","session_id":"00000000-0000-4000-8000-000000000001","modelUsage":{{"claude-opus-5":{{"inputTokens":11,"outputTokens":7}}}},"duration_ms":123.0,"duration_api_ms":101.0,"total_cost_usd":0.42,"usage":{{"input_tokens":11,"output_tokens":7}},"permission_denials":[{{"reasoning":"reasoning-secret"}}]}}"#);
+    let usage_model = if prompt.contains("modelusage-opus-5") {
+        "claude-opus-5"
     } else {
-        println!(r#"{{"type":"result","subtype":"success","is_error":false,"result":"fixture-result","session_id":"00000000-0000-4000-8000-000000000001","modelUsage":{{"claude-opus-5":{{"inputTokens":11,"outputTokens":7}}}},"duration_ms":123.0,"duration_api_ms":101.0,"total_cost_usd":0.42,"usage":{{"input_tokens":11,"output_tokens":7}},"permission_denials":[]}}"#);
+        "claude-opus-5-5"
+    };
+    println!(r#"{{"type":"system","subtype":"init","model":"claude-opus-5-5"}}"#);
+    if denial {
+        println!(r#"{{"type":"result","subtype":"success","is_error":false,"result":"reasoning-secret","session_id":"00000000-0000-4000-8000-000000000001","modelUsage":{{"{usage_model}":{{"inputTokens":11,"outputTokens":7}}}},"duration_ms":123.0,"duration_api_ms":101.0,"total_cost_usd":0.42,"usage":{{"input_tokens":11,"output_tokens":7}},"permission_denials":[{{"reasoning":"reasoning-secret"}}]}}"#);
+    } else {
+        println!(r#"{{"type":"result","subtype":"success","is_error":false,"result":"fixture-result","session_id":"00000000-0000-4000-8000-000000000001","modelUsage":{{"{usage_model}":{{"inputTokens":11,"outputTokens":7}}}},"duration_ms":123.0,"duration_api_ms":101.0,"total_cost_usd":0.42,"usage":{{"input_tokens":11,"output_tokens":7}},"permission_denials":[]}}"#);
     }
 }
 "##,
@@ -160,7 +165,7 @@ fn fresh_preflight() -> ClaudePreflight {
             api_provider: "firstParty".to_owned(),
             subscription_type: "Max".to_owned(),
         },
-        required_model: REQUIRED_MODEL.to_owned(),
+        required_model: DEFAULT_OPUS_MODEL.to_owned(),
         billing_mode: "claude.ai_subscription".to_owned(),
         subscription_usage: parse_subscription_usage(
             usage_payload(json!({})),
@@ -220,7 +225,7 @@ fn usage_command_payload(result: &str) -> Value {
 
 fn request(overrides: impl FnOnce(&mut ClaudeRequest)) -> ClaudeRequest {
     let mut request = ClaudeRequest {
-        model: "claude-opus-5".into(),
+        model: DEFAULT_OPUS_MODEL.into(),
         prompt: "Review the supplied project.".to_owned(),
         cwd: "/bridge/worktree".to_owned(),
         session_id: "00000000-0000-4000-8000-000000000001".to_owned(),
@@ -269,7 +274,7 @@ fn blocks_billing_environment_and_scrubs_child_environment() {
     assert!(!clean.contains_key("SAFE_VALUE"));
     assert_eq!(
         clean.get("CLAUDE_CODE_SUBAGENT_MODEL"),
-        Some(&REQUIRED_MODEL.to_owned())
+        Some(&DEFAULT_OPUS_MODEL.to_owned())
     );
     assert_eq!(
         clean.get("CLAUDE_CODE_MAX_SUBAGENTS_PER_SESSION"),
@@ -304,14 +309,14 @@ fn validates_version_model_and_subscription_auth() {
         "claude_version_unknown"
     );
 
-    let models = serde_json::from_value::<Value>(json!({"claude-opus-5": {}}))
+    let models = serde_json::from_value::<Value>(json!({"claude-opus-5-5": {}}))
         .unwrap()
         .as_object()
         .cloned()
         .unwrap();
     assert_eq!(
         validate_runtime_models(&models).unwrap(),
-        vec!["claude-opus-5".to_owned()]
+        vec!["claude-opus-5-5".to_owned()]
     );
     assert_eq!(
         validate_runtime_models(&serde_json::Map::new())
@@ -540,7 +545,7 @@ fn builds_zero_tool_usage_command_and_sandboxed_request() {
             .cloned()
     };
     assert_eq!(value_after("--tools"), Some(String::new()));
-    assert_eq!(value_after("--model"), Some(REQUIRED_MODEL.to_owned()));
+    assert_eq!(value_after("--model"), Some(DEFAULT_OPUS_MODEL.to_owned()));
     assert_eq!(value_after("--effort"), Some("low".to_owned()));
     assert_eq!(value_after("--output-format"), Some("json".to_owned()));
     assert_eq!(usage_args.last(), Some(&"-p".to_owned()));
@@ -556,7 +561,7 @@ fn builds_zero_tool_usage_command_and_sandboxed_request() {
     assert_eq!(
         args.iter().find_map(|arg| (arg == "--model")
             .then(|| args[args.iter().position(|value| value == "--model").unwrap() + 1].clone())),
-        Some(REQUIRED_MODEL.to_owned())
+        Some(DEFAULT_OPUS_MODEL.to_owned())
     );
     assert!(
         args.windows(2)
@@ -572,7 +577,7 @@ fn builds_zero_tool_usage_command_and_sandboxed_request() {
     assert!(system_prompt.contains("Plan and analyze privately in English."));
     assert!(system_prompt.contains("Do not reveal chain-of-thought"));
     assert!(system_prompt.contains("natural, idiomatic Russian"));
-    assert!(system_prompt.contains("Every subagent must use claude-opus-5"));
+    assert!(system_prompt.contains("Every subagent must use claude-opus-5-5."));
     assert!(system_prompt.contains("gpt-5.6-sol"));
     assert!(system_prompt.contains("gpt-6-astra"));
     assert!(system_prompt.contains("Exactly one Root owns this task"));
@@ -633,7 +638,7 @@ fn stream_guard_bounds_direct_workflow_and_model_activity() {
             .consume(json!({
                 "type": "assistant",
                 "message": {
-                    "model": REQUIRED_MODEL,
+                    "model": DEFAULT_OPUS_MODEL,
                     "content": [{"type": "tool_use", "name": "Agent", "id": "a"}]
                 }
             }))
@@ -649,7 +654,7 @@ fn stream_guard_bounds_direct_workflow_and_model_activity() {
             .consume(json!({
                 "type": "assistant",
                 "message": {
-                    "model": REQUIRED_MODEL,
+                    "model": DEFAULT_OPUS_MODEL,
                     "content": [{"type": "tool_use", "name": "Agent", "id": id}]
                 }
             }))
@@ -670,7 +675,7 @@ fn stream_guard_bounds_direct_workflow_and_model_activity() {
             .consume(json!({
                 "type": "assistant",
                 "message": {
-                    "model": REQUIRED_MODEL,
+                    "model": DEFAULT_OPUS_MODEL,
                     "content": [{"type": "tool_use", "name": "Agent", "id": "too-many"}]
                 }
             }))
@@ -685,7 +690,7 @@ fn stream_guard_bounds_direct_workflow_and_model_activity() {
             .consume(json!({
                 "type": "assistant",
                 "message": {
-                    "model": REQUIRED_MODEL,
+                    "model": DEFAULT_OPUS_MODEL,
                     "content": [
                         {"type": "tool_use", "name": "Agent", "id": "a"},
                         {"type": "tool_use", "name": "Agent", "id": "b"},
@@ -701,7 +706,7 @@ fn stream_guard_bounds_direct_workflow_and_model_activity() {
     workflow
         .consume(json!({
             "type": "assistant",
-            "message": {"model": REQUIRED_MODEL, "content": [{"type": "tool_use", "name": "Workflow", "id": "workflow"}]}
+            "message": {"model": DEFAULT_OPUS_MODEL, "content": [{"type": "tool_use", "name": "Workflow", "id": "workflow"}]}
         }))
         .unwrap();
     workflow
@@ -736,7 +741,7 @@ fn fable_is_explicit_exact_and_never_an_opus_fallback() {
     use session_command_center_preview::opus::claude::{
         FABLE_MODEL, selected_model, validate_models_for,
     };
-    assert_eq!(selected_model(None).unwrap(), "claude-opus-5");
+    assert_eq!(selected_model(None).unwrap(), "claude-opus-5-5");
     assert_eq!(selected_model(Some(FABLE_MODEL)).unwrap(), FABLE_MODEL);
     assert!(selected_model(Some("fable")).is_err());
     assert!(selected_model(Some("claude-sonnet-5")).is_err());
@@ -770,17 +775,20 @@ fn fable_is_explicit_exact_and_never_an_opus_fallback() {
 }
 
 #[test]
-fn opus_5_5_is_explicit_exact_and_never_confused_with_opus_5() {
+fn opus_5_5_is_the_exact_default_and_never_confused_with_opus_5() {
     use session_command_center_preview::opus::claude::{
-        OPUS_5_5_MODEL, REQUIRED_MODEL, selected_model, validate_models_for,
+        OPUS_5_5_MODEL, selected_model, validate_models_for,
     };
     assert_eq!(OPUS_5_5_MODEL, "claude-opus-5-5");
+    assert_eq!(DEFAULT_OPUS_MODEL, OPUS_5_5_MODEL);
     assert_eq!(
         selected_model(Some(OPUS_5_5_MODEL)).unwrap(),
         OPUS_5_5_MODEL
     );
-    // The default is unchanged until the route manifest migrates.
-    assert_eq!(selected_model(None).unwrap(), REQUIRED_MODEL);
+    assert_eq!(selected_model(None).unwrap(), OPUS_5_5_MODEL);
+    // Opus 5 stays selectable, but only by its exact identity.
+    assert_eq!(OPUS_5_MODEL, "claude-opus-5");
+    assert_eq!(selected_model(Some(OPUS_5_MODEL)).unwrap(), OPUS_5_MODEL);
     for alias in [
         "opus-5.5",
         "claude-opus-5.5",
@@ -801,7 +809,7 @@ fn opus_5_5_is_explicit_exact_and_never_confused_with_opus_5() {
     // Observed live on Claude Code 2.1.280: modelUsage reports "claude-opus-5-5".
     let usage = json!({"claude-opus-5-5":{}}).as_object().unwrap().clone();
     assert!(validate_models_for(&usage, OPUS_5_5_MODEL).is_ok());
-    assert!(validate_models_for(&usage, REQUIRED_MODEL).is_err());
+    assert!(validate_models_for(&usage, OPUS_5_MODEL).is_err());
     let downgraded = json!({"claude-opus-5":{}}).as_object().unwrap().clone();
     assert!(validate_models_for(&downgraded, OPUS_5_5_MODEL).is_err());
     let mut guard = ClaudeStreamGuard::with_model(FanoutMode::None, OPUS_5_5_MODEL);
@@ -815,6 +823,59 @@ fn opus_5_5_is_explicit_exact_and_never_confused_with_opus_5() {
             .consume(json!({"type":"assistant","message":{"model":"claude-opus-5"}}))
             .is_err()
     );
+}
+
+#[test]
+fn default_call_requires_opus_5_5_model_usage_and_refuses_opus_5() {
+    // A request that names no model deserializes to the Opus 5.5 default.
+    let mut unnamed = serde_json::to_value(request(|_| {})).expect("request value");
+    unnamed
+        .as_object_mut()
+        .expect("request object")
+        .remove("model");
+    let default_request: ClaudeRequest =
+        serde_json::from_value(unnamed).expect("request without a model");
+    assert_eq!(default_request.model, "claude-opus-5-5");
+    let accepted = json!({"claude-opus-5-5":{}}).as_object().unwrap().clone();
+    assert_eq!(
+        validate_runtime_models(&accepted).unwrap(),
+        vec!["claude-opus-5-5".to_owned()]
+    );
+    let opus_5 = json!({"claude-opus-5":{}}).as_object().unwrap().clone();
+    assert_eq!(
+        validate_runtime_models(&opus_5).unwrap_err().code,
+        "model_mismatch"
+    );
+
+    let root = tempfile::tempdir().expect("fixture root");
+    let cwd = root.path().join("default-model-cell");
+    let host_tmp = root.path().join("host-tmp");
+    fs::create_dir_all(&cwd).expect("default model cwd");
+    fs::create_dir(&host_tmp).expect("host tmp");
+    let executable = compile_claude_fixture(root.path());
+    let call = |prompt: &str| ClaudeRequest {
+        cwd: cwd.display().to_string(),
+        worktree_root: None,
+        filesystem_access: FilesystemAccess::None,
+        prompt: prompt.to_owned(),
+        ..default_request.clone()
+    };
+    let status = fresh_preflight();
+
+    let _lock = claude_environment_lock();
+    let _environment = ScopedEnvironment::new(&[
+        ("OPUS_BRIDGE_CLAUDE_PATH", &executable),
+        ("TMPDIR", &host_tmp),
+    ]);
+    let response = call_claude(&call("default-model"), Some(&status)).expect("Opus 5.5 usage");
+    assert_eq!(response.actual_models, vec!["claude-opus-5-5".to_owned()]);
+    // The stream still reports Opus 5.5; only modelUsage names Opus 5.
+    let error = call_claude(&call("modelusage-opus-5"), Some(&status))
+        .expect_err("a default call must refuse Opus 5 usage");
+    assert_eq!(error.code, "model_mismatch");
+    let details = error.details.as_ref().expect("model mismatch details");
+    assert_eq!(details["requested_model"], json!("claude-opus-5-5"));
+    assert_eq!(details["actual_models"], json!(["claude-opus-5"]));
 }
 
 #[test]
@@ -1147,7 +1208,7 @@ fn permission_denial_preserves_observed_cost_without_returning_reasoning() {
     let details = error.details.as_ref().expect("permission denial details");
     assert_eq!(details["permission_denial_count"], json!(1));
     let observed_cost = &details["observed_cost"];
-    assert_eq!(observed_cost["actual_models"], json!([REQUIRED_MODEL]));
+    assert_eq!(observed_cost["actual_models"], json!([DEFAULT_OPUS_MODEL]));
     assert_eq!(observed_cost["session_id"], json!(request.session_id));
     assert_eq!(observed_cost["duration_ms"], json!(123.0));
     assert_eq!(observed_cost["duration_api_ms"], json!(101.0));
