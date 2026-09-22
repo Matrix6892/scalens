@@ -94,7 +94,8 @@ and permission-pattern metacharacters are refused. Paths used for denials
 (source, credentials, protected skills and sandbox paths) also must be literal;
 unrepresentable paths refuse before the provider call. Bash is source-read-only,
 including paths granted to Edit/Write: native cwd and additional-directory
-grants cannot override the explicit source deny. Compile into the per-call
+grants cannot override the explicit source deny. Unless the packet binds
+`edit_only_v1` (no Bash at all), compile into the per-call
 `CARGO_TARGET_DIR` or `TMPDIR`, and use `--locked` for Cargo. A permission
 refusal is a Context Request, never permission to try another tool or path.
 Legacy calls without a prepared binding retain their worktree-wide semantics.

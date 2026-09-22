@@ -145,7 +145,9 @@
       "applicableSkills": [
         "orch-worker"
       ],
-      "optionalSkills": ["ponytail"],
+      "optionalSkills": [
+        "ponytail"
+      ],
       "maximumDepth": 0,
       "maximumParallelism": 1,
       "permissions": "packet-bounded",
@@ -489,10 +491,14 @@
       "harnessId": "claude-code-2.1.280",
       "modelTargetId": "anthropic-opus-5-high",
       "qualificationEvidence": {
-        "observedAt": "2026-09-09",
-        "packet": "scalens-a",
+        "actualModel": "claude-opus-5-5",
+        "harnessRelease": "2.1.280",
+        "integratedCommit": "7d80290",
+        "job": "a95f01b6-4fc0-4ce7-9144-a50a89b5191d",
+        "note": "the job ended claude_permission_denied on one out-of-worktree verification command; Root accepted the worktree diff unchanged",
+        "observedAt": "2026-09-22",
         "result": "accepted-isolated-implementation-at-exact-high",
-        "scope": "bounded bridge capability only"
+        "supersedes": "2026-09-09 scalens-a evidence observed on claude-opus-5"
       },
       "selectionEnabled": true,
       "status": "proven"
@@ -503,10 +509,13 @@
       "harnessId": "claude-code-2.1.280",
       "modelTargetId": "anthropic-opus-5-xhigh",
       "qualificationEvidence": {
-        "observedAt": "2026-09-09",
-        "packet": "scalens-b",
-        "result": "understanding-and-rebrief-preserved-exact-xhigh",
-        "scope": "bounded bridge capability only"
+        "actualModel": "claude-opus-5-5",
+        "harnessRelease": "2.1.280",
+        "integratedCommits": "23aceee,1c80448",
+        "jobs": "e7642ca4-ee78-433f-9c25-1660c15a68da,6fa338cd-3922-42de-b084-53ae524ac1e3",
+        "observedAt": "2026-09-22",
+        "result": "two-accepted-isolated-implementations-at-exact-xhigh",
+        "supersedes": "2026-09-09 evidence observed on claude-opus-5"
       },
       "selectionEnabled": true,
       "status": "proven"

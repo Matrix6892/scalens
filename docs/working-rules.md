@@ -26,8 +26,10 @@ Revisit defaults after model/harness/contract changes and counterexamples. Never
 challenge credential secrecy, subscription billing guards, permission boundaries
 or financial invariants as workflow experiments.
 
-## This next wave
+## The September 20 wave plan (historical)
 
+This was the plan for the wave that followed September 20; the current plan is
+[the finish line](architecture/scalens-finish-line-20260922.md).
 First implement required experience delivery in the existing Rust preparation
 path, preserving the advisory v1 contract. Validate refusal and real CLI behavior.
 Then use Opus/high to frame and review small Flash cases. Start with two calls,

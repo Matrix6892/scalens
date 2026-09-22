@@ -284,7 +284,8 @@ For code or objectively testable file work, have Root create a minimal gate outs
 - Review or refactor: preserve a legitimate GREEN baseline and add observable checks.
 - Prose or design: freeze a numbered rubric instead of inventing executable tests.
 - Failure: resume the same `session_id` with exact criterion IDs, exit code, and failing assertions.
-- Retry: allow at most three corrections; triage after two non-improving failures.
+- Retry: one implementation correction per packet (SKILL.md limits); a second
+  mismatch returns the packet to Root for triage.
 - Gate defect: allow one Root-only, documented, non-weakening repair and re-baseline.
 - Exhausted cap: reject, retain the worktree, and record the observed failure.
 

@@ -20,7 +20,7 @@ machine-readable reason:
 | `independent_review` | read-only reviewer: Luna, or Flash on explicit request | `gpt-6-luna`; `deepseek-v4.1-flash` or `glm-5.3-flash` via opencode-go | `high`; `max` |
 
 The `orchestration` row is the manifest's `rootModel`. The host may run Root as
-GPT-6 Astra, GPT-5.6 Sol or, in Claude Code, Claude Opus 5.5
+GPT-6 Astra or, in Claude Code, Claude Opus 5.5
 (`claude-opus-5-5`, user decision 2026-09-22); legacy field names stay
 unchanged.
 
@@ -166,11 +166,14 @@ A proven route needs durable evidence for:
 - the declared sandbox and write boundary;
 - observed billing class without hidden provider fallback.
 
-A release, binary digest, provider, model or reasoning change is a new route
-that needs its own qualification. The Opus route IDs were kept when their
-targets moved to `claude-opus-5-5` on 2026-09-22, but their recorded
-`qualificationEvidence` (2026-09-09) was observed on `claude-opus-5`; do not
-cite it as Opus 5.5 qualification. The normal repository gate validates saved
+A provider, model or reasoning change is a new route that needs its own
+qualification. A harness release change of the same harness needs a new pinned
+harness entry (release plus SHA-256 of the installed binary, which the sealed
+pin checks) and one accepted observed run on it, recorded in the route's
+`qualificationEvidence`. The Opus route IDs were kept when their targets moved
+to `claude-opus-5-5` on 2026-09-22; their evidence now cites accepted Opus 5.5
+jobs on Claude Code 2.1.280, and the 2026-09-09 observation on `claude-opus-5`
+is superseded history. The normal repository gate validates saved
 identities and contracts. It does not repeat paid or live provider calls, and a
 unit test never stands in for a live qualification or a billing proof.
 

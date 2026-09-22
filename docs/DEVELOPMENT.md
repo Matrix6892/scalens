@@ -3,9 +3,10 @@
 **2026-09-22 shared execution slice.** `opus::execution::ExecutionService` now
 owns the delegation scenario. MCP, durable jobs and `opus execute --state-dir
 DIR --request FILE` call it directly. Parsing/wire errors and old public MCP
-helper paths remain compatible. The accepted reliable-cycle implementation
-and its remaining acceptance conditions are tracked in
-[one current plan](architecture/scalens-reliable-cycle-v1.md).
+helper paths remain compatible. The accepted reliable-cycle plan
+([reliable cycle](architecture/scalens-reliable-cycle-v1.md)) is reduced to the
+[current finish line](architecture/scalens-finish-line-20260922.md), the one
+active plan.
 
 **2026-09-20 directional experience slice.** New exploratory records live in
 SQLite owned by `learning/experience.rs`; see the
@@ -29,8 +30,9 @@ plugin and script trees, pruning build/dependency directories. It rejects
 Python/JS/TS source, including JSX; it does not inspect or rewrite third-party
 OpenCode/DSH installations. A future frontend exception must be explicit.
 
-**Root** is the host-selected Astra (`gpt-6-astra`) at `high`, or Sol
-(`gpt-5.6-sol`) where a host still selects it.
+**Root** is the host-selected Astra (`gpt-6-astra`) at `high`, or Claude Opus
+5.5 (`claude-opus-5-5`) when the user runs Root in Claude Code (user decision
+2026-09-22).
 See [IA-0004](product/worker-orchestration-intent-amendment-0004-root-model-compatibility.md)
 for role authority and unchanged legacy wire/storage names.
 
@@ -67,15 +69,15 @@ validation, FUSE reduction, integration and final authority.
 - Canonical source: `plugins/scalens/skills/scalens/`.
 - Active Codex skill path: `~/.codex/skills/scalens`, a direct symlink
   to the canonical source rather than a deployed copy.
-- Runtime learning state: `~/.codex/state/delegate-to-opus/`; it is deliberately
-  outside Git.
+- Runtime state, deliberately outside Git: learning `~/.codex/state/orch/`,
+  bridge jobs, worktrees and profile `~/.codex/state/delegate-to-opus/`.
 - MCP server name: `opus_subscription`.
 - Runtime command: `apps/session-command-center-preview/target/release/scalens opus mcp`.
 
 Edit only the canonical source. After MCP command or configuration changes,
-build the release binary, run the full checks and restart
-`/Applications/ChatGPT.app`; the persistent MCP process must be restarted to
-pick up the new binary.
+build the release binary, run the full checks, restart
+`/Applications/ChatGPT.app` and reconnect the server in Claude Code (`/mcp`);
+each persistent MCP process keeps the old binary until it restarts.
 
 ## Repository map
 
@@ -309,11 +311,11 @@ For a normal change:
 4. add deterministic tests for every new enforceable boundary;
 5. rerun `./scripts/check.sh`;
 6. run `apps/session-command-center-preview/target/release/scalens activate --check`;
-7. restart ChatGPT before a live MCP smoke test if MCP source changed.
+7. restart ChatGPT and reconnect Claude Code's MCP before a live MCP smoke test
+   if MCP source changed.
 
-The last Root-run wave gate finished green with 390 Rust tests, Clippy, the
-release build, activation and 77 XML eval definitions. Treat that as the current
-baseline to compare against, never as a substitute for your own fresh run.
+Compare against the last green gate of the current HEAD and quote your own
+fresh counts; an older number is never a substitute for a fresh run.
 
 `check.sh` validates Scalens learning, guarded Critic corpus, Brief, Luna,
 OpenCode-receipt, P00 checkpoint/Git, identity and profile contracts; runs Rust
@@ -348,7 +350,8 @@ the sandbox. Narrow the brief or supply bounded context instead.
 
 The release binary is the only Scalens runtime entry point. Use
 `scalens worker luna` for the Codex routes and `scalens worker opencode` for
-OpenCode recovery. Use `scalens worker deepseek` for the pinned DSH routes.
+OpenCode recovery. `scalens worker deepseek` is the DSH runner; no DSH route is
+selectable for production today (see below).
 
 The shared Luna/OpenCode process runner uses one monotonic elapsed-time budget
 for sending stdin, waiting for process exit and draining stdout/stderr. Each
@@ -369,8 +372,10 @@ matching exact-cell `WriteQualification` over `src`, `target`, `scratch` and
 `tmp`. Cell creation and qualification have library APIs only; there is no
 generic public create command.
 
-The cheap secondary route is `dsh-flash-beta-native`, exact
-`deepseek-v4.1-flash-expires-on-0910` at max reasoning, with every subagent,
+The former cheap secondary route `dsh-flash-beta-native` (exact
+`deepseek-v4.1-flash-expires-on-0910`) expired on 2026-09-10 and is retired;
+its evidence stays readable. The rest of this paragraph describes it as
+historical context. It ran at max reasoning, with every subagent,
 workflow and Ralph surface disabled so Flash executes one flat packet. The
 intended cheap policy is this route inside a confirmed cheaper price window and
 Luna in an expensive or unknown one, decided per dispatch by
@@ -383,6 +388,25 @@ DSH connector requires a prepared directory under `~/.dsh/worker-cells/`, pinned
 Harness/nono/RTK/patch identities, cell-local Ponytail and Scalens Worker skills
 and a passing per-dispatch preflight. Workers may not receive this repository
 as their writable cell.
+
+Independent review (`route select` class `independent_review`) selects a
+read-only reviewer: Codex `gpt-6-luna`/high by default, or on explicit request
+the exact opencode-go `deepseek-v4.1-flash` or `glm-5.3-flash` at max. These
+routes are `declared_unproven` with ledger observation evidence, are bound to
+the `read-only-worker` profile and refuse any `writable_paths`.
+
+### Environment variables
+
+| Variable | Effect |
+| --- | --- |
+| `OPUS_BRIDGE_CLAUDE_PATH` | use this Claude Code binary instead of `claude` on PATH; disables the sealed harness-release pin lookup |
+| `CODEX_HOME` | Codex home for Luna rollouts and skill activation |
+| `CLAUDE_CONFIG_DIR` | Claude Code configuration directory used for credentials |
+| `DEEPSEEK_HARNESS_DIR` | overrides the DSH harness root, even after `--beta-config` |
+| `DEEPSEEK_HARNESS_ALLOW_LOCAL_UNSAFE` | allows an unpinned local DSH harness (diagnostics only) |
+| `OPUS_BRIDGE_STATE_DIR`, `OPUS_BRIDGE_CREDENTIALS_PATH` | honoured only when `NODE_ENV=test` (test isolation) |
+| `OPUS_BRIDGE_E3_FIXTURE[_STOP_AFTER_RECORD]` | E3 fixture tools for tests |
+| `SCC_*` | Session Command Center preview settings (see the app README) |
 
 The tertiary route is `opencode-zen-muse-spark-free-xhigh`. OpenCode CLI
 `1.18.23` attested provider `opencode`, model

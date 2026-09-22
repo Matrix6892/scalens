@@ -51,11 +51,11 @@ Context Request, not permission to narrow supported behavior.
 ## Boundary of this instruction
 
 Current prepared understanding and empty-write execution omit shell/write
-tools. Nonempty prepared execution currently permits Bash; Scalens has no
-qualified per-packet interpreter restriction. Neither this reference nor an XML
-eval changes that runtime fact. A future guard must bind the execution policy
-through preparation, resume and actual tool admission and prove both refusal
-and legitimate delivery. Until then, Root must retain the unresolved limit.
+tools. Nonempty prepared execution permits source-read-only Bash unless the
+packet binds `execution_policy: "edit_only_v1"`, which is the per-packet
+interpreter restriction: it offers only Read/Glob/Grep and the exact Edit/Write
+grants, and Root (or the controller self-check) runs every command. Neither this
+reference nor an XML eval changes that runtime fact.
 
 The existing [learning-closure decision](../../../../../docs/product/scalens-learning-closure-20260910.md)
 separates delivery, feedback and accounting. A small FSM can enforce those

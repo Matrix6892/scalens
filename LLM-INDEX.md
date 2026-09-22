@@ -1,12 +1,16 @@
 # LLM reading router
 
-**Root identity:** Astra (`gpt-6-astra`) at `high`, or Sol (`gpt-5.6-sol`) where a
-host still selects it — one host-selected final authority.
+**Root identity:** Astra (`gpt-6-astra`) at `high` in the Codex host, or Claude
+Opus 5.5 (`claude-opus-5-5`) when the user runs Root in Claude Code — one
+host-selected final authority (user decision 2026-09-22).
 [IA-0004](docs/product/worker-orchestration-intent-amendment-0004-root-model-compatibility.md) prospectively supersedes
 Sol-exclusive model wording in older authority documents; historical evidence
 keeps its original author.
 
-**Snapshot:** 2026-09-10
+**Snapshot:** 2026-09-23. **Active plan:**
+[finish line](docs/architecture/scalens-finish-line-20260922.md) (F1–F6 with
+risk-sized rituals R0/R1/R2); the state is in [continue.md](continue.md). The
+dated entries below are history unless the finish line names them.
 **Latest accepted intent:** [IA-0005](docs/product/worker-orchestration-intent-amendment-0005-quality-throughput-and-rust.md)
 adds quality growth, throughput, full-cost learning and owned-workflow Rust.
 Read it before the older product route. [Next wave](docs/product/scalens-wave-quality-and-rust-20260910.md)
@@ -14,7 +18,7 @@ separates the running Sloy task from not-yet-dispatched Scalens packets.
 **Audience:** a model entering without conversation history
 **Goal:** load the smallest authoritative context needed for the current task.
 
-**Current bounded implementation, 2026-09-20:** [directional experience and SQLite](docs/architecture-experience.md) records the owner-authorized backlog pilot, Opus work and Flash budget of about $5. This additive slice does not activate the broader plan.
+**Bounded implementation, 2026-09-20:** [directional experience and SQLite](docs/architecture-experience.md) records the owner-authorized backlog pilot, Opus work and Flash budget of about $5. This additive slice does not activate the broader plan.
 
 Next-task advice: [experience-prepare CLI](docs/architecture-experience-prepare-cli.md)
 loads reviewed source IDs from SQLite and produces bounded sourced advice. It
@@ -124,9 +128,10 @@ Do not silently blend incompatible statements. Use this order:
 1. accepted Product Alignment plus accepted Intent Amendments and external
    Product Owner receipts;
 2. `AGENTS.md` and the runtime skill contract for current Scalens
-   behavior; future-product bullets in `AGENTS.md` are a derived safety summary
-   and never override accepted Product Alignment, ADRs or the technical
-   specification;
+   behavior; the future-product rules in
+   [change discipline](docs/architecture/change-discipline.md) are a derived
+   safety summary and never override accepted Product Alignment, ADRs or the
+   technical specification;
 3. accepted ADRs;
 4. agent-native foundation and technical specification;
 5. executable plan;

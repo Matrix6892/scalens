@@ -45,7 +45,7 @@ fi
 
 xmllint --noout "$skill_root/references/evals.xml"
 eval_count="$(xmllint --xpath 'count(/evals/eval)' "$skill_root/references/evals.xml")"
-duplicate_ids="$(rg -o 'id="[0-9]+"' "$skill_root/references/evals.xml" | sort | uniq -d)"
+duplicate_ids="$(rg -o '<eval id="[^"]+"' "$skill_root/references/evals.xml" | sort | uniq -d)"
 if [[ -n "$duplicate_ids" ]]; then
   print -u2 "Duplicate eval IDs detected:"
   print -u2 "$duplicate_ids"

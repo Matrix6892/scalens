@@ -5,6 +5,13 @@
 > is historical; [the accepted Scalens wave](scalens-wave-20260909.md) now assigns
 > Opus/high or consequential xhigh, with qualified cheap routes for simple work.
 > Consult the active manifest and [handoff](../../continue.md) for eligibility.
+>
+> Current-scope annotation, 2026-09-22 (user decision): the current Root is
+> GPT-6 Astra (`gpt-6-astra`) in the Codex host, or Claude Opus 5.5
+> (`claude-opus-5-5`) when the user runs Root in Claude Code. Sol below is
+> historical. The rest of this contract applies unchanged to Opus 5.5 as Root:
+> legacy `sol*` fields stay as written, and an Opus 5.5 Worker is still a
+> Worker because the host assignment, not the model, decides who is Root.
 
 **Status:** accepted for the model compatibility scope explicitly requested below.
 **Date:** 2026-09-05

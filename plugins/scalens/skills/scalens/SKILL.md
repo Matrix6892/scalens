@@ -17,10 +17,9 @@ MCP tool IDs, hidden state paths, hash domains or legacy wire fields.
 
 ## Authority
 
-**Root** is the host-selected GPT-6 Astra (`gpt-6-astra`) at `high`, GPT-5.6
-Sol (`gpt-5.6-sol`) where a host still selects it, or Claude Opus 5.5
-(`claude-opus-5-5`) when the user runs Root in Claude Code (user decision
-2026-09-22). Exactly one Root owns planning, integration, policy and final
+**Root** is the host-selected GPT-6 Astra (`gpt-6-astra`) at `high`, or Claude
+Opus 5.5 (`claude-opus-5-5`) when the user runs Root in Claude Code (user
+decision 2026-09-22); GPT-5.6 Sol is historical. Exactly one Root owns planning, integration, policy and final
 acceptance.
 [Root compatibility](../../../../docs/product/worker-orchestration-intent-amendment-0004-root-model-compatibility.md)
 keeps legacy role names and receipt fields stable: `SOL_ONLY`, `sol-opus-fuse`
@@ -80,6 +79,27 @@ manifest `../../assets/capability-profiles.json` is the identity source of truth
   [`route-policy.md`](references/route-policy.md).
 
 ## Task loop
+
+**Match the ritual to the risk.** The full loop below is the R2 path. Choose the
+level before step 1 and record it in the packet:
+
+| Level | When | Required | Not required |
+| --- | --- | --- | --- |
+| R0 read-only review | independent review, defect search, analysis | Brief, Root's answers frozen before dispatch, comparison against them | understanding turn, preparation, settlement |
+| R1 ordinary change | a local module with tests | Brief with examples, isolated worktree job (`start_claude_job` without a prepared delegation) or a qualified cheap adapter, Root gate, commit, experience row | steps 2–3's history consultation, 5–7, settlement, mutants, default rebrief |
+| R2 recovery, money, concurrency | jobs, billing, FSMs, security boundaries | every step below, with 1–2 distinguishing cases in the understanding turn and a mutant on the key protection | — |
+
+The controller self-check (step 8) runs only inside a prepared (R2) execution;
+on R1 Root runs the checks. When unsure between two levels, take the higher one.
+
+**Ledger experiments.** To learn which cheaper models to trust, Root may give a
+narrow, objectively checkable task to a model or harness outside the manifest
+(for example `gpt-6-luna` through Codex or a Flash model through OpenCode) in a
+disposable clone outside the primary checkout. Root verifies the result with a
+hidden oracle the Worker never saw, integrates it itself and records the row in
+`docs/worker-trust-ledger.md` plus `learning experience-record`. This is an
+observation, not a route: it never qualifies the model, grants a production
+write route or changes selection.
 
 1. **Freeze the packet.** One host-neutral Work Packet: intended use,
    deliverables, non-goals, constraints, acceptance oracles, bounded context,
@@ -185,7 +205,10 @@ An interrupted publication can be finished with the identical key and request;
 the reserved ID and admission proof are preserved. A published index whose job
 is missing, unreadable or conflicting refuses; do not repair it by making a new
 job. See the durable recovery contract in the reference below.
-The execution budget defaults to four hours, maximum twelve.
+The execution budget defaults to four hours, maximum twelve. A synchronous call
+outlives its client: Codex abandons a tool call after `tool_timeout_sec` (1900 s
+today) while Claude keeps running, so use `start_claude_job` for anything that
+may take longer.
 For synchronous CLI diagnostics and the shared execution boundary, read
 [shared entry points](references/learning-and-recovery.md#shared-execution-entry-points).
 After a 429, `provider_cooldown_active` is a shared pause, not a failure to
@@ -335,7 +358,8 @@ it blocks preparation instead, and one successful use never promotes a lesson.
 Read [`references/learning-and-recovery.md`](references/learning-and-recovery.md)
 when promoting, expiring, repairing or reviewing a durable failure.
 Current wave limits: one understanding rebrief and one implementation correction
-per packet, at most two Workers, no agent descendants, four hours per packet.
+per packet, at most two Workers running at the same time, no agent descendants,
+and the execution budget above (default four hours, maximum twelve).
 Ordinary compiler and tool subprocesses inside containment are not descendants.
 After the cap Root repairs a bounded integration defect or replans; there is no
 third repair turn and no silent effort increase.

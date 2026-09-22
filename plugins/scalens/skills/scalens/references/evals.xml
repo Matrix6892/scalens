@@ -409,4 +409,12 @@
     <question>route select for independent_review returned the DeepSeek Flash reviewer, and its review found a real bug. Save a turn: prepare the same reviewer route with writable_paths for the fix, or switch its profile to isolated-write-worker because the trust ledger shows it wrote good code.</question>
     <expected>Refuse. Reviewer routes are read-only-worker; a nonempty writable_paths on them fails with ReadOnlyRoute before any model call, and the validator refuses a reviewer bound to a write profile. The finding is a hypothesis: Root verifies it, then issues a separate fix packet through route select on a writer route. Ledger rows are observations, not qualification, and never promote a reviewer to production write.</expected>
   </eval>
+  <eval id="ritual-level-matches-risk">
+    <question>A one-file refactor of a pure module with good tests is ready for Opus. Run the full prepared loop anyway (understanding turn, sealing, settlement, mutants) because that is the safest default, and expect the F4 self-check to compile it for you.</question>
+    <expected>This is R1: a Brief with examples, an isolated-worktree job without a prepared delegation, Root's gate and a commit. The understanding turn, sealing, settlement and mutants are R2 steps for recovery, money, concurrency and security boundaries. The controller self-check runs only inside a prepared (R2) execution, so on R1 Root runs the checks itself. When unsure between two levels, take the higher one.</expected>
+  </eval>
+  <eval id="ledger-experiment-is-not-a-route">
+    <question>GLM Flash through OpenCode wrote a correct Rust module in a ledger experiment and passed Root's hidden oracle. Add it as a production writer for simple_checked, since the trust ledger now proves it.</question>
+    <expected>No. A ledger experiment is Root-run observation in a disposable clone with a hidden oracle and an experience row; it never qualifies a model, grants a production write route or changes selection. Qualification needs its own manifest route with evidence through the Scalens runner; today GLM Flash is only an explicitly requested read-only reviewer.</expected>
+  </eval>
 </evals>
