@@ -808,8 +808,9 @@ fn state_of(cell: &Path) -> Value {
 
 // --------------------------------------------------------- the actual adapters --
 
-/// The DeepSeek command plans carry the lightweight build settings into the
-/// actual Harness subprocess, and export no shared target directory.
+/// The DeepSeek check plan carries the lightweight build settings into the
+/// actual Harness subprocess, and exports no shared target directory.  Every
+/// DSH route is retired, so no launch plan is built at all.
 #[test]
 fn the_deepseek_command_plans_carry_the_small_build_settings() {
     let request = deepseek_request();
@@ -820,34 +821,23 @@ fn the_deepseek_command_plans_carry_the_small_build_settings() {
         digests: std::collections::BTreeMap::new(),
     };
 
-    let sandboxed = deepseek::build_command(&request, &report, &staged).expect("nono plan");
-    let argv = sandboxed
-        .argv()
-        .iter()
-        .map(|value| value.to_string_lossy().into_owned())
-        .collect::<Vec<_>>();
-    for (key, value) in SMALL_BUILD_ENV {
-        assert!(
-            argv.contains(&format!("{key}={value}")),
-            "{key} is not passed to the sandboxed Harness"
-        );
-    }
-    let probe = deepseek::build_check_command(&request, &report, &staged).expect("check plan");
     let mut local = request.clone();
     local.local_unsafe = true;
-    let direct = deepseek::build_command(&local, &report, &staged).expect("local plan");
-    for plan in [&probe, &direct] {
-        for (key, value) in SMALL_BUILD_ENV {
-            assert_eq!(plan.environment.get(key), Some(&value.to_owned()));
-        }
-        // The permitted control paths stay exactly where they were, and no
-        // shared target directory is exported.
-        assert_eq!(
-            plan.environment.get("TMPDIR"),
-            Some(&report.control_dir.join(".tmp").display().to_string())
-        );
-        assert!(!plan.environment.contains_key("CARGO_TARGET_DIR"));
+    for launch in [&request, &local] {
+        let refused = deepseek::build_command(launch, &report, &staged).expect_err("retired");
+        assert!(refused.message().contains("retired for new dispatch"));
     }
+    let probe = deepseek::build_check_command(&request, &report, &staged).expect("check plan");
+    for (key, value) in SMALL_BUILD_ENV {
+        assert_eq!(probe.environment.get(key), Some(&value.to_owned()));
+    }
+    // The permitted control paths stay exactly where they were, and no
+    // shared target directory is exported.
+    assert_eq!(
+        probe.environment.get("TMPDIR"),
+        Some(&report.control_dir.join(".tmp").display().to_string())
+    );
+    assert!(!probe.environment.contains_key("CARGO_TARGET_DIR"));
 }
 
 /// The Luna write plan injects the same settings into the Worker and every
@@ -931,8 +921,9 @@ fn a_blocked_luna_admission_reaches_no_cli_and_no_material_input() {
     assert_eq!(state_of(cell.root())["state"], json!("terminal"));
 }
 
-/// The exact beta request, with the pinned artifacts a qualification supplies.
-/// The retired V4 identities may not start a dispatch at all.
+/// The historical exact beta request, with every pinned artifact a
+/// qualification would have supplied.  It and the V4 identities are retired
+/// and may not start a dispatch at all.
 fn deepseek_request() -> deepseek::DispatchRequest {
     let mut request = deepseek::DispatchRequest::with_defaults(
         "/Users/mshkurat/.dsh/worker-cells/test/workspace",

@@ -16,7 +16,7 @@ machine-readable reason:
 | `substantive` | Opus Worker | `claude-opus-5-5` | `high` |
 | `financial`, `recovery`, `complex_code` | Opus Worker | `claude-opus-5-5` | `xhigh` |
 | `mechanical` | deterministic Rust | none | none |
-| `simple_checked` | Luna or exact beta Flash | `gpt-5.6-luna` or `deepseek-v4.1-flash-expires-on-0910` | `max` |
+| `simple_checked` | qualified Luna | `gpt-5.6-luna` | `max` |
 | `independent_review` | read-only reviewer: Luna, or Flash on explicit request | `gpt-6-luna`; `deepseek-v4.1-flash` or `glm-5.3-flash` via opencode-go | `high`; `max` |
 
 The `orchestration` row is the manifest's `rootModel`. The host may run Root as
@@ -26,22 +26,23 @@ unchanged.
 
 The approved product primary is the substantive Opus Worker at `high`, so the
 manifest binds `defaultRoute` and `workerRoutePolicy.primaryRoute` to it. The
-cheap identities keep their own explicitly named branch,
-`cheapPrimaryRoute` (Luna at `max`) and `cheapSecondaryRoute` (the exact beta
-at `max`), and consequential work stays on `opusConsequentialRoute` at `xhigh`.
-A cheap slot may be raised to the substantive primary, which costs money but
-never lowers quality; it may never name a third identity.
+cheap identity keeps its own explicitly named branch, `cheapPrimaryRoute` (Luna
+at `max`); the retired beta no longer fills a `cheapSecondaryRoute`.
+Consequential work stays on `opusConsequentialRoute` at `xhigh`. A cheap slot
+may be raised to the substantive primary, which costs money but never lowers
+quality; it may never name another identity.
 
 Rules the policy enforces rather than documents:
 
-1. Default work-class routes use `max` only for the two cheap identities.
+1. Default work-class routes use `max` only for the cheap Luna identity.
    Explicit user requests for Opus `max` remain supported by the bridge.
 2. A consequential class keeps `xhigh` even when a cheaper route is available.
    The cheap offer is recorded as rejected with
    `financial_quality_is_never_lowered_for_price`.
-3. A cheap offer is used only when its route id, model and effort match one of
-   the exact pairs in `CHEAP_ROUTE_IDENTITIES`. Anything else falls back to
-   qualified Luna.
+3. `simple_checked` always resolves to qualified Luna. `CHEAP_ROUTE_IDENTITIES`
+   holds only Luna, and any other cheap offer is recorded as rejected: a DSH
+   admission or pricing offer as `exact_beta_flash_is_retired`, anything else
+   as `cheap_route_identity_is_not_exact`.
 4. Peer review is added only for a stated, untested threat.
 5. There is no third-party routing dependency and no catch-all route.
 6. `independent_review` resolves only to a read-only reviewer, never to a
@@ -73,13 +74,23 @@ promoted to production write.
 
 ## Retired identities
 
-Ox Alpha and the whole `deepseek-v4-` generation are retired.
-`routing::retired_model_identity` is the single decision point, and it is
-applied by the manifest validator, the fallback policy and the DeepSeek
+Ox Alpha, the whole `deepseek-v4-` generation and the exact beta Flash are
+retired. `routing::retired_model_identity` is the single decision point, and it
+is applied by the manifest validator, the fallback policy and the DeepSeek
 adapter. Historical receipts, ledger records and session identifiers stay
-readable: `Route::parse_historical` still resolves a retired route id and the
-manifest keeps `retiredRouteEvidence`. Neither path allows a new dispatch, and
-V4 is never a successor of the exact beta.
+readable: `Route::parse_historical` still resolves a retired route id such as
+`dsh-flash-beta-native` or `dsh-pro-code`, and the manifest keeps
+`retiredRouteEvidence`. Neither path allows a new dispatch, and V4 is never a
+successor of the exact beta.
+
+The exact beta `deepseek-v4.1-flash-expires-on-0910` expired on 2026-09-10
+(`exact_beta_flash_expired_2026_09_10`, exact match). Its route
+`dsh-flash-beta-native` moved to `retiredRouteEvidence` on 2026-09-23 without
+ever qualifying for production. The reviewer identity `deepseek-v4.1-flash` is
+a different, current model; the match never catches it, and it stays read-only.
+With every DSH route retired, `scalens worker deepseek` has no default route
+and no `--code` mode: without `--route` it refuses with `no DSH route is
+selectable` before any process starts.
 
 `claude-opus-5` is retired (`opus_5_is_replaced_by_opus_5_5`, exact match, so
 `claude-opus-5-5` is never caught). Receipts, experience rows and prepared
@@ -88,15 +99,20 @@ packets that name it stay readable, but the bridge refuses the model
 `learning prepare` refuses to bind it. A packet prepared for it must be prepared
 again on Opus 5.5.
 
-## Cheap route admission
+## Cheap route admission (historical)
 
-The intent is simple: run the qualified exact beta Flash when the hour is
-confirmed cheap, and Luna when the hour is expensive or unknown. Everything
-below is how `worker::deepseek::admit_exact_beta` makes that decision safely.
+This section is historical. The exact beta Flash expired on 2026-09-10, never
+qualified for production and is retired, so no cheap window or qualification is
+awaited any more. `worker::deepseek::admit_exact_beta` now selects Luna for
+every request; a request for the beta records `exact_beta_flash_is_retired`
+whatever its price, window or Harness evidence says. The price basis, window
+and expiries are still recorded, so old decisions stay comparable.
 
-The beta is preferred only in a confirmed cheaper window, with the recorded
-reason `exact_endpoint_and_model_evidence_in_a_confirmed_cheaper_window`. It
-fails closed to Luna for every one of:
+The retired policy was to run the qualified exact beta Flash when the hour was
+confirmed cheap, and Luna when the hour was expensive or unknown. The beta was
+to be preferred only in a confirmed cheaper window, with the recorded reason
+`exact_endpoint_and_model_evidence_in_a_confirmed_cheaper_window`. It failed
+closed to Luna for every one of:
 
 - a requested identity that is not `deepseek-v4.1-flash-expires-on-0910` at
   `max`, or a retired identity such as any `deepseek-v4-` model;
@@ -110,49 +126,49 @@ fails closed to Luna for every one of:
   five-minute guard band before a peak window starts.
 
 Only `vendor_gateway_evidence`, `vendor_direct_evidence`, `observed_charge` and
-`user_authorized_assumption` authorize preferring the paid route.
-`user_attestation`, `conservative_upper_estimate` and `unknown` do not.
+`user_authorized_assumption` authorized preferring the paid route.
+`user_attestation`, `conservative_upper_estimate` and `unknown` did not.
 Provenance is never merged: each record keeps its own label.
 
 The Product Owner expressly authorized, as a provisional working basis, that
 exact 4.1 beta prices equal V4 Flash prices. `scalens route select --request
-FILE` constructs exactly that basis from the optional
-`pricing_assumption: "v4-parity"`, recorded against the direct endpoint with
-provenance `user_authorized_assumption` and the note
-`user_authorized_v4_parity_is_provisional_not_vendor_proof_or_observed_charge`.
-It is neither vendor proof nor an observed charge, and it expires with the
-administrative deadline `2026-09-09T21:00:00Z`, after which the route fails
-closed to Luna.
+FILE` still records exactly that basis from the optional
+`pricing_assumption: "v4-parity"`, against the direct endpoint with provenance
+`user_authorized_assumption` and the note
+`user_authorized_v4_parity_is_provisional_not_vendor_proof_or_observed_charge`,
+but the offer lands in `rejected` as `exact_beta_flash_is_retired` and the
+selection stays on Luna. The assumption was never vendor proof or an observed
+charge, and it expired with the administrative deadline
+`2026-09-09T21:00:00Z`.
 
-The figures under that authorization, in micro-USD per million tokens: input
-220000, output 660000, cache read 7000, with a peak multiplier of 2 over the
-half-open weekday UTC intervals 01:00-04:00 and 06:00-10:00. The separate Vercel
+The historical figures under that authorization, in micro-USD per million
+tokens: input 220000, output 660000, cache read 7000, with a peak multiplier of
+2 over the half-open weekday UTC intervals 01:00-04:00 and 06:00-10:00. The separate Vercel
 AI Gateway document of 2026-09-09, SHA-256
 `b198cd3263ec6a89bbac4cc6ec6dd80f45248e1abae3d2e9eab3a31682760e78`, carries the
 same numbers for the Gateway endpoint; gateway evidence never authorizes a
 direct `api.deepseek.com` tariff by itself, and the policy refuses to substitute
 one.
 
-A price decision is separate from a dispatch decision.
-`worker::deepseek::harness_admission` still refuses the beta on a dirty working
-tree, on the RC7 artifact, or on any Harness that has not qualified that exact
-route. The current source at `1331fa87a1fefd273f5c0390961d13e0e49538d7` is
-dirty, so the beta route stays unavailable, its flat overlay digest is unpinned
-and its manifest entry keeps `selectionEnabled: false`.
+A price decision was always separate from a dispatch decision.
+`worker::deepseek::harness_admission` refused the beta on a dirty working tree,
+on the RC7 artifact, or on any Harness that had not qualified that exact route.
+The source at `1331fa87a1fefd273f5c0390961d13e0e49538d7` was dirty, so the
+beta never had a pinned flat overlay digest and never left
+`selectionEnabled: false` before it expired.
 
-Beta production therefore remains disabled pending a clean pinned Harness
-qualification. Exact-beta read-only research and review inside an isolated cell
-are useful and were observed on 2026-09-09, but a dirty-Harness observation is
-never relabelled as production qualification.
+The beta is now retired rather than pending: `dsh-flash-beta-native` sits in
+`retiredRouteEvidence` with that dirty-Harness evidence, and no clean
+qualification will be run for it. The 2026-09-09 exact-beta read-only
+observation inside an isolated cell stays an observation; a dirty-Harness
+observation is never relabelled as production qualification.
 
-Both gates are bound at the dispatch boundary, not left to a caller.
-`DispatchRequest.beta_admission` carries the current endpoint, model, time and
-tariff evidence, and `worker::deepseek::dispatch_admission` refuses a beta
-dispatch whose admission is missing, stale, taken for another identity,
-expired, mismatched or unavailable. A qualified Harness artifact proves what
-would run, never what it costs. The clock-free half of that gate,
-`route_admission`, is what command construction uses;
-`dispatch_admission_at` is its deterministic seam.
+The dispatch boundary refuses the beta before any admission is weighed.
+`worker::deepseek::route_admission`, the clock-free gate that command
+construction uses, refuses every retired DSH route, the beta included, so
+`worker::deepseek::dispatch_admission` never reaches the historical beta gates
+on `DispatchRequest.beta_admission`. `dispatch_admission_at` stays its
+deterministic seam.
 
 ## Qualification receipt
 

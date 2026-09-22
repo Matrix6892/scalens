@@ -36,15 +36,6 @@
       "toolsMode": "native",
       "trust": "read-only-disposable-cell"
     },
-    "dsh-beta-headless-native": {
-      "cacheFootprint": "stable-system-and-tool-prefix",
-      "compaction": "available",
-      "harnessId": "dsh-beta-working-tree",
-      "nativePreset": "standard-equivalent",
-      "status": "declared_unproven",
-      "toolsMode": "native",
-      "trust": "worker-cell"
-    },
     "opencode-cli-2.0.14-plan-readonly": {
       "cacheFootprint": "provider-and-session-dependent",
       "compaction": "available",
@@ -239,18 +230,6 @@
       "harness": "codex-cli",
       "release": "0.153.4"
     },
-    "dsh-beta-working-tree": {
-      "capabilities": {
-        "cleanPinnedSource": "unsupported",
-        "codeWriteQualification": "unsupported",
-        "exactBetaModelSupport": "declared_unproven"
-      },
-      "commit": "1331fa87a1fefd273f5c0390961d13e0e49538d7",
-      "connector": "scalens worker deepseek",
-      "dirty": true,
-      "harness": "deepseek-harness",
-      "release": "dsh-working-tree"
-    },
     "opencode-cli-1.18.23": {
       "capabilities": {
         "continuableHeadlessSession": "proven",
@@ -305,59 +284,6 @@
       "reasoning": "xhigh",
       "usageEvidence": "bridge-job-usage"
     },
-    "deepseek-beta-flash-max": {
-      "billingClass": "beta-admission-expires-2026-09-09T21:00:00Z",
-      "cacheEvidence": "cacheReadTokens",
-      "contextCapacity": 1000000,
-      "model": "deepseek-v4.1-flash-expires-on-0910",
-      "priceEvidence": {
-        "cacheReadMicroUsdPerMillion": 7000,
-        "deprecatedAt": "2026-09-10T00:00:00Z",
-        "directEndpointTariff": "unverified",
-        "documentSha256": "b198cd3263ec6a89bbac4cc6ec6dd80f45248e1abae3d2e9eab3a31682760e78",
-        "endpoint": "https://ai-gateway.vercel.sh/v1",
-        "inputMicroUsdPerMillion": 220000,
-        "observedAt": "2026-09-09",
-        "outputMicroUsdPerMillion": 660000,
-        "peakMultiplier": 2,
-        "peakWindowsUtc": [
-          "Mon-Fri 01:00-04:00",
-          "Mon-Fri 06:00-10:00"
-        ],
-        "provenance": "vendor_gateway_evidence",
-        "source": "https://ai-gateway.vercel.sh/v1/models/deepseek/deepseek-v4.1-flash-beta/endpoints",
-        "userAttestation": "Superseded operating assumption: temporarily use V4 parity including cache, separately labelled user_authorized_assumption."
-      },
-      "provider": "deepseek-official",
-      "reasoning": "max",
-      "temporaryOperatingPrice": {
-        "cache_read_is_upper_estimate": false,
-        "cache_read_micro_usd_per_million": 7000,
-        "deprecated_at": "2026-09-09T21:00:00Z",
-        "document_sha256": "029a3ca2e6dfeacc17a4343066d6abbe7baecbc336a1441dd7b29f16e203f254",
-        "endpoint": "https://api.deepseek.com",
-        "input_micro_usd_per_million": 220000,
-        "model": "deepseek-v4.1-flash-expires-on-0910",
-        "observed_at": "2026-09-09T13:58:12Z",
-        "output_micro_usd_per_million": 660000,
-        "peak_multiplier": 2,
-        "peak_windows": [
-          {
-            "end_hour": 4,
-            "start_hour": 1,
-            "weekdays_only": true
-          },
-          {
-            "end_hour": 10,
-            "start_hour": 6,
-            "weekdays_only": true
-          }
-        ],
-        "provenance": "user_authorized_assumption",
-        "source": "user:2026-09-09:temporary-v4-flash-price-parity"
-      },
-      "usageEvidence": "durable-session"
-    },
     "openai-luna-6-high": {
       "billingClass": "chatgpt-auth-no-usage-credits",
       "cacheEvidence": "cachedInputTokens",
@@ -404,6 +330,65 @@
     }
   },
   "retiredRouteEvidence": {
+    "dsh-flash-beta-native": {
+      "model": "deepseek-v4.1-flash-expires-on-0910",
+      "priceEvidence": {
+        "cacheReadMicroUsdPerMillion": 7000,
+        "deprecatedAt": "2026-09-10T00:00:00Z",
+        "directEndpointTariff": "unverified",
+        "documentSha256": "b198cd3263ec6a89bbac4cc6ec6dd80f45248e1abae3d2e9eab3a31682760e78",
+        "endpoint": "https://ai-gateway.vercel.sh/v1",
+        "inputMicroUsdPerMillion": 220000,
+        "observedAt": "2026-09-09",
+        "outputMicroUsdPerMillion": 660000,
+        "peakMultiplier": 2,
+        "peakWindowsUtc": [
+          "Mon-Fri 01:00-04:00",
+          "Mon-Fri 06:00-10:00"
+        ],
+        "provenance": "vendor_gateway_evidence",
+        "source": "https://ai-gateway.vercel.sh/v1/models/deepseek/deepseek-v4.1-flash-beta/endpoints",
+        "userAttestation": "Superseded operating assumption: temporarily use V4 parity including cache, separately labelled user_authorized_assumption."
+      },
+      "qualificationEvidence": {
+        "harnessCommit": "1331fa87a1fefd273f5c0390961d13e0e49538d7",
+        "harnessDirty": "true",
+        "harnessRelease": "dsh-working-tree",
+        "note": "the RC7 proof does not cover this identity and V4 is not a successor",
+        "observedAt": "2026-09-09",
+        "readOnlyObservation": "exact beta at max returned research in a read-only nono cell on 2026-09-09",
+        "result": "read-only-observation-only-never-qualified-for-production",
+        "unmetRequirement": "clean pinned Harness artifact and exact beta overlay digest; temporary direct endpoint price parity authorized separately"
+      },
+      "retiredOn": "2026-09-23",
+      "retiredReason": "exact_beta_flash_expired_2026_09_10",
+      "temporaryOperatingPrice": {
+        "cache_read_is_upper_estimate": false,
+        "cache_read_micro_usd_per_million": 7000,
+        "deprecated_at": "2026-09-09T21:00:00Z",
+        "document_sha256": "029a3ca2e6dfeacc17a4343066d6abbe7baecbc336a1441dd7b29f16e203f254",
+        "endpoint": "https://api.deepseek.com",
+        "input_micro_usd_per_million": 220000,
+        "model": "deepseek-v4.1-flash-expires-on-0910",
+        "observed_at": "2026-09-09T13:58:12Z",
+        "output_micro_usd_per_million": 660000,
+        "peak_multiplier": 2,
+        "peak_windows": [
+          {
+            "end_hour": 4,
+            "start_hour": 1,
+            "weekdays_only": true
+          },
+          {
+            "end_hour": 10,
+            "start_hour": 6,
+            "weekdays_only": true
+          }
+        ],
+        "provenance": "user_authorized_assumption",
+        "source": "user:2026-09-09:temporary-v4-flash-price-parity"
+      }
+    },
     "dsh-flash-native": {
       "model": "deepseek-v4-flash",
       "qualificationEvidence": {
@@ -582,19 +567,6 @@
       "selectionEnabled": true,
       "status": "proven"
     },
-    "dsh-flash-beta-native": {
-      "agentModeId": "dsh-beta-headless-native",
-      "capabilityProfileId": "cell-worker",
-      "harnessId": "dsh-beta-working-tree",
-      "modelTargetId": "deepseek-beta-flash-max",
-      "pendingQualification": {
-        "note": "the RC7 proof does not cover this identity and V4 is not a successor",
-        "readOnlyObservation": "exact beta at max returned research in a read-only nono cell on 2026-09-09",
-        "requires": "clean pinned Harness artifact and exact beta overlay digest; temporary direct endpoint price parity authorized separately"
-      },
-      "selectionEnabled": false,
-      "status": "declared_unproven"
-    },
     "opencode-go-deepseek-flash-review-max": {
       "agentModeId": "opencode-cli-2.0.14-plan-readonly",
       "capabilityProfileId": "read-only-worker",
@@ -667,7 +639,6 @@
   ],
   "workerRoutePolicy": {
     "cheapPrimaryRoute": "codex-luna-max",
-    "cheapSecondaryRoute": "dsh-flash-beta-native",
     "opusConsequentialRoute": "claude-code-opus-xhigh",
     "opusSubstantiveRoute": "claude-code-opus-high",
     "primaryRoute": "claude-code-opus-high",

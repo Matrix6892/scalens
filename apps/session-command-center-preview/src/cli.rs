@@ -977,7 +977,6 @@ fn command_deepseek_worker(args: &[String]) -> Result<i32> {
     let mut project_root = None;
     let mut route = None;
     let mut permission = worker::deepseek::Permission::ReadOnly;
-    let mut code_mode = false;
     let mut check_only = false;
     let mut local_unsafe = false;
     let mut selected_skills = Vec::new();
@@ -1039,10 +1038,6 @@ fn command_deepseek_worker(args: &[String]) -> Result<i32> {
                 permission = worker::deepseek::Permission::WorkspaceWrite;
                 index += 1;
             }
-            "--code" => {
-                code_mode = true;
-                index += 1;
-            }
             "--check" => {
                 check_only = true;
                 index += 1;
@@ -1063,18 +1058,20 @@ fn command_deepseek_worker(args: &[String]) -> Result<i32> {
         }
     }
     let workspace = workspace.ok_or_else(|| anyhow!("missing --workspace"))?;
+    let cache_budget = take_cache_budget(&mut cache_flags)?;
     let route = match route {
         Some(value) if check_only => worker::deepseek::Route::parse_historical(&value)?,
         Some(value) => worker::deepseek::Route::parse(&value)?,
-        None if code_mode => worker::deepseek::Route::ProCode,
-        None => worker::deepseek::Route::FlashBeta,
+        // No default is invented: with every DSH route retired this refuses
+        // before a request is built or any process starts.
+        None => match worker::deepseek::Route::default_for_dispatch() {
+            Ok(route) => route,
+            Err(refusal) => {
+                eprintln!("deepseek-worker: {refusal}");
+                return Ok(refusal.exit_code());
+            }
+        },
     };
-    if code_mode {
-        ensure!(
-            route == worker::deepseek::Route::ProCode,
-            "--code is compatible only with dsh-pro-code"
-        );
-    }
     let source_root = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
         .parent()
         .and_then(Path::parent)
@@ -1082,7 +1079,7 @@ fn command_deepseek_worker(args: &[String]) -> Result<i32> {
         .to_path_buf();
     let mut request =
         worker::deepseek::DispatchRequest::with_defaults(PathBuf::from(workspace), source_root);
-    request.cache_budget = take_cache_budget(&mut cache_flags)?;
+    request.cache_budget = cache_budget;
     request.control_dir = control_dir;
     request.project_root = project_root;
     request.route = route;

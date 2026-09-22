@@ -16,8 +16,9 @@ use session_command_center_preview::worker::deepseek::{
 use session_command_center_preview::{brief, profiles, routing};
 
 /// The proposed active catalog, which Root promotes into
-/// `plugins/scalens/assets/capability-profiles.json`.  It contains no Ox Alpha
-/// or V4 route target, keeps every retired receipt in a separate archive and
+/// `plugins/scalens/assets/capability-profiles.json`.  It contains no Ox Alpha,
+/// V4 or expired exact beta route target, keeps every retired receipt in a
+/// separate archive and
 /// gives the Opus bridge a dedicated profile that requires only its applicable
 /// skill.
 const PROPOSED_MANIFEST: &str = r##"{
@@ -31,7 +32,6 @@ const PROPOSED_MANIFEST: &str = r##"{
     "opusSubstantiveRoute": "claude-code-opus-high",
     "opusConsequentialRoute": "claude-code-opus-xhigh",
     "cheapPrimaryRoute": "codex-luna-max",
-    "cheapSecondaryRoute": "dsh-flash-beta-native",
     "tertiaryRoute": "opencode-zen-muse-spark-free-xhigh",
     "tertiaryInputPolicy": "public_only"
   },
@@ -95,18 +95,6 @@ const PROPOSED_MANIFEST: &str = r##"{
         "primaryCheckoutWrites": "unsupported"
       }
     },
-    "dsh-beta-working-tree": {
-      "harness": "deepseek-harness",
-      "release": "dsh-working-tree",
-      "commit": "1331fa87a1fefd273f5c0390961d13e0e49538d7",
-      "connector": "scalens worker deepseek",
-      "dirty": true,
-      "capabilities": {
-        "exactBetaModelSupport": "declared_unproven",
-        "cleanPinnedSource": "unsupported",
-        "codeWriteQualification": "unsupported"
-      }
-    },
     "claude-code-2.1.266": {
       "harness": "claude-code",
       "release": "2.1.266",
@@ -157,15 +145,6 @@ const PROPOSED_MANIFEST: &str = r##"{
       "compaction": "available",
       "cacheFootprint": "provider-and-session-dependent"
     },
-    "dsh-beta-headless-native": {
-      "harnessId": "dsh-beta-working-tree",
-      "nativePreset": "standard-equivalent",
-      "toolsMode": "native",
-      "status": "declared_unproven",
-      "trust": "worker-cell",
-      "compaction": "available",
-      "cacheFootprint": "stable-system-and-tool-prefix"
-    },
     "claude-subscription-isolated": {
       "harnessId": "claude-code-2.1.266",
       "nativePreset": "bridge-isolated-worktree",
@@ -209,30 +188,6 @@ const PROPOSED_MANIFEST: &str = r##"{
       "usageEvidence": "durable-session",
       "cacheEvidence": "provider-dependent",
       "billingClass": "opencode-go-subscription"
-    },
-    "deepseek-beta-flash-max": {
-      "provider": "deepseek-official",
-      "model": "deepseek-v4.1-flash-expires-on-0910",
-      "reasoning": "max",
-      "contextCapacity": 1000000,
-      "usageEvidence": "durable-session",
-      "cacheEvidence": "cacheReadTokens",
-      "billingClass": "beta-admission-expires-2026-09-09T21:00:00Z",
-      "priceEvidence": {
-        "provenance": "vendor_gateway_evidence",
-        "endpoint": "https://ai-gateway.vercel.sh/v1",
-        "source": "https://ai-gateway.vercel.sh/v1/models/deepseek/deepseek-v4.1-flash-beta/endpoints",
-        "documentSha256": "b198cd3263ec6a89bbac4cc6ec6dd80f45248e1abae3d2e9eab3a31682760e78",
-        "observedAt": "2026-09-09",
-        "inputMicroUsdPerMillion": 220000,
-        "outputMicroUsdPerMillion": 660000,
-        "cacheReadMicroUsdPerMillion": 7000,
-        "peakMultiplier": 2,
-        "peakWindowsUtc": ["Mon-Fri 01:00-04:00", "Mon-Fri 06:00-10:00"],
-        "deprecatedAt": "2026-09-10T00:00:00Z",
-        "directEndpointTariff": "unverified",
-        "userAttestation": "input and output equal V4 Flash, cached input cheaper, exact cache price unverified"
-      }
     },
     "opencode-zen-muse-spark-contributor-free-xhigh": {
       "provider": "opencode",
@@ -343,19 +298,6 @@ const PROPOSED_MANIFEST: &str = r##"{
         "note": "writing stays disabled until a real write qualification receipt exists"
       }
     },
-    "dsh-flash-beta-native": {
-      "harnessId": "dsh-beta-working-tree",
-      "agentModeId": "dsh-beta-headless-native",
-      "modelTargetId": "deepseek-beta-flash-max",
-      "capabilityProfileId": "cell-worker",
-      "status": "declared_unproven",
-      "selectionEnabled": false,
-      "pendingQualification": {
-        "requires": "clean pinned Harness artifact, exact beta overlay digest and direct endpoint tariff evidence",
-        "readOnlyObservation": "exact beta at max returned research in a read-only nono cell on 2026-09-09",
-        "note": "the RC7 proof does not cover this identity and V4 is not a successor"
-      }
-    },
     "opencode-zen-muse-spark-free-xhigh": {
       "harnessId": "opencode-cli-1.18.23",
       "agentModeId": "opencode-cli-public-readonly",
@@ -446,6 +388,17 @@ const PROPOSED_MANIFEST: &str = r##"{
     }
   },
   "retiredRouteEvidence": {
+    "dsh-flash-beta-native": {
+      "model": "deepseek-v4.1-flash-expires-on-0910",
+      "retiredOn": "2026-09-23",
+      "retiredReason": "exact_beta_flash_expired_2026_09_10",
+      "qualificationEvidence": {
+        "harnessRelease": "dsh-working-tree",
+        "harnessCommit": "1331fa87a1fefd273f5c0390961d13e0e49538d7",
+        "readOnlyObservation": "exact beta at max returned research in a read-only nono cell on 2026-09-09",
+        "result": "read-only-observation-only-never-qualified-for-production"
+      }
+    },
     "dsh-pro-native": {
       "model": "deepseek-v4-pro",
       "retiredOn": "2026-09-09",
@@ -554,8 +507,11 @@ fn authorized_price_assumption_is_labelled_and_keeps_identity_expiry_and_quality
     request.requested_endpoint = DIRECT_ENDPOINT.into();
     request.evidence = Some(user_authorized_v4_parity());
     request.user_attestation = None;
+    // The exact beta is retired: even the authorized basis inside its former
+    // window selects Luna, while the record keeps its provenance label.
     let decision = admit_exact_beta(&request);
-    assert_eq!(decision.selected, SelectedCheapRoute::ExactBeta);
+    assert_eq!(decision.selected, SelectedCheapRoute::Luna);
+    assert_eq!(decision.reason, "exact_beta_flash_is_retired");
     let recorded = decision.to_json().to_string();
     assert!(recorded.contains("user_authorized_assumption"));
     assert!(recorded.contains("provisional_not_vendor_proof_or_observed_charge"));
@@ -572,7 +528,10 @@ fn authorized_price_assumption_is_labelled_and_keeps_identity_expiry_and_quality
         SelectedCheapRoute::Luna
     );
     request.evidence = None;
-    assert_eq!(admit_exact_beta(&request).reason, "unknown_tariff");
+    assert_eq!(
+        admit_exact_beta(&request).reason,
+        "exact_beta_flash_is_retired"
+    );
 }
 
 fn attestation() -> UserAttestation {
@@ -678,13 +637,8 @@ fn the_approved_substantive_primary_is_opus_high_and_the_cheap_branch_is_named()
             routing::CHEAP_REASONING.to_owned()
         )
     );
-    assert_eq!(
-        identity(&policy["cheapSecondaryRoute"]),
-        (
-            routing::EXACT_BETA_MODEL.to_owned(),
-            routing::CHEAP_REASONING.to_owned()
-        )
-    );
+    // The retired exact beta no longer holds the secondary cheap slot.
+    assert!(policy.get("cheapSecondaryRoute").is_none());
 
     // A cheap primary is a real product decision, not a free-form label.
     let mut cheap_luna_primary = manifest.clone();
@@ -745,8 +699,9 @@ fn promoting_a_legacy_luna_primary_to_opus_high_validates() {
     }
 }
 
-/// The shape the catalog had before this correction: Luna primary, the beta as
-/// `secondaryRoute` and no named cheap branch.
+/// The shape the catalog had before this correction: Luna primary and no named
+/// cheap branch.  Its former `secondaryRoute`, the exact beta, is retired and
+/// no longer an active route, so the legacy shape carries none.
 fn legacy_luna_primary_manifest() -> Value {
     let mut manifest = manifest();
     manifest["defaultRoute"] = json!(routing::LUNA_ROUTE_ID);
@@ -757,10 +712,6 @@ fn legacy_luna_primary_manifest() -> Value {
     policy.remove("cheapPrimaryRoute");
     policy.remove("cheapSecondaryRoute");
     policy.insert("primaryRoute".to_owned(), json!(routing::LUNA_ROUTE_ID));
-    policy.insert(
-        "secondaryRoute".to_owned(),
-        json!(routing::EXACT_BETA_ROUTE_ID),
-    );
     manifest
 }
 
@@ -796,7 +747,7 @@ fn a_reinserted_retired_target_is_refused_by_the_one_validator() {
 #[test]
 fn an_unqualified_route_may_never_be_selectable() {
     let mut selectable = manifest();
-    selectable["routes"]["dsh-flash-beta-native"]["selectionEnabled"] = Value::Bool(true);
+    selectable["routes"]["codex-luna-isolated-write"]["selectionEnabled"] = Value::Bool(true);
     let error = profiles::validate_document(&selectable).expect_err("unproven selection");
     assert!(
         error
@@ -823,6 +774,7 @@ fn retired_evidence_is_preserved_but_never_dispatchable() {
         "dsh-pro-native",
         "dsh-pro-code",
         "dsh-flash-native",
+        "dsh-flash-beta-native",
         "opencode-cli-openrouter-ox-alpha-max",
         "dsh-openrouter-ox-alpha-max",
     ] {
@@ -868,7 +820,8 @@ fn the_catalog_and_the_brief_agree_on_every_route_identity() {
     assert_eq!(luna.model, routing::LUNA_MODEL);
     assert_eq!(luna.reasoning, routing::CHEAP_REASONING);
 
-    // The unqualified routes stay unusable for a new dispatch.
+    // The retired beta and the unqualified write route stay unusable for a
+    // new dispatch.
     assert!(brief::route_identity(&manifest, "dsh-flash-beta-native").is_err());
     assert!(brief::route_identity(&manifest, "codex-luna-isolated-write").is_err());
 }
@@ -962,7 +915,7 @@ fn every_work_class_binds_one_exact_identity_and_effort() {
 }
 
 #[test]
-fn max_effort_is_reserved_for_the_two_cheap_identities() {
+fn max_effort_is_reserved_for_the_cheap_identity() {
     for work_class in [
         routing::WorkClass::Orchestration,
         routing::WorkClass::Substantive,
@@ -1011,13 +964,47 @@ fn a_cheap_offer_never_lowers_consequential_quality() {
 
 #[test]
 fn a_cheap_offer_that_is_not_the_exact_identity_falls_back_to_luna() {
+    // Anything naming the retired exact beta, by route or by model, is
+    // rejected as retired; any other inexact identity as not exact.
     let cases = [
-        ("dsh-flash-native", "deepseek-v4-flash", "max"),
-        ("dsh-flash-beta-native", "deepseek-v4-flash", "max"),
-        ("dsh-flash-beta-native", routing::EXACT_BETA_MODEL, "high"),
-        ("some-other-route", routing::EXACT_BETA_MODEL, "max"),
+        (
+            "dsh-flash-native",
+            "deepseek-v4-flash",
+            "max",
+            "cheap_route_identity_is_not_exact",
+        ),
+        (
+            "dsh-flash-beta-native",
+            "deepseek-v4-flash",
+            "max",
+            "exact_beta_flash_is_retired",
+        ),
+        (
+            "dsh-flash-beta-native",
+            routing::EXACT_BETA_MODEL,
+            "high",
+            "exact_beta_flash_is_retired",
+        ),
+        (
+            "some-other-route",
+            routing::EXACT_BETA_MODEL,
+            "max",
+            "exact_beta_flash_is_retired",
+        ),
+        (
+            routing::LUNA_ROUTE_ID,
+            routing::LUNA_MODEL,
+            "high",
+            "cheap_route_identity_is_not_exact",
+        ),
+        (
+            "codex-luna-isolated-write",
+            routing::LUNA_MODEL,
+            "max",
+            "cheap_route_identity_is_not_exact",
+        ),
     ];
-    for (route_id, model, reasoning) in cases {
+    for (route_id, model, reasoning, reason) in cases {
         let selection = selection(
             routing::WorkClass::SimpleChecked,
             Some(routing::CheapRouteOffer {
@@ -1029,10 +1016,7 @@ fn a_cheap_offer_that_is_not_the_exact_identity_falls_back_to_luna() {
             }),
         );
         assert_eq!(selection.executor, routing::Executor::Luna, "{route_id}");
-        assert_eq!(
-            selection.rejected[0].reason,
-            "cheap_route_identity_is_not_exact"
-        );
+        assert_eq!(selection.rejected[0].reason, reason, "{route_id} {model}");
     }
 }
 
@@ -1058,7 +1042,10 @@ fn unknown_work_classes_and_retired_models_fail_closed() {
     assert!(routing::WorkClass::parse("simple_checked").is_ok());
     assert!(routing::assert_dispatchable_model("deepseek-v4-pro").is_err());
     assert!(routing::assert_dispatchable_model("stealth/ox-alpha").is_err());
-    assert!(routing::assert_dispatchable_model(routing::EXACT_BETA_MODEL).is_ok());
+    // The exact beta expired on 2026-09-10; the reviewer Flash identity is a
+    // different, current model.
+    assert!(routing::assert_dispatchable_model(routing::EXACT_BETA_MODEL).is_err());
+    assert!(routing::assert_dispatchable_model(routing::REVIEW_DEEPSEEK_MODEL).is_ok());
     assert!(routing::assert_dispatchable_model(routing::OPUS_MODEL).is_ok());
     // Opus 5 is fully replaced by Opus 5.5: any new dispatch naming it is
     // refused, and the exact match never catches its successor.
@@ -1072,18 +1059,20 @@ fn unknown_work_classes_and_retired_models_fail_closed() {
 
 // ---------------------------------------------------------------------------
 // D2: billing evidence, time boundaries and admission expiry
+//
+// The exact beta expired on 2026-09-10 and is retired.  Every scenario below
+// used to exercise one admission rule; each now selects Luna as
+// `exact_beta_flash_is_retired`, while the recorded price basis, window and
+// expiries stay labelled exactly as before.
 // ---------------------------------------------------------------------------
 
 #[test]
-fn a_confirmed_cheap_window_with_exact_evidence_admits_the_beta() {
+fn a_confirmed_cheap_window_with_exact_evidence_no_longer_admits_the_retired_beta() {
     // 2026-09-09 is a Wednesday, so 12:00 UTC is outside both peak intervals.
     let decision = admit_exact_beta(&gateway_request("2026-09-09T12:00:00Z"));
-    assert_eq!(decision.selected, SelectedCheapRoute::ExactBeta);
+    assert_eq!(decision.selected, SelectedCheapRoute::Luna);
     assert_eq!(decision.window, PriceWindow::OffPeak);
-    assert_eq!(
-        decision.reason,
-        "exact_endpoint_and_model_evidence_in_a_confirmed_cheaper_window"
-    );
+    assert_eq!(decision.reason, "exact_beta_flash_is_retired");
     assert_eq!(
         decision.price_basis.provenance,
         PriceProvenance::VendorGatewayEvidence
@@ -1115,41 +1104,21 @@ fn a_confirmed_cheap_window_with_exact_evidence_admits_the_beta() {
 #[test]
 fn an_expensive_hour_and_the_transition_guard_band_choose_luna() {
     let cases = [
-        (
-            "2026-09-09T01:00:00Z",
-            PriceWindow::Peak,
-            "peak_window_is_not_a_confirmed_cheaper_window",
-        ),
-        (
-            "2026-09-09T03:59:59Z",
-            PriceWindow::Peak,
-            "peak_window_is_not_a_confirmed_cheaper_window",
-        ),
-        (
-            "2026-09-09T06:30:00Z",
-            PriceWindow::Peak,
-            "peak_window_is_not_a_confirmed_cheaper_window",
-        ),
-        (
-            "2026-09-09T00:59:00Z",
-            PriceWindow::TransitionGuardBand,
-            "price_transition_guard_band",
-        ),
-        (
-            "2026-09-09T05:58:00Z",
-            PriceWindow::TransitionGuardBand,
-            "price_transition_guard_band",
-        ),
+        ("2026-09-09T01:00:00Z", PriceWindow::Peak),
+        ("2026-09-09T03:59:59Z", PriceWindow::Peak),
+        ("2026-09-09T06:30:00Z", PriceWindow::Peak),
+        ("2026-09-09T00:59:00Z", PriceWindow::TransitionGuardBand),
+        ("2026-09-09T05:58:00Z", PriceWindow::TransitionGuardBand),
+        // The interval is half-open: the instant a peak ends is off-peak, and
+        // it still does not admit the retired beta.
+        ("2026-09-09T04:00:00Z", PriceWindow::OffPeak),
     ];
-    for (now, window, reason) in cases {
+    for (now, window) in cases {
         let decision = admit_exact_beta(&gateway_request(now));
         assert_eq!(decision.selected, SelectedCheapRoute::Luna, "{now}");
         assert_eq!(decision.window, window, "{now}");
-        assert_eq!(decision.reason, reason, "{now}");
+        assert_eq!(decision.reason, "exact_beta_flash_is_retired", "{now}");
     }
-    // The interval is half-open: the instant a peak ends is already cheap.
-    let reopened = admit_exact_beta(&gateway_request("2026-09-09T04:00:00Z"));
-    assert_eq!(reopened.selected, SelectedCheapRoute::ExactBeta);
 }
 
 #[test]
@@ -1172,15 +1141,14 @@ fn the_published_schedule_is_weekday_only_and_never_extrapolated() {
 }
 
 #[test]
-fn the_exact_admission_deadline_is_half_open() {
+fn the_admission_deadline_stays_recorded_and_no_instant_admits_the_retired_beta() {
     let before = admit_exact_beta(&gateway_request("2026-09-09T20:59:59Z"));
     let at = admit_exact_beta(&gateway_request("2026-09-09T21:00:00Z"));
     let after = admit_exact_beta(&gateway_request("2026-09-09T21:00:01Z"));
-    assert_eq!(before.selected, SelectedCheapRoute::ExactBeta);
-    assert_eq!(at.selected, SelectedCheapRoute::Luna);
-    assert_eq!(at.reason, "admission_window_elapsed");
-    assert_eq!(after.selected, SelectedCheapRoute::Luna);
-    assert_eq!(after.reason, "admission_window_elapsed");
+    for decision in [&before, &at, &after] {
+        assert_eq!(decision.selected, SelectedCheapRoute::Luna);
+        assert_eq!(decision.reason, "exact_beta_flash_is_retired");
+    }
     // The administrative cutoff governs because it precedes the Gateway
     // deprecation instant, and both stay visible.
     assert_eq!(at.governing_expiry, at.administrative_expiry);
@@ -1196,11 +1164,16 @@ fn gateway_evidence_never_prices_the_direct_deepseek_endpoint() {
     request.requested_endpoint = DIRECT_ENDPOINT.to_owned();
     let decision = admit_exact_beta(&request);
     assert_eq!(decision.selected, SelectedCheapRoute::Luna);
-    assert_eq!(decision.reason, "evidence_endpoint_mismatch");
-    assert!(
-        decision
-            .notes
-            .contains(&"gateway_evidence_never_authorizes_direct_api_pricing")
+    assert_eq!(decision.reason, "exact_beta_flash_is_retired");
+    // The recorded basis stays the Gateway document; it is never relabelled
+    // as a direct endpoint tariff.
+    assert_eq!(
+        decision.price_basis.provenance,
+        PriceProvenance::VendorGatewayEvidence
+    );
+    assert_eq!(
+        decision.price_basis.endpoint.as_deref(),
+        Some(GATEWAY_ENDPOINT)
     );
 }
 
@@ -1208,7 +1181,6 @@ fn gateway_evidence_never_prices_the_direct_deepseek_endpoint() {
 fn unknown_price_stale_evidence_and_a_dead_endpoint_choose_luna() {
     let mut unknown = gateway_request("2026-09-09T12:00:00Z");
     unknown.evidence = None;
-    assert_eq!(admit_exact_beta(&unknown).reason, "unknown_tariff");
 
     let mut priceless = gateway_request("2026-09-09T12:00:00Z");
     priceless
@@ -1216,18 +1188,18 @@ fn unknown_price_stale_evidence_and_a_dead_endpoint_choose_luna() {
         .as_mut()
         .expect("evidence")
         .input_micro_usd_per_million = None;
-    assert_eq!(admit_exact_beta(&priceless).reason, "unknown_tariff");
 
     let mut stale = gateway_request("2026-09-09T12:00:00Z");
     stale.evidence.as_mut().expect("evidence").observed_at = time("2026-09-01T00:00:00Z");
-    assert_eq!(admit_exact_beta(&stale).reason, "expired_evidence");
 
     let mut unavailable = gateway_request("2026-09-09T12:00:00Z");
     unavailable.endpoint_available = false;
-    assert_eq!(
-        admit_exact_beta(&unavailable).reason,
-        "endpoint_unavailable"
-    );
+
+    for request in [unknown, priceless, stale, unavailable] {
+        let decision = admit_exact_beta(&request);
+        assert_eq!(decision.selected, SelectedCheapRoute::Luna);
+        assert_eq!(decision.reason, "exact_beta_flash_is_retired");
+    }
 
     let mut scheduleless = gateway_request("2026-09-09T12:00:00Z");
     scheduleless
@@ -1236,7 +1208,7 @@ fn unknown_price_stale_evidence_and_a_dead_endpoint_choose_luna() {
         .expect("evidence")
         .peak_windows = Vec::new();
     let decision = admit_exact_beta(&scheduleless);
-    assert_eq!(decision.reason, "unknown_discount_schedule");
+    assert_eq!(decision.reason, "exact_beta_flash_is_retired");
     assert_eq!(decision.window, PriceWindow::Unknown);
 }
 
@@ -1259,7 +1231,7 @@ fn a_v4_identity_is_never_a_successor_of_the_beta() {
         .model = "deepseek-v4-flash".to_owned();
     assert_eq!(
         admit_exact_beta(&wrong_model_evidence).reason,
-        "evidence_model_mismatch"
+        "exact_beta_flash_is_retired"
     );
 }
 
@@ -1269,7 +1241,7 @@ fn user_attestation_alone_is_labelled_and_never_authorizes_the_paid_route() {
     request.evidence = None;
     let decision = admit_exact_beta(&request);
     assert_eq!(decision.selected, SelectedCheapRoute::Luna);
-    assert_eq!(decision.reason, "unknown_tariff");
+    assert_eq!(decision.reason, "exact_beta_flash_is_retired");
     assert_eq!(
         decision.price_basis.provenance,
         PriceProvenance::UserAttestation
@@ -1294,7 +1266,7 @@ fn user_attestation_alone_is_labelled_and_never_authorizes_the_paid_route() {
     });
     assert_eq!(
         admit_exact_beta(&estimated).reason,
-        "price_provenance_is_not_vendor_evidence"
+        "exact_beta_flash_is_retired"
     );
 }
 
@@ -1312,6 +1284,8 @@ fn the_current_dirty_harness_and_the_rc7_proof_cannot_qualify_the_beta() {
         harness_admission(&rc7_harness(), routing::EXACT_BETA_ROUTE_ID),
         Err("rc7_qualification_does_not_cover_the_exact_beta")
     );
+    // This predicate judges the artifact only.  The retired identity is
+    // refused before it is ever consulted, as the dispatch test below shows.
     assert_eq!(
         harness_admission(&qualified_harness(), routing::EXACT_BETA_ROUTE_ID),
         Ok(())
@@ -1326,40 +1300,44 @@ fn the_current_dirty_harness_and_the_rc7_proof_cannot_qualify_the_beta() {
 }
 
 #[test]
-fn simple_work_stays_on_luna_until_the_beta_harness_is_qualified() {
+fn simple_work_stays_on_luna_with_the_current_harness() {
     let decision = admit_exact_beta(&gateway_request("2026-09-09T12:00:00Z"));
     let offer = cheap_route_offer(&decision, &current_beta_harness());
     assert!(!offer.preferred);
-    assert_eq!(offer.reason, "harness_source_is_dirty");
+    assert_eq!(offer.reason, "exact_beta_flash_is_retired");
 
     let selection = selection(routing::WorkClass::SimpleChecked, Some(offer));
     assert_eq!(selection.executor, routing::Executor::Luna);
     assert_eq!(selection.route_id.as_deref(), Some(routing::LUNA_ROUTE_ID));
-    assert_eq!(selection.rejected[0].reason, "harness_source_is_dirty");
+    assert_eq!(selection.rejected[0].reason, "exact_beta_flash_is_retired");
 }
 
 #[test]
-fn simple_work_uses_the_exact_beta_once_price_and_harness_both_hold() {
+fn simple_work_never_uses_the_retired_beta_even_with_price_and_harness() {
     let decision = admit_exact_beta(&gateway_request("2026-09-09T12:00:00Z"));
     let offer = cheap_route_offer(&decision, &qualified_harness());
-    assert!(offer.preferred);
+    assert!(!offer.preferred);
 
-    let selection = selection(routing::WorkClass::SimpleChecked, Some(offer));
-    assert_eq!(selection.executor, routing::Executor::ExactBetaFlash);
-    assert_eq!(
-        selection.route_id.as_deref(),
-        Some(routing::EXACT_BETA_ROUTE_ID)
-    );
-    assert_eq!(selection.model.as_deref(), Some(routing::EXACT_BETA_MODEL));
-    assert_eq!(
-        selection.reasoning.as_deref(),
-        Some(routing::CHEAP_REASONING)
-    );
-    assert!(selection.rejected.is_empty());
+    // Neither the recorded offer nor a forged preferred one is ever used.
+    let mut forged = offer.clone();
+    forged.preferred = true;
+    for offer in [offer, forged] {
+        let selection = selection(routing::WorkClass::SimpleChecked, Some(offer));
+        assert_eq!(selection.executor, routing::Executor::Luna);
+        assert_eq!(selection.route_id.as_deref(), Some(routing::LUNA_ROUTE_ID));
+        assert_eq!(selection.model.as_deref(), Some(routing::LUNA_MODEL));
+        assert_eq!(
+            selection.reasoning.as_deref(),
+            Some(routing::CHEAP_REASONING)
+        );
+        assert_eq!(selection.rejected.len(), 1);
+        assert_eq!(selection.rejected[0].route_id, routing::EXACT_BETA_ROUTE_ID);
+        assert_eq!(selection.rejected[0].reason, "exact_beta_flash_is_retired");
+    }
 }
 
 #[test]
-fn a_qualified_harness_alone_never_authorizes_beta_inference() {
+fn no_admission_however_current_reaches_the_provider_for_the_retired_beta() {
     let pinned = || {
         let mut request = DispatchRequest::with_defaults(
             "/Users/mshkurat/.dsh/worker-cells/test/workspace",
@@ -1376,12 +1354,22 @@ fn a_qualified_harness_alone_never_authorizes_beta_inference() {
         request
     };
     let cheap_hour = time("2026-09-09T12:00:00Z");
+    let retired = |label: &str, request: &DispatchRequest, now| {
+        let error = dispatch_admission_at(request, now).expect_err(label);
+        assert!(
+            error
+                .message()
+                .contains("exact_beta_flash_expired_2026_09_10"),
+            "{label}: {error}"
+        );
+    };
 
-    // The artifact proves what would run, never what it costs.
-    let missing = dispatch_admission_at(&pinned(), cheap_hour).expect_err("no billing evidence");
-    assert!(missing.message().contains("billing_admission_is_missing"));
+    // The artifact proves what would run, never what it costs, and the
+    // retired identity is refused before either is consulted.
+    retired("no billing evidence", &pinned(), cheap_hour);
 
-    // Fresh, matching evidence in a confirmed cheap window admits the route.
+    // Fresh, matching direct evidence in a formerly cheap window no longer
+    // admits the route.
     let mut admitted = pinned();
     let mut direct_fixture = gateway_request("2026-09-09T12:00:00Z");
     direct_fixture.requested_endpoint = DIRECT_ENDPOINT.into();
@@ -1390,12 +1378,14 @@ fn a_qualified_harness_alone_never_authorizes_beta_inference() {
     evidence.provenance = PriceProvenance::VendorDirectEvidence;
     evidence.source = "https://fixture.invalid/direct-pricing".into();
     admitted.beta_admission = Some(direct_fixture);
-    dispatch_admission_at(&admitted, cheap_hour).expect("current admission");
+    retired("current direct admission", &admitted, cheap_hour);
 
-    // The same admission replayed later is not current evidence.
-    let stale = dispatch_admission_at(&admitted, time("2026-09-09T14:00:00Z"))
-        .expect_err("replayed admission");
-    assert!(stale.message().contains("billing_admission_is_stale"));
+    // The same admission replayed later is refused the same way.
+    retired(
+        "replayed admission",
+        &admitted,
+        time("2026-09-09T14:00:00Z"),
+    );
 
     // A peak hour, an expired window and a mismatched endpoint each refuse.
     for (label, now, admission) in [
@@ -1427,10 +1417,7 @@ fn a_qualified_harness_alone_never_authorizes_beta_inference() {
     ] {
         let mut refused = pinned();
         refused.beta_admission = Some(admission);
-        assert!(
-            dispatch_admission_at(&refused, now).is_err(),
-            "{label} must not reach the provider"
-        );
+        retired(label, &refused, now);
     }
 
     // An admission for another identity never authorizes this dispatch.
@@ -1438,21 +1425,22 @@ fn a_qualified_harness_alone_never_authorizes_beta_inference() {
     let mut other = gateway_request("2026-09-09T12:00:00Z");
     other.requested_model = routing::LUNA_MODEL.to_owned();
     foreign.beta_admission = Some(other);
-    let error = dispatch_admission_at(&foreign, cheap_hour).expect_err("foreign admission");
+    retired("foreign admission", &foreign, cheap_hour);
+
+    // The wall-clock entry point refuses the same request at any hour.
+    let error = dispatch_admission(&pinned()).expect_err("wall clock");
     assert!(
         error
             .message()
-            .contains("billing_admission_identity_mismatch")
+            .contains("exact_beta_flash_expired_2026_09_10")
     );
-
-    // The wall-clock entry point refuses the same request at any hour.
-    assert!(dispatch_admission(&pinned()).is_err());
 }
 
 #[test]
 fn the_decision_record_is_explainable_json() {
     let record = admit_exact_beta(&gateway_request("2026-09-09T02:00:00Z")).to_json();
     assert_eq!(record["selected_route_id"], routing::LUNA_ROUTE_ID);
+    assert_eq!(record["reason"], "exact_beta_flash_is_retired");
     assert_eq!(record["price_window"], "peak");
     assert_eq!(
         record["price_basis"]["provenance"],

@@ -69,8 +69,9 @@ const SOURCE_ENV_TO_SCRUB: [&str; 4] = [
 
 /// Exact route identity.  There is deliberately no catch-all or Ox route.
 ///
-/// The three V4 variants remain so historical receipts, ledger records and
-/// existing call sites keep parsing.  They are retired for a new dispatch:
+/// Every variant is retired for a new dispatch: the three V4 variants and the
+/// exact beta, which expired on 2026-09-10.  They remain so historical
+/// receipts, ledger records and existing call sites keep parsing, while
 /// [`Route::parse`] refuses them and [`preflight_static`] fails closed.
 #[derive(Clone, Copy, Debug, Deserialize, Eq, Hash, PartialEq, Serialize)]
 pub enum Route {
@@ -85,6 +86,23 @@ pub enum Route {
 }
 
 impl Route {
+    /// Every route identity that has ever existed.
+    pub const ALL: [Self; 4] = [
+        Self::ProNative,
+        Self::ProCode,
+        Self::FlashNative,
+        Self::FlashBeta,
+    ];
+
+    /// The route a new dispatch uses when its caller names none.  None is
+    /// selectable today, so this fails closed with [`NoSelectableRoute`]
+    /// before a request is built or a process starts.
+    pub fn default_for_dispatch() -> Result<Self, NoSelectableRoute> {
+        // No DSH route is selectable today. A route that returns to service
+        // becomes the default only by an explicit change here, never silently.
+        Err(NoSelectableRoute)
+    }
+
     pub const fn id(self) -> &'static str {
         match self {
             Self::ProNative => "dsh-pro-native",
@@ -115,8 +133,8 @@ impl Route {
         matches!(self, Self::FlashNative | Self::FlashBeta)
     }
 
-    /// A V4 identity is historical only.  It never becomes a successor of the
-    /// exact beta and is never dispatched again.
+    /// A V4 identity or the expired exact beta is historical only and is never
+    /// dispatched again.  V4 never became a successor of the exact beta.
     pub fn is_retired_for_dispatch(self) -> bool {
         routing::retired_model_identity(self.model()).is_some()
     }
@@ -171,6 +189,10 @@ impl Permission {
 
 // ---------------------------------------------------------------------------
 // Exact beta admission: billing provenance, price windows and expiry
+//
+// Historical.  The exact beta expired on 2026-09-10 and is retired, so every
+// admission below selects Luna.  The evidence types stay so recorded
+// `pricing_admission` decisions remain readable and explainable.
 // ---------------------------------------------------------------------------
 
 /// Direct DeepSeek API endpoint used by the pinned Harness.
@@ -566,6 +588,10 @@ pub fn price_window(now: DateTime<Utc>, windows: &[PeakWindow], guard_band: i64)
 /// Output: one [`AdmissionDecision`] with a labelled price basis.  Invariant:
 /// every unknown, mismatched, stale or elapsed condition selects Luna.  There
 /// is no V4 successor and no silent endpoint or harness substitution.
+///
+/// The exact beta itself is retired, so a request naming it selects Luna as
+/// `exact_beta_flash_is_retired` whatever its evidence says; the price basis,
+/// window and expiries are still recorded.
 pub fn admit_exact_beta(request: &AdmissionRequest) -> AdmissionDecision {
     let administrative_expiry = administrative_admission_expiry();
     let evidence_expiry = request
@@ -615,9 +641,18 @@ pub fn admit_exact_beta(request: &AdmissionRequest) -> AdmissionDecision {
         notes,
     };
 
-    if routing::retired_model_identity(&request.requested_model).is_some() {
+    if request.requested_model != EXACT_BETA_MODEL
+        && routing::retired_model_identity(&request.requested_model).is_some()
+    {
         return luna("retired_model_identity_is_never_a_successor", notes);
     }
+    if request.requested_route_id == EXACT_BETA_ROUTE_ID
+        || request.requested_model == EXACT_BETA_MODEL
+    {
+        return luna("exact_beta_flash_is_retired", notes);
+    }
+    // Every rule below is the historical admission policy.  The only identity
+    // it could admit is refused above, so no request reaches it any more.
     if request.requested_route_id != EXACT_BETA_ROUTE_ID
         || request.requested_model != EXACT_BETA_MODEL
     {
@@ -990,14 +1025,31 @@ impl DeepSeekError {
     }
 }
 
+/// A new dispatch named no route, and no DSH route is selectable for it.
+///
+/// There is deliberately no hard-coded default: [`Route::default_for_dispatch`]
+/// refuses with this while every route is retired.  A historical route can
+/// still be inspected by naming it with `--route` together with `--check`.
+#[derive(Clone, Copy, Debug, Eq, Error, PartialEq)]
+#[error(
+    "no DSH route is selectable: every DeepSeek Harness route is retired for new \
+     dispatch; name a historical route with --route and --check to inspect it"
+)]
+pub struct NoSelectableRoute;
+
+impl NoSelectableRoute {
+    pub const fn exit_code(self) -> i32 {
+        2
+    }
+}
+
 /// Whether this exact route may start a new dispatch right now.
 ///
-/// A retired V4 identity never may.  The exact beta may only once a clean
-/// Harness artifact has qualified that route, its flat overlay is pinned and
-/// current endpoint, model, time and tariff evidence admits it.  A qualified
-/// artifact proves what would run, never what it costs or whether the
-/// admission window is still open, so both gates are required here rather
-/// than left to a caller to remember.
+/// No route may today: the V4 identities and the exact beta are all retired,
+/// and the retirement is checked first.  The exact beta's remaining gates -
+/// a clean qualified Harness artifact, a pinned flat overlay and current
+/// endpoint, model, time and tariff evidence - are kept behind it as the
+/// historical policy that governed it, never as a pending qualification.
 pub fn dispatch_admission(request: &DispatchRequest) -> Result<(), DeepSeekError> {
     dispatch_admission_at(request, Utc::now())
 }

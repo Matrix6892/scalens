@@ -16,10 +16,7 @@ use std::path::Path;
 use serde_json::{Map, Value};
 use thiserror::Error;
 
-use crate::routing::{
-    self, EXACT_BETA_MODEL, LUNA_MODEL, OPUS_CONSEQUENTIAL_REASONING, OPUS_MODEL,
-    OPUS_SUBSTANTIVE_REASONING,
-};
+use crate::routing::{self, OPUS_CONSEQUENTIAL_REASONING, OPUS_MODEL, OPUS_SUBSTANTIVE_REASONING};
 use crate::worker::read_file;
 
 #[derive(Debug, Error)]
@@ -242,9 +239,9 @@ fn validate_reviewer_routes(
 /// The route policy binds exactly the identities the selection policy uses.
 ///
 /// The approved product primary is the substantive Opus Worker at `high`, so
-/// `primaryRoute` and `defaultRoute` name it.  The cheap Luna and exact beta
-/// identities keep their own explicitly named branch instead of occupying the
-/// primary slot, and consequential work keeps Opus at `xhigh`.
+/// `primaryRoute` and `defaultRoute` name it.  The cheap Luna identity keeps
+/// its own explicitly named branch instead of occupying the primary slot, and
+/// consequential work keeps Opus at `xhigh`.
 fn validate_policy(
     policy: &Map<String, Value>,
     routes: &Map<String, Value>,
@@ -314,11 +311,11 @@ fn validate_policy(
 /// The cheap branch is named in the policy instead of being inferred from the
 /// primary slot.
 ///
-/// A named slot must resolve to a route that carries one of the two exact
-/// cheap identities at `max`.  The only other value a slot may hold is the
-/// substantive Opus primary itself, because raising a cheap slot to the
-/// approved primary costs money but never lowers quality, while pointing it at
-/// any other identity would silently invent a third cheap route.
+/// A named slot must resolve to a route that carries one of the exact
+/// [`routing::CHEAP_ROUTE_IDENTITIES`] at `max`.  The only other value a slot
+/// may hold is the substantive Opus primary itself, because raising a cheap
+/// slot to the approved primary costs money but never lowers quality, while
+/// pointing it at any other identity would silently invent another cheap route.
 ///
 /// Whether a named route may be selected today is a separate question, decided
 /// by its own qualification status, so an unproven cheap route may be named
@@ -351,7 +348,9 @@ fn validate_cheap_branch(
         let route = object(field(routes, route_id)?, route_id)?;
         let target = object(field(targets, string(route, "modelTargetId")?)?, route_id)?;
         let model = string(target, "model")?;
-        let cheap = matches!(model, LUNA_MODEL | EXACT_BETA_MODEL)
+        let cheap = routing::CHEAP_ROUTE_IDENTITIES
+            .iter()
+            .any(|(_, cheap_model)| *cheap_model == model)
             && string(target, "reasoning")? == routing::CHEAP_REASONING;
         if !cheap && route_id != substantive {
             return Err(error(format!(

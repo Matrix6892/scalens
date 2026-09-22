@@ -41,23 +41,23 @@ pub const OPUS_MODEL: &str = "claude-opus-5-5";
 /// Opus 5, fully replaced by Opus 5.5.  Historical records that name it stay
 /// readable; any new dispatch naming it is refused.
 pub const RETIRED_OPUS_5_MODEL: &str = "claude-opus-5";
+/// The exact DeepSeek beta Flash, which expired on 2026-09-10 and never
+/// qualified for production.  Historical receipts, ledger records and route
+/// ids that name it stay readable; any new dispatch naming it is refused.
+pub const EXACT_BETA_ROUTE_ID: &str = "dsh-flash-beta-native";
+pub const EXACT_BETA_MODEL: &str = "deepseek-v4.1-flash-expires-on-0910";
 pub const OPUS_SUBSTANTIVE_REASONING: &str = "high";
 /// Money, recovery and complex code.  This effort is never reduced for price.
 pub const OPUS_CONSEQUENTIAL_REASONING: &str = "xhigh";
-/// The two cheap identities.  `max` is explicit and applies only to them and
-/// to the explicitly requested Flash reviewers below.
+/// The one cheap identity.  `max` is explicit and applies only to it and to
+/// the explicitly requested Flash reviewers below.
 pub const LUNA_ROUTE_ID: &str = "codex-luna-max";
 pub const LUNA_MODEL: &str = "gpt-5.6-luna";
-pub const EXACT_BETA_ROUTE_ID: &str = "dsh-flash-beta-native";
-pub const EXACT_BETA_MODEL: &str = "deepseek-v4.1-flash-expires-on-0910";
 pub const CHEAP_REASONING: &str = "max";
 
 /// Exactly the cheap identities a simple objectively checked packet may use.
 /// A cheap offer that does not match one of these pairs is not dispatchable.
-pub const CHEAP_ROUTE_IDENTITIES: [(&str, &str); 2] = [
-    (LUNA_ROUTE_ID, LUNA_MODEL),
-    (EXACT_BETA_ROUTE_ID, EXACT_BETA_MODEL),
-];
+pub const CHEAP_ROUTE_IDENTITIES: [(&str, &str); 1] = [(LUNA_ROUTE_ID, LUNA_MODEL)];
 
 /// The default independent reviewer: Codex Luna, read-only, at `high`.
 pub const REVIEW_LUNA_ROUTE_ID: &str = "codex-luna-6-review-high";
@@ -105,8 +105,12 @@ pub fn retired_model_identity(model: &str) -> Option<&'static str> {
     if model.contains("ox-alpha") {
         Some("ox_alpha_family_is_retired")
     } else if model.starts_with("deepseek-v4-") {
-        // The exact beta is `deepseek-v4.1-...` and is deliberately not matched.
+        // `deepseek-v4.1-...` identities are deliberately not matched here.
         Some("deepseek_v4_generation_is_retired")
+    } else if model == EXACT_BETA_MODEL {
+        // Exact match: the reviewer identity `deepseek-v4.1-flash` is a
+        // different, current model and is never retired here.
+        Some("exact_beta_flash_expired_2026_09_10")
     } else if model == RETIRED_OPUS_5_MODEL {
         // Exact match: `claude-opus-5-5` is the successor, never retired here.
         Some("opus_5_is_replaced_by_opus_5_5")
@@ -194,8 +198,6 @@ pub enum Executor {
     /// A read-only Codex Luna Worker: the qualified cheap route or the default
     /// independent reviewer.
     Luna,
-    /// The exact DeepSeek beta Flash identity.
-    ExactBetaFlash,
     /// A read-only Flash reviewer on OpenCode through opencode-go.
     OpencodeFlash,
 }
@@ -207,7 +209,6 @@ impl Executor {
             Self::RootRust => "root-rust",
             Self::Opus => "opus",
             Self::Luna => "luna",
-            Self::ExactBetaFlash => "exact-beta-flash",
             Self::OpencodeFlash => "opencode-flash",
         }
     }
@@ -276,7 +277,9 @@ pub struct Selection {
 /// review always resolves to one of the read-only
 /// [`REVIEWER_ROUTE_IDENTITIES`].  Error mode: an offer that is not one of
 /// [`CHEAP_ROUTE_IDENTITIES`] at `max` (or, for a review, one of the reviewer
-/// identities) is recorded as rejected and the class default is used instead.
+/// identities) is recorded as rejected and the class default is used instead;
+/// an offer naming the retired exact beta is rejected as
+/// `exact_beta_flash_is_retired`.
 pub fn select(request: &SelectionRequest) -> Selection {
     let peer_review_required = request.stated_untested_threat;
     let mut rejected = Vec::new();
@@ -330,14 +333,14 @@ pub fn select(request: &SelectionRequest) -> Selection {
             "mechanical_work_runs_as_deterministic_rust",
         ),
         WorkClass::SimpleChecked => {
-            let cheap = cheap_selection(request.cheap_route.as_ref(), &mut rejected);
+            record_cheap_offer(request.cheap_route.as_ref(), &mut rejected);
             (
-                cheap.0,
-                Some(cheap.1),
-                Some(cheap.2),
+                Executor::Luna,
+                Some(LUNA_ROUTE_ID),
+                Some(LUNA_MODEL),
                 Some(CHEAP_REASONING),
                 QualityFloor::SimpleChecked,
-                cheap.3,
+                "qualified_luna_is_the_cheap_default",
             )
         }
         WorkClass::IndependentReview => {
@@ -365,52 +368,32 @@ pub fn select(request: &SelectionRequest) -> Selection {
     }
 }
 
-/// Resolve the cheap branch: the exact beta only with a preferred and exactly
-/// matching offer, qualified Luna in every other case.
-fn cheap_selection(
-    offer: Option<&CheapRouteOffer>,
-    rejected: &mut Vec<RejectedCandidate>,
-) -> (Executor, &'static str, &'static str, &'static str) {
-    let luna = (
-        Executor::Luna,
-        LUNA_ROUTE_ID,
-        LUNA_MODEL,
-        "qualified_luna_is_the_cheap_default",
-    );
+/// Record a cheap offer against the cheap branch, which always resolves to
+/// qualified Luna.  Only a preferred offer of exactly Luna at `max` is used
+/// silently; the retired exact beta is rejected by name, whatever it claims.
+fn record_cheap_offer(offer: Option<&CheapRouteOffer>, rejected: &mut Vec<RejectedCandidate>) {
     let Some(offer) = offer else {
-        return luna;
+        return;
     };
-    if !offer.preferred {
-        rejected.push(RejectedCandidate {
-            route_id: offer.route_id.clone(),
-            model: offer.model.clone(),
-            reason: offer.reason.clone(),
-        });
-        return luna;
-    }
-    let exact = CHEAP_ROUTE_IDENTITIES
+    let reason = if offer.route_id == EXACT_BETA_ROUTE_ID || offer.model == EXACT_BETA_MODEL {
+        "exact_beta_flash_is_retired".to_owned()
+    } else if !offer.preferred {
+        offer.reason.clone()
+    } else if CHEAP_ROUTE_IDENTITIES
         .iter()
-        .any(|(route_id, model)| *route_id == offer.route_id && *model == offer.model);
-    if !exact
-        || offer.reasoning != CHEAP_REASONING
-        || retired_model_identity(&offer.model).is_some()
+        .any(|(route_id, model)| *route_id == offer.route_id && *model == offer.model)
+        && offer.reasoning == CHEAP_REASONING
+        && retired_model_identity(&offer.model).is_none()
     {
-        rejected.push(RejectedCandidate {
-            route_id: offer.route_id.clone(),
-            model: offer.model.clone(),
-            reason: "cheap_route_identity_is_not_exact".to_owned(),
-        });
-        return luna;
-    }
-    if offer.route_id == LUNA_ROUTE_ID {
-        return luna;
-    }
-    (
-        Executor::ExactBetaFlash,
-        EXACT_BETA_ROUTE_ID,
-        EXACT_BETA_MODEL,
-        "exact_beta_evidence_and_qualified_harness",
-    )
+        return;
+    } else {
+        "cheap_route_identity_is_not_exact".to_owned()
+    };
+    rejected.push(RejectedCandidate {
+        route_id: offer.route_id.clone(),
+        model: offer.model.clone(),
+        reason,
+    });
 }
 
 /// Resolve the review branch: an explicitly requested Flash reviewer only when

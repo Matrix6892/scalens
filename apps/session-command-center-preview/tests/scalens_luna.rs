@@ -208,7 +208,7 @@ fn a_cell_may_not_overlap_a_protected_root() {
         }
         let error = WritableCell::open(path).expect_err("protected root");
         assert!(
-            error.to_string().contains("protected root"),
+            refused_as_protected(&error.to_string()),
             "{protected}: {error}"
         );
     }
@@ -228,12 +228,33 @@ fn the_scalens_state_and_its_legacy_location_are_both_protected() {
         assert!(PROTECTED_ROOTS.contains(&root), "{root} is not protected");
         if Path::new(root).exists() {
             let error = WritableCell::open(Path::new(root)).expect_err("protected state");
+            assert!(refused_as_protected(&error.to_string()), "{root}: {error}");
+        }
+    }
+    // Through the legacy symlink, a real directory below it is still refused
+    // by the protected-root rule, not merely by the symlink rule.
+    let legacy = Path::new("/Users/mshkurat/.codex/state/orch");
+    if legacy.is_symlink() {
+        let child = fs::read_dir(legacy)
+            .expect("legacy state")
+            .filter_map(Result::ok)
+            .map(|entry| entry.path())
+            .find(|path| path.is_dir() && !path.is_symlink());
+        if let Some(child) = child {
+            let error = WritableCell::open(&child).expect_err("state below the legacy link");
             assert!(
                 error.to_string().contains("protected root"),
-                "{root}: {error}"
+                "{}: {error}",
+                child.display()
             );
         }
     }
+}
+
+/// A protected location is refused either as a protected root or, when the
+/// location itself is a legacy symlink, by the symlink rule first.
+fn refused_as_protected(message: &str) -> bool {
+    message.contains("protected root") || message.contains("must not be a symlink")
 }
 
 /// The hardcoded roots only describe this host.  A reusable adapter must also

@@ -67,7 +67,7 @@ manifest `../../assets/capability-profiles.json` is the identity source of truth
 | `substantive` | Opus Worker | `claude-opus-5-5` | `high` |
 | `financial`, `recovery`, `complex_code` | Opus Worker | `claude-opus-5-5` | `xhigh` |
 | `mechanical` | deterministic Rust or Root | none | none |
-| `simple_checked` | exact beta Flash or Luna | `deepseek-v4.1-flash-expires-on-0910`, `gpt-5.6-luna` | `max` |
+| `simple_checked` | qualified Luna | `gpt-5.6-luna` | `max` |
 | `independent_review` | read-only reviewer: Luna, or Flash on explicit request; never writes | `gpt-6-luna`; `deepseek-v4.1-flash`, `glm-5.3-flash` (opencode-go) | `high`; `max` |
 
 - The `orchestration` row is the manifest's `rootModel`; the host may run Root
@@ -78,24 +78,27 @@ manifest `../../assets/capability-profiles.json` is the identity source of truth
 - For Opus, `max` requires an explicit user request; it is never automatic:
   continuing an accepted execution and running the one bounded correction both
   keep the prepared effort, and an unsuccessful `xhigh` turn does not raise it.
-- Cheap routing is for objectively checkable work only. Its intent is the
-  qualified exact beta Flash inside a confirmed cheaper window, and Luna in an
-  expensive or unknown one. Peak hours, the transition guard band, an unknown
-  discount schedule, an elapsed admission window, an unavailable endpoint, an
-  unknown tariff and a mismatched identity all fail closed to Luna. This is a
-  per-dispatch decision, not a permanent Luna-first selection policy.
-- Beta production dispatch is disabled today pending a clean pinned Harness
-  qualification, so cheap work currently lands on Luna.
+- Cheap routing is for objectively checkable work only and resolves only to
+  qualified Luna. The exact beta Flash `deepseek-v4.1-flash-expires-on-0910`
+  expired on 2026-09-10 without qualifying and is retired: `route select`
+  records any DSH admission or pricing offer as rejected with
+  `exact_beta_flash_is_retired`, and no cheap window or qualification is
+  awaited.
+- No DSH route is selectable. `scalens worker deepseek` has no default route
+  and no `--code` mode; without `--route` it refuses with `no DSH route is
+  selectable` before any process starts. The reviewer identity
+  `deepseek-v4.1-flash` is a different, current model and stays read-only.
 - Luna read-only and Luna isolated-write are both promoted, but every write
   dispatch still needs a matching exact-cell `WriteQualification` and the named
   managed permission profile over `src`, `target`, `scratch` and `tmp`. There is
   no blanket workspace write and no public cell-creation command.
-- V4 and Ox Alpha are never dispatched. Their receipts, ledger records and route
-  IDs stay readable through `Route::parse_historical` and `retiredRouteEvidence`.
+- V4, Ox Alpha and the expired exact beta are never dispatched. Their receipts,
+  ledger records and route IDs stay readable through `Route::parse_historical`
+  and `retiredRouteEvidence`.
 - Peer review buys a named independent check or a concrete untested threat. It
   is not a toll on every small patch, and no model review is automatic.
-- Exact prices, the user-authorized parity assumption, its expiry, provenance and
-  the write qualification live only in
+- The retired beta's historical prices, the user-authorized parity assumption,
+  its expiry, provenance and the write qualification live only in
   [`route-policy.md`](references/route-policy.md).
 
 ## Task loop
@@ -394,9 +397,6 @@ admission are integrated: budgets, provenance and lifecycle limits live in
 `references/learning-and-recovery.md`, "Storage admission". Still pending, with
 the file to edit once Root verifies each:
 
-- clean pinned Harness qualification for the exact beta Flash route —
-  `references/route-policy.md`, section "Cheap route admission", and the
-  manifest entry `dsh-flash-beta-native`;
 - desktop session refresh — Root-owned `../../../../continue.md`;
 
 Do not overlap waves. Stop on unknown authority or effects, quality regression,
