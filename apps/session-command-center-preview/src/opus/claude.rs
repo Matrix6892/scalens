@@ -33,14 +33,18 @@ use super::policy::{
 };
 
 pub const REQUIRED_MODEL: &str = "claude-opus-5";
+/// Opus 5.5, selectable by its exact identity. The default stays
+/// `REQUIRED_MODEL` until the route manifest migrates.
+pub const OPUS_5_5_MODEL: &str = "claude-opus-5-5";
 pub const FABLE_MODEL: &str = "claude-fable-5-1";
 pub fn selected_model(value: Option<&str>) -> Result<&'static str, BridgeError> {
     match value.unwrap_or(REQUIRED_MODEL) {
         REQUIRED_MODEL => Ok(REQUIRED_MODEL),
+        OPUS_5_5_MODEL => Ok(OPUS_5_5_MODEL),
         FABLE_MODEL => Ok(FABLE_MODEL),
         _ => Err(BridgeError::new(
             "model_not_allowed",
-            "Choose exact claude-opus-5 or claude-fable-5-1.",
+            "Choose exact claude-opus-5, claude-opus-5-5 or claude-fable-5-1.",
             "No aliases or fallback models are accepted.",
         )),
     }

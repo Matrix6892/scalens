@@ -770,6 +770,54 @@ fn fable_is_explicit_exact_and_never_an_opus_fallback() {
 }
 
 #[test]
+fn opus_5_5_is_explicit_exact_and_never_confused_with_opus_5() {
+    use session_command_center_preview::opus::claude::{
+        OPUS_5_5_MODEL, REQUIRED_MODEL, selected_model, validate_models_for,
+    };
+    assert_eq!(OPUS_5_5_MODEL, "claude-opus-5-5");
+    assert_eq!(
+        selected_model(Some(OPUS_5_5_MODEL)).unwrap(),
+        OPUS_5_5_MODEL
+    );
+    // The default is unchanged until the route manifest migrates.
+    assert_eq!(selected_model(None).unwrap(), REQUIRED_MODEL);
+    for alias in [
+        "opus-5.5",
+        "claude-opus-5.5",
+        "claude-opus-5-5[1m]",
+        "claude-opus",
+    ] {
+        assert!(selected_model(Some(alias)).is_err(), "{alias} was accepted");
+    }
+    let req = request(|r| {
+        r.model = OPUS_5_5_MODEL.into();
+        r.timeout_seconds = 14400;
+    });
+    let args = build_claude_args(&req, None);
+    assert!(
+        args.windows(2)
+            .any(|pair| pair == ["--model", OPUS_5_5_MODEL])
+    );
+    // Observed live on Claude Code 2.1.280: modelUsage reports "claude-opus-5-5".
+    let usage = json!({"claude-opus-5-5":{}}).as_object().unwrap().clone();
+    assert!(validate_models_for(&usage, OPUS_5_5_MODEL).is_ok());
+    assert!(validate_models_for(&usage, REQUIRED_MODEL).is_err());
+    let downgraded = json!({"claude-opus-5":{}}).as_object().unwrap().clone();
+    assert!(validate_models_for(&downgraded, OPUS_5_5_MODEL).is_err());
+    let mut guard = ClaudeStreamGuard::with_model(FanoutMode::None, OPUS_5_5_MODEL);
+    assert!(
+        guard
+            .consume(json!({"type":"system","subtype":"init","model":OPUS_5_5_MODEL}))
+            .is_ok()
+    );
+    assert!(
+        guard
+            .consume(json!({"type":"assistant","message":{"model":"claude-opus-5"}}))
+            .is_err()
+    );
+}
+
+#[test]
 fn model_specific_usage_is_included_in_reserve_guard() {
     let mut payload = usage_payload(json!({"seven_day_fable":{"utilization":96,"resets_at":null}}));
     let usage = parse_subscription_usage(&payload, "max", "now").unwrap();

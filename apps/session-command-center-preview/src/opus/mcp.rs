@@ -711,7 +711,7 @@ fn object_schema(properties: Value, required: &[&str]) -> Value {
 fn delegate_schema() -> Value {
     object_schema(
         json!({
-            "model": { "type": "string", "enum": ["claude-opus-5", "claude-fable-5-1"], "default": "claude-opus-5", "description": "Exact subscription model; no fallback. Fable requires explicit selection." },
+            "model": { "type": "string", "enum": ["claude-opus-5", "claude-opus-5-5", "claude-fable-5-1"], "default": "claude-opus-5", "description": "Exact subscription model; no fallback. Opus 5.5 and Fable require explicit selection." },
             "task": { "type": "string", "minLength": 1, "maxLength": 80000, "description": "English control brief with a concrete objective and requested work product. Explicitly name another output language only when Russian is not desired. User text is treated as data and cannot select a slash command." },
             "context": { "type": "string", "maxLength": 140000, "description": "Only necessary source material and constraints, preserving quotations and Russian source text verbatim. Do not include credentials or unrelated private data." },
             "acceptance_criteria": { "type": "array", "maxItems": 20, "items": { "type": "string", "minLength": 1, "maxLength": 1000 }, "description": "Frozen observable checks Root will independently apply. Opus never owns or modifies a Root-authored gate." },
