@@ -17,6 +17,7 @@ machine-readable reason:
 | `financial`, `recovery`, `complex_code` | Opus Worker | `claude-opus-5-5` | `xhigh` |
 | `mechanical` | deterministic Rust | none | none |
 | `simple_checked` | Luna or exact beta Flash | `gpt-5.6-luna` or `deepseek-v4.1-flash-expires-on-0910` | `max` |
+| `independent_review` | read-only reviewer: Luna, or Flash on explicit request | `gpt-6-luna`; `deepseek-v4.1-flash` or `glm-5.3-flash` via opencode-go | `high`; `max` |
 
 The `orchestration` row is the manifest's `rootModel`. The host may run Root as
 GPT-6 Astra, GPT-5.6 Sol or, in Claude Code, Claude Opus 5.5
@@ -43,6 +44,32 @@ Rules the policy enforces rather than documents:
    qualified Luna.
 4. Peer review is added only for a stated, untested threat.
 5. There is no third-party routing dependency and no catch-all route.
+6. `independent_review` resolves only to a read-only reviewer, never to a
+   writer and never to Opus. The default is `codex-luna-6-review-high`
+   (`gpt-6-luna` at `high` on Codex CLI `0.148.0`). A caller may ask for
+   `opencode-go-deepseek-flash-review-max` or `opencode-go-glm-flash-review-max`
+   (OpenCode CLI `2.0.14`, `--agent plan`, variant `max`) by adding
+   `"reviewer": {"route_id", "model", "reasoning"}` to the `route select`
+   request. Only an exact match of `REVIEWER_ROUTE_IDENTITIES` is used; anything
+   else is recorded as `reviewer_identity_is_not_exact` and the default
+   reviewer runs.
+
+The read-only limit is enforced, not documented. Every reviewer route uses the
+`read-only-worker` profile, and the manifest validator refuses a reviewer route
+that binds another identity or a profile with a write surface. `brief compile`
+and `learning prepare` refuse a packet with nonempty
+`execution_binding.writable_paths` on any read-only route with the typed
+`BriefError::ReadOnlyRoute`, before the qualification check and before any
+model call. A review finding is a hypothesis; a fix goes out as a separate
+packet on a writer route.
+
+The reviewer routes are `declared_unproven` with `selectionEnabled: true`. The
+validator allows that combination only for these exact read-only routes, and
+only while each cites `observationEvidence`: the three 2026-09-22 R0 rows of
+`docs/worker-trust-ledger.md`, observed at `high` outside the Scalens runner.
+That is an observation, not a qualification. `learning prepare` still refuses
+the routes as not proven, fallback never selects them, and they are never
+promoted to production write.
 
 ## Retired identities
 

@@ -3,7 +3,8 @@
 //! There is exactly one validator.  It accepts only a catalog that can be
 //! dispatched today: every active route resolves to a live identity, no route
 //! targets a retired family, every capability profile forbids primary checkout
-//! writes, and the dedicated Opus profile requires only its applicable skills.
+//! writes, the dedicated Opus profile requires only its applicable skills, and
+//! every independent reviewer the selector can name is bound read-only.
 //!
 //! Retired evidence is preserved under `retiredRouteEvidence`, which keeps
 //! historical receipts, session identifiers and hash-domain digests readable
@@ -65,6 +66,7 @@ pub fn validate_document(document: &Value) -> Result<(), ProfileError> {
 
     // Route identity first: a retired target is the most useful diagnostic.
     validate_routes(routes, harnesses, modes, targets, profiles)?;
+    validate_reviewer_routes(routes, targets, profiles)?;
     let catalog = string_list(field(root, "skillCatalog")?, "skillCatalog")?;
     validate_profiles(profiles, &catalog)?;
     validate_policy(policy, routes, targets, profiles)?;
@@ -162,7 +164,10 @@ fn validate_routes(
                 "route {route_name} must declare a boolean selectionEnabled"
             )));
         };
-        if selectable && (status != "proven" || mode_status != "proven") {
+        if selectable
+            && (status != "proven" || mode_status != "proven")
+            && !observed_reviewer(route_name, route, profiles)?
+        {
             return Err(error(format!(
                 "route {route_name} is selectable without qualification"
             )));
@@ -172,6 +177,62 @@ fn validate_routes(
         if let Some(reason) = routing::retired_model_identity(model) {
             return Err(error(format!(
                 "route {route_name} targets a retired model identity: {reason}"
+            )));
+        }
+    }
+    Ok(())
+}
+
+/// A profile that grants no write surface at all.
+fn read_only(profile: &Map<String, Value>) -> bool {
+    profile.get("permissions").and_then(Value::as_str) == Some("read-only")
+        && !profile.contains_key("writableSurfaces")
+}
+
+/// An exact reviewer route may be selectable before a live Scalens
+/// qualification only while it is read-only and cites what was observed.
+///
+/// This does not make it proven: preparation and fallback still require a
+/// proven route, so the route is selectable for Root-verified review only.
+fn observed_reviewer(
+    route_name: &str,
+    route: &Map<String, Value>,
+    profiles: &Map<String, Value>,
+) -> Result<bool, ProfileError> {
+    if routing::reviewer_identity(route_name).is_none() {
+        return Ok(false);
+    }
+    let profile_id = string(route, "capabilityProfileId")?;
+    let profile = object(field(profiles, profile_id)?, profile_id)?;
+    let observed = route
+        .get("observationEvidence")
+        .and_then(Value::as_object)
+        .is_some_and(|evidence| !evidence.is_empty());
+    Ok(read_only(profile) && observed)
+}
+
+/// Every reviewer identity the selector can name is bound here, exactly and
+/// read-only.  A reviewer route never borrows a write profile.
+fn validate_reviewer_routes(
+    routes: &Map<String, Value>,
+    targets: &Map<String, Value>,
+    profiles: &Map<String, Value>,
+) -> Result<(), ProfileError> {
+    for (route_id, model, reasoning) in routing::REVIEWER_ROUTE_IDENTITIES {
+        let route = routes
+            .get(route_id)
+            .ok_or_else(|| error(format!("reviewer route {route_id} is missing")))?;
+        let route = object(route, route_id)?;
+        let target = object(field(targets, string(route, "modelTargetId")?)?, route_id)?;
+        if string(target, "model")? != model || string(target, "reasoning")? != reasoning {
+            return Err(error(format!(
+                "reviewer route {route_id} does not bind its exact identity"
+            )));
+        }
+        let profile_id = string(route, "capabilityProfileId")?;
+        if !read_only(object(field(profiles, profile_id)?, profile_id)?) {
+            return Err(error(format!(
+                "reviewer route {route_id} must use a read-only capability profile"
             )));
         }
     }

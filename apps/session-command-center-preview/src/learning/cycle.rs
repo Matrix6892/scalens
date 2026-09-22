@@ -119,6 +119,9 @@ impl LearningCycle {
                 "source packet candidate_lessons must be absent or empty",
             ));
         }
+        // A read-only route never receives a write grant, whatever the ledger
+        // or the lesson selection would say.
+        brief::assert_route_write_scope(manifest, route_id, packet)?;
         self.require_existing_ledger()?;
         let mut request = validate_request(selection_request)?;
         if request.get("runtime_host_route_id").and_then(Value::as_str) != Some(route_id) {

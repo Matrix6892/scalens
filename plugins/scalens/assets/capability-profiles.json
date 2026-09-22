@@ -3,11 +3,20 @@
     "claude-subscription-isolated": {
       "cacheFootprint": "stable-brief-prefix",
       "compaction": "available",
-      "harnessId": "claude-code-2.1.266",
+      "harnessId": "claude-code-2.1.280",
       "nativePreset": "bridge-isolated-worktree",
       "status": "proven",
       "toolsMode": "native",
       "trust": "isolated-worktree-worker"
+    },
+    "codex-cli-0.148.0-readonly": {
+      "cacheFootprint": "codex-session-dependent",
+      "compaction": "available",
+      "harnessId": "codex-cli-0.148.0",
+      "nativePreset": "exec-json-readonly",
+      "status": "proven",
+      "toolsMode": "native",
+      "trust": "read-only-disposable-cell"
     },
     "codex-cli-permission-profile-write": {
       "cacheFootprint": "codex-session-dependent",
@@ -35,6 +44,15 @@
       "status": "declared_unproven",
       "toolsMode": "native",
       "trust": "worker-cell"
+    },
+    "opencode-cli-2.0.14-plan-readonly": {
+      "cacheFootprint": "provider-and-session-dependent",
+      "compaction": "available",
+      "harnessId": "opencode-cli-2.0.14",
+      "nativePreset": "run-agent-plan",
+      "status": "declared_unproven",
+      "toolsMode": "native",
+      "trust": "read-only-review-cell"
     },
     "opencode-cli-public-readonly": {
       "cacheFootprint": "provider-and-session-dependent",
@@ -162,6 +180,24 @@
       "harness": "claude-code",
       "release": "2.1.266"
     },
+    "claude-code-2.1.280": {
+      "capabilities": {
+        "firstPartyAuth": "proven",
+        "isolatedWorktreeBridge": "proven",
+        "preparedDelegationBinding": "declared_unproven",
+        "primaryCheckoutWrites": "unsupported"
+      },
+      "commit": "sha256:387a5c5dcdbb815085edf0baf79591f9d8894efe922bceaf3d75b1b08055229d",
+      "connector": "orch opus",
+      "environmentEvidence": {
+        "note": "installed release file hashed read-only; the bridge observation is a ledger row, not a live route requalification",
+        "observedAt": "2026-09-23",
+        "path": "~/.local/share/claude/versions/2.1.280",
+        "result": "sha256-matches-commit"
+      },
+      "harness": "claude-code",
+      "release": "2.1.280"
+    },
     "codex-cli-0.148.0": {
       "capabilities": {
         "chatgptAuth": "proven",
@@ -226,6 +262,25 @@
       "connector": "orch worker opencode",
       "harness": "opencode-cli",
       "release": "1.18.23"
+    },
+    "opencode-cli-2.0.14": {
+      "capabilities": {
+        "freshPersistedSession": "declared_unproven",
+        "planAgentReadOnly": "proven",
+        "primaryCheckoutWrites": "unsupported",
+        "variantMax": "proven",
+        "variantXhigh": "unsupported"
+      },
+      "commit": "sha256:f6cd2df4e09c05f4c6c9d4033f3ab2cbdd0069b11d036ebcfea5c96d0094a099",
+      "connector": "orch worker opencode",
+      "environmentEvidence": {
+        "note": "Root-verified CLI behaviour and a read-only binary hash, not a live Scalens Worker qualification",
+        "observedAt": "2026-09-23",
+        "path": "/opt/homebrew/Cellar/opencode-v2/2.0.14/bin/opencode",
+        "result": "agent-plan-read-only; variants high and max accepted; xhigh refused as Variant unavailable"
+      },
+      "harness": "opencode-cli",
+      "release": "2.0.14"
     }
   },
   "manifestRelease": "2026-09-09",
@@ -301,6 +356,14 @@
       },
       "usageEvidence": "durable-session"
     },
+    "openai-luna-6-high": {
+      "billingClass": "chatgpt-auth-no-usage-credits",
+      "cacheEvidence": "cachedInputTokens",
+      "model": "gpt-6-luna",
+      "provider": "openai",
+      "reasoning": "high",
+      "usageEvidence": "durable-rollout"
+    },
     "openai-luna-max": {
       "billingClass": "chatgpt-auth-no-usage-credits",
       "cacheEvidence": "cachedInputTokens",
@@ -309,6 +372,22 @@
       "provider": "openai",
       "reasoning": "max",
       "usageEvidence": "durable-rollout"
+    },
+    "opencode-go-deepseek-flash-max": {
+      "billingClass": "opencode-go-subscription",
+      "cacheEvidence": "provider-dependent",
+      "model": "deepseek-v4.1-flash",
+      "provider": "opencode-go",
+      "reasoning": "max",
+      "usageEvidence": "durable-session"
+    },
+    "opencode-go-glm-flash-max": {
+      "billingClass": "opencode-go-subscription",
+      "cacheEvidence": "provider-dependent",
+      "model": "glm-5.3-flash",
+      "provider": "opencode-go",
+      "reasoning": "max",
+      "usageEvidence": "durable-session"
     },
     "opencode-zen-muse-spark-contributor-free-xhigh": {
       "billingClass": "temporary-free-as-of-2026-08-29",
@@ -407,7 +486,7 @@
     "claude-code-opus-high": {
       "agentModeId": "claude-subscription-isolated",
       "capabilityProfileId": "scalens-worker",
-      "harnessId": "claude-code-2.1.266",
+      "harnessId": "claude-code-2.1.280",
       "modelTargetId": "anthropic-opus-5-high",
       "qualificationEvidence": {
         "observedAt": "2026-09-09",
@@ -421,7 +500,7 @@
     "claude-code-opus-xhigh": {
       "agentModeId": "claude-subscription-isolated",
       "capabilityProfileId": "scalens-worker",
-      "harnessId": "claude-code-2.1.266",
+      "harnessId": "claude-code-2.1.280",
       "modelTargetId": "anthropic-opus-5-xhigh",
       "qualificationEvidence": {
         "observedAt": "2026-09-09",
@@ -431,6 +510,27 @@
       },
       "selectionEnabled": true,
       "status": "proven"
+    },
+    "codex-luna-6-review-high": {
+      "agentModeId": "codex-cli-0.148.0-readonly",
+      "capabilityProfileId": "read-only-worker",
+      "harnessId": "codex-cli-0.148.0",
+      "modelTargetId": "openai-luna-6-high",
+      "observationEvidence": {
+        "ledger": "docs/worker-trust-ledger.md",
+        "ledgerDate": "2026-09-22",
+        "ledgerIdentity": "gpt-6-luna / high / codex exec",
+        "ledgerResult": "принято",
+        "ledgerTask": "Ревью D1 на чтение (R0)",
+        "result": "read-only-review-understanding-4-of-4",
+        "scope": "one Root-verified read-only review outside the Scalens runner; findings are hypotheses Root verifies; an observation, not a qualification"
+      },
+      "pendingQualification": {
+        "requires": "a live read-only run through the Scalens Luna runner with durable rollout evidence at exactly gpt-6-luna, high and Codex CLI 0.148.0",
+        "runnerGap": "worker::luna::MODEL still pins gpt-5.6-luna"
+      },
+      "selectionEnabled": true,
+      "status": "declared_unproven"
     },
     "codex-luna-isolated-write": {
       "agentModeId": "codex-cli-permission-profile-write",
@@ -484,6 +584,48 @@
         "requires": "clean pinned Harness artifact and exact beta overlay digest; temporary direct endpoint price parity authorized separately"
       },
       "selectionEnabled": false,
+      "status": "declared_unproven"
+    },
+    "opencode-go-deepseek-flash-review-max": {
+      "agentModeId": "opencode-cli-2.0.14-plan-readonly",
+      "capabilityProfileId": "read-only-worker",
+      "harnessId": "opencode-cli-2.0.14",
+      "modelTargetId": "opencode-go-deepseek-flash-max",
+      "observationEvidence": {
+        "effortGap": "the read-only review was observed at high; max was observed only in opencode build tasks",
+        "ledger": "docs/worker-trust-ledger.md",
+        "ledgerDate": "2026-09-22",
+        "ledgerIdentity": "deepseek-v4.1-flash / high / opencode-go",
+        "ledgerResult": "принято",
+        "ledgerTask": "Ревью D1 на чтение (R0)",
+        "result": "read-only-review-understanding-4-of-4",
+        "scope": "one Root-verified read-only review outside the Scalens runner; findings are hypotheses Root verifies; an observation, not a qualification"
+      },
+      "pendingQualification": {
+        "requires": "a live read-only run with --agent plan at exactly opencode-go/deepseek-v4.1-flash#max on OpenCode CLI 2.0.14 with durable session evidence"
+      },
+      "selectionEnabled": true,
+      "status": "declared_unproven"
+    },
+    "opencode-go-glm-flash-review-max": {
+      "agentModeId": "opencode-cli-2.0.14-plan-readonly",
+      "capabilityProfileId": "read-only-worker",
+      "harnessId": "opencode-cli-2.0.14",
+      "modelTargetId": "opencode-go-glm-flash-max",
+      "observationEvidence": {
+        "effortGap": "the read-only review was observed at high; max was observed only in opencode build tasks",
+        "ledger": "docs/worker-trust-ledger.md",
+        "ledgerDate": "2026-09-22",
+        "ledgerIdentity": "glm-5.3-flash / high / opencode-go",
+        "ledgerResult": "принято",
+        "ledgerTask": "Ревью D1 на чтение (R0)",
+        "result": "read-only-review-understanding-4-of-4",
+        "scope": "one Root-verified read-only review outside the Scalens runner; findings are hypotheses Root verifies; an observation, not a qualification"
+      },
+      "pendingQualification": {
+        "requires": "a live read-only run with --agent plan at exactly opencode-go/glm-5.3-flash#max on OpenCode CLI 2.0.14 with durable session evidence"
+      },
+      "selectionEnabled": true,
       "status": "declared_unproven"
     },
     "opencode-zen-muse-spark-free-xhigh": {

@@ -44,7 +44,8 @@ pub const RETIRED_OPUS_5_MODEL: &str = "claude-opus-5";
 pub const OPUS_SUBSTANTIVE_REASONING: &str = "high";
 /// Money, recovery and complex code.  This effort is never reduced for price.
 pub const OPUS_CONSEQUENTIAL_REASONING: &str = "xhigh";
-/// The two cheap identities.  `max` is explicit and applies only to them.
+/// The two cheap identities.  `max` is explicit and applies only to them and
+/// to the explicitly requested Flash reviewers below.
 pub const LUNA_ROUTE_ID: &str = "codex-luna-max";
 pub const LUNA_MODEL: &str = "gpt-5.6-luna";
 pub const EXACT_BETA_ROUTE_ID: &str = "dsh-flash-beta-native";
@@ -57,6 +58,46 @@ pub const CHEAP_ROUTE_IDENTITIES: [(&str, &str); 2] = [
     (LUNA_ROUTE_ID, LUNA_MODEL),
     (EXACT_BETA_ROUTE_ID, EXACT_BETA_MODEL),
 ];
+
+/// The default independent reviewer: Codex Luna, read-only, at `high`.
+pub const REVIEW_LUNA_ROUTE_ID: &str = "codex-luna-6-review-high";
+pub const REVIEW_LUNA_MODEL: &str = "gpt-6-luna";
+pub const REVIEW_LUNA_REASONING: &str = "high";
+/// The two opencode-go Flash reviewers a caller may request explicitly.
+pub const REVIEW_DEEPSEEK_ROUTE_ID: &str = "opencode-go-deepseek-flash-review-max";
+pub const REVIEW_DEEPSEEK_MODEL: &str = "deepseek-v4.1-flash";
+pub const REVIEW_GLM_ROUTE_ID: &str = "opencode-go-glm-flash-review-max";
+pub const REVIEW_GLM_MODEL: &str = "glm-5.3-flash";
+pub const REVIEW_FLASH_REASONING: &str = "max";
+
+/// Exactly the read-only reviewer identities as (route id, model, effort).
+/// Each one is bound to a read-only capability profile in the manifest, and
+/// none of them may receive a write grant.
+pub const REVIEWER_ROUTE_IDENTITIES: [(&str, &str, &str); 3] = [
+    (
+        REVIEW_LUNA_ROUTE_ID,
+        REVIEW_LUNA_MODEL,
+        REVIEW_LUNA_REASONING,
+    ),
+    (
+        REVIEW_DEEPSEEK_ROUTE_ID,
+        REVIEW_DEEPSEEK_MODEL,
+        REVIEW_FLASH_REASONING,
+    ),
+    (
+        REVIEW_GLM_ROUTE_ID,
+        REVIEW_GLM_MODEL,
+        REVIEW_FLASH_REASONING,
+    ),
+];
+
+/// The exact (model, effort) a reviewer route id is bound to, if it is one.
+pub fn reviewer_identity(route_id: &str) -> Option<(&'static str, &'static str)> {
+    REVIEWER_ROUTE_IDENTITIES
+        .iter()
+        .find(|(id, _, _)| *id == route_id)
+        .map(|(_, model, reasoning)| (*model, *reasoning))
+}
 
 /// Model families that stay readable in historical records but are refused for
 /// any new dispatch.
@@ -101,6 +142,9 @@ pub enum WorkClass {
     Mechanical,
     /// Small work whose result is objectively checkable by the caller.
     SimpleChecked,
+    /// A read-only second opinion whose findings Root verifies.  It never
+    /// writes and never selects Opus by default.
+    IndependentReview,
 }
 
 impl WorkClass {
@@ -113,6 +157,7 @@ impl WorkClass {
             Self::ComplexCode => "complex_code",
             Self::Mechanical => "mechanical",
             Self::SimpleChecked => "simple_checked",
+            Self::IndependentReview => "independent_review",
         }
     }
 
@@ -126,6 +171,7 @@ impl WorkClass {
             "complex_code" => Ok(Self::ComplexCode),
             "mechanical" => Ok(Self::Mechanical),
             "simple_checked" => Ok(Self::SimpleChecked),
+            "independent_review" => Ok(Self::IndependentReview),
             other => Err(error(format!("unsupported work class: {other}"))),
         }
     }
@@ -145,10 +191,13 @@ pub enum Executor {
     RootRust,
     /// A delegated Opus Worker.
     Opus,
-    /// The qualified read-only Codex Luna Worker.
+    /// A read-only Codex Luna Worker: the qualified cheap route or the default
+    /// independent reviewer.
     Luna,
     /// The exact DeepSeek beta Flash identity.
     ExactBetaFlash,
+    /// A read-only Flash reviewer on OpenCode through opencode-go.
+    OpencodeFlash,
 }
 
 impl Executor {
@@ -159,6 +208,7 @@ impl Executor {
             Self::Opus => "opus",
             Self::Luna => "luna",
             Self::ExactBetaFlash => "exact-beta-flash",
+            Self::OpencodeFlash => "opencode-flash",
         }
     }
 }
@@ -172,6 +222,8 @@ pub enum QualityFloor {
     Substantive,
     Mechanical,
     SimpleChecked,
+    /// Read-only findings that stay hypotheses until Root verifies them.
+    ReadOnlyReview,
 }
 
 /// A cheap candidate produced by a provider-specific admission policy.
@@ -220,14 +272,19 @@ pub struct Selection {
 /// Inputs: a work class, an optional already-explained cheap offer and whether
 /// the packet states an untested threat.  Output: one exact identity with a
 /// machine-readable reason.  Invariant: a consequential class always resolves
-/// to Opus at `xhigh`, whatever the cheap offer says.  Error mode: an offer
-/// that is not one of [`CHEAP_ROUTE_IDENTITIES`] at `max` is recorded as
-/// rejected and the qualified Luna route is used instead.
+/// to Opus at `xhigh`, whatever the cheap offer says, and an independent
+/// review always resolves to one of the read-only
+/// [`REVIEWER_ROUTE_IDENTITIES`].  Error mode: an offer that is not one of
+/// [`CHEAP_ROUTE_IDENTITIES`] at `max` (or, for a review, one of the reviewer
+/// identities) is recorded as rejected and the class default is used instead.
 pub fn select(request: &SelectionRequest) -> Selection {
     let peer_review_required = request.stated_untested_threat;
     let mut rejected = Vec::new();
     if let Some(offer) = &request.cheap_route
-        && !matches!(request.work_class, WorkClass::SimpleChecked)
+        && !matches!(
+            request.work_class,
+            WorkClass::SimpleChecked | WorkClass::IndependentReview
+        )
     {
         rejected.push(RejectedCandidate {
             route_id: offer.route_id.clone(),
@@ -281,6 +338,17 @@ pub fn select(request: &SelectionRequest) -> Selection {
                 Some(CHEAP_REASONING),
                 QualityFloor::SimpleChecked,
                 cheap.3,
+            )
+        }
+        WorkClass::IndependentReview => {
+            let reviewer = review_selection(request.cheap_route.as_ref(), &mut rejected);
+            (
+                reviewer.0,
+                Some(reviewer.1),
+                Some(reviewer.2),
+                Some(reviewer.3),
+                QualityFloor::ReadOnlyReview,
+                reviewer.4,
             )
         }
     };
@@ -342,6 +410,65 @@ fn cheap_selection(
         EXACT_BETA_ROUTE_ID,
         EXACT_BETA_MODEL,
         "exact_beta_evidence_and_qualified_harness",
+    )
+}
+
+/// Resolve the review branch: an explicitly requested Flash reviewer only when
+/// the offer matches its exact identity, the read-only Luna reviewer in every
+/// other case.  No branch here can name Opus or a writer.
+fn review_selection(
+    offer: Option<&CheapRouteOffer>,
+    rejected: &mut Vec<RejectedCandidate>,
+) -> (
+    Executor,
+    &'static str,
+    &'static str,
+    &'static str,
+    &'static str,
+) {
+    let luna = (
+        Executor::Luna,
+        REVIEW_LUNA_ROUTE_ID,
+        REVIEW_LUNA_MODEL,
+        REVIEW_LUNA_REASONING,
+        "read_only_luna_is_the_default_reviewer",
+    );
+    let Some(offer) = offer else {
+        return luna;
+    };
+    if !offer.preferred {
+        rejected.push(RejectedCandidate {
+            route_id: offer.route_id.clone(),
+            model: offer.model.clone(),
+            reason: offer.reason.clone(),
+        });
+        return luna;
+    }
+    let Some(&(route_id, model, reasoning)) =
+        REVIEWER_ROUTE_IDENTITIES
+            .iter()
+            .find(|(route_id, model, reasoning)| {
+                *route_id == offer.route_id
+                    && *model == offer.model
+                    && *reasoning == offer.reasoning
+            })
+    else {
+        rejected.push(RejectedCandidate {
+            route_id: offer.route_id.clone(),
+            model: offer.model.clone(),
+            reason: "reviewer_identity_is_not_exact".to_owned(),
+        });
+        return luna;
+    };
+    if route_id == REVIEW_LUNA_ROUTE_ID {
+        return luna;
+    }
+    (
+        Executor::OpencodeFlash,
+        route_id,
+        model,
+        reasoning,
+        "requested_exact_read_only_flash_reviewer",
     )
 }
 

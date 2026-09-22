@@ -712,6 +712,16 @@ fn command_route(args: &[String]) -> Result<i32> {
             pricing_assumption: Option<String>,
             admission: Option<worker::deepseek::AdmissionRequest>,
             harness: Option<worker::deepseek::HarnessRecord>,
+            reviewer: Option<ReviewerRequest>,
+        }
+        /// An explicit reviewer identity.  The selector checks it exactly and
+        /// records anything else as rejected.
+        #[derive(Deserialize)]
+        #[serde(deny_unknown_fields)]
+        struct ReviewerRequest {
+            route_id: String,
+            model: String,
+            reasoning: String,
         }
         let mut flags = parse_multi_flags(&args[1..])?;
         let request = take_one(&mut flags, "--request", true)?.expect("required");
@@ -735,6 +745,10 @@ fn command_route(args: &[String]) -> Result<i32> {
                 user_attestation: None,
             });
         }
+        ensure!(
+            input.reviewer.is_none() || admission.is_none(),
+            "use one explicit cheap offer"
+        );
         // Selection is current, even when its evidence was loaded from a file.
         if let Some(admission) = admission.as_mut() {
             admission.now = chrono::Utc::now();
@@ -743,9 +757,18 @@ fn command_route(args: &[String]) -> Result<i32> {
         let harness = input
             .harness
             .unwrap_or_else(worker::deepseek::current_beta_harness);
-        let offer = decision
-            .as_ref()
-            .map(|decision| worker::deepseek::cheap_route_offer(decision, &harness));
+        let offer = match input.reviewer {
+            Some(reviewer) => Some(routing::CheapRouteOffer {
+                route_id: reviewer.route_id,
+                model: reviewer.model,
+                reasoning: reviewer.reasoning,
+                preferred: true,
+                reason: "reviewer_requested_by_caller".to_owned(),
+            }),
+            None => decision
+                .as_ref()
+                .map(|decision| worker::deepseek::cheap_route_offer(decision, &harness)),
+        };
         let selection = routing::select(&routing::SelectionRequest {
             work_class: class,
             cheap_route: offer,

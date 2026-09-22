@@ -49,6 +49,7 @@ manifest `../../assets/capability-profiles.json` is the identity source of truth
 | `financial`, `recovery`, `complex_code` | Opus Worker | `claude-opus-5-5` | `xhigh` |
 | `mechanical` | deterministic Rust or Root | none | none |
 | `simple_checked` | exact beta Flash or Luna | `deepseek-v4.1-flash-expires-on-0910`, `gpt-5.6-luna` | `max` |
+| `independent_review` | read-only reviewer: Luna, or Flash on explicit request; never writes | `gpt-6-luna`; `deepseek-v4.1-flash`, `glm-5.3-flash` (opencode-go) | `high`; `max` |
 
 - The `orchestration` row is the manifest's `rootModel`; the host may run Root
   as any model listed under Authority.

@@ -111,6 +111,15 @@ pub enum BriefError {
     Contract(String),
     #[error("skill preflight: {0}")]
     Skill(String),
+    /// A packet asked a route whose capability profile is read-only for a
+    /// write grant.
+    #[error(
+        "route {route_id} uses read-only capability profile {capability_profile} and refuses writable paths"
+    )]
+    ReadOnlyRoute {
+        route_id: String,
+        capability_profile: String,
+    },
     #[error("cannot read {path}: {source}")]
     Io {
         path: PathBuf,
@@ -478,6 +487,40 @@ pub fn route_identity(manifest: &Value, route_id: &str) -> Result<RouteIdentity>
     Ok(load_route(manifest, route_id)?.identity)
 }
 
+/// Refuse a write grant on a route whose capability profile is read-only.
+///
+/// A packet requests writes through a nonempty
+/// `execution_binding.writable_paths`; any other non-empty value there is
+/// treated as a request too.  This runs before the qualification gate, so a
+/// write request on a read-only reviewer route is named as such instead of
+/// being hidden behind "not proven".
+pub fn assert_route_write_scope(manifest: &Value, route_id: &str, packet: &Value) -> Result<()> {
+    let requests_write = match packet
+        .get("execution_binding")
+        .and_then(|binding| binding.get("writable_paths"))
+    {
+        None | Some(Value::Null) => false,
+        Some(Value::Array(paths)) => !paths.is_empty(),
+        Some(_) => true,
+    };
+    if !requests_write {
+        return Ok(());
+    }
+    let route = manifest_entry(manifest, "routes", route_id)?;
+    let profile_id = entry_text(route, "capabilityProfileId", "route")?;
+    let profile = manifest_entry(manifest, "capabilityProfiles", &profile_id)?;
+    if matches!(
+        profile.get("permissions").and_then(Value::as_str),
+        Some("read-only" | "public-read-only")
+    ) {
+        return Err(BriefError::ReadOnlyRoute {
+            route_id: route_id.to_owned(),
+            capability_profile: profile_id,
+        });
+    }
+    Ok(())
+}
+
 pub fn understanding_policy(signals: &Value) -> Result<Value> {
     let map = object(signals, "understanding signals")?;
     if map.values().any(|value| !value.is_boolean()) {
@@ -785,6 +828,7 @@ pub fn compile_brief_for_role(
     task_role: Option<&str>,
 ) -> Result<Value> {
     validate_packet(packet)?;
+    assert_route_write_scope(manifest, route_id, packet)?;
     let route = load_route(manifest, route_id)?;
     let classification = packet
         .get("data_classification")

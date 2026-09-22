@@ -85,6 +85,16 @@ const PROPOSED_MANIFEST: &str = r##"{
         "isolatedWorkspaceRequired": "proven"
       }
     },
+    "opencode-cli-2.0.14": {
+      "harness": "opencode-cli",
+      "release": "2.0.14",
+      "commit": "sha256:f6cd2df4e09c05f4c6c9d4033f3ab2cbdd0069b11d036ebcfea5c96d0094a099",
+      "connector": "orch worker opencode",
+      "capabilities": {
+        "planAgentReadOnly": "proven",
+        "primaryCheckoutWrites": "unsupported"
+      }
+    },
     "dsh-beta-working-tree": {
       "harness": "deepseek-harness",
       "release": "dsh-working-tree",
@@ -138,6 +148,15 @@ const PROPOSED_MANIFEST: &str = r##"{
       "compaction": "available",
       "cacheFootprint": "provider-and-session-dependent"
     },
+    "opencode-cli-2.0.14-plan-readonly": {
+      "harnessId": "opencode-cli-2.0.14",
+      "nativePreset": "run-agent-plan",
+      "toolsMode": "native",
+      "status": "declared_unproven",
+      "trust": "read-only-review-cell",
+      "compaction": "available",
+      "cacheFootprint": "provider-and-session-dependent"
+    },
     "dsh-beta-headless-native": {
       "harnessId": "dsh-beta-working-tree",
       "nativePreset": "standard-equivalent",
@@ -166,6 +185,30 @@ const PROPOSED_MANIFEST: &str = r##"{
       "usageEvidence": "durable-rollout",
       "cacheEvidence": "cachedInputTokens",
       "billingClass": "chatgpt-auth-no-usage-credits"
+    },
+    "openai-luna-6-high": {
+      "provider": "openai",
+      "model": "gpt-6-luna",
+      "reasoning": "high",
+      "usageEvidence": "durable-rollout",
+      "cacheEvidence": "cachedInputTokens",
+      "billingClass": "chatgpt-auth-no-usage-credits"
+    },
+    "opencode-go-deepseek-flash-max": {
+      "provider": "opencode-go",
+      "model": "deepseek-v4.1-flash",
+      "reasoning": "max",
+      "usageEvidence": "durable-session",
+      "cacheEvidence": "provider-dependent",
+      "billingClass": "opencode-go-subscription"
+    },
+    "opencode-go-glm-flash-max": {
+      "provider": "opencode-go",
+      "model": "glm-5.3-flash",
+      "reasoning": "max",
+      "usageEvidence": "durable-session",
+      "cacheEvidence": "provider-dependent",
+      "billingClass": "opencode-go-subscription"
     },
     "deepseek-beta-flash-max": {
       "provider": "deepseek-official",
@@ -332,6 +375,45 @@ const PROPOSED_MANIFEST: &str = r##"{
         "catalogMaximumVariant": "xhigh",
         "catalogInputOutputCacheReadCost": 0,
         "result": "public-readonly-sequential-skills-pass"
+      }
+    },
+    "codex-luna-6-review-high": {
+      "harnessId": "codex-cli-0.148.0",
+      "agentModeId": "codex-cli-readonly",
+      "modelTargetId": "openai-luna-6-high",
+      "capabilityProfileId": "read-only-worker",
+      "status": "declared_unproven",
+      "selectionEnabled": true,
+      "observationEvidence": {
+        "ledger": "docs/worker-trust-ledger.md",
+        "ledgerIdentity": "gpt-6-luna / high / codex exec",
+        "scope": "observation, not a qualification"
+      }
+    },
+    "opencode-go-deepseek-flash-review-max": {
+      "harnessId": "opencode-cli-2.0.14",
+      "agentModeId": "opencode-cli-2.0.14-plan-readonly",
+      "modelTargetId": "opencode-go-deepseek-flash-max",
+      "capabilityProfileId": "read-only-worker",
+      "status": "declared_unproven",
+      "selectionEnabled": true,
+      "observationEvidence": {
+        "ledger": "docs/worker-trust-ledger.md",
+        "ledgerIdentity": "deepseek-v4.1-flash / high / opencode-go",
+        "scope": "observation, not a qualification"
+      }
+    },
+    "opencode-go-glm-flash-review-max": {
+      "harnessId": "opencode-cli-2.0.14",
+      "agentModeId": "opencode-cli-2.0.14-plan-readonly",
+      "modelTargetId": "opencode-go-glm-flash-max",
+      "capabilityProfileId": "read-only-worker",
+      "status": "declared_unproven",
+      "selectionEnabled": true,
+      "observationEvidence": {
+        "ledger": "docs/worker-trust-ledger.md",
+        "ledgerIdentity": "glm-5.3-flash / high / opencode-go",
+        "scope": "observation, not a qualification"
       }
     },
     "claude-code-opus-high": {

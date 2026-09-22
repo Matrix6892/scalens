@@ -60,7 +60,7 @@ fn request(project: &str, task_family: &str) -> Value {
         "harness": "claude-code",
         "profile": "scalens-worker",
         "reasoning": "high",
-        "harness_release": "2.1.266",
+        "harness_release": "2.1.280",
         "agent_mode": "claude-subscription-isolated",
         "brief_version": "orch-brief-v2",
         "understanding_policy": "required",
@@ -925,6 +925,26 @@ fn projects_and_harness_releases_never_share_lessons() {
             .len(),
         0
     );
+}
+
+/// The manifest moved the Opus routes to Claude Code 2.1.280, but evidence
+/// recorded on 2.1.266 stays readable and keeps its own lesson scope.
+#[test]
+fn historical_claude_code_2_1_266_observations_stay_readable() {
+    let temporary = temporary();
+    let cycle = LearningCycle::new(temporary.path().join("state"));
+    seed(&cycle, "project-a", 1);
+    let mut historical = observation(3, "project-a");
+    historical["harness_release"] = json!("2.1.266");
+    cycle
+        .record(&historical)
+        .expect("a 2.1.266 observation still records");
+    let mut historical_request = request("project-a", "flow-family");
+    historical_request["harness_release"] = json!("2.1.266");
+    let receipt = cycle
+        .select(&historical_request, Some(NOW))
+        .expect("a 2.1.266 selection request still parses");
+    assert_eq!(receipt["selected"].as_array().unwrap().len(), 0);
 }
 
 #[test]
