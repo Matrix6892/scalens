@@ -123,6 +123,21 @@ impl LearningCycle {
         map.insert("record".to_owned(), event);
         Ok(receipt)
     }
+
+    /// The rows that already cite bridge job `job_id` as their machine record,
+    /// in experience-ID order. Read only: nothing is created or written.
+    pub fn bridge_job_rows(&self, job_id: &str) -> Result<Vec<String>> {
+        let source_ref = format!("{SOURCE_PREFIX}bridge-job:{job_id}");
+        Ok(load_all(&self.root)?
+            .iter()
+            .filter(|row| {
+                row["evidence_refs"]
+                    .as_array()
+                    .is_some_and(|refs| refs.iter().any(|item| item.as_str() == Some(&source_ref)))
+            })
+            .filter_map(|row| row["experience_id"].as_str().map(str::to_owned))
+            .collect())
+    }
 }
 
 // --------------------------------------------------------------- judgment ---

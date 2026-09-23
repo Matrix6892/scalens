@@ -570,6 +570,95 @@ CARGO_PROFILE_DEV_DEBUG=0 CARGO_PROFILE_TEST_DEBUG=0 CARGO_INCREMENTAL=0 \
   --test cell_release_recovery --test opus_prepared_phase
 ```
 
+## One command sequence: `scalens cycle`
+
+`scalens cycle` runs one prepared (R2) Opus delegation as one durable command
+sequence, so Root does not assemble file paths, session IDs or JSON-RPC calls by
+hand. It calls the same functions as `route select`, `learning prepare`, `brief
+lint --kind bridge-job`, `start_claude_job`, `get_claude_job`, `learning
+accept-understanding` and `learning capture --job`, and repeats none of their
+validation. The prepared-delegation, receipt, settlement, billing, quota,
+harness identity and worktree contracts are unchanged; the cycle composes them.
+
+```
+scalens cycle start --packet FILE --selection-request FILE --skills-root DIR \
+  --work-class CLASS [--skill NAME]... [--manifest FILE] [--signals FILE] \
+  [--lint-rules FILE] [--cwd DIR] [--cycle-dir DIR]
+scalens cycle status CYCLE [--json]
+scalens cycle accept CYCLE [--prior-conflicts N]
+scalens cycle reject CYCLE --reason TEXT
+scalens cycle resume CYCLE
+scalens cycle finish CYCLE --verdict accepted|revised|failed|abandoned --cause C \
+  --task-family F [--lesson TEXT]... [--hidden-oracle passed|failed|none] \
+  [--root-minutes N] [--commit SHA]
+```
+
+`CYCLE` is the cycle ID, which resolves under `<bridge state>/cycles/`, or the
+cycle directory. `--bridge-state DIR` selects another bridge state, and
+`--state-root DIR` on `start` another learning state. The selection request names
+the prepared route as `runtime_host_route_id`. `--work-class` must select an Opus
+Worker at that route's effort. `--cwd` is the source checkout and defaults to the
+current directory.
+
+The cycle directory is mode 0700 and its files 0600. It holds `cycle.json`,
+`prepared.json`, `brief.md`, `lint.json`, `understanding-receipt.json`,
+`sealed.json` and `capture.json`, or `preparation-blocked.json` instead.
+`cycle.json` (`scalens.cycle.v1`) binds each file by SHA-256. It also records:
+
+- the packet digest and the route;
+- the job IDs and the session;
+- the state and every transition with its UTC time.
+
+A file that no longer matches its digest is refused, never adopted.
+
+| Event | From | To |
+| --- | --- | --- |
+| Route, preparation and lint pass (`start`) | none | `prepared` |
+| Route mismatch, `PreparationBlocked` or lint findings (`start`) | none | `blocked`, typed reason, final |
+| Understanding dispatched (`start`, `resume`) | `prepared` | `understanding_running` |
+| Job completed and one receipt extracted (`status`) | `understanding_running` | `understanding_ready` |
+| Job failed or interrupted, or no single receipt (`status`) | `understanding_running` | `understanding_failed`, job error code |
+| Root accepts (`accept`) | `understanding_ready` | `sealed` |
+| Root rejects (`reject`) | `understanding_ready` | `abandoned` |
+| Execution dispatched in the same session (`accept`, `resume`) | `sealed` | `execution_running` |
+| Job completed (`status`) | `execution_running` | `execution_ready` |
+| Job failed or interrupted (`status`) | `execution_running` | `execution_failed`, job error code |
+| Root's judgment captured (`finish`) | `execution_ready`, `execution_failed`, `understanding_failed`, `abandoned` | `captured`, final |
+
+Any other transition is refused with exit 2 and the current state; nothing
+changes. `start` exits 0 once the understanding turn is dispatched, 1 on lint
+findings, and 3 on `PreparationBlocked` or a route mismatch. Neither blocked case
+dispatches anything. The other commands exit 0, or 2 on a refusal or an error.
+
+- **No auto-accept.** `accept` is the only way into `sealed`. It is Root's
+  judgment after comparing the receipt with the answers frozen before dispatch.
+  `status` reports whether the receipt validates against the packet; that report
+  is not acceptance.
+- **Recovery without a provider call.** `status` reads only job records, so it is
+  safe to repeat after a lost session, a crash or a laptop that slept. It writes
+  only when a job moved. Every write is a temporary file plus an atomic rename
+  under the per-cycle lock. After a crash the previous valid record remains, and
+  `status` names the next command. If the bridge refuses a dispatch, the cycle
+  stays `prepared` or `sealed` with `last_error`. `resume` repeats that dispatch
+  under the same request key, `scalens-cycle:<id>:<phase>`, so the bridge returns
+  the job it already has and never dispatches twice.
+- **One judgment per job.** `finish` captures the execution job, or the
+  understanding job when nothing executed. If a crash hit after the capture, the
+  job already has exactly one row, and `finish` adopts that row instead of
+  recording a second. A second `finish` is refused. To correct a row, use
+  `learning capture --job ID --prior ID`.
+- **Root keeps the effects.** The cycle prints the retained worktree. It never
+  merges, commits, pushes or removes it, and never changes the route, model or
+  effort after `start`.
+
+Its public regressions:
+
+```
+cd apps/session-command-center-preview
+cargo test --offline --locked --test scalens_cycle
+cargo test --offline --locked --lib cycle::tests
+```
+
 ## Durable failure backlog
 
 Failed jobs are recorded durably and stay recorded. The backlog is the view of

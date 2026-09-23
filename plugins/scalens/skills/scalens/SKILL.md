@@ -200,13 +200,23 @@ See [learning after every result](references/learning-and-recovery.md#learning-a
    preference persists across suitable future delegations, while unrelated prose
    or research binds only its own skills. Ponytail never authorizes dropping
    scope, a failure check or a deny rule. Done when bytes and order are frozen.
-5. **Prepare the delegation.** Run `scalens learning prepare` with the packet,
+5. **Prepare the delegation.** For prepared Opus the default is `scalens cycle
+   start --packet FILE --selection-request FILE --skills-root DIR --work-class
+   CLASS [--skill NAME]...`. It runs `route select`, `learning prepare` and
+   `brief lint --kind bridge-job` on the compiled Brief, records the cycle
+   (`cycle.json`) and dispatches the understanding turn. It exits 1 on lint
+   findings and 3 on `PreparationBlocked` or a route mismatch, and in both cases
+   dispatches nothing. Underneath, `scalens learning prepare` takes the packet,
    namespaces, exact route, manifest, staged skills root and the selection
    request's `task_role`. It selects every applicable active lesson, compiles
    the Brief and binds the preparation controls for that role. Over budget it
    emits `PreparationBlocked` with exit code 3 and creates no Brief. Done when
    the `PreparedDelegation` digest validates, or the typed block returns to Root.
-6. **Take the Opus understanding turn.** Dispatch the `understanding` phase with
+6. **Take the Opus understanding turn.** `scalens cycle status CYCLE` reads the
+   job record with no provider call. It extracts the receipt to
+   `understanding-receipt.json` and prints the one next Root command. Compare
+   the receipt with the answers you froze before dispatch. Underneath, the cycle
+   dispatches the `understanding` phase with
    `claude_workflow: "none"` and `fanout: "none"`. A prepared call runs in
    `isolated-worktree` mode. Understanding has no Bash/Edit/Write tools. Execution
    with empty `writable_paths` also returns only a response. Prepared source
@@ -221,11 +231,15 @@ See [learning after every result](references/learning-and-recovery.md#learning-a
    commands and tests. Retain `workplace_readiness.evidence_path`; readiness
    proves declared mechanical checks, never understanding or acceptance. See
    [workplace binding](references/learning-and-recovery.md#bound-workplace).
-7. **Seal and execute Opus in the same envelope.** Run
+7. **Seal and execute Opus in the same envelope.** `scalens cycle accept CYCLE
+   [--prior-conflicts N]` is Root's explicit judgment on the stored receipt, and
+   there is no auto-accept. It seals the receipt and dispatches the execution in
+   the same session. `scalens cycle reject CYCLE --reason TEXT` abandons the
+   cycle instead. A changed `prepared.json` is refused. Underneath, the cycle runs
    `scalens learning accept-understanding --prepared FILE --receipt FILE
-   [--prior-conflicts N]`; it validates the receipt, preserves the envelope and
-   prints the sealed `PreparedDelegation`. Then call `start_claude_job` through
-   the `scalens` MCP with that object, the same session, `phase:
+   [--prior-conflicts N]`, which validates the receipt, preserves the envelope and
+   prints the sealed `PreparedDelegation`. The cycle then calls `start_claude_job`
+   with that object, the same session, `phase:
    "execution"` and `task` equal to the exact packet ID or compiled Brief.
    Replacing an accepted receipt is refused, replaying the same acceptance is
    idempotent. Done when the bounded artifact and durable session evidence
@@ -247,7 +261,16 @@ See [learning after every result](references/learning-and-recovery.md#learning-a
    checks the frozen compiler skill assignment. The standalone legacy receipt
    validator still requires Ponytail+Worker; it is not the prose-only settlement
    path. Historical observations and sealed skill requirements stay unchanged.
+   Close the cycle with `scalens cycle finish CYCLE --verdict
+   accepted|revised|failed|abandoned --cause C --task-family F`. It captures the
+   execution job, or the understanding job when nothing executed. A second
+   `finish` is refused. The cycle never merges, commits, pushes or removes the
+   printed worktree.
 
+`scalens cycle` never changes the route, model or effort bound at `start`.
+After a crash or sleep, `cycle status` names the next command, and `cycle
+resume` repeats a pending dispatch under the same request key
+([cycle](references/learning-and-recovery.md#one-command-sequence-scalens-cycle)).
 Steps 6–7 describe prepared Opus. For selected Luna/Flash work use its qualified
 adapter with the same assigned packet, skills and Root checks ([routes](references/route-policy.md)).
 

@@ -1,0 +1,1264 @@
+//! `scalens cycle`: one prepared Opus delegation as one durable command
+//! sequence.
+//!
+//! Every case runs the real library against a real small Git checkout, a
+//! temporary bridge state and a temporary learning state. Nothing reaches a
+//! model: the detached launcher of a job re-executes this test binary, which
+//! refuses the `opus job-run` arguments and exits, so every dispatched job
+//! stays queued until a case drives it through the real execution application
+//! with a controlled provider. The provider's call count shows whether
+//! anything reached the model. The CLI cases cover only paths that dispatch
+//! nothing.
+
+use std::cell::Cell;
+use std::ffi::OsString;
+use std::fs;
+use std::os::unix::fs::PermissionsExt;
+use std::path::{Path, PathBuf};
+use std::process::{Command, Output};
+use std::rc::Rc;
+
+#[path = "fixtures/fake_harness.rs"]
+mod fake_harness;
+
+use fake_harness::{ClaudeExtras, NativeCli, claude_responses, claude_version};
+use serde_json::{Map, Value, json};
+use session_command_center_preview::brief::{self, lint};
+use session_command_center_preview::cycle::{
+    self, BlockKind, CycleError, FinishRequest, Phase, StartRequest, State,
+};
+use session_command_center_preview::harness::Seal;
+use session_command_center_preview::learning::{CaptureSource, Judgment, LearningCycle};
+use session_command_center_preview::opus::claude::{
+    AuthStatus, ClaudePreflight, ClaudeRequest, ClaudeResponse, ExtraUsage,
+    SubscriptionUsageSnapshot, UsageWindow,
+};
+use session_command_center_preview::opus::error::BridgeError;
+use session_command_center_preview::opus::execution::{ExecutionProvider, ExecutionService};
+use session_command_center_preview::opus::jobs;
+use session_command_center_preview::opus::profile::ProfileStore;
+use session_command_center_preview::opus::worktree::capture_git_source_epoch;
+use session_command_center_preview::storage::{
+    CacheBudget, DEFAULT_DISK_RESERVE_BYTES, DEFAULT_JOB_HEADROOM_BYTES, plan,
+};
+use sha2::{Digest, Sha256};
+use tempfile::TempDir;
+use uuid::Uuid;
+
+const ROUTE: &str = "claude-code-opus-5-xhigh";
+const PACKET_ID: &str = "scalens-cycle-fixture";
+const TASK_FAMILY: &str = "prepared-opus-dispatch";
+const SKILL_NAMES: [&str; 2] = ["ponytail", "orch-worker"];
+const WRITABLE_PATH: &str = "src/edited.rs";
+/// The Claude Code release the fixture route is prepared on.
+const HARNESS_RELEASE: &str = "2.1.220";
+/// The bytes of the fixture harness whose digest the preparation seals.
+const HARNESS_BYTES: &[u8] = b"sealed fixture Claude Code 2.1.220";
+/// The sentence the shipped `bridge-job-write-scope` rule requires.
+const WRITE_SCOPE: &str = "Write only inside your worktree and the per-call $TMPDIR.";
+const EXECUTION_TEXT: &str = "Edited src/edited.rs for Root's review.";
+
+// ---------------------------------------------------------------- provider --
+
+enum Reply {
+    Text(String),
+    Fail,
+}
+
+/// A provider that answers one call with a fixed reply and counts its calls.
+struct Controlled {
+    calls: Rc<Cell<u32>>,
+    reply: Reply,
+}
+
+fn usage() -> SubscriptionUsageSnapshot {
+    let window = UsageWindow {
+        utilization: 12.5,
+        resets_at: None,
+    };
+    SubscriptionUsageSnapshot {
+        checked_at: "2026-09-23T10:00:00Z".into(),
+        source: "controlled-test-provider".into(),
+        billing_mode: "claude.ai_subscription".into(),
+        subscription_type: "max".into(),
+        subscription_confirmed: true,
+        five_hour: window.clone(),
+        seven_day: window,
+        seven_day_opus: None,
+        seven_day_models: Default::default(),
+        extra_usage: ExtraUsage {
+            enabled: false,
+            utilization: None,
+            monthly_limit: None,
+            used_credits: None,
+        },
+        maximum_relevant_utilization: 12.5,
+    }
+}
+
+impl ExecutionProvider for Controlled {
+    fn preflight(&mut self) -> Result<ClaudePreflight, BridgeError> {
+        Ok(ClaudePreflight {
+            ok: true,
+            claude_path: "/controlled/claude".into(),
+            claude_version: claude_version(HARNESS_RELEASE),
+            auth: AuthStatus {
+                logged_in: true,
+                auth_method: "claude.ai".into(),
+                api_provider: "firstParty".into(),
+                subscription_type: "max".into(),
+            },
+            required_model: "claude-opus-5-5".into(),
+            billing_mode: "claude.ai_subscription".into(),
+            subscription_usage: usage(),
+            // A controlled adapter observes nothing; its attested version is
+            // compared with the sealed release.
+            harness: None,
+        })
+    }
+
+    fn call(
+        &mut self,
+        request: &ClaudeRequest,
+        preflight: &ClaudePreflight,
+    ) -> Result<ClaudeResponse, BridgeError> {
+        self.calls.set(self.calls.get() + 1);
+        let text = match &self.reply {
+            Reply::Text(text) => text.clone(),
+            Reply::Fail => {
+                return Err(BridgeError::new(
+                    "claude_call_failed",
+                    "The controlled model call failed.",
+                    "Inspect the fixture.",
+                ));
+            }
+        };
+        Ok(ClaudeResponse {
+            result: text,
+            session_id: request.session_id.clone(),
+            actual_models: vec![request.model.clone()],
+            model_usage: Map::new(),
+            duration_ms: Some(1200.0),
+            duration_api_ms: Some(900.0),
+            total_cost_usd_estimate: Some(0.12),
+            usage: json!({"input_tokens": 41, "output_tokens": 19})
+                .as_object()
+                .expect("usage object")
+                .clone(),
+            subscription_usage: preflight.subscription_usage.clone(),
+            subagent_count: 0,
+            max_concurrent_subagents: 0,
+            permission_denial_count: 0,
+        })
+    }
+}
+
+/// Run one queued job through the real application with the controlled
+/// provider, as its detached worker would.
+fn drive(bridge: &Path, job_id: &str, reply: Reply, calls: &Rc<Cell<u32>>) {
+    let invocation = Uuid::parse_str(job_id).expect("job UUID");
+    jobs::run_with_executor(bridge, job_id, |arguments: &Map<String, Value>| {
+        let store = ProfileStore::new(bridge);
+        store.initialize()?;
+        let provider = Controlled {
+            calls: calls.clone(),
+            reply,
+        };
+        ExecutionService::with_provider(store, provider)
+            .execute_with_invocation(arguments, invocation)
+    })
+    .expect("the job outcome is recorded");
+}
+
+// ---------------------------------------------------------------- fixtures --
+
+fn git(repo: &Path, args: &[&str]) {
+    let output = Command::new("git")
+        .arg("-C")
+        .arg(repo)
+        .args([
+            "-c",
+            "user.name=Cycle test",
+            "-c",
+            "user.email=cycle@invalid",
+        ])
+        .args(args)
+        .env("GIT_CONFIG_GLOBAL", "/dev/null")
+        .env("GIT_CONFIG_NOSYSTEM", "1")
+        .output()
+        .expect("git is installed");
+    assert!(
+        output.status.success(),
+        "git {args:?} failed: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+}
+
+fn write(path: &Path, bytes: &[u8]) {
+    fs::create_dir_all(path.parent().expect("parent")).expect("parent directory");
+    fs::write(path, bytes).expect("fixture file");
+}
+
+fn write_json(path: &Path, value: &Value) {
+    write(path, &serde_json::to_vec_pretty(value).expect("JSON"));
+}
+
+fn skill_bytes(name: &str) -> String {
+    format!("# {name}\n\nfixture contract\n")
+}
+
+fn skill_path(name: &str) -> String {
+    format!(".claude/skills/{name}/SKILL.md")
+}
+
+fn manifest() -> Value {
+    json!({
+        "schemaVersion": 2,
+        "agentModes": {
+            "claude-code-worktree": {
+                "harnessFamily": "claude-code",
+                "nativePreset": "stream-json-isolated-worktree",
+                "status": "proven",
+            },
+        },
+        "modelTargets": {
+            "anthropic-claude-opus-5-xhigh": {
+                "provider": "anthropic",
+                "model": "claude-opus-5-5",
+                "reasoning": "xhigh",
+            },
+        },
+        "capabilityProfiles": {
+            "opus-bridge-worker": {
+                "requiredSkills": ["ponytail", "orch-worker"],
+                "inputPolicy": "standard",
+            },
+        },
+        "routes": {
+            ROUTE: {
+                "harnessFamily": "claude-code",
+                "agentModeId": "claude-code-worktree",
+                "modelTargetId": "anthropic-claude-opus-5-xhigh",
+                "capabilityProfileId": "opus-bridge-worker",
+                "status": "proven",
+                "selectionEnabled": true,
+            },
+        },
+    })
+}
+
+/// The Claude Code release and digest observed when the delegation is
+/// prepared. The controlled provider attests the same release.
+fn observed() -> Seal {
+    Seal {
+        family: "claude-code".to_owned(),
+        release: HARNESS_RELEASE.to_owned(),
+        sha256: hex::encode(Sha256::digest(HARNESS_BYTES)),
+    }
+}
+
+fn packet(source_epoch: &str, constraints: &[&str]) -> Value {
+    json!({
+        "schema_version": 1,
+        "packet_id": PACKET_ID,
+        "task_family": TASK_FAMILY,
+        "outcome": "Edit one bounded file for Root's review.",
+        "deliverables": ["One edited file"],
+        "non_goals": ["No manifest changes"],
+        "constraints": constraints,
+        "acceptance_oracles": ["Root's private gate passes on the worktree"],
+        "context_plan": {
+            "must_know": ["cycle seam"],
+            "may_discover": ["directly referenced helpers"],
+            "excluded": ["credentials"],
+            "relevant_failures": ["hand-assembled dispatch"],
+        },
+        "authority": {
+            "acceptance_owner": "Root",
+            "worker_may_decide": ["local implementation details"],
+        },
+        "stop_conditions": ["Missing binding fails closed"],
+        "execution_binding": {
+            "source_epoch": source_epoch,
+            "skills": SKILL_NAMES
+                .iter()
+                .map(|name| json!({
+                    "relative_path": skill_path(name),
+                    "sha256": brief::sha256_bytes(skill_bytes(name).as_bytes()),
+                }))
+                .collect::<Vec<_>>(),
+            "writable_paths": [WRITABLE_PATH],
+        },
+    })
+}
+
+fn selection_request() -> Value {
+    json!({
+        "schema_version": 1,
+        "deployment_namespace": "fixture-deployment",
+        "owner_namespace": "fixture-owner",
+        "project_namespace": "project-cycle",
+        "policy_namespace": "fixture-policy-v1",
+        "task_family": TASK_FAMILY,
+        "provider": "anthropic",
+        "model": "claude-opus-5-5",
+        "harness": "claude-code",
+        "profile": "opus-bridge-worker",
+        "reasoning": "xhigh",
+        "harness_release": "2.1.220",
+        "agent_mode": "claude-code-worktree",
+        "brief_version": brief::BRIEF_VERSION,
+        "understanding_policy": "required",
+        "toolchain_epoch": "fixture-epoch-1",
+        "task_role": "implementation",
+        "runtime_host_route_id": ROUTE,
+    })
+}
+
+/// One ledger observation of the fixture route. `index` varies the digests.
+fn observation(index: u8, outcome: &str) -> Value {
+    let request = selection_request();
+    let digest = |offset: u64| format!("{:064x}", u64::from(index) + offset);
+    json!({
+        "schema_version": 2,
+        "ts": format!("2026-09-08T10:0{index}:00Z"),
+        "deployment_namespace": request["deployment_namespace"],
+        "owner_namespace": request["owner_namespace"],
+        "project_namespace": request["project_namespace"],
+        "policy_namespace": request["policy_namespace"],
+        "task_family": request["task_family"],
+        "provider": request["provider"],
+        "model": request["model"],
+        "harness": request["harness"],
+        "profile": request["profile"],
+        "reasoning": request["reasoning"],
+        "harness_release": request["harness_release"],
+        "agent_mode": request["agent_mode"],
+        "brief_version": request["brief_version"],
+        "understanding_policy": request["understanding_policy"],
+        "toolchain_epoch": request["toolchain_epoch"],
+        "context_digest": digest(100),
+        "skill_digest": digest(200),
+        "attempt_receipt_digest": digest(300),
+        "understanding": {
+            "initial_status": "aligned",
+            "sol_verdict": "accept",
+            "rebrief_count": 0,
+            "mismatch_categories": [],
+            "repair_kind": "none",
+            "initial_receipt_digest": digest(1),
+            "final_receipt_digest": digest(11),
+            "packet_digest": digest(21),
+            "task_role": request["task_role"],
+            "logical_parent_packet_id": format!("fixture-parent-{index}"),
+            "runtime_host_route_id": request["runtime_host_route_id"],
+        },
+        "outcome": outcome,
+        "gate_covered": false,
+        "critic_covered": false,
+        "critic_findings_accepted": 0,
+        "critic_findings_rejected": 0,
+        "escaped_defects": 0,
+    })
+}
+
+/// Activate `count` lessons in the fixture scope. More than three block
+/// preparation as `lesson_capacity_conflict`.
+fn seed_lessons(learning: &Path, count: usize) {
+    let cycle = LearningCycle::new(learning);
+    let events = [observation(1, "rejected"), observation(2, "rejected")];
+    let digests = events
+        .iter()
+        .map(|event| {
+            cycle.record(event).expect("record evidence")["record_digest"]
+                .as_str()
+                .expect("record digest")
+                .to_owned()
+        })
+        .collect::<Vec<_>>();
+    let event = &events[0];
+    for index in 0..count {
+        cycle
+            .activate(
+                &json!({
+                    "schema_version": 1,
+                    "lesson_id": format!("cycle-capacity-lesson-{}", index + 1),
+                    "lesson": {
+                        "version": format!("v{}", index + 1),
+                        "cause": "Selected lesson prose was not bound to its attempt.",
+                        "falsifier": "Two comparable attempts preserve the selection digest.",
+                        "holdout": "Bind the selected lesson receipt into the attempt.",
+                        "expiry": "Review after two comparable attempts.",
+                        "rollback": "Remove the lesson if binding adds more cost than value.",
+                    },
+                    "scope": {
+                        "deployment_namespace": event["deployment_namespace"],
+                        "owner_namespace": event["owner_namespace"],
+                        "project_namespace": event["project_namespace"],
+                        "policy_namespace": event["policy_namespace"],
+                        "provider": event["provider"],
+                        "model": event["model"],
+                        "harness": event["harness"],
+                        "reasoning": event["reasoning"],
+                        "harness_release": event["harness_release"],
+                        "agent_mode": event["agent_mode"],
+                        "brief_version": event["brief_version"],
+                        "understanding_policy": event["understanding_policy"],
+                    },
+                    "evidence_record_digests": digests,
+                    "expires_at": "2099-01-01T00:00:00Z",
+                    "decision_reason": "Root accepted two comparable fixture observations.",
+                    "activated_by": "sol",
+                }),
+                None,
+            )
+            .expect("activate lesson");
+    }
+}
+
+fn receipt() -> Value {
+    json!({
+        "status": "aligned",
+        "restated_outcome": "Edit one bounded file and hand the worktree to Root.",
+        "deliverables": ["One edited file"],
+        "non_goals": ["No manifest changes"],
+        "constraints": ["Write only inside the worktree and the per-call scratch"],
+        "assumptions": [],
+        "conflicts": [],
+        "verification_plan": ["deliverables[0] -> acceptance_oracles[0]: Root runs the private gate on the retained worktree"],
+        "first_action": "Read src/edited.rs",
+    })
+}
+
+/// An understanding turn as a model writes it: prose around one fenced
+/// receipt.
+fn understanding_text() -> String {
+    format!(
+        "I read the packet and the bound skills.\n\n```json\n{}\n```\n\nWaiting for Root.",
+        serde_json::to_string_pretty(&receipt()).expect("receipt JSON")
+    )
+}
+
+fn rules_path() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("../../plugins/scalens/assets/brief-lint-rules.json")
+}
+
+/// The shipped rules: `bridge-job-write-scope` requires [`WRITE_SCOPE`].
+fn rules() -> lint::Rules {
+    lint::Rules::parse(&fs::read(rules_path()).expect("shipped rules")).expect("rules")
+}
+
+fn assert_default_reserve_free(state: &Path) {
+    let survey = plan(state, None, CacheBudget::default()).expect("plan");
+    let free = survey.free_disk_bytes.expect("free disk");
+    assert!(
+        free >= DEFAULT_DISK_RESERVE_BYTES + DEFAULT_JOB_HEADROOM_BYTES,
+        "a dispatching cycle needs the default reserve free on the test volume, observed {free} bytes"
+    );
+}
+
+/// One checkout, one bridge state, one learning state and the input files of
+/// a cycle, all under one temporary root.
+struct Fixture {
+    _root: TempDir,
+    root: PathBuf,
+    source: PathBuf,
+    bridge: PathBuf,
+    learning: PathBuf,
+}
+
+impl Fixture {
+    fn new(constraints: &[&str]) -> Self {
+        let temporary = tempfile::tempdir().expect("tempdir");
+        // State paths refuse symlinks; the macOS temporary root is one.
+        let root = fs::canonicalize(temporary.path()).expect("canonical tempdir");
+        let source = root.join("source");
+        fs::create_dir_all(&source).expect("source directory");
+        git(&source, &["init", "-q", "--template="]);
+        write(&source.join("tracked.txt"), b"committed\n");
+        write(&source.join(WRITABLE_PATH), b"// before\n");
+        for name in SKILL_NAMES {
+            write(&source.join(skill_path(name)), skill_bytes(name).as_bytes());
+            write(
+                &root.join("staged-skills").join(name).join("SKILL.md"),
+                skill_bytes(name).as_bytes(),
+            );
+        }
+        git(&source, &["add", "-A"]);
+        git(&source, &["commit", "-q", "-m", "baseline"]);
+        let epoch = capture_git_source_epoch(&source).expect("source epoch");
+
+        let bridge = root.join("bridge");
+        fs::create_dir_all(&bridge).expect("bridge state");
+        fs::set_permissions(&bridge, fs::Permissions::from_mode(0o700)).expect("restrict");
+        let learning = root.join("learning");
+        LearningCycle::new(&learning)
+            .record(&observation(0, "accepted_first_pass"))
+            .expect("seed ledger");
+
+        write_json(&root.join("packet.json"), &packet(&epoch, constraints));
+        write_json(&root.join("selection.json"), &selection_request());
+        write_json(&root.join("manifest.json"), &manifest());
+        Self {
+            _root: temporary,
+            root,
+            source,
+            bridge,
+            learning,
+        }
+    }
+
+    /// A fixture whose compiled Brief passes the shipped lint rules.
+    fn clean() -> Self {
+        Self::new(&["Rust only", WRITE_SCOPE])
+    }
+
+    fn request(&self) -> StartRequest {
+        StartRequest {
+            packet: self.root.join("packet.json"),
+            selection_request: self.root.join("selection.json"),
+            manifest: self.root.join("manifest.json"),
+            skills_root: self.root.join("staged-skills"),
+            skills: SKILL_NAMES.iter().map(|name| (*name).to_owned()).collect(),
+            signals: None,
+            work_class: "complex_code".to_owned(),
+            source_cwd: self.source.clone(),
+            cycle_dir: None,
+            bridge_state: self.bridge.clone(),
+            learning_state: self.learning.clone(),
+            observed_harness: observed(),
+        }
+    }
+
+    /// The CLI observes the harness it seals; a compiled fake Claude Code
+    /// at the prepared release answers the read-only probes.
+    fn start_args(&self, cycle_dir: &Path) -> Vec<OsString> {
+        let fake = NativeCli::build(
+            &self.root.join("fake-harness"),
+            "claude",
+            &claude_version(HARNESS_RELEASE),
+            &claude_responses(&[], ClaudeExtras::default()),
+        );
+        let mut args: Vec<OsString> = vec!["cycle".into(), "start".into()];
+        let pairs: [(&str, &Path); 12] = [
+            ("--packet", &self.root.join("packet.json")),
+            ("--selection-request", &self.root.join("selection.json")),
+            ("--manifest", &self.root.join("manifest.json")),
+            ("--skills-root", &self.root.join("staged-skills")),
+            ("--lint-rules", &rules_path()),
+            ("--cwd", &self.source),
+            ("--cycle-dir", cycle_dir),
+            ("--bridge-state", &self.bridge),
+            ("--state-root", &self.learning),
+            ("--work-class", Path::new("complex_code")),
+            ("--harness-bin", &fake.path),
+            ("--harness-state", &self.root.join("harness-state")),
+        ];
+        for (flag, value) in pairs {
+            args.push(flag.into());
+            args.push(value.as_os_str().to_owned());
+        }
+        for name in SKILL_NAMES {
+            args.push("--skill".into());
+            args.push(name.into());
+        }
+        args
+    }
+}
+
+/// The `scalens` binary. A real provider launch would fail at once.
+fn scalens(args: &[OsString]) -> Output {
+    Command::new(env!("CARGO_BIN_EXE_scalens"))
+        .args(args)
+        .env("OPUS_BRIDGE_CLAUDE_PATH", "/usr/bin/false")
+        .output()
+        .expect("scalens runs")
+}
+
+/// Every durable job the bridge state holds.
+fn job_ids(bridge: &Path) -> Vec<String> {
+    let Ok(entries) = fs::read_dir(bridge.join("jobs")) else {
+        return Vec::new();
+    };
+    let mut ids = entries
+        .filter_map(|entry| {
+            let name = entry
+                .expect("entry")
+                .file_name()
+                .to_string_lossy()
+                .into_owned();
+            let stem = name.strip_suffix(".json")?.to_owned();
+            Uuid::parse_str(&stem).is_ok().then_some(stem)
+        })
+        .collect::<Vec<_>>();
+    ids.sort();
+    ids
+}
+
+fn job_arguments(bridge: &Path, job_id: &str) -> Value {
+    let record: Value = serde_json::from_slice(
+        &fs::read(bridge.join("jobs").join(format!("{job_id}.json"))).expect("job record"),
+    )
+    .expect("job JSON");
+    record["arguments"].clone()
+}
+
+fn read(path: &Path) -> Vec<u8> {
+    fs::read(path).expect("file")
+}
+
+fn mode(path: &Path) -> u32 {
+    fs::metadata(path).expect("metadata").permissions().mode() & 0o777
+}
+
+fn understanding_job(outcome: &cycle::Outcome) -> String {
+    outcome
+        .record
+        .understanding
+        .as_ref()
+        .expect("understanding job")
+        .job_id
+        .clone()
+}
+
+fn execution_job(outcome: &cycle::Outcome) -> String {
+    outcome
+        .record
+        .execution
+        .as_ref()
+        .expect("execution job")
+        .job_id
+        .clone()
+}
+
+/// A started cycle whose understanding turn delivered `reply`.
+fn understood(fixture: &Fixture, reply: Reply, calls: &Rc<Cell<u32>>) -> cycle::Outcome {
+    assert_default_reserve_free(&fixture.bridge);
+    let started = cycle::start(&fixture.request(), &rules()).expect("start");
+    assert_eq!(started.record.state, State::UnderstandingRunning);
+    drive(&fixture.bridge, &understanding_job(&started), reply, calls);
+    cycle::status(&started.dir).expect("status")
+}
+
+fn finish_request(verdict: &str, cause: &str) -> FinishRequest {
+    FinishRequest {
+        verdict: verdict.to_owned(),
+        cause: cause.to_owned(),
+        task_family: TASK_FAMILY.to_owned(),
+        lessons: vec![],
+        hidden_oracle: Some("none".to_owned()),
+        root_minutes: Some(4),
+        commit: None,
+    }
+}
+
+fn refused_state(error: CycleError) -> State {
+    match error {
+        CycleError::Refused { state, .. } => state,
+        other => panic!("expected a refused transition, got {other}"),
+    }
+}
+
+// ------------------------------------------------------------------- cases --
+
+/// The whole sequence through every state: start dispatches the
+/// understanding turn, status extracts the receipt, Root's accept seals it and
+/// dispatches the execution in the same session with the sealed object,
+/// status reports the delivery, and finish records Root's judgment once.
+#[test]
+fn a_prepared_delegation_runs_through_every_state_as_one_sequence() {
+    let fixture = Fixture::clean();
+    let calls = Rc::new(Cell::new(0));
+    assert_default_reserve_free(&fixture.bridge);
+
+    let started = cycle::start(&fixture.request(), &rules()).expect("start");
+    let dir = started.dir.clone();
+    assert_eq!(
+        dir,
+        fixture.bridge.join("cycles").join(&started.record.cycle_id)
+    );
+    assert_eq!(mode(&dir), 0o700);
+    assert_eq!(mode(&fixture.bridge.join("cycles")), 0o700);
+    for file in [
+        cycle::RECORD_FILE,
+        cycle::PREPARED_FILE,
+        cycle::BRIEF_FILE,
+        cycle::LINT_FILE,
+    ] {
+        assert_eq!(mode(&dir.join(file)), 0o600, "{file}");
+    }
+    let record = &started.record;
+    assert_eq!(record.state, State::UnderstandingRunning);
+    assert_eq!(record.route.route_id, ROUTE);
+    assert_eq!(record.route.model, "claude-opus-5-5");
+    assert_eq!(record.route.reasoning, "xhigh");
+    assert_eq!(record.route.harness_release, "2.1.220");
+    assert!(record.lint.as_ref().expect("lint").clean);
+    let prepared_bytes = read(&dir.join(cycle::PREPARED_FILE));
+    assert_eq!(
+        record.prepared.as_ref().expect("prepared").sha256,
+        hex::encode(Sha256::digest(&prepared_bytes))
+    );
+    assert_eq!(calls.get(), 0, "start reached the model");
+    let text = cycle::render(&started);
+    assert!(text.contains(&started.record.cycle_id), "{text}");
+    assert!(
+        text.contains(&format!("scalens cycle status {}", started.record.cycle_id)),
+        "{text}"
+    );
+
+    // The understanding turn: the prepared object, no model or effort, no
+    // session, the source checkout.
+    let understanding = understanding_job(&started);
+    assert_eq!(job_ids(&fixture.bridge), vec![understanding.clone()]);
+    let arguments = job_arguments(&fixture.bridge, &understanding);
+    let prepared: Value = serde_json::from_slice(&prepared_bytes).expect("prepared JSON");
+    assert_eq!(arguments["phase"], "understanding");
+    assert_eq!(arguments["task"], PACKET_ID);
+    assert_eq!(arguments["prepared_delegation"], prepared);
+    assert_eq!(arguments["filesystem_access"], "isolated-worktree");
+    for absent in ["model", "effort", "session_id"] {
+        assert!(arguments.get(absent).is_none(), "{absent} was sent");
+    }
+
+    drive(
+        &fixture.bridge,
+        &understanding,
+        Reply::Text(understanding_text()),
+        &calls,
+    );
+    assert_eq!(calls.get(), 1);
+    let ready = cycle::status(&dir).expect("status");
+    assert_eq!(ready.record.state, State::UnderstandingReady);
+    let stored: Value =
+        serde_json::from_slice(&read(&dir.join(cycle::RECEIPT_FILE))).expect("receipt JSON");
+    assert_eq!(stored, receipt());
+    let receipt_ref = ready.record.receipt.as_ref().expect("receipt");
+    assert!(receipt_ref.valid, "{:?}", receipt_ref.problem);
+    assert_eq!(receipt_ref.status.as_deref(), Some("aligned"));
+    let session = ready
+        .record
+        .understanding
+        .as_ref()
+        .and_then(|job| job.session_id.clone())
+        .expect("understanding session");
+    assert!(cycle::next_action(&ready).contains("scalens cycle accept"));
+
+    // Root's accept: the sealed object is stored and sent in the same session.
+    let accepted = cycle::accept(&dir, 0).expect("accept");
+    assert_eq!(accepted.record.state, State::ExecutionRunning);
+    let sealed: Value =
+        serde_json::from_slice(&read(&dir.join(cycle::SEALED_FILE))).expect("sealed JSON");
+    assert_eq!(
+        sealed["accepted_understanding_receipt_digest"],
+        json!(
+            accepted
+                .record
+                .sealed
+                .as_ref()
+                .expect("sealed")
+                .accepted_understanding_receipt_digest
+        )
+    );
+    let execution = execution_job(&accepted);
+    let arguments = job_arguments(&fixture.bridge, &execution);
+    assert_eq!(arguments["phase"], "execution");
+    assert_eq!(arguments["session_id"], json!(session));
+    assert_eq!(arguments["prepared_delegation"], sealed);
+    for absent in ["model", "effort"] {
+        assert!(arguments.get(absent).is_none(), "{absent} was sent");
+    }
+    assert_eq!(calls.get(), 1, "accept reached the model");
+
+    drive(
+        &fixture.bridge,
+        &execution,
+        Reply::Text(EXECUTION_TEXT.to_owned()),
+        &calls,
+    );
+    let delivered = cycle::status(&dir).expect("status");
+    assert_eq!(delivered.record.state, State::ExecutionReady);
+    let job = delivered.record.execution.as_ref().expect("execution");
+    assert_eq!(job.job_status, "completed");
+    assert_eq!(job.self_check.as_deref(), Some("none"));
+    assert_eq!(job.duration_ms, Some(1200));
+    let worktree = job.worktree.clone().expect("worktree");
+    assert!(
+        Path::new(&worktree).is_dir(),
+        "the worktree was not retained"
+    );
+    let text = cycle::render(&delivered);
+    assert!(text.contains(&format!("worktree: {worktree}")), "{text}");
+    assert!(text.contains("scalens cycle finish"), "{text}");
+
+    let finished = cycle::finish(&dir, &finish_request("accepted", "worker")).expect("finish");
+    assert_eq!(finished.record.state, State::Captured);
+    let capture = finished.record.capture.as_ref().expect("capture");
+    assert_eq!(capture.phase, Phase::Execution);
+    assert_eq!(capture.job_id, execution);
+    assert!(!capture.adopted_existing);
+    assert_eq!(
+        LearningCycle::new(&fixture.learning)
+            .bridge_job_rows(&execution)
+            .expect("rows"),
+        vec![capture.experience_id.clone()]
+    );
+    assert!(
+        Path::new(&worktree).is_dir(),
+        "the cycle removed the worktree"
+    );
+
+    // Each state exactly once, in the frozen order.
+    let path = finished
+        .record
+        .history
+        .iter()
+        .map(|step| step.to)
+        .collect::<Vec<_>>();
+    assert_eq!(
+        path,
+        [
+            State::Prepared,
+            State::UnderstandingRunning,
+            State::UnderstandingReady,
+            State::Sealed,
+            State::ExecutionRunning,
+            State::ExecutionReady,
+            State::Captured,
+        ]
+    );
+
+    let before = read(&dir.join(cycle::RECORD_FILE));
+    let error =
+        cycle::finish(&dir, &finish_request("accepted", "worker")).expect_err("a second finish");
+    assert_eq!(refused_state(error), State::Captured);
+    assert_eq!(read(&dir.join(cycle::RECORD_FILE)), before);
+    assert_eq!(
+        LearningCycle::new(&fixture.learning)
+            .bridge_job_rows(&execution)
+            .expect("rows")
+            .len(),
+        1,
+        "a second judgment was recorded"
+    );
+    assert_eq!(calls.get(), 2);
+    assert_eq!(job_ids(&fixture.bridge).len(), 2);
+}
+
+/// Brief lint findings stop `start` with exit 1 before any job exists; the
+/// Brief and the report are kept for Root.
+#[test]
+fn lint_findings_block_start_before_any_dispatch() {
+    let fixture = Fixture::new(&["Rust only"]);
+    let outcome = cycle::start(&fixture.request(), &rules()).expect("start");
+    assert_eq!(outcome.record.state, State::Blocked);
+    let blocked = outcome.record.blocked.as_ref().expect("blocked");
+    assert_eq!(blocked.kind, BlockKind::BriefLintFindings);
+    assert!(
+        blocked.reason.contains("bridge-job-write-scope"),
+        "{}",
+        blocked.reason
+    );
+    assert_eq!(
+        outcome.record.lint.as_ref().expect("lint").fired_rules,
+        ["bridge-job-write-scope"]
+    );
+    assert!(outcome.dir.join(cycle::BRIEF_FILE).is_file());
+    assert!(outcome.dir.join(cycle::LINT_FILE).is_file());
+    assert!(outcome.record.understanding.is_none());
+    assert!(job_ids(&fixture.bridge).is_empty(), "a job was dispatched");
+    assert!(cycle::next_action(&outcome).contains("start a new one"));
+
+    let cli_dir = fixture.root.join("cli-cycle");
+    let output = scalens(&fixture.start_args(&cli_dir));
+    assert_eq!(output.status.code(), Some(1), "{output:?}");
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    assert!(stdout.contains("blocked"), "{stdout}");
+    assert_eq!(cycle::load(&cli_dir).expect("record").state, State::Blocked);
+    assert!(
+        job_ids(&fixture.bridge).is_empty(),
+        "the CLI dispatched a job"
+    );
+}
+
+/// PreparationBlocked exits 3 and records `blocked` with its typed reason.
+#[test]
+fn a_blocked_preparation_exits_3_and_records_blocked() {
+    let fixture = Fixture::clean();
+    seed_lessons(&fixture.learning, 4);
+    let cli_dir = fixture.root.join("cli-cycle");
+    let output = scalens(&fixture.start_args(&cli_dir));
+    assert_eq!(output.status.code(), Some(3), "{output:?}");
+    let record = cycle::load(&cli_dir).expect("record");
+    assert_eq!(record.state, State::Blocked);
+    let blocked = record.blocked.as_ref().expect("blocked");
+    assert_eq!(blocked.kind, BlockKind::PreparationBlocked);
+    assert_eq!(blocked.reason, "lesson_capacity_conflict");
+    let stored: Value =
+        serde_json::from_slice(&read(&cli_dir.join(cycle::PREPARATION_BLOCKED_FILE)))
+            .expect("PreparationBlocked");
+    assert_eq!(stored["reason"], "lesson_capacity_conflict");
+    assert!(record.prepared.is_none());
+    assert!(job_ids(&fixture.bridge).is_empty(), "a job was dispatched");
+
+    // A work class that selects no Opus Worker at the route's effort is the
+    // same typed block, before preparation.
+    let mut request = fixture.request();
+    request.work_class = "substantive".to_owned();
+    let mismatch = cycle::start(&request, &rules()).expect("start");
+    assert_eq!(mismatch.record.state, State::Blocked);
+    assert_eq!(
+        mismatch.record.blocked.as_ref().expect("blocked").kind,
+        BlockKind::RouteSelectionMismatch
+    );
+    assert!(job_ids(&fixture.bridge).is_empty(), "a job was dispatched");
+}
+
+/// `accept` needs `understanding_ready`: while the understanding job runs it
+/// is refused with exit 2 and the current state, and nothing changes.
+#[test]
+fn accept_before_the_understanding_is_ready_is_refused() {
+    let fixture = Fixture::clean();
+    assert_default_reserve_free(&fixture.bridge);
+    let started = cycle::start(&fixture.request(), &rules()).expect("start");
+    let dir = started.dir.clone();
+    let before = read(&dir.join(cycle::RECORD_FILE));
+
+    let error = cycle::accept(&dir, 0).expect_err("accept while running");
+    assert_eq!(refused_state(error), State::UnderstandingRunning);
+    let error = cycle::reject(&dir, "not yet").expect_err("reject while running");
+    assert_eq!(refused_state(error), State::UnderstandingRunning);
+    let error = cycle::finish(&dir, &finish_request("abandoned", "unknown"))
+        .expect_err("finish while running");
+    assert_eq!(refused_state(error), State::UnderstandingRunning);
+
+    let output = scalens(&[
+        "cycle".into(),
+        "accept".into(),
+        started.record.cycle_id.clone().into(),
+        "--bridge-state".into(),
+        fixture.bridge.clone().into_os_string(),
+    ]);
+    assert_eq!(output.status.code(), Some(2), "{output:?}");
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(stderr.contains("understanding_running"), "{stderr}");
+    assert!(
+        stderr.contains("accept needs understanding_ready"),
+        "{stderr}"
+    );
+
+    assert_eq!(read(&dir.join(cycle::RECORD_FILE)), before);
+    assert!(!dir.join(cycle::SEALED_FILE).exists());
+    assert_eq!(job_ids(&fixture.bridge).len(), 1);
+}
+
+/// A failed understanding job moves the cycle to `understanding_failed` with
+/// the job's error code, and `finish` captures that job.
+#[test]
+fn a_failed_understanding_is_recorded_and_captured() {
+    let fixture = Fixture::clean();
+    let calls = Rc::new(Cell::new(0));
+    let failed = understood(&fixture, Reply::Fail, &calls);
+    assert_eq!(failed.record.state, State::UnderstandingFailed);
+    let job = failed.record.understanding.as_ref().expect("job");
+    assert_eq!(job.job_status, "failed");
+    assert!(job.error_code.is_some());
+    assert!(cycle::next_action(&failed).contains("--verdict failed"));
+    let error = cycle::accept(&failed.dir, 0).expect_err("accept a failed understanding");
+    assert_eq!(refused_state(error), State::UnderstandingFailed);
+
+    let finished = cycle::finish(&failed.dir, &finish_request("failed", "worker")).expect("finish");
+    let capture = finished.record.capture.as_ref().expect("capture");
+    assert_eq!(capture.phase, Phase::Understanding);
+    assert_eq!(capture.job_id, job.job_id);
+    assert_eq!(finished.record.state, State::Captured);
+    assert_eq!(
+        job_ids(&fixture.bridge).len(),
+        1,
+        "an execution was dispatched"
+    );
+}
+
+/// A delivered understanding turn without one readable receipt is a failed
+/// understanding, never a guess.
+#[test]
+fn an_unreadable_receipt_is_a_failed_understanding() {
+    let fixture = Fixture::clean();
+    let calls = Rc::new(Cell::new(0));
+    let failed = understood(
+        &fixture,
+        Reply::Text("I understood the task.".to_owned()),
+        &calls,
+    );
+    assert_eq!(failed.record.state, State::UnderstandingFailed);
+    let job = failed.record.understanding.as_ref().expect("job");
+    assert_eq!(job.job_status, "completed");
+    assert_eq!(
+        job.error_code.as_deref(),
+        Some("understanding_receipt_unreadable")
+    );
+    assert!(!failed.dir.join(cycle::RECEIPT_FILE).exists());
+    let finished = cycle::finish(&failed.dir, &finish_request("failed", "worker")).expect("finish");
+    assert_eq!(finished.record.state, State::Captured);
+}
+
+/// `status` reads job records only: repeated calls change no file, create no
+/// job and reach no provider, while the job waits and after it delivered.
+#[test]
+fn status_is_idempotent_and_makes_no_provider_call() {
+    let fixture = Fixture::clean();
+    let calls = Rc::new(Cell::new(0));
+    assert_default_reserve_free(&fixture.bridge);
+    let started = cycle::start(&fixture.request(), &rules()).expect("start");
+    let dir = started.dir.clone();
+    let job = understanding_job(&started);
+    let job_record = fixture.bridge.join("jobs").join(format!("{job}.json"));
+
+    let record = read(&dir.join(cycle::RECORD_FILE));
+    let queued = read(&job_record);
+    for _ in 0..3 {
+        let outcome = cycle::status(&dir).expect("status");
+        assert_eq!(outcome.record.state, State::UnderstandingRunning);
+        assert_eq!(read(&dir.join(cycle::RECORD_FILE)), record, "status wrote");
+        assert_eq!(read(&job_record), queued, "status changed the job");
+    }
+    assert_eq!(calls.get(), 0);
+
+    drive(
+        &fixture.bridge,
+        &job,
+        Reply::Text(understanding_text()),
+        &calls,
+    );
+    assert_eq!(calls.get(), 1);
+    let first = cycle::status(&dir).expect("status");
+    assert_eq!(first.record.state, State::UnderstandingReady);
+    let settled = read(&dir.join(cycle::RECORD_FILE));
+    let delivered = read(&job_record);
+    for _ in 0..3 {
+        let again = cycle::status(&dir).expect("status");
+        assert_eq!(again.record, first.record);
+        assert_eq!(read(&dir.join(cycle::RECORD_FILE)), settled, "status wrote");
+        assert_eq!(read(&job_record), delivered, "status changed the job");
+    }
+    assert_eq!(calls.get(), 1, "status reached the model");
+    assert_eq!(job_ids(&fixture.bridge), vec![job]);
+
+    let output = scalens(&[
+        "cycle".into(),
+        "status".into(),
+        dir.clone().into_os_string(),
+        "--json".into(),
+    ]);
+    assert_eq!(output.status.code(), Some(0), "{output:?}");
+    let report: Value = serde_json::from_slice(&output.stdout).expect("status JSON");
+    assert_eq!(report["state"], "understanding_ready");
+    assert!(
+        report["next_action"]
+            .as_str()
+            .expect("next action")
+            .contains("scalens cycle accept")
+    );
+    assert_eq!(
+        read(&dir.join(cycle::RECORD_FILE)),
+        settled,
+        "the CLI wrote"
+    );
+}
+
+/// A prepared file that no longer matches its recorded digest is refused at
+/// `accept`; nothing is sealed or dispatched.
+#[test]
+fn a_tampered_prepared_file_is_refused_at_accept() {
+    let fixture = Fixture::clean();
+    let calls = Rc::new(Cell::new(0));
+    let ready = understood(&fixture, Reply::Text(understanding_text()), &calls);
+    assert_eq!(ready.record.state, State::UnderstandingReady);
+    let path = ready.dir.join(cycle::PREPARED_FILE);
+    let mut prepared: Value = serde_json::from_slice(&read(&path)).expect("prepared JSON");
+    prepared["resolved_packet"]["outcome"] = json!("Edit every file.");
+    fs::write(&path, serde_json::to_vec_pretty(&prepared).expect("JSON")).expect("tamper");
+
+    let error = cycle::accept(&ready.dir, 0).expect_err("tampered accept");
+    assert!(
+        error
+            .to_string()
+            .contains("changed after the cycle recorded it"),
+        "{error}"
+    );
+    let record = cycle::load(&ready.dir).expect("record");
+    assert_eq!(record.state, State::UnderstandingReady);
+    assert!(record.sealed.is_none());
+    assert!(!ready.dir.join(cycle::SEALED_FILE).exists());
+    assert_eq!(
+        job_ids(&fixture.bridge).len(),
+        1,
+        "an execution was dispatched"
+    );
+    assert_eq!(calls.get(), 1);
+}
+
+/// Root's rejection abandons the cycle; the understanding job is captured
+/// with Root's verdict, and nothing executes.
+#[test]
+fn a_rejected_understanding_is_abandoned_and_captured() {
+    let fixture = Fixture::clean();
+    let calls = Rc::new(Cell::new(0));
+    let ready = understood(&fixture, Reply::Text(understanding_text()), &calls);
+    let error = cycle::reject(&ready.dir, "  ").expect_err("empty reason");
+    assert!(error.to_string().contains("--reason"), "{error}");
+    let abandoned = cycle::reject(&ready.dir, "The plan edits the wrong file.").expect("reject");
+    assert_eq!(abandoned.record.state, State::Abandoned);
+    let error = cycle::accept(&ready.dir, 0).expect_err("accept after reject");
+    assert_eq!(refused_state(error), State::Abandoned);
+    let finished =
+        cycle::finish(&ready.dir, &finish_request("abandoned", "brief")).expect("finish");
+    assert_eq!(finished.record.state, State::Captured);
+    assert_eq!(
+        finished.record.capture.as_ref().expect("capture").phase,
+        Phase::Understanding
+    );
+    assert_eq!(job_ids(&fixture.bridge).len(), 1);
+}
+
+/// A dispatch the bridge refuses leaves the cycle `prepared` with the typed
+/// error, and `status` names `resume`. After the cause is fixed, `resume`
+/// dispatches the same turn once.
+#[test]
+fn a_refused_dispatch_stays_prepared_and_resume_dispatches_it() {
+    let fixture = Fixture::clean();
+    assert_default_reserve_free(&fixture.bridge);
+    let stray = fixture.source.join("stray.txt");
+    fs::write(&stray, b"moved the source\n").expect("stray file");
+    let mut request = fixture.request();
+    let dir = fixture.root.join("explicit-cycle");
+    request.cycle_dir = Some(dir.clone());
+
+    let error = cycle::start(&request, &rules()).expect_err("stale source");
+    match &error {
+        CycleError::Dispatch {
+            state,
+            phase,
+            error,
+            ..
+        } => {
+            assert_eq!(*state, State::Prepared);
+            assert_eq!(*phase, Phase::Understanding);
+            assert_eq!(error.code, "phase_source_epoch_mismatch");
+        }
+        other => panic!("expected a refused dispatch, got {other}"),
+    }
+    assert!(
+        error.to_string().contains("scalens cycle resume"),
+        "{error}"
+    );
+    let prepared = cycle::status(&dir).expect("status");
+    assert_eq!(prepared.record.state, State::Prepared);
+    assert_eq!(
+        prepared
+            .record
+            .last_error
+            .as_ref()
+            .expect("last error")
+            .code,
+        "phase_source_epoch_mismatch"
+    );
+    assert!(
+        cycle::next_action(&prepared).contains(&format!("scalens cycle resume {}", dir.display()))
+    );
+    assert!(job_ids(&fixture.bridge).is_empty());
+    let before_dispatch = read(&dir.join(cycle::RECORD_FILE));
+
+    fs::remove_file(&stray).expect("restore the source");
+    let resumed = cycle::resume(&dir).expect("resume");
+    assert_eq!(resumed.record.state, State::UnderstandingRunning);
+    assert!(resumed.record.last_error.is_none());
+    let job = understanding_job(&resumed);
+    assert_eq!(job_ids(&fixture.bridge), vec![job.clone()]);
+    let error = cycle::resume(&dir).expect_err("a second resume");
+    assert_eq!(refused_state(error), State::UnderstandingRunning);
+    assert_eq!(job_ids(&fixture.bridge).len(), 1);
+
+    // A crash after the bridge accepted the dispatch and before the cycle
+    // recorded it leaves the old record. Resuming it returns the same job.
+    fs::write(dir.join(cycle::RECORD_FILE), &before_dispatch).expect("simulate the crash");
+    assert_eq!(
+        cycle::status(&dir).expect("status").record.state,
+        State::Prepared
+    );
+    let replayed = cycle::resume(&dir).expect("resume after the crash");
+    assert_eq!(understanding_job(&replayed), job);
+    assert_eq!(job_ids(&fixture.bridge), vec![job]);
+}
+
+/// A failed execution job moves the cycle to `execution_failed` with the
+/// job's error code; `finish` captures the execution job.
+#[test]
+fn a_failed_execution_is_recorded_and_captured() {
+    let fixture = Fixture::clean();
+    let calls = Rc::new(Cell::new(0));
+    let ready = understood(&fixture, Reply::Text(understanding_text()), &calls);
+    let accepted = cycle::accept(&ready.dir, 0).expect("accept");
+    let execution = execution_job(&accepted);
+    drive(&fixture.bridge, &execution, Reply::Fail, &calls);
+    let failed = cycle::status(&ready.dir).expect("status");
+    assert_eq!(failed.record.state, State::ExecutionFailed);
+    let job = failed.record.execution.as_ref().expect("execution");
+    assert_eq!(job.job_status, "failed");
+    assert!(job.error_code.is_some());
+    assert!(cycle::next_action(&failed).contains("--verdict failed"));
+    let finished = cycle::finish(&ready.dir, &finish_request("failed", "worker")).expect("finish");
+    let capture = finished.record.capture.as_ref().expect("capture");
+    assert_eq!(capture.phase, Phase::Execution);
+    assert_eq!(capture.job_id, execution);
+    assert_eq!(calls.get(), 2);
+}
+
+/// A capture that landed before the cycle recorded it (a crash between the
+/// two) is adopted by `finish`, never recorded a second time.
+#[test]
+fn finish_adopts_a_capture_that_landed_before_a_crash() {
+    let fixture = Fixture::clean();
+    let calls = Rc::new(Cell::new(0));
+    let ready = understood(&fixture, Reply::Text(understanding_text()), &calls);
+    let accepted = cycle::accept(&ready.dir, 0).expect("accept");
+    let execution = execution_job(&accepted);
+    drive(
+        &fixture.bridge,
+        &execution,
+        Reply::Text(EXECUTION_TEXT.to_owned()),
+        &calls,
+    );
+    assert_eq!(
+        cycle::status(&ready.dir).expect("status").record.state,
+        State::ExecutionReady
+    );
+    let learning = LearningCycle::new(&fixture.learning);
+    let landed = learning
+        .capture_experience(
+            &CaptureSource::BridgeJob {
+                state_dir: fixture.bridge.clone(),
+                job_id: execution.clone(),
+            },
+            &Judgment {
+                verdict: "accepted".to_owned(),
+                cause: "worker".to_owned(),
+                task_family: TASK_FAMILY.to_owned(),
+                project: "scalens".to_owned(),
+                work_class: Some("complex_code".to_owned()),
+                ..Judgment::default()
+            },
+        )
+        .expect("capture before the crash");
+
+    let finished =
+        cycle::finish(&ready.dir, &finish_request("accepted", "worker")).expect("finish");
+    let capture = finished.record.capture.as_ref().expect("capture");
+    assert!(capture.adopted_existing);
+    assert_eq!(json!(capture.experience_id), landed["experience_id"]);
+    assert_eq!(
+        learning.bridge_job_rows(&execution).expect("rows").len(),
+        1,
+        "a second row was recorded"
+    );
+}

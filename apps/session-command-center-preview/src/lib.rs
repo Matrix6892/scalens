@@ -15,6 +15,7 @@ mod closure;
 mod codex;
 pub mod credentials;
 pub mod critic;
+pub mod cycle;
 mod deepseek;
 pub mod harness;
 mod held_lock;

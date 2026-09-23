@@ -8,6 +8,26 @@ helper paths remain compatible. The accepted reliable-cycle plan
 [current finish line](architecture/scalens-finish-line-20260922.md), the one
 active plan.
 
+**2026-09-23 one-command cycle slice.** `scalens cycle
+start|status|accept|reject|resume|finish` (`src/cycle.rs`) runs one prepared
+(R2) Opus delegation as a persisted state machine in
+`<bridge state>/cycles/<id>/`. The directory is 0700, its files are 0600, and
+`cycle.json` is `scalens.cycle.v1`. The cycle composes `routing::select`,
+`LearningCycle::prepare`, `brief::lint`, `opus::jobs::start|get`,
+`opus::prepared::accept_understanding` and `LearningCycle::capture_experience`.
+It adds no contract of its own and no validation of its own.
+
+- The transition table is `State::after`. Each write is a temporary file plus an
+  atomic rename under the per-cycle lock.
+- Files are bound by SHA-256; a changed file is refused.
+- `status` reads only job records and makes no provider call.
+- `accept` is the only way to `sealed`; there is no auto-accept.
+- `finish` adopts the single row a crash may have left, via the read-only
+  `LearningCycle::bridge_job_rows`.
+
+Tests: `cargo test --test scalens_cycle` and `cargo test --lib cycle::tests`. See
+[the cycle](../plugins/scalens/skills/scalens/references/learning-and-recovery.md#one-command-sequence-scalens-cycle).
+
 **2026-09-23 learning-after-delegation slice.** `learning capture` builds an
 experience row from a bridge job record (with its invocation intent), a Luna
 receipt or an OpenCode receipt (`learning/experience/capture.rs`). Root types
@@ -156,7 +176,9 @@ The anchor name `current-orch-worker-flow` is kept for existing links.
    [--prior-conflicts N]`, which validates the receipt, preserves the same
    envelope and prints the sealed PreparedDelegation. It selects no lessons and
    touches no learning state; replacing an accepted receipt is refused and
-   replaying the same acceptance is idempotent.
+   replaying the same acceptance is idempotent. `scalens cycle` is the default
+   Root path through steps 2–3 and the capture after step 5. It runs these exact
+   commands, and `cycle accept` stays Root's explicit verdict.
 4. The connector stages only curated cell-local skills and runs an exact
    manifest route. Substantive implementation goes to the isolated Opus route
    through `start_claude_job`; cheap objectively checkable work goes to the
@@ -301,6 +323,7 @@ or self-review is not an enforcement mechanism.
 | Boundary contract schema, terminology or receipt mapping | Boundary and terminology reference, canonical internal Worker skill, `brief.rs` packet validation, evals |
 | Cheap route price, admission window or write qualification | Route policy reference only, plus the capability manifest and the routing/admission Rust modules |
 | Storage budget, cache class or cell lifecycle | `storage.rs` and `storage/cells.rs`, their tests, the storage admission reference and this guide's build cache section |
+| `scalens cycle` states, files or exit codes | `src/cycle.rs` and its tests, the cycle section of the learning-and-recovery reference, the runtime skill task loop, the `AGENTS.md` runtime command list, evals |
 | Brief lint rule (Root-owned) | `plugins/scalens/assets/brief-lint-rules.json` with a bad and a fixed fixture in `tests/fixtures/briefs/` plus `index.json`, and `brief lint-rules` against the real store |
 | Future Worker Orchestration decision only | Product Alignment or Intent Amendment, ADR with motivation/outcome, technical/product spec and executable plan as affected; no current runtime edit |
 

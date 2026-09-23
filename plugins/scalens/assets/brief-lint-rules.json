@@ -28,9 +28,9 @@
       "applies_to": "codex-cell",
       "checks": [
         {
-          "forbid": "(?i)\\bgit\\s+(?:-C\\s+\\S+\\s+)?(?:add|mv|rm|commit|restore|checkout|switch|reset|stash|merge|rebase|cherry-pick|revert|apply|am|tag|push|pull|fetch|clean|init|clone|worktree)\\b",
+          "forbid": "\\bgit\\s+(?:-C\\s+\\S+\\s+)?(?:add|mv|rm|commit|restore|checkout|switch|reset|stash|merge|rebase|cherry-pick|revert|apply|am|tag|push|pull|fetch|clean|init|clone|worktree)\\b",
           "unless_same_line": "(?i)\\bdo not\\b|\\bdon't\\b|\\bnever\\b|\\bmust not\\b|\\bno\\b|\\bwithout\\b|\\bavoid\\b|\\bforbid|не\\s|\\bбез\\b|нельзя|запрещ",
-          "why": "the Codex workspace-write sandbox denies writes to .git, so a required git write cannot succeed"
+          "why": "the Codex workspace-write sandbox denies writes to .git, so a required git write cannot succeed; matched case-sensitively, because a command is lowercase and prose such as \"a Git clone\" is not one"
         }
       ],
       "message": "A Codex workspace-write cell cannot write `.git`: do not require git write commands; use plain file operations and let Root stage and commit.",

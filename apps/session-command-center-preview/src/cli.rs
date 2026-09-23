@@ -22,8 +22,8 @@ use crate::p00::{
     GitReceipt, ReviewRequest, emit_closure, validate_before_git,
 };
 use crate::{
-    activation, attribution, brief, credentials, critic, harness, learning, models, opus, profiles,
-    routing, trusted_git, validation, worker,
+    activation, attribution, brief, credentials, critic, cycle, harness, learning, models, opus,
+    profiles, routing, trusted_git, validation, worker,
 };
 
 /// The one command name.
@@ -226,6 +226,7 @@ fn run() -> Result<i32> {
             return Ok(0);
         }
         Some("learning") => return command_learning(&args[1..]),
+        Some("cycle") => return command_cycle(&args[1..]),
         Some("brief") => return command_brief(&args[1..]),
         Some("critic") => return command_critic(&args[1..]),
         Some("checkpoint") => return command_checkpoint(&args[1..]),
@@ -264,7 +265,7 @@ fn usage_line(tail: &str) -> String {
 
 fn usage() -> String {
     format!(
-        "usage: {PROGRAM} <learning|brief|checkpoint|source|worker|credential|profiles|models|harness|validate|receipt|critic|route|activate|doctor|opus|storage|p00> <command> [options]"
+        "usage: {PROGRAM} <learning|cycle|brief|checkpoint|source|worker|credential|profiles|models|harness|validate|receipt|critic|route|activate|doctor|opus|storage|p00> <command> [options]"
     )
 }
 
@@ -935,6 +936,175 @@ fn command_learning(args: &[String]) -> Result<i32> {
     reject_unknown_multi(&flags)?;
     print_json(&result)?;
     Ok(if blocked { 3 } else { 0 })
+}
+
+const CYCLE_USAGE: &str = "\
+cycle start --packet FILE --selection-request FILE --skills-root DIR --work-class CLASS [--skill NAME]... [--manifest FILE] [--signals FILE] [--lint-rules FILE] [--cwd DIR] [--cycle-dir DIR] [--bridge-state DIR] [--state-root DIR] [--harness-bin PATH] [--harness-state DIR]
+       scalens cycle status CYCLE [--json] [--bridge-state DIR]
+       scalens cycle accept CYCLE [--prior-conflicts N] [--bridge-state DIR]
+       scalens cycle reject CYCLE --reason TEXT [--bridge-state DIR]
+       scalens cycle resume CYCLE [--bridge-state DIR]
+       scalens cycle finish CYCLE --verdict accepted|revised|failed|abandoned --cause C --task-family F [--lesson TEXT]... [--hidden-oracle passed|failed|none] [--root-minutes N] [--commit SHA] [--bridge-state DIR]";
+
+/// `scalens cycle`: one prepared Opus delegation as one durable command
+/// sequence over the manual contract (`route select`, `learning prepare`,
+/// `brief lint`, `start_claude_job`, `get_claude_job`, `learning
+/// accept-understanding`, `learning capture`). `start` exits 0 once the
+/// understanding turn is dispatched, 1 on brief lint findings and 3 when the
+/// route or the preparation blocks; a refused transition and every other
+/// error exit 2.
+fn command_cycle(args: &[String]) -> Result<i32> {
+    let Some(command) = args.first().map(String::as_str) else {
+        bail!(usage_line(CYCLE_USAGE));
+    };
+    if command == "start" {
+        return command_cycle_start(&args[1..]);
+    }
+    ensure!(
+        matches!(
+            command,
+            "status" | "accept" | "reject" | "resume" | "finish"
+        ),
+        usage_line(CYCLE_USAGE)
+    );
+    let Some(reference) = args.get(1).filter(|arg| !arg.starts_with("--")) else {
+        bail!(
+            "{command} needs the cycle ID or directory first\n{}",
+            usage_line(CYCLE_USAGE)
+        );
+    };
+    let json_count = args[2..]
+        .iter()
+        .filter(|arg| arg.as_str() == "--json")
+        .count();
+    ensure!(
+        json_count == 0 || command == "status",
+        "--json applies only to cycle status"
+    );
+    ensure!(json_count <= 1, "duplicate option: --json");
+    let rest = args[2..]
+        .iter()
+        .filter(|arg| arg.as_str() != "--json")
+        .cloned()
+        .collect::<Vec<_>>();
+    let mut flags = parse_multi_flags(&rest)?;
+    let bridge_state = take_one(&mut flags, "--bridge-state", false)?.map_or_else(
+        || opus::profile::ProfileStore::default_local().state_dir,
+        PathBuf::from,
+    );
+    let dir = cycle::locate(reference, &bridge_state);
+    let outcome = match command {
+        "status" => {
+            reject_unknown_multi(&flags)?;
+            cycle::status(&dir)?
+        }
+        "accept" => {
+            let prior_conflicts = take_one(&mut flags, "--prior-conflicts", false)?
+                .as_deref()
+                .unwrap_or("0")
+                .parse::<u64>()
+                .context("--prior-conflicts must be a non-negative integer")?;
+            reject_unknown_multi(&flags)?;
+            cycle::accept(&dir, prior_conflicts)?
+        }
+        "reject" => {
+            let reason = take_one(&mut flags, "--reason", true)?.expect("required");
+            reject_unknown_multi(&flags)?;
+            cycle::reject(&dir, &reason)?
+        }
+        "resume" => {
+            reject_unknown_multi(&flags)?;
+            cycle::resume(&dir)?
+        }
+        _ => {
+            let root_minutes = take_one(&mut flags, "--root-minutes", false)?
+                .map(|value| {
+                    value
+                        .parse::<u64>()
+                        .context("--root-minutes must be a non-negative integer")
+                })
+                .transpose()?;
+            let request = cycle::FinishRequest {
+                verdict: take_one(&mut flags, "--verdict", true)?.expect("required"),
+                cause: take_one(&mut flags, "--cause", true)?.expect("required"),
+                task_family: take_one(&mut flags, "--task-family", true)?.expect("required"),
+                lessons: take_many(&mut flags, "--lesson"),
+                hidden_oracle: take_one(&mut flags, "--hidden-oracle", false)?,
+                root_minutes,
+                commit: take_one(&mut flags, "--commit", false)?,
+            };
+            reject_unknown_multi(&flags)?;
+            cycle::finish(&dir, &request)?
+        }
+    };
+    if json_count == 1 {
+        print_json(&cycle::report(&outcome))?;
+    } else {
+        print!("{}", cycle::render(&outcome));
+    }
+    Ok(0)
+}
+
+fn command_cycle_start(args: &[String]) -> Result<i32> {
+    let mut flags = parse_multi_flags(args)?;
+    let packet = take_one(&mut flags, "--packet", true)?.expect("required");
+    let selection_request = take_one(&mut flags, "--selection-request", true)?.expect("required");
+    let skills_root = take_one(&mut flags, "--skills-root", true)?.expect("required");
+    let work_class = take_one(&mut flags, "--work-class", true)?.expect("required");
+    let skills = take_many(&mut flags, "--skill");
+    let manifest = take_one(&mut flags, "--manifest", false)?
+        .map_or_else(default_route_manifest, |path| Ok(PathBuf::from(path)))?;
+    let signals = take_one(&mut flags, "--signals", false)?.map(PathBuf::from);
+    let rules = read_lint_rules(take_one(&mut flags, "--lint-rules", false)?)?;
+    let source_cwd = match take_one(&mut flags, "--cwd", false)? {
+        Some(path) => PathBuf::from(path),
+        None => env::current_dir().context("cannot read the current directory")?,
+    };
+    let cycle_dir = take_one(&mut flags, "--cycle-dir", false)?.map(PathBuf::from);
+    let bridge_state = take_one(&mut flags, "--bridge-state", false)?.map_or_else(
+        || opus::profile::ProfileStore::default_local().state_dir,
+        PathBuf::from,
+    );
+    let learning_state = learning_cycle(take_one(&mut flags, "--state-root", false)?)?
+        .root()
+        .to_path_buf();
+    let harness_bin = take_one(&mut flags, "--harness-bin", false)?;
+    let harness_state = take_one(&mut flags, "--harness-state", false)?;
+    reject_unknown_multi(&flags)?;
+    let route_manifest = learning::read_json(&manifest, "route manifest")?;
+    let route = cycle::prepared_route_id(&learning::read_json(
+        Path::new(&selection_request),
+        "selection request",
+    )?)?;
+    let observed_harness =
+        observe_route_harness(&route_manifest, &route, harness_bin, harness_state)?;
+    let outcome = cycle::start(
+        &cycle::StartRequest {
+            packet: packet.into(),
+            selection_request: selection_request.into(),
+            manifest,
+            skills_root: skills_root.into(),
+            skills,
+            signals,
+            work_class,
+            source_cwd,
+            cycle_dir,
+            bridge_state,
+            learning_state,
+            observed_harness,
+        },
+        &rules,
+    )?;
+    print!("{}", cycle::render(&outcome));
+    Ok(
+        match outcome.record.blocked.as_ref().map(|blocked| blocked.kind) {
+            None => 0,
+            Some(cycle::BlockKind::BriefLintFindings) => 1,
+            Some(
+                cycle::BlockKind::PreparationBlocked | cycle::BlockKind::RouteSelectionMismatch,
+            ) => 3,
+        },
+    )
 }
 
 const BRIEF_USAGE: &str =

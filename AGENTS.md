@@ -151,7 +151,8 @@ executable decision. In short:
 ## Runtime commands
 
 `scalens` is the command:
-`learning`, `brief`, `route select`, `models status|sync`, `harness status`,
+`learning`, `cycle start|status|accept|reject|resume|finish`, `brief`,
+`route select`, `models status|sync`, `harness status`,
 `storage plan|enforce`, `storage cells plan|enforce`,
 `worker luna|opencode|deepseek`, `p00`, `opus mcp`. `scalens models status`
 and `scalens harness status` are read-only, make no provider call and spend no
@@ -159,7 +160,12 @@ tokens; `scalens doctor` prints one `models` line that turns amber on drift
 and one `harnesses` line per family (green; amber for a first observation; red
 for a missing required option or an unresolvable executable). `scalens learning prepare`
 calls the selector before every Brief; invalid output, missing skills and
-validator rejection stay durable rejected attempts. Rust owns the product contracts and launches `git`, Claude Code,
+validator rejection stay durable rejected attempts. `scalens cycle` is the default
+path for one prepared Opus delegation. It composes route select, `learning
+prepare`, `brief lint`, the durable jobs, `accept-understanding` and `learning
+capture` into a persisted state machine under `<bridge state>/cycles/<id>/`.
+`cycle accept` is Root's explicit judgment; there is no auto-accept. `cycle
+status` recovers from job records with no provider call. Rust owns the product contracts and launches `git`, Claude Code,
 Codex CLI, OpenCode CLI and the DSH Node CLI only as bounded adapters. Shell
 remains only for the build and aggregate check scripts.
 

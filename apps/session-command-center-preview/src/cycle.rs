@@ -1,0 +1,1894 @@
+//! `scalens cycle`: one prepared (R2) Opus delegation as one durable command
+//! sequence.
+//!
+//! The cycle removes the mechanical glue between the manual steps and keeps
+//! every Root judgment manual. It calls the same Rust functions the manual
+//! commands call, and repeats none of their validation:
+//! [`routing::select`] (`route select`), [`LearningCycle::prepare`]
+//! (`learning prepare`), [`lint::Rules::lint`] (`brief lint --kind
+//! bridge-job`), [`jobs::start`] and [`jobs::get`] (`start_claude_job`,
+//! `get_claude_job`), [`prepared::accept_understanding`] (`learning
+//! accept-understanding`) and [`LearningCycle::capture_experience`] (`learning
+//! capture --job`).
+//!
+//! One cycle is one directory (0700): `cycle.json` plus the files it binds by
+//! digest (0600). The state is a closed enum and every transition is checked
+//! against [`State::after`]. Every write is a temporary file and an atomic
+//! rename under the per-cycle lock, so a crash between two steps leaves the
+//! previous valid record, and `status` names the next action from its state.
+//!
+//! Nothing here accepts an understanding on its own, changes the route, model
+//! or effort bound at `start`, merges, commits, pushes or removes a worktree.
+
+use std::fmt;
+use std::fs::{self, File, OpenOptions};
+use std::io::{ErrorKind, Write};
+use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
+use std::path::{Path, PathBuf};
+
+use chrono::{DateTime, SecondsFormat, Utc};
+use fs2::FileExt;
+use serde::{Deserialize, Serialize};
+use serde_json::{Map, Value, json};
+use sha2::{Digest, Sha256};
+use thiserror::Error;
+use uuid::Uuid;
+
+use crate::brief::{self, lint};
+use crate::held_lock::HeldLock;
+use crate::learning::{self, CaptureSource, Judgment, LearningCycle, PrepareOutcome};
+use crate::opus::{error::BridgeError, jobs, prepared};
+use crate::{harness, models, routing};
+
+/// The `cycle.json` schema.
+pub const SCHEMA: &str = "scalens.cycle.v1";
+/// The brief kind a prepared Opus job is linted as.
+pub const LINT_KIND: &str = "bridge-job";
+/// The cycle record.
+pub const RECORD_FILE: &str = "cycle.json";
+/// The PreparedDelegation of an understanding turn.
+pub const PREPARED_FILE: &str = "prepared.json";
+/// The PreparationBlocked object of a blocked preparation.
+pub const PREPARATION_BLOCKED_FILE: &str = "preparation-blocked.json";
+/// The compiled Brief markdown that was linted.
+pub const BRIEF_FILE: &str = "brief.md";
+/// The brief lint report.
+pub const LINT_FILE: &str = "lint.json";
+/// The UnderstandingReceipt extracted from the understanding turn.
+pub const RECEIPT_FILE: &str = "understanding-receipt.json";
+/// The PreparedDelegation sealed by Root's acceptance.
+pub const SEALED_FILE: &str = "sealed.json";
+/// The experience capture receipt.
+pub const CAPTURE_FILE: &str = "capture.json";
+
+const LOCK_FILE: &str = "cycle.lock";
+const MAX_FILE_BYTES: u64 = 16 * 1024 * 1024;
+const MAX_REASON_CHARS: usize = 2_000;
+/// The capture project the manual `learning capture` defaults to.
+const CAPTURE_PROJECT: &str = "scalens";
+
+pub type Result<T> = std::result::Result<T, CycleError>;
+
+// ------------------------------------------------------------------ states --
+
+/// Where one cycle stands. The set is closed: an unknown string is not a state.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum State {
+    /// Route, preparation and lint passed; the understanding turn is not yet
+    /// dispatched.
+    Prepared,
+    UnderstandingRunning,
+    /// The understanding job delivered and its receipt was extracted.
+    UnderstandingReady,
+    /// Root accepted the understanding; the execution turn is not yet
+    /// dispatched.
+    Sealed,
+    ExecutionRunning,
+    ExecutionReady,
+    /// Root's judgment is recorded as an experience row. Final.
+    Captured,
+    /// Route selection, preparation or lint stopped the cycle before any
+    /// dispatch. Final.
+    Blocked,
+    UnderstandingFailed,
+    ExecutionFailed,
+    /// Root rejected the understanding.
+    Abandoned,
+}
+
+impl State {
+    pub const ALL: [State; 11] = [
+        State::Prepared,
+        State::UnderstandingRunning,
+        State::UnderstandingReady,
+        State::Sealed,
+        State::ExecutionRunning,
+        State::ExecutionReady,
+        State::Captured,
+        State::Blocked,
+        State::UnderstandingFailed,
+        State::ExecutionFailed,
+        State::Abandoned,
+    ];
+
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Prepared => "prepared",
+            Self::UnderstandingRunning => "understanding_running",
+            Self::UnderstandingReady => "understanding_ready",
+            Self::Sealed => "sealed",
+            Self::ExecutionRunning => "execution_running",
+            Self::ExecutionReady => "execution_ready",
+            Self::Captured => "captured",
+            Self::Blocked => "blocked",
+            Self::UnderstandingFailed => "understanding_failed",
+            Self::ExecutionFailed => "execution_failed",
+            Self::Abandoned => "abandoned",
+        }
+    }
+
+    /// The one transition table. `from` is `None` for a cycle being created;
+    /// every pair not listed is refused.
+    pub fn after(from: Option<State>, event: Event) -> Option<State> {
+        use Event as E;
+        use State as S;
+        Some(match (from, event) {
+            (None, E::Prepared) => S::Prepared,
+            (None, E::Blocked) => S::Blocked,
+            (Some(S::Prepared), E::UnderstandingDispatched) => S::UnderstandingRunning,
+            (Some(S::UnderstandingRunning), E::UnderstandingDelivered) => S::UnderstandingReady,
+            (Some(S::UnderstandingRunning), E::UnderstandingFailed) => S::UnderstandingFailed,
+            (Some(S::UnderstandingReady), E::Accepted) => S::Sealed,
+            (Some(S::UnderstandingReady), E::Rejected) => S::Abandoned,
+            (Some(S::Sealed), E::ExecutionDispatched) => S::ExecutionRunning,
+            (Some(S::ExecutionRunning), E::ExecutionDelivered) => S::ExecutionReady,
+            (Some(S::ExecutionRunning), E::ExecutionFailed) => S::ExecutionFailed,
+            (
+                Some(
+                    S::ExecutionReady | S::ExecutionFailed | S::UnderstandingFailed | S::Abandoned,
+                ),
+                E::Captured,
+            ) => S::Captured,
+            _ => return None,
+        })
+    }
+}
+
+impl fmt::Display for State {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter.write_str(self.as_str())
+    }
+}
+
+/// What moves a cycle.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Event {
+    Prepared,
+    Blocked,
+    UnderstandingDispatched,
+    UnderstandingDelivered,
+    UnderstandingFailed,
+    Accepted,
+    Rejected,
+    ExecutionDispatched,
+    ExecutionDelivered,
+    ExecutionFailed,
+    Captured,
+}
+
+impl Event {
+    pub const ALL: [Event; 11] = [
+        Event::Prepared,
+        Event::Blocked,
+        Event::UnderstandingDispatched,
+        Event::UnderstandingDelivered,
+        Event::UnderstandingFailed,
+        Event::Accepted,
+        Event::Rejected,
+        Event::ExecutionDispatched,
+        Event::ExecutionDelivered,
+        Event::ExecutionFailed,
+        Event::Captured,
+    ];
+}
+
+/// One of the two bridge turns of a cycle.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Phase {
+    Understanding,
+    Execution,
+}
+
+impl Phase {
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Understanding => "understanding",
+            Self::Execution => "execution",
+        }
+    }
+}
+
+impl fmt::Display for Phase {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter.write_str(self.as_str())
+    }
+}
+
+/// Why `start` stopped before any dispatch.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum BlockKind {
+    /// The work class does not select the prepared route's executor, family
+    /// or effort.
+    RouteSelectionMismatch,
+    /// `learning prepare` returned PreparationBlocked.
+    PreparationBlocked,
+    /// `brief lint --kind bridge-job` reported findings on the compiled Brief.
+    BriefLintFindings,
+}
+
+// ------------------------------------------------------------------ errors --
+
+#[derive(Debug, Error)]
+pub enum CycleError {
+    /// The cycle is not in a state that allows the action.
+    #[error("cycle {cycle_id} is {state}; {action} needs {allowed}")]
+    Refused {
+        cycle_id: String,
+        state: State,
+        action: &'static str,
+        allowed: String,
+    },
+    /// The bridge refused a dispatch; the cycle stays where it was.
+    #[error(
+        "cycle {cycle_id} stays {state}: the bridge refused the {phase} dispatch with {code}: {message} Next: {next_action} Then run `scalens cycle resume {cycle_id}`.",
+        code = .error.code, message = .error.message, next_action = .error.next_action
+    )]
+    Dispatch {
+        cycle_id: String,
+        state: State,
+        phase: Phase,
+        error: Box<BridgeError>,
+    },
+    /// The bridge refused a read or an acceptance; the cycle is unchanged.
+    #[error(
+        "cycle {cycle_id} stays {state}: {action} was refused with {code}: {message} Next: {next_action}",
+        code = .error.code, message = .error.message, next_action = .error.next_action
+    )]
+    Bridge {
+        cycle_id: String,
+        state: State,
+        action: &'static str,
+        error: Box<BridgeError>,
+    },
+    #[error("{0}")]
+    Contract(String),
+    #[error(transparent)]
+    Learning(#[from] learning::LearningError),
+    #[error(transparent)]
+    Brief(#[from] brief::BriefError),
+    #[error("{action} {path}: {source}", path = .path.display())]
+    Io {
+        action: &'static str,
+        path: PathBuf,
+        #[source]
+        source: std::io::Error,
+    },
+}
+
+fn contract(message: impl Into<String>) -> CycleError {
+    CycleError::Contract(message.into())
+}
+
+fn io_error(action: &'static str, path: &Path) -> impl FnOnce(std::io::Error) -> CycleError {
+    let path = path.to_path_buf();
+    move |source| CycleError::Io {
+        action,
+        path,
+        source,
+    }
+}
+
+// ------------------------------------------------------------------ record --
+
+/// `cycle.json`: everything one cycle established, and how it got there.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct CycleRecord {
+    pub schema: String,
+    pub cycle_id: String,
+    pub state: State,
+    pub created_at: String,
+    pub updated_at: String,
+    pub bridge_state: String,
+    pub learning_state: String,
+    /// The source checkout the isolated worktree snapshots.
+    pub source_cwd: String,
+    pub packet: PacketRef,
+    pub work_class: String,
+    pub route: RouteRecord,
+    pub prepared: Option<PreparedRef>,
+    pub lint: Option<LintRef>,
+    pub blocked: Option<BlockRef>,
+    pub understanding: Option<JobRef>,
+    pub receipt: Option<ReceiptRef>,
+    pub sealed: Option<SealedRef>,
+    pub execution: Option<JobRef>,
+    pub abandoned: Option<AbandonRef>,
+    pub capture: Option<CaptureRef>,
+    /// The last dispatch the bridge refused. Cleared by the next dispatch.
+    pub last_error: Option<ErrorRef>,
+    pub history: Vec<Transition>,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct PacketRef {
+    pub packet_id: String,
+    pub task_family: String,
+    /// `brief::digest` of the source packet, as PreparationBlocked records it.
+    pub digest: String,
+}
+
+/// The executable route decision and the prepared route it was checked
+/// against. Fixed at `start`; nothing later changes it.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct RouteRecord {
+    pub route_id: String,
+    pub provider: String,
+    pub model: String,
+    pub reasoning: String,
+    pub harness: String,
+    pub harness_release: String,
+    pub agent_mode: String,
+    /// `route select` output for the work class.
+    pub selection: Value,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct PreparedRef {
+    pub file: String,
+    /// SHA-256 of the file bytes.
+    pub sha256: String,
+    pub prepared_delegation_digest: String,
+    pub compiled_brief_digest: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct LintRef {
+    pub file: String,
+    pub clean: bool,
+    pub findings: usize,
+    pub fired_rules: Vec<String>,
+    pub rules_version: u64,
+    pub rules_digest: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct BlockRef {
+    pub kind: BlockKind,
+    pub reason: String,
+}
+
+/// One dispatched bridge job, as last observed from its job record.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct JobRef {
+    pub phase: Phase,
+    pub request_key: String,
+    pub job_id: String,
+    pub dispatched_at: String,
+    /// The bridge job status: queued, running, completed, failed or
+    /// interrupted.
+    pub job_status: String,
+    pub session_id: Option<String>,
+    pub created_at: Option<String>,
+    pub started_at: Option<String>,
+    pub finished_at: Option<String>,
+    /// The typed failure code of a failed or interrupted job.
+    pub error_code: Option<String>,
+    pub worktree: Option<String>,
+    pub diff_sha256: Option<String>,
+    pub changed_files: Option<u64>,
+    /// `passed`, `failed`, `not_run`, or `none` when no recipe was bound.
+    pub self_check: Option<String>,
+    /// The harness-reported duration of the turn.
+    pub duration_ms: Option<u64>,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ReceiptRef {
+    pub file: String,
+    pub sha256: String,
+    /// The receipt's own `status`: aligned, needs_context or conflict.
+    pub status: Option<String>,
+    /// Whether the receipt passes `brief validate-understanding` against the
+    /// prepared packet. Informational: only `accept` decides.
+    pub valid: bool,
+    pub problem: Option<String>,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SealedRef {
+    pub file: String,
+    pub sha256: String,
+    pub prepared_delegation_digest: String,
+    pub accepted_understanding_receipt_digest: String,
+    pub prior_conflicts: u64,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct AbandonRef {
+    pub reason: String,
+    pub at: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct CaptureRef {
+    pub phase: Phase,
+    pub job_id: String,
+    pub experience_id: String,
+    /// The job already had exactly one row, which the cycle adopted instead
+    /// of recording a second judgment.
+    pub adopted_existing: bool,
+    pub file: Option<String>,
+    pub at: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ErrorRef {
+    pub action: String,
+    pub code: String,
+    pub message: String,
+    pub at: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Transition {
+    pub from: Option<State>,
+    pub to: State,
+    pub event: Event,
+    pub at: String,
+}
+
+impl CycleRecord {
+    /// Move along the transition table, or refuse.
+    fn apply(&mut self, event: Event, action: &'static str) -> Result<()> {
+        let Some(to) = State::after(Some(self.state), event) else {
+            return Err(CycleError::Refused {
+                cycle_id: self.cycle_id.clone(),
+                state: self.state,
+                action,
+                allowed: State::ALL
+                    .into_iter()
+                    .filter(|state| State::after(Some(*state), event).is_some())
+                    .map(State::as_str)
+                    .collect::<Vec<_>>()
+                    .join(" or "),
+            });
+        };
+        self.history.push(Transition {
+            from: Some(self.state),
+            to,
+            event,
+            at: now(),
+        });
+        self.state = to;
+        Ok(())
+    }
+
+    /// Refuse `action` unless the cycle is in one of `allowed`.
+    fn require(&self, action: &'static str, allowed: &[State]) -> Result<()> {
+        if allowed.contains(&self.state) {
+            return Ok(());
+        }
+        Err(CycleError::Refused {
+            cycle_id: self.cycle_id.clone(),
+            state: self.state,
+            action,
+            allowed: allowed
+                .iter()
+                .map(|state| state.as_str())
+                .collect::<Vec<_>>()
+                .join(" or "),
+        })
+    }
+
+    /// A record is read only when its history replays through the transition
+    /// table to its state and it holds what that state needs.
+    fn check(&self) -> Result<()> {
+        if self.schema != SCHEMA {
+            return Err(contract(format!(
+                "{RECORD_FILE} declares schema {}, not {SCHEMA}",
+                self.schema
+            )));
+        }
+        Uuid::parse_str(&self.cycle_id)
+            .map_err(|_| contract(format!("{RECORD_FILE} names no cycle UUID")))?;
+        let mut current = None;
+        for step in &self.history {
+            if step.from != current || State::after(step.from, step.event) != Some(step.to) {
+                return Err(contract(format!(
+                    "{RECORD_FILE} history does not follow the transition table at {:?} -> {}",
+                    step.event, step.to
+                )));
+            }
+            current = Some(step.to);
+        }
+        if current != Some(self.state) {
+            return Err(contract(format!(
+                "{RECORD_FILE} history does not end in its state {}",
+                self.state
+            )));
+        }
+        use State as S;
+        let prepared = self.prepared.is_some() && self.lint.as_ref().is_some_and(|lint| lint.clean);
+        let understood = prepared && self.understanding.is_some();
+        let failed =
+            |job: &Option<JobRef>| job.as_ref().is_some_and(|job| job.error_code.is_some());
+        let complete = match self.state {
+            S::Prepared => prepared,
+            S::UnderstandingRunning => understood,
+            S::UnderstandingReady => understood && self.receipt.is_some(),
+            S::UnderstandingFailed => understood && failed(&self.understanding),
+            S::Abandoned => understood && self.receipt.is_some() && self.abandoned.is_some(),
+            S::Sealed => understood && self.receipt.is_some() && self.sealed.is_some(),
+            S::ExecutionRunning | S::ExecutionReady => {
+                understood && self.sealed.is_some() && self.execution.is_some()
+            }
+            S::ExecutionFailed => understood && self.sealed.is_some() && failed(&self.execution),
+            S::Captured => self.capture.is_some(),
+            S::Blocked => self.blocked.is_some(),
+        };
+        if !complete {
+            return Err(contract(format!(
+                "{RECORD_FILE} is {} but lacks the evidence that state needs",
+                self.state
+            )));
+        }
+        Ok(())
+    }
+}
+
+// ---------------------------------------------------------------- requests --
+
+/// The inputs of `scalens cycle start`.
+#[derive(Clone, Debug)]
+pub struct StartRequest {
+    pub packet: PathBuf,
+    pub selection_request: PathBuf,
+    pub manifest: PathBuf,
+    pub skills_root: PathBuf,
+    pub skills: Vec<String>,
+    pub signals: Option<PathBuf>,
+    /// The `route select` work class. It must select an Opus Worker at the
+    /// prepared route's family and effort.
+    pub work_class: String,
+    pub source_cwd: PathBuf,
+    /// A new directory for the cycle; `<bridge_state>/cycles/<id>` when absent.
+    pub cycle_dir: Option<PathBuf>,
+    pub bridge_state: PathBuf,
+    pub learning_state: PathBuf,
+    /// The harness release and digest observed for the prepared route; the
+    /// preparation seals it and the dispatch must observe the same.
+    pub observed_harness: harness::Seal,
+}
+
+/// Root's judgment for `scalens cycle finish`, as `learning capture` takes it.
+#[derive(Clone, Debug, Default)]
+pub struct FinishRequest {
+    pub verdict: String,
+    pub cause: String,
+    pub task_family: String,
+    pub lessons: Vec<String>,
+    pub hidden_oracle: Option<String>,
+    pub root_minutes: Option<u64>,
+    pub commit: Option<String>,
+}
+
+/// A cycle after one command.
+#[derive(Clone, Debug)]
+pub struct Outcome {
+    pub dir: PathBuf,
+    pub record: CycleRecord,
+}
+
+// ---------------------------------------------------------------- commands --
+
+/// The route a selection request prepares: its `runtime_host_route_id`.
+pub fn prepared_route_id(selection_request: &Value) -> Result<String> {
+    selection_request
+        .get("runtime_host_route_id")
+        .and_then(Value::as_str)
+        .map(str::to_owned)
+        .ok_or_else(|| {
+            contract("the selection request must name runtime_host_route_id, the prepared route")
+        })
+}
+
+/// Select the route, prepare the delegation, lint its compiled Brief, record
+/// the new cycle and dispatch the understanding turn.
+///
+/// Input errors return before the cycle directory exists. A route mismatch, a
+/// PreparationBlocked or lint findings record a `blocked` cycle and dispatch
+/// nothing. A dispatch the bridge refuses leaves a `prepared` cycle and
+/// returns [`CycleError::Dispatch`].
+pub fn start(request: &StartRequest, rules: &lint::Rules) -> Result<Outcome> {
+    let packet = learning::read_json(&request.packet, "packet")?;
+    brief::validate_packet(&packet)?;
+    let selection_request = learning::read_json(&request.selection_request, "selection request")?;
+    let manifest = learning::read_json(&request.manifest, "route manifest")?;
+    let signals = match &request.signals {
+        Some(path) => learning::read_json(path, "understanding signals")?,
+        None => json!({}),
+    };
+    let work_class = routing::WorkClass::parse(&request.work_class)
+        .map_err(|error| contract(format!("--work-class: {error}")))?;
+    let source_cwd = fs::canonicalize(&request.source_cwd)
+        .map_err(io_error("resolve the source checkout", &request.source_cwd))?;
+    if !source_cwd.is_dir() {
+        return Err(contract(format!(
+            "the source checkout {} is not a directory",
+            source_cwd.display()
+        )));
+    }
+    let route_id = prepared_route_id(&selection_request)?;
+    let identity = brief::route_identity(&manifest, &route_id, &request.observed_harness)?;
+    let selection = routing::select(&routing::SelectionRequest {
+        work_class,
+        cheap_route: None,
+        stated_untested_threat: false,
+    });
+    let route = RouteRecord {
+        route_id: route_id.clone(),
+        provider: identity.provider.clone(),
+        model: identity.model.clone(),
+        reasoning: identity.reasoning.clone(),
+        harness: identity.harness.clone(),
+        harness_release: identity.harness_release.clone(),
+        agent_mode: identity.agent_mode.clone(),
+        selection: serde_json::to_value(&selection)
+            .map_err(|error| contract(format!("cannot record the route selection: {error}")))?,
+    };
+
+    let mut blocked = route_mismatch(&selection, &identity)
+        .map(|reason| (BlockKind::RouteSelectionMismatch, reason));
+    let mut files: Vec<(&str, Vec<u8>)> = Vec::new();
+    let mut prepared_ref = None;
+    let mut lint_ref = None;
+    if blocked.is_none() {
+        let outcome = LearningCycle::new(&request.learning_state).prepare(
+            &packet,
+            &selection_request,
+            &manifest,
+            &route_id,
+            &request.skills,
+            &signals,
+            &request.skills_root,
+            None,
+            None,
+            &request.observed_harness,
+        )?;
+        match outcome {
+            PrepareOutcome::Blocked(value) => {
+                let reason = value["reason"].as_str().unwrap_or("unknown").to_owned();
+                files.push((PREPARATION_BLOCKED_FILE, pretty(&value)?));
+                blocked = Some((BlockKind::PreparationBlocked, reason));
+            }
+            PrepareOutcome::Ready(prepared) => {
+                let value = prepared.into_value();
+                let markdown = value["compiled_brief"]["markdown"]
+                    .as_str()
+                    .unwrap_or_default()
+                    .to_owned();
+                let report = rules.lint(markdown.as_bytes(), &[LINT_KIND.to_owned()])?;
+                let mut fired = report
+                    .findings
+                    .iter()
+                    .map(|finding| finding.rule_id.clone())
+                    .collect::<Vec<_>>();
+                fired.sort();
+                fired.dedup();
+                let bytes = pretty(&value)?;
+                prepared_ref = Some(PreparedRef {
+                    file: PREPARED_FILE.to_owned(),
+                    sha256: sha256_hex(&bytes),
+                    prepared_delegation_digest: text_field(&value, "prepared_delegation_digest"),
+                    compiled_brief_digest: text_field(&value, "compiled_brief_digest"),
+                });
+                lint_ref = Some(LintRef {
+                    file: LINT_FILE.to_owned(),
+                    clean: report.clean(),
+                    findings: report.findings.len(),
+                    fired_rules: fired.clone(),
+                    rules_version: report.rules_version,
+                    rules_digest: report.rules_digest.clone(),
+                });
+                files.push((PREPARED_FILE, bytes));
+                files.push((BRIEF_FILE, markdown.into_bytes()));
+                files.push((LINT_FILE, pretty(&report.to_json())?));
+                if !report.clean() {
+                    blocked = Some((
+                        BlockKind::BriefLintFindings,
+                        format!(
+                            "{} finding(s) from {}; see {LINT_FILE}",
+                            report.findings.len(),
+                            fired.join(", ")
+                        ),
+                    ));
+                }
+            }
+        }
+    }
+
+    let cycle_id = Uuid::new_v4().to_string();
+    let dir = match &request.cycle_dir {
+        Some(dir) => dir.clone(),
+        None => {
+            let parent = request.bridge_state.join("cycles");
+            fs::create_dir_all(&parent).map_err(io_error("create", &parent))?;
+            fs::set_permissions(&parent, fs::Permissions::from_mode(0o700))
+                .map_err(io_error("restrict", &parent))?;
+            parent.join(&cycle_id)
+        }
+    };
+    create_private_dir(&dir)?;
+    let _lock = lock(&dir)?;
+    for (name, bytes) in &files {
+        write_private(&dir.join(name), bytes)?;
+    }
+    let event = if blocked.is_some() {
+        Event::Blocked
+    } else {
+        Event::Prepared
+    };
+    let state = State::after(None, event).expect("a new cycle is prepared or blocked");
+    let created_at = now();
+    let mut record = CycleRecord {
+        schema: SCHEMA.to_owned(),
+        cycle_id,
+        state,
+        created_at: created_at.clone(),
+        updated_at: created_at.clone(),
+        bridge_state: absolute(&request.bridge_state)?,
+        learning_state: absolute(&request.learning_state)?,
+        source_cwd: source_cwd.display().to_string(),
+        packet: PacketRef {
+            packet_id: text_field(&packet, "packet_id"),
+            task_family: text_field(&packet, "task_family"),
+            digest: brief::digest(&packet)?,
+        },
+        work_class: work_class.as_str().to_owned(),
+        route,
+        prepared: prepared_ref,
+        lint: lint_ref,
+        blocked: blocked.map(|(kind, reason)| BlockRef { kind, reason }),
+        understanding: None,
+        receipt: None,
+        sealed: None,
+        execution: None,
+        abandoned: None,
+        capture: None,
+        last_error: None,
+        history: vec![Transition {
+            from: None,
+            to: state,
+            event,
+            at: created_at,
+        }],
+    };
+    save(&dir, &mut record)?;
+    if record.state == State::Prepared {
+        dispatch(&dir, &mut record, Phase::Understanding)?;
+    }
+    Ok(Outcome { dir, record })
+}
+
+/// Refresh a running job from its job record, with no provider call, and
+/// advance the cycle when the job is terminal. Every other state is read only.
+pub fn status(dir: &Path) -> Result<Outcome> {
+    let _lock = lock_cycle(dir)?;
+    let mut record = load(dir)?;
+    let before = record.clone();
+    match record.state {
+        State::UnderstandingRunning => refresh(dir, &mut record, Phase::Understanding)?,
+        State::ExecutionRunning => refresh(dir, &mut record, Phase::Execution)?,
+        _ => {}
+    }
+    if record != before {
+        save(dir, &mut record)?;
+    }
+    Ok(Outcome {
+        dir: dir.to_path_buf(),
+        record,
+    })
+}
+
+/// Root's explicit acceptance of the understanding: seal the stored receipt
+/// into the stored preparation and dispatch the execution turn in the same
+/// session. There is no other way into `sealed`.
+pub fn accept(dir: &Path, prior_conflicts: u64) -> Result<Outcome> {
+    let _lock = lock_cycle(dir)?;
+    let mut record = load(dir)?;
+    record.require("accept", &[State::UnderstandingReady])?;
+    let prepared_value = read_bound(
+        dir,
+        PREPARED_FILE,
+        &record.prepared.as_ref().expect("checked record").sha256,
+    )?;
+    let receipt = read_bound(
+        dir,
+        RECEIPT_FILE,
+        &record.receipt.as_ref().expect("checked record").sha256,
+    )?;
+    let sealed = prepared::accept_understanding(prepared_value, &receipt, prior_conflicts)
+        .map_err(|error| CycleError::Bridge {
+            cycle_id: record.cycle_id.clone(),
+            state: record.state,
+            action: "accept",
+            error: Box::new(error),
+        })?;
+    let bytes = pretty(&sealed)?;
+    write_private(&dir.join(SEALED_FILE), &bytes)?;
+    record.sealed = Some(SealedRef {
+        file: SEALED_FILE.to_owned(),
+        sha256: sha256_hex(&bytes),
+        prepared_delegation_digest: text_field(&sealed, "prepared_delegation_digest"),
+        accepted_understanding_receipt_digest: text_field(
+            &sealed,
+            "accepted_understanding_receipt_digest",
+        ),
+        prior_conflicts,
+    });
+    record.apply(Event::Accepted, "accept")?;
+    save(dir, &mut record)?;
+    dispatch(dir, &mut record, Phase::Execution)?;
+    Ok(Outcome {
+        dir: dir.to_path_buf(),
+        record,
+    })
+}
+
+/// Root rejects the understanding. The cycle is abandoned and waits for
+/// `finish` to record the judgment.
+pub fn reject(dir: &Path, reason: &str) -> Result<Outcome> {
+    let _lock = lock_cycle(dir)?;
+    let mut record = load(dir)?;
+    record.require("reject", &[State::UnderstandingReady])?;
+    let reason = reason.trim();
+    if reason.is_empty() || reason.chars().count() > MAX_REASON_CHARS {
+        return Err(contract(format!(
+            "--reason must hold 1..={MAX_REASON_CHARS} characters"
+        )));
+    }
+    record.abandoned = Some(AbandonRef {
+        reason: reason.to_owned(),
+        at: now(),
+    });
+    record.apply(Event::Rejected, "reject")?;
+    save(dir, &mut record)?;
+    Ok(Outcome {
+        dir: dir.to_path_buf(),
+        record,
+    })
+}
+
+/// Repeat the one pending dispatch of a `prepared` or `sealed` cycle under the
+/// same request key and arguments. The bridge returns the job it already has
+/// for that key, so a dispatch interrupted by a crash never runs twice.
+pub fn resume(dir: &Path) -> Result<Outcome> {
+    let _lock = lock_cycle(dir)?;
+    let mut record = load(dir)?;
+    record.require("resume", &[State::Prepared, State::Sealed])?;
+    let phase = if record.state == State::Prepared {
+        Phase::Understanding
+    } else {
+        Phase::Execution
+    };
+    dispatch(dir, &mut record, phase)?;
+    Ok(Outcome {
+        dir: dir.to_path_buf(),
+        record,
+    })
+}
+
+/// Record Root's judgment through `learning capture` for the execution job,
+/// or for the understanding job when there was no execution, and close the
+/// cycle. A job that already has exactly one row is adopted, so a crash
+/// between the capture and this record never produces a second row.
+pub fn finish(dir: &Path, request: &FinishRequest) -> Result<Outcome> {
+    let _lock = lock_cycle(dir)?;
+    let mut record = load(dir)?;
+    record.require(
+        "finish",
+        &[
+            State::ExecutionReady,
+            State::ExecutionFailed,
+            State::UnderstandingFailed,
+            State::Abandoned,
+        ],
+    )?;
+    let job = record
+        .execution
+        .as_ref()
+        .or(record.understanding.as_ref())
+        .expect("checked record")
+        .clone();
+    let learning = LearningCycle::new(&record.learning_state);
+    let existing = learning.bridge_job_rows(&job.job_id)?;
+    let (experience_id, adopted_existing, file) = match existing.as_slice() {
+        [] => {
+            let judgment = Judgment {
+                verdict: request.verdict.clone(),
+                cause: request.cause.clone(),
+                task_family: request.task_family.clone(),
+                project: CAPTURE_PROJECT.to_owned(),
+                lessons: request.lessons.clone(),
+                hidden_oracle: request.hidden_oracle.clone(),
+                root_minutes: request.root_minutes,
+                commit: request.commit.clone(),
+                prior: None,
+                work_class: Some(record.work_class.clone()),
+                recorded_at: None,
+            };
+            let receipt = learning.capture_experience(
+                &CaptureSource::BridgeJob {
+                    state_dir: PathBuf::from(&record.bridge_state),
+                    job_id: job.job_id.clone(),
+                },
+                &judgment,
+            )?;
+            write_private(&dir.join(CAPTURE_FILE), &pretty(&receipt)?)?;
+            (
+                text_field(&receipt, "experience_id"),
+                false,
+                Some(CAPTURE_FILE.to_owned()),
+            )
+        }
+        [one] => (one.clone(), true, None),
+        many => {
+            return Err(contract(format!(
+                "job {} is already captured as {}; the cycle records no further judgment. \
+                 Correct a row with `scalens learning capture --job {} --prior ID`",
+                job.job_id,
+                many.join(", "),
+                job.job_id
+            )));
+        }
+    };
+    record.capture = Some(CaptureRef {
+        phase: job.phase,
+        job_id: job.job_id,
+        experience_id,
+        adopted_existing,
+        file,
+        at: now(),
+    });
+    record.apply(Event::Captured, "finish")?;
+    save(dir, &mut record)?;
+    Ok(Outcome {
+        dir: dir.to_path_buf(),
+        record,
+    })
+}
+
+/// The cycle directory a command names: a cycle ID under
+/// `<bridge_state>/cycles/`, or the path of the directory itself.
+pub fn locate(reference: &str, bridge_state: &Path) -> PathBuf {
+    if Uuid::parse_str(reference).is_ok() {
+        bridge_state.join("cycles").join(reference)
+    } else {
+        PathBuf::from(reference)
+    }
+}
+
+/// Read and check one cycle record.
+pub fn load(dir: &Path) -> Result<CycleRecord> {
+    let bytes = read_bounded(&dir.join(RECORD_FILE))?;
+    let record: CycleRecord = serde_json::from_slice(&bytes).map_err(|error| {
+        contract(format!(
+            "{} is not a {SCHEMA} record: {error}",
+            dir.join(RECORD_FILE).display()
+        ))
+    })?;
+    record.check()?;
+    Ok(record)
+}
+
+// ----------------------------------------------------------------- reports --
+
+/// How a later command names this cycle: its ID when it lives in the default
+/// place, its directory otherwise.
+pub fn handle(outcome: &Outcome) -> String {
+    let record = &outcome.record;
+    let default = Path::new(&record.bridge_state)
+        .join("cycles")
+        .join(&record.cycle_id);
+    if outcome.dir == default {
+        record.cycle_id.clone()
+    } else {
+        outcome.dir.display().to_string()
+    }
+}
+
+/// The one next Root command for the cycle's state.
+pub fn next_action(outcome: &Outcome) -> String {
+    let id = handle(outcome);
+    let record = &outcome.record;
+    let job_status = |job: &Option<JobRef>| {
+        job.as_ref()
+            .map_or("unknown", |job| job.job_status.as_str())
+            .to_owned()
+    };
+    match record.state {
+        State::Prepared => {
+            format!("scalens cycle resume {id}   (dispatches the understanding turn)")
+        }
+        State::UnderstandingRunning => format!(
+            "scalens cycle status {id}   (the understanding job is {})",
+            job_status(&record.understanding)
+        ),
+        State::UnderstandingReady => format!(
+            "compare {RECEIPT_FILE} with your frozen expectations, then scalens cycle accept {id}   (or scalens cycle reject {id} --reason TEXT)"
+        ),
+        State::Sealed => {
+            format!("scalens cycle resume {id}   (dispatches the execution turn in the same session)")
+        }
+        State::ExecutionRunning => format!(
+            "scalens cycle status {id}   (the execution job is {})",
+            job_status(&record.execution)
+        ),
+        State::ExecutionReady => format!(
+            "run your private gate on the worktree, then scalens cycle finish {id} --verdict accepted|revised|failed|abandoned --cause C --task-family F"
+        ),
+        State::UnderstandingFailed | State::ExecutionFailed => format!(
+            "scalens cycle finish {id} --verdict failed --cause worker|brief|source|validator|environment|unknown --task-family F"
+        ),
+        State::Abandoned => {
+            format!("scalens cycle finish {id} --verdict abandoned --cause C --task-family F")
+        }
+        State::Blocked => {
+            "none in this cycle: fix the reported block, then scalens cycle start a new one"
+                .to_owned()
+        }
+        State::Captured => {
+            "none: the cycle is closed; integrating, committing and finalizing the worktree stay with Root"
+                .to_owned()
+        }
+    }
+}
+
+/// The machine-readable report of `status --json`.
+pub fn report(outcome: &Outcome) -> Value {
+    json!({
+        "schema": SCHEMA,
+        "cycle": handle(outcome),
+        "cycle_dir": outcome.dir.display().to_string(),
+        "state": outcome.record.state,
+        "worktree": worktree(&outcome.record),
+        "next_action": next_action(outcome),
+        "record": outcome.record,
+    })
+}
+
+/// The text report every cycle command prints.
+pub fn render(outcome: &Outcome) -> String {
+    let record = &outcome.record;
+    let mut lines = vec![
+        format!("cycle {}: {}", record.cycle_id, record.state),
+        format!("  directory: {}", outcome.dir.display()),
+        format!(
+            "  packet: {} (task family {}); work class {}",
+            record.packet.packet_id, record.packet.task_family, record.work_class
+        ),
+        format!(
+            "  route: {}: {} at {}, {} {}",
+            record.route.route_id,
+            record.route.model,
+            record.route.reasoning,
+            record.route.harness,
+            record.route.harness_release
+        ),
+    ];
+    if let Some(blocked) = &record.blocked {
+        lines.push(format!("  blocked: {:?}: {}", blocked.kind, blocked.reason));
+    }
+    if let Some(job) = &record.understanding {
+        lines.push(format!("  understanding: {}", job_line(job)));
+    }
+    if let Some(receipt) = &record.receipt {
+        lines.push(format!(
+            "  receipt: {} ({}){}",
+            receipt.status.as_deref().unwrap_or("no status"),
+            if receipt.valid { "valid" } else { "invalid" },
+            receipt
+                .problem
+                .as_ref()
+                .map(|problem| format!(": {problem}"))
+                .unwrap_or_default()
+        ));
+    }
+    if let Some(sealed) = &record.sealed {
+        lines.push(format!(
+            "  sealed: accepted understanding {}",
+            sealed.accepted_understanding_receipt_digest
+        ));
+    }
+    if let Some(job) = &record.execution {
+        lines.push(format!("  execution: {}", job_line(job)));
+    }
+    if let Some(path) = worktree(record) {
+        lines.push(format!("  worktree: {path}"));
+    }
+    if let Some(abandoned) = &record.abandoned {
+        lines.push(format!("  abandoned: {}", abandoned.reason));
+    }
+    if let Some(capture) = &record.capture {
+        lines.push(format!(
+            "  captured: experience {} from the {} job{}",
+            capture.experience_id,
+            capture.phase,
+            if capture.adopted_existing {
+                " (adopted the row the job already had; no second judgment was recorded)"
+            } else {
+                ""
+            }
+        ));
+    }
+    if let Some(error) = &record.last_error {
+        lines.push(format!(
+            "  last error: {}: {}: {}",
+            error.action, error.code, error.message
+        ));
+    }
+    lines.push(format!("next: {}", next_action(outcome)));
+    lines.join("\n") + "\n"
+}
+
+fn job_line(job: &JobRef) -> String {
+    let mut parts = vec![format!("job {} {}", job.job_id, job.job_status)];
+    if let Some(duration) = duration(job) {
+        parts.push(duration);
+    }
+    if let Some(session) = &job.session_id {
+        parts.push(format!("session {session}"));
+    }
+    if let Some(code) = &job.error_code {
+        parts.push(format!("error {code}"));
+    }
+    if let Some(self_check) = &job.self_check {
+        parts.push(format!("self-check {self_check}"));
+    }
+    if let Some(diff) = &job.diff_sha256 {
+        parts.push(format!(
+            "diff {diff} ({} changed file(s))",
+            job.changed_files
+                .map_or_else(|| "unknown".to_owned(), |count| count.to_string())
+        ));
+    }
+    parts.join(", ")
+}
+
+/// Wall time from the job record: start to finish, or start to now while it
+/// runs.
+fn duration(job: &JobRef) -> Option<String> {
+    let parse = |value: &Option<String>| {
+        value
+            .as_deref()
+            .and_then(|text| DateTime::parse_from_rfc3339(text).ok())
+            .map(|time| time.with_timezone(&Utc))
+    };
+    let started = parse(&job.started_at)?;
+    let (end, label) = match parse(&job.finished_at) {
+        Some(finished) => (finished, "ran"),
+        None => (Utc::now(), "running for"),
+    };
+    let seconds = (end - started).num_seconds().max(0);
+    let text = if seconds >= 3_600 {
+        format!("{}h{:02}m", seconds / 3_600, seconds % 3_600 / 60)
+    } else if seconds >= 60 {
+        format!("{}m{:02}s", seconds / 60, seconds % 60)
+    } else {
+        format!("{seconds}s")
+    };
+    Some(format!("{label} {text}"))
+}
+
+/// The retained bridge worktree, from the latest job that reported it.
+fn worktree(record: &CycleRecord) -> Option<String> {
+    record
+        .execution
+        .as_ref()
+        .and_then(|job| job.worktree.clone())
+        .or_else(|| {
+            record
+                .understanding
+                .as_ref()
+                .and_then(|job| job.worktree.clone())
+        })
+}
+
+// ---------------------------------------------------------------- dispatch --
+
+/// The durable request key of one turn. Deterministic, so a repeated dispatch
+/// of the same turn replays the same job.
+fn request_key(cycle_id: &str, phase: Phase) -> String {
+    format!("scalens-cycle:{cycle_id}:{phase}")
+}
+
+/// The delegation object of one turn: the same fields Root sends by hand.
+/// Model and effort are omitted, so the bridge binds the exact prepared ones.
+fn delegation(record: &CycleRecord, phase: Phase, prepared: Value, session: Option<&str>) -> Value {
+    let mut arguments = Map::new();
+    arguments.insert("task".into(), json!(record.packet.packet_id));
+    arguments.insert("phase".into(), json!(phase.as_str()));
+    arguments.insert("prepared_delegation".into(), prepared);
+    arguments.insert("cwd".into(), json!(record.source_cwd));
+    arguments.insert("filesystem_access".into(), json!("isolated-worktree"));
+    arguments.insert("claude_workflow".into(), json!("none"));
+    arguments.insert("fanout".into(), json!("none"));
+    if let Some(session) = session {
+        arguments.insert("session_id".into(), json!(session));
+    }
+    Value::Object(arguments)
+}
+
+fn dispatch(dir: &Path, record: &mut CycleRecord, phase: Phase) -> Result<()> {
+    let arguments = match phase {
+        Phase::Understanding => {
+            let digest = &record.prepared.as_ref().expect("checked record").sha256;
+            let prepared = read_bound(dir, PREPARED_FILE, digest)?;
+            delegation(record, phase, prepared, None)
+        }
+        Phase::Execution => {
+            let digest = &record.sealed.as_ref().expect("checked record").sha256;
+            let sealed = read_bound(dir, SEALED_FILE, digest)?;
+            let session = record
+                .understanding
+                .as_ref()
+                .and_then(|job| job.session_id.clone())
+                .ok_or_else(|| {
+                    contract(
+                        "the understanding job reported no session, so the execution cannot run in the same session",
+                    )
+                })?;
+            delegation(record, phase, sealed, Some(&session))
+        }
+    };
+    let key = request_key(&record.cycle_id, phase);
+    match jobs::start(Path::new(&record.bridge_state), &key, arguments) {
+        Ok(job) => {
+            let job_id = job["job_id"]
+                .as_str()
+                .ok_or_else(|| contract("the bridge returned a job without job_id"))?
+                .to_owned();
+            let mut job_ref = JobRef {
+                phase,
+                request_key: key,
+                job_id,
+                dispatched_at: now(),
+                job_status: String::new(),
+                session_id: None,
+                created_at: None,
+                started_at: None,
+                finished_at: None,
+                error_code: None,
+                worktree: None,
+                diff_sha256: None,
+                changed_files: None,
+                self_check: None,
+                duration_ms: None,
+            };
+            observe(&mut job_ref, &job);
+            let event = match phase {
+                Phase::Understanding => {
+                    record.understanding = Some(job_ref);
+                    Event::UnderstandingDispatched
+                }
+                Phase::Execution => {
+                    record.execution = Some(job_ref);
+                    Event::ExecutionDispatched
+                }
+            };
+            record.last_error = None;
+            record.apply(event, "dispatch")?;
+            save(dir, record)
+        }
+        Err(error) => {
+            record.last_error = Some(ErrorRef {
+                action: format!("dispatch {phase}"),
+                code: error.code.clone(),
+                message: error.message.clone(),
+                at: now(),
+            });
+            save(dir, record)?;
+            Err(CycleError::Dispatch {
+                cycle_id: record.cycle_id.clone(),
+                state: record.state,
+                phase,
+                error: Box::new(error),
+            })
+        }
+    }
+}
+
+/// Read the job through the bridge's own validated retrieval and move the
+/// cycle when the job is terminal.
+fn refresh(dir: &Path, record: &mut CycleRecord, phase: Phase) -> Result<()> {
+    let slot = match phase {
+        Phase::Understanding => &record.understanding,
+        Phase::Execution => &record.execution,
+    };
+    let mut job_ref = slot.clone().expect("checked record");
+    let job = jobs::get(Path::new(&record.bridge_state), &job_ref.job_id).map_err(|error| {
+        CycleError::Bridge {
+            cycle_id: record.cycle_id.clone(),
+            state: record.state,
+            action: "status",
+            error: Box::new(error),
+        }
+    })?;
+    observe(&mut job_ref, &job);
+    let event = match (job_ref.job_status.as_str(), phase) {
+        ("completed", Phase::Understanding) => {
+            let response = job["result"]["result"].as_str().unwrap_or_default();
+            match extract_receipt(response) {
+                Ok(receipt) => {
+                    let bytes = pretty(&receipt)?;
+                    write_private(&dir.join(RECEIPT_FILE), &bytes)?;
+                    record.receipt = Some(receipt_ref(dir, record, &receipt, &bytes));
+                    Some(Event::UnderstandingDelivered)
+                }
+                Err(problem) => {
+                    job_ref.error_code = Some("understanding_receipt_unreadable".to_owned());
+                    record.last_error = Some(ErrorRef {
+                        action: "extract the understanding receipt".to_owned(),
+                        code: "understanding_receipt_unreadable".to_owned(),
+                        message: problem,
+                        at: now(),
+                    });
+                    Some(Event::UnderstandingFailed)
+                }
+            }
+        }
+        ("completed", Phase::Execution) => Some(Event::ExecutionDelivered),
+        ("failed" | "interrupted", Phase::Understanding) => Some(Event::UnderstandingFailed),
+        ("failed" | "interrupted", Phase::Execution) => Some(Event::ExecutionFailed),
+        _ => None,
+    };
+    match phase {
+        Phase::Understanding => record.understanding = Some(job_ref),
+        Phase::Execution => record.execution = Some(job_ref),
+    }
+    if let Some(event) = event {
+        record.apply(event, "status")?;
+    }
+    Ok(())
+}
+
+/// Copy what one job record states into its reference. Nothing is inferred:
+/// an absent fact stays absent.
+fn observe(job_ref: &mut JobRef, job: &Value) {
+    let text = |value: &Value| value.as_str().map(str::to_owned);
+    let status = job["status"].as_str().unwrap_or("unknown").to_owned();
+    let result = &job["result"];
+    let details = &job["error"]["details"];
+    job_ref.created_at = text(&job["created_at"]);
+    job_ref.started_at = text(&job["started_at"]);
+    job_ref.finished_at = text(&job["finished_at"]);
+    if let Some(session) = text(&result["session_id"]).or_else(|| text(&details["session_id"])) {
+        job_ref.session_id = Some(session);
+    }
+    if let Some(path) =
+        text(&result["worktree"]["path"]).or_else(|| text(&details["retained_worktree"]))
+    {
+        job_ref.worktree = Some(path);
+    }
+    job_ref.diff_sha256 = text(&result["worktree"]["diff_sha256"]);
+    job_ref.changed_files = result["worktree"]["changed_files"]
+        .as_array()
+        .map(|files| files.len() as u64);
+    job_ref.self_check = match (status.as_str(), &result["self_check"]) {
+        (_, Value::Object(report)) => report
+            .get("status")
+            .and_then(Value::as_str)
+            .map(str::to_owned),
+        ("completed", _) => Some("none".to_owned()),
+        _ => None,
+    };
+    job_ref.duration_ms = result["telemetry"]["duration_ms"].as_u64().or_else(|| {
+        result["telemetry"]["duration_ms"]
+            .as_f64()
+            .filter(|value| value.is_finite() && *value >= 0.0)
+            .map(|value| value.round() as u64)
+    });
+    job_ref.error_code = match status.as_str() {
+        "failed" | "interrupted" => Some(match &job["error"] {
+            Value::Object(error) => error
+                .get("code")
+                .and_then(Value::as_str)
+                .unwrap_or("unknown")
+                .to_owned(),
+            _ if status == "interrupted" => "job_interrupted".to_owned(),
+            _ => "job_failed".to_owned(),
+        }),
+        _ => None,
+    };
+    job_ref.job_status = status;
+}
+
+fn receipt_ref(dir: &Path, record: &CycleRecord, receipt: &Value, bytes: &[u8]) -> ReceiptRef {
+    let digest = &record.prepared.as_ref().expect("checked record").sha256;
+    let problem = match read_bound(dir, PREPARED_FILE, digest) {
+        Ok(prepared) => brief::validate_understanding(receipt, &prepared["resolved_packet"], 0)
+            .err()
+            .map(|error| error.to_string()),
+        Err(error) => Some(error.to_string()),
+    };
+    ReceiptRef {
+        file: RECEIPT_FILE.to_owned(),
+        sha256: sha256_hex(bytes),
+        status: receipt["status"].as_str().map(str::to_owned),
+        valid: problem.is_none(),
+        problem,
+    }
+}
+
+/// The UnderstandingReceipt in a delivered understanding turn: the whole
+/// response when it is one JSON object, or else the one fenced block (plain
+/// or `json`) that is. Nothing is repaired or guessed; two different objects
+/// are ambiguous.
+pub fn extract_receipt(response: &str) -> std::result::Result<Value, String> {
+    if let Ok(value @ Value::Object(_)) = serde_json::from_str::<Value>(response.trim()) {
+        return Ok(value);
+    }
+    let mut found: Vec<Value> = Vec::new();
+    let mut rest = response;
+    while let Some(open) = rest.find("```") {
+        let after = &rest[open + 3..];
+        let Some(line_end) = after.find('\n') else {
+            break;
+        };
+        let info = after[..line_end].trim();
+        let body = &after[line_end + 1..];
+        let Some(close) = body.find("```") else {
+            break;
+        };
+        if (info.is_empty() || info.eq_ignore_ascii_case("json"))
+            && let Ok(value @ Value::Object(_)) =
+                serde_json::from_str::<Value>(body[..close].trim())
+            && !found.contains(&value)
+        {
+            found.push(value);
+        }
+        rest = &body[close + 3..];
+    }
+    match found.len() {
+        1 => Ok(found.remove(0)),
+        0 => Err(
+            "the understanding response holds no JSON object: neither the whole response nor a fenced block"
+                .to_owned(),
+        ),
+        count => Err(format!(
+            "the understanding response holds {count} different JSON objects; the receipt is ambiguous"
+        )),
+    }
+}
+
+/// Why a work class cannot run on the prepared route: only an Opus Worker, on
+/// a current model of the selected family, at the selected effort.
+fn route_mismatch(selection: &routing::Selection, route: &brief::RouteIdentity) -> Option<String> {
+    if selection.executor != routing::Executor::Opus {
+        return Some(format!(
+            "work class {} selects executor {}; a prepared cycle runs only an Opus Worker",
+            selection.work_class.as_str(),
+            selection.executor.as_str()
+        ));
+    }
+    if !models::registry().accepts(routing::OPUS_FAMILY, &route.model) {
+        return Some(format!(
+            "route {} binds model {}, which is not a current {} model",
+            route.route_id,
+            route.model,
+            routing::OPUS_FAMILY
+        ));
+    }
+    let effort = selection.reasoning.as_deref().unwrap_or("none");
+    if effort != route.reasoning {
+        return Some(format!(
+            "route {} runs at {}, but work class {} selects {effort}",
+            route.route_id,
+            route.reasoning,
+            selection.work_class.as_str()
+        ));
+    }
+    None
+}
+
+// ------------------------------------------------------------------ storage --
+
+fn now() -> String {
+    Utc::now().to_rfc3339_opts(SecondsFormat::Secs, true)
+}
+
+fn sha256_hex(bytes: &[u8]) -> String {
+    hex::encode(Sha256::digest(bytes))
+}
+
+fn text_field(value: &Value, field: &str) -> String {
+    value[field].as_str().unwrap_or_default().to_owned()
+}
+
+fn pretty(value: &impl Serialize) -> Result<Vec<u8>> {
+    let mut bytes = serde_json::to_vec_pretty(value)
+        .map_err(|error| contract(format!("cannot encode JSON: {error}")))?;
+    bytes.push(b'\n');
+    Ok(bytes)
+}
+
+fn absolute(path: &Path) -> Result<String> {
+    let path = if path.is_absolute() {
+        path.to_path_buf()
+    } else {
+        std::env::current_dir()
+            .map_err(io_error("resolve the current directory for", path))?
+            .join(path)
+    };
+    Ok(path.display().to_string())
+}
+
+fn create_private_dir(dir: &Path) -> Result<()> {
+    match fs::create_dir(dir) {
+        Ok(()) => {}
+        Err(error) if error.kind() == ErrorKind::AlreadyExists => {
+            return Err(contract(format!(
+                "{} already exists; a cycle starts in a new directory",
+                dir.display()
+            )));
+        }
+        Err(error) => return Err(io_error("create", dir)(error)),
+    }
+    fs::set_permissions(dir, fs::Permissions::from_mode(0o700)).map_err(io_error("restrict", dir))
+}
+
+/// The per-cycle lock, held for the whole command.
+fn lock(dir: &Path) -> Result<HeldLock> {
+    let path = dir.join(LOCK_FILE);
+    let file = OpenOptions::new()
+        .read(true)
+        .write(true)
+        .create(true)
+        .truncate(false)
+        .mode(0o600)
+        .open(&path)
+        .map_err(|error| match error.kind() {
+            ErrorKind::NotFound => contract(format!("no cycle at {}", dir.display())),
+            _ => io_error("open", &path)(error),
+        })?;
+    file.try_lock_exclusive().map_err(|_| {
+        contract(format!(
+            "cycle {} is busy: another scalens cycle command holds its lock; retry when it finishes",
+            dir.display()
+        ))
+    })?;
+    Ok(HeldLock::new(file))
+}
+
+/// The lock of a recorded cycle. A directory without a record is not locked,
+/// so nothing is ever created in it.
+fn lock_cycle(dir: &Path) -> Result<HeldLock> {
+    match fs::symlink_metadata(dir.join(RECORD_FILE)) {
+        Ok(metadata) if metadata.file_type().is_file() => lock(dir),
+        Ok(_) => Err(contract(format!(
+            "{} must be a regular file",
+            dir.join(RECORD_FILE).display()
+        ))),
+        Err(error) if error.kind() == ErrorKind::NotFound => Err(contract(format!(
+            "no cycle at {}: it holds no {RECORD_FILE}. A `start` that stopped before recording one dispatched nothing",
+            dir.display()
+        ))),
+        Err(error) => Err(io_error("inspect", &dir.join(RECORD_FILE))(error)),
+    }
+}
+
+fn save(dir: &Path, record: &mut CycleRecord) -> Result<()> {
+    record.updated_at = now();
+    record.check()?;
+    write_private(&dir.join(RECORD_FILE), &pretty(record)?)
+}
+
+/// Write `bytes` to a new temporary file beside `path` and rename it over
+/// `path`. A crash before the rename leaves `path` exactly as it was.
+fn write_private(path: &Path, bytes: &[u8]) -> Result<()> {
+    write_private_with(path, bytes, |_| Ok(()))
+}
+
+fn write_private_with(
+    path: &Path,
+    bytes: &[u8],
+    before_rename: impl FnOnce(&Path) -> Result<()>,
+) -> Result<()> {
+    let parent = path
+        .parent()
+        .ok_or_else(|| contract(format!("{} has no parent directory", path.display())))?;
+    let name = path
+        .file_name()
+        .map(|name| name.to_string_lossy().into_owned())
+        .unwrap_or_default();
+    let temp = parent.join(format!(".{name}.{}.tmp", Uuid::new_v4()));
+    let mut file = OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .mode(0o600)
+        .open(&temp)
+        .map_err(io_error("create", &temp))?;
+    file.write_all(bytes).map_err(io_error("write", &temp))?;
+    file.sync_all().map_err(io_error("sync", &temp))?;
+    drop(file);
+    before_rename(&temp)?;
+    fs::rename(&temp, path).map_err(io_error("rename into place", path))?;
+    File::open(parent)
+        .and_then(|directory| directory.sync_all())
+        .map_err(io_error("sync", parent))
+}
+
+fn read_bounded(path: &Path) -> Result<Vec<u8>> {
+    let metadata = fs::symlink_metadata(path).map_err(io_error("inspect", path))?;
+    if !metadata.file_type().is_file() {
+        return Err(contract(format!(
+            "{} must be a regular file, not a symlink or directory",
+            path.display()
+        )));
+    }
+    if metadata.len() > MAX_FILE_BYTES {
+        return Err(contract(format!(
+            "{} exceeds {MAX_FILE_BYTES} bytes",
+            path.display()
+        )));
+    }
+    fs::read(path).map_err(io_error("read", path))
+}
+
+/// Read a file the record binds by digest. A changed file is refused, never
+/// adopted: the cycle runs only what `start` or `accept` recorded.
+fn read_bound(dir: &Path, name: &str, expected: &str) -> Result<Value> {
+    let path = dir.join(name);
+    let bytes = read_bounded(&path)?;
+    let actual = sha256_hex(&bytes);
+    if actual != expected {
+        return Err(contract(format!(
+            "{} changed after the cycle recorded it (sha256 {actual}, recorded {expected}); the cycle refuses a changed file. Start a new cycle",
+            path.display()
+        )));
+    }
+    serde_json::from_slice(&bytes)
+        .map_err(|error| contract(format!("{} is not JSON: {error}", path.display())))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const RECEIPT: &str = r#"{"status":"aligned","first_action":"read"}"#;
+
+    fn blocked_record() -> CycleRecord {
+        let at = now();
+        CycleRecord {
+            schema: SCHEMA.to_owned(),
+            cycle_id: Uuid::new_v4().to_string(),
+            state: State::Blocked,
+            created_at: at.clone(),
+            updated_at: at.clone(),
+            bridge_state: "/bridge".to_owned(),
+            learning_state: "/learning".to_owned(),
+            source_cwd: "/source".to_owned(),
+            packet: PacketRef {
+                packet_id: "packet".to_owned(),
+                task_family: "family".to_owned(),
+                digest: "0".repeat(64),
+            },
+            work_class: "complex_code".to_owned(),
+            route: RouteRecord {
+                route_id: "route".to_owned(),
+                provider: "anthropic".to_owned(),
+                model: "model".to_owned(),
+                reasoning: "xhigh".to_owned(),
+                harness: "claude-code".to_owned(),
+                harness_release: "1".to_owned(),
+                agent_mode: "mode".to_owned(),
+                selection: json!({}),
+            },
+            prepared: None,
+            lint: None,
+            blocked: Some(BlockRef {
+                kind: BlockKind::RouteSelectionMismatch,
+                reason: "fixture".to_owned(),
+            }),
+            understanding: None,
+            receipt: None,
+            sealed: None,
+            execution: None,
+            abandoned: None,
+            capture: None,
+            last_error: None,
+            history: vec![Transition {
+                from: None,
+                to: State::Blocked,
+                event: Event::Blocked,
+                at,
+            }],
+        }
+    }
+
+    /// The table, written out as the design states it. Every other pair of a
+    /// state (or no state) and an event is refused.
+    #[test]
+    fn only_the_frozen_transitions_are_allowed() {
+        use Event as E;
+        use State as S;
+        let allowed = [
+            (None, E::Prepared, S::Prepared),
+            (None, E::Blocked, S::Blocked),
+            (
+                Some(S::Prepared),
+                E::UnderstandingDispatched,
+                S::UnderstandingRunning,
+            ),
+            (
+                Some(S::UnderstandingRunning),
+                E::UnderstandingDelivered,
+                S::UnderstandingReady,
+            ),
+            (
+                Some(S::UnderstandingRunning),
+                E::UnderstandingFailed,
+                S::UnderstandingFailed,
+            ),
+            (Some(S::UnderstandingReady), E::Accepted, S::Sealed),
+            (Some(S::UnderstandingReady), E::Rejected, S::Abandoned),
+            (Some(S::Sealed), E::ExecutionDispatched, S::ExecutionRunning),
+            (
+                Some(S::ExecutionRunning),
+                E::ExecutionDelivered,
+                S::ExecutionReady,
+            ),
+            (
+                Some(S::ExecutionRunning),
+                E::ExecutionFailed,
+                S::ExecutionFailed,
+            ),
+            (Some(S::ExecutionReady), E::Captured, S::Captured),
+            (Some(S::ExecutionFailed), E::Captured, S::Captured),
+            (Some(S::UnderstandingFailed), E::Captured, S::Captured),
+            (Some(S::Abandoned), E::Captured, S::Captured),
+        ];
+        let froms = std::iter::once(None).chain(State::ALL.into_iter().map(Some));
+        for from in froms {
+            for event in Event::ALL {
+                let expected = allowed
+                    .iter()
+                    .find(|(state, allowed_event, _)| *state == from && *allowed_event == event)
+                    .map(|(_, _, to)| *to);
+                assert_eq!(State::after(from, event), expected, "{from:?} + {event:?}");
+            }
+        }
+        // Nothing leaves a captured or blocked cycle, and nothing but Root's
+        // acceptance reaches sealed.
+        for event in Event::ALL {
+            assert_eq!(State::after(Some(S::Captured), event), None);
+            assert_eq!(State::after(Some(S::Blocked), event), None);
+            if event != E::Accepted {
+                for from in State::ALL {
+                    assert_ne!(State::after(Some(from), event), Some(S::Sealed));
+                }
+            }
+        }
+    }
+
+    /// A crash after the temporary file is written and before the rename
+    /// leaves the previous record byte for byte, readable and valid; the
+    /// stray temporary file is ignored by every later command.
+    #[test]
+    fn a_crash_between_the_temp_write_and_the_rename_keeps_the_old_record() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let mut record = blocked_record();
+        save(dir.path(), &mut record).expect("first write");
+        let before = fs::read(dir.path().join(RECORD_FILE)).expect("record bytes");
+
+        let mut changed = record.clone();
+        changed.state = State::Captured;
+        changed.capture = Some(CaptureRef {
+            phase: Phase::Execution,
+            job_id: "job".to_owned(),
+            experience_id: "row".to_owned(),
+            adopted_existing: false,
+            file: None,
+            at: now(),
+        });
+        let crashed = write_private_with(
+            &dir.path().join(RECORD_FILE),
+            &pretty(&changed).expect("encode"),
+            |temp| {
+                assert!(temp.exists(), "the temporary file is written first");
+                Err(contract("simulated crash before the rename"))
+            },
+        );
+        assert!(crashed.is_err());
+        assert_eq!(
+            fs::read(dir.path().join(RECORD_FILE)).expect("record bytes"),
+            before,
+            "the crash changed the record"
+        );
+        let stray = fs::read_dir(dir.path())
+            .expect("entries")
+            .filter_map(|entry| entry.ok())
+            .filter(|entry| entry.file_name().to_string_lossy().ends_with(".tmp"))
+            .count();
+        assert_eq!(stray, 1, "the interrupted write left its temporary file");
+        assert_eq!(load(dir.path()).expect("old record").state, State::Blocked);
+        let outcome = status(dir.path()).expect("status reads the old record");
+        assert_eq!(outcome.record, record);
+        assert_eq!(
+            fs::read(dir.path().join(RECORD_FILE)).expect("record bytes"),
+            before,
+            "status of a blocked cycle wrote"
+        );
+    }
+
+    #[test]
+    fn a_record_whose_history_skips_the_table_is_refused() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let mut record = blocked_record();
+        save(dir.path(), &mut record).expect("write");
+        let mut forged = record.clone();
+        forged.state = State::Sealed;
+        forged.history.push(Transition {
+            from: Some(State::Blocked),
+            to: State::Sealed,
+            event: Event::Accepted,
+            at: now(),
+        });
+        fs::write(
+            dir.path().join(RECORD_FILE),
+            serde_json::to_vec(&forged).expect("encode"),
+        )
+        .expect("forge");
+        let error = load(dir.path()).expect_err("forged history");
+        assert!(error.to_string().contains("transition table"), "{error}");
+    }
+
+    #[test]
+    fn the_receipt_is_the_whole_response_or_exactly_one_fenced_object() {
+        assert_eq!(
+            extract_receipt(&format!("  {RECEIPT}\n")).expect("whole"),
+            serde_json::from_str::<Value>(RECEIPT).unwrap()
+        );
+        let fenced = format!("Receipt below.\n```json\n{RECEIPT}\n```\nDone.");
+        assert_eq!(
+            extract_receipt(&fenced).expect("fenced"),
+            serde_json::from_str::<Value>(RECEIPT).unwrap()
+        );
+        let repeated = format!("```\n{RECEIPT}\n```\nagain\n```json\n{RECEIPT}\n```");
+        assert!(
+            extract_receipt(&repeated).is_ok(),
+            "an identical repeat is one receipt"
+        );
+        let two = format!("```json\n{RECEIPT}\n```\n```json\n{{\"status\":\"conflict\"}}\n```");
+        assert!(extract_receipt(&two).unwrap_err().contains("ambiguous"));
+        assert!(extract_receipt("I understood the task.").is_err());
+        assert!(extract_receipt("```rust\nfn main() {}\n```").is_err());
+    }
+}
