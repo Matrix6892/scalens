@@ -19,7 +19,7 @@ use std::sync::{Arc, Mutex, OnceLock, mpsc};
 use std::thread;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
-use regex::{Regex, RegexBuilder};
+use regex::{Captures, Regex, RegexBuilder};
 use reqwest::blocking::Client;
 use reqwest::redirect::Policy;
 use serde::{Deserialize, Serialize};
@@ -200,6 +200,9 @@ pub struct ClaudeUsageCommandProof {
     pub five_hour: Option<UsageWindow>,
     pub seven_day: Option<UsageWindow>,
     pub seven_day_opus: Option<UsageWindow>,
+    /// Every other `Current week (<label>)` window, keyed by its /usage label.
+    #[serde(default)]
+    pub seven_day_models: BTreeMap<String, UsageWindow>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -474,11 +477,10 @@ fn usage_window_regex(pattern: &str) -> Regex {
 }
 
 fn parse_usage_command_window(
-    text: &str,
-    pattern: &Regex,
+    captures: Option<Captures<'_>>,
     name: &str,
 ) -> Result<UsageWindow, BridgeError> {
-    let Some(captures) = pattern.captures(text) else {
+    let Some(captures) = captures else {
         return Err(bridge_error(
             "subscription_usage_unknown",
             format!("Claude Code /usage did not include a valid {name} utilization."),
@@ -486,7 +488,7 @@ fn parse_usage_command_window(
         ));
     };
     let utilization = captures
-        .get(1)
+        .name("percent")
         .and_then(|value| value.as_str().parse::<f64>().ok())
         .filter(|value| value.is_finite() && *value >= 0.0 && *value <= 100.0);
     let Some(utilization) = utilization else {
@@ -499,10 +501,18 @@ fn parse_usage_command_window(
     Ok(UsageWindow {
         utilization,
         resets_at: captures
-            .get(2)
+            .name("resets")
             .map(|value| value.as_str().trim().to_owned())
             .filter(|value| !value.is_empty()),
     })
+}
+
+/// Keep the higher of two readings of the same window (conservative).
+fn larger_window(current: Option<UsageWindow>, window: UsageWindow) -> UsageWindow {
+    match current {
+        Some(current) if current.utilization >= window.utilization => current,
+        _ => window,
+    }
 }
 
 fn usage_token_is_zero(root: &Map<String, Value>, key: &str) -> bool {
@@ -613,49 +623,53 @@ pub fn parse_claude_usage_command<T: Serialize>(
     }
 
     static FIVE_HOUR: OnceLock<Regex> = OnceLock::new();
-    static SEVEN_DAY: OnceLock<Regex> = OnceLock::new();
-    static SEVEN_DAY_OPUS: OnceLock<Regex> = OnceLock::new();
+    static WEEKLY: OnceLock<Regex> = OnceLock::new();
+    static OPUS_LABEL: OnceLock<Regex> = OnceLock::new();
     let five_hour_pattern = FIVE_HOUR.get_or_init(|| {
-        usage_window_regex(r"^Current session:\s*(\d+(?:\.\d+)?)%\s*used(?:\s*·\s*resets\s+(.+))?$")
-    });
-    let seven_day_pattern = SEVEN_DAY.get_or_init(|| {
         usage_window_regex(
-            r"^Current week \(all models\):\s*(\d+(?:\.\d+)?)%\s*used(?:\s*·\s*resets\s+(.+))?$",
+            r"^Current session:\s*(?P<percent>\d+(?:\.\d+)?)%\s*used(?:\s*·\s*resets\s+(?P<resets>.+))?$",
         )
     });
-    let seven_day_opus_pattern = SEVEN_DAY_OPUS.get_or_init(|| {
+    let weekly_pattern = WEEKLY.get_or_init(|| {
         usage_window_regex(
-            r"^Current week \((?:Opus(?:\s+5)?(?:\s+only)?)\):\s*(\d+(?:\.\d+)?)%\s*used(?:\s*·\s*resets\s+(.+))?$",
+            r"^Current week \((?P<label>[^()]+)\):\s*(?P<percent>\d+(?:\.\d+)?)%\s*used(?:\s*·\s*resets\s+(?P<resets>.+))?$",
         )
     });
+    let opus = OPUS_LABEL.get_or_init(|| usage_window_regex(r"^Opus(?:\s+5)?(?:\s+only)?$"));
 
     let five_hour = if five_hour_pattern.is_match(&text) {
         Some(parse_usage_command_window(
-            &text,
-            five_hour_pattern,
+            five_hour_pattern.captures(&text),
             "current-session",
         )?)
     } else {
         None
     };
-    let seven_day = if seven_day_pattern.is_match(&text) {
-        Some(parse_usage_command_window(
-            &text,
-            seven_day_pattern,
-            "weekly",
-        )?)
-    } else {
-        None
-    };
-    let seven_day_opus = if seven_day_opus_pattern.is_match(&text) {
-        Some(parse_usage_command_window(
-            &text,
-            seven_day_opus_pattern,
-            "weekly Opus",
-        )?)
-    } else {
-        None
-    };
+    // Every weekly line is a quota window: an unreadable one fails closed
+    // instead of being skipped, and an unknown label still counts.
+    let mut seven_day = None;
+    let mut seven_day_opus = None;
+    let mut seven_day_models = BTreeMap::new();
+    for line in text.lines().map(str::trim) {
+        if !line.to_ascii_lowercase().starts_with("current week") {
+            continue;
+        }
+        let captures = weekly_pattern.captures(line);
+        let label = captures
+            .as_ref()
+            .and_then(|found| found.name("label"))
+            .map_or("", |label| label.as_str().trim())
+            .to_owned();
+        let window = parse_usage_command_window(captures, "weekly")?;
+        if label.eq_ignore_ascii_case("all models") {
+            seven_day = Some(larger_window(seven_day, window));
+        } else if opus.is_match(&label) {
+            seven_day_opus = Some(larger_window(seven_day_opus, window));
+        } else {
+            let window = larger_window(seven_day_models.remove(&label), window);
+            seven_day_models.insert(label, window);
+        }
+    }
     Ok(ClaudeUsageCommandProof {
         checked_at: checked_at.into(),
         source: "claude_code_usage_command".to_owned(),
@@ -664,11 +678,13 @@ pub fn parse_claude_usage_command<T: Serialize>(
         five_hour,
         seven_day,
         seven_day_opus,
+        seven_day_models,
     })
 }
 
 /// Combine the local proof and endpoint conservatively by taking the larger
-/// utilization for every window.
+/// utilization for every window. The maximum keeps every weekly model window
+/// from both sources, whether or not it matches the delegated model.
 pub fn combine_subscription_usage(
     command: &ClaudeUsageCommandProof,
     endpoint: &SubscriptionUsageSnapshot,
@@ -703,6 +719,16 @@ pub fn combine_subscription_usage(
             })
         }
     };
+    // The endpoint maximum already covers its seven_day_* model windows
+    // (Fable and others) that the snapshot has no field for.
+    let maximum_relevant_utilization = command
+        .seven_day_models
+        .values()
+        .chain(&seven_day_opus)
+        .map(|window| window.utilization)
+        .fold(endpoint.maximum_relevant_utilization, f64::max)
+        .max(five_hour_utilization)
+        .max(seven_day_utilization);
     SubscriptionUsageSnapshot {
         checked_at: command.checked_at.clone(),
         source: "claude_code_usage_command+claude_subscription_usage_endpoint".to_owned(),
@@ -729,20 +755,7 @@ pub fn combine_subscription_usage(
         },
         seven_day_opus,
         extra_usage: endpoint.extra_usage.clone(),
-        maximum_relevant_utilization: five_hour_utilization.max(seven_day_utilization).max(
-            command
-                .seven_day_opus
-                .as_ref()
-                .map(|window| window.utilization)
-                .unwrap_or(0.0)
-                .max(
-                    endpoint
-                        .seven_day_opus
-                        .as_ref()
-                        .map(|window| window.utilization)
-                        .unwrap_or(0.0),
-                ),
-        ),
+        maximum_relevant_utilization,
     }
 }
 

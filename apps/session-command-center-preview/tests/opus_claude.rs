@@ -931,6 +931,74 @@ fn client_share_breakdown_is_not_a_subscription_quota_window() {
 }
 
 #[test]
+fn every_weekly_model_window_reaches_the_combined_reserve_guard() {
+    // Shape observed from Claude Code /usage on 2026-09-23: a Fable weekly line
+    // and no Opus line.
+    let usage_with = |weekly_model_line: &str| {
+        parse_claude_usage_command(
+            usage_command_payload(&format!(
+                "You are currently using your subscription to power your Claude Code usage\n\nCurrent session: 0% used · resets Sep 23 at 10pm (Europe/Moscow)\nCurrent week (all models): 6% used · resets Sep 28 at 5pm (Europe/Moscow)\n{weekly_model_line}"
+            )),
+            "now",
+        )
+    };
+    let mut endpoint_payload = usage_payload(json!({
+        "five_hour": {"utilization": 0, "resets_at": null},
+        "seven_day": {"utilization": 6, "resets_at": "week"},
+        "seven_day_opus": null
+    }));
+    let endpoint = parse_subscription_usage(&endpoint_payload, "max", "now").unwrap();
+
+    // Case 1: the observed Fable line parses and is not an Opus window.
+    let observed = "Current week (Fable): 0% used · resets Sep 28 at 5pm (Europe/Moscow)";
+    let command = usage_with(observed).unwrap();
+    assert_eq!(command.seven_day_opus, None);
+    assert_eq!(command.seven_day_models["Fable"].utilization, 0.0);
+    let combined = combine_subscription_usage(&command, &endpoint);
+    assert_eq!(combined.seven_day_opus, None);
+    assert_eq!(combined.maximum_relevant_utilization, 6.0);
+    assert!(assert_quota_available(&combined, false).is_ok());
+    assert!(assert_quota_available(&combined, true).is_ok());
+
+    // Case 2: a weekly model window that only /usage reports still blocks.
+    let command = usage_with("Current week (Fable): 93% used · resets Sep 28 at 5pm").unwrap();
+    let combined = combine_subscription_usage(&command, &endpoint);
+    assert_eq!(combined.maximum_relevant_utilization, 93.0);
+    assert_eq!(
+        assert_quota_available(&combined, false).unwrap_err().code,
+        "subscription_quota_reserve"
+    );
+    // Any family counts, not only Fable.
+    let command = usage_with("current week (Sonnet only): 91% used").unwrap();
+    assert_eq!(command.seven_day_models["Sonnet only"].utilization, 91.0);
+    let combined = combine_subscription_usage(&command, &endpoint);
+    assert_eq!(combined.maximum_relevant_utilization, 91.0);
+    assert!(assert_quota_available(&combined, false).is_err());
+
+    // Case 3: a model window that only the endpoint reports reaches the combination.
+    endpoint_payload["seven_day_fable"] = json!({"utilization": 96, "resets_at": null});
+    let endpoint = parse_subscription_usage(&endpoint_payload, "max", "now").unwrap();
+    let combined = combine_subscription_usage(&usage_with("").unwrap(), &endpoint);
+    assert_eq!(combined.maximum_relevant_utilization, 96.0);
+    assert_eq!(
+        assert_quota_available(&combined, false).unwrap_err().code,
+        "subscription_quota_reserve"
+    );
+
+    // Case 4: an unreadable weekly line fails closed instead of being skipped.
+    for line in [
+        "Current week (Fable): unavailable",
+        "Current week (Fable): 101% used",
+        "Current week: 5% used",
+    ] {
+        assert_eq!(
+            usage_with(line).unwrap_err().code,
+            "subscription_usage_unknown"
+        );
+    }
+}
+
+#[test]
 fn native_temp_budget_rejects_an_in_cell_scratch_and_accepts_a_short_home() {
     // The consumer, not the variable: Claude Code 2.1.266 measures the temp
     // root it was handed joined with claude-<uid>, and quietly substitutes the
