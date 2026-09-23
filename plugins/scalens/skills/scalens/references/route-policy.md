@@ -288,6 +288,12 @@ checks apart from them.
 
 ## Luna Codex pin
 
+Credits: the ChatGPT account's invite credits may be spent (user decision
+2026-09-23). The runner admits a rollout whose `credits` object has
+`unlimited: false`, a boolean `has_credits` and a finite non-negative
+`balance` at start and end, and records both balances (`balance_at_start`)
+in the receipt; an unknown or unlimited credit state still fails closed.
+
 Both production Luna routes, `codex-luna-max` (read-only) and
 `codex-luna-isolated-write` (named managed permission profile), run on the
 Harness `codex-cli-0.156.1`. Its `commit` is the SHA-256 of the native vendor

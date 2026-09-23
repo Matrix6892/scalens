@@ -371,7 +371,7 @@
       "usageEvidence": "bridge-job-usage"
     },
     "openai-luna-6-high": {
-      "billingClass": "chatgpt-auth-no-usage-credits",
+      "billingClass": "chatgpt-auth-invite-credits-recorded",
       "cacheEvidence": "cachedInputTokens",
       "family": "luna",
       "model": "gpt-6-luna",
@@ -380,7 +380,7 @@
       "usageEvidence": "durable-rollout"
     },
     "openai-luna-6-max": {
-      "billingClass": "chatgpt-auth-no-usage-credits",
+      "billingClass": "chatgpt-auth-invite-credits-recorded",
       "cacheEvidence": "cachedInputTokens",
       "family": "luna",
       "model": "gpt-6-luna",
@@ -389,11 +389,11 @@
       "usageEvidence": "durable-rollout"
     },
     "openai-luna-max": {
-      "billingClass": "chatgpt-auth-no-usage-credits",
+      "billingClass": "chatgpt-auth-invite-credits-recorded",
       "cacheEvidence": "cachedInputTokens",
       "contextCapacity": 272000,
       "family": "luna",
-      "model": "gpt-5.6-luna",
+      "model": "gpt-6-luna",
       "provider": "openai",
       "reasoning": "max",
       "usageEvidence": "durable-rollout"
@@ -631,12 +631,19 @@
       "capabilityProfileId": "read-only-worker",
       "harnessId": "codex-cli-0.156.1",
       "modelTargetId": "openai-luna-6-max",
-      "pendingQualification": {
-        "requires": "one live read-only run through scalens worker luna --route codex-luna-6-max with durable rollout evidence at exactly gpt-6-luna, max and Codex CLI 0.156.1 (vendor sha256:0196e89fe5a7598f816ee54232c3d7c26d75e502ab5cfe2c9240e81d90f7255a), accepted by Root",
-        "selection": "simple_checked stays on codex-luna-max; Root moves LUNA_ROUTE_ID and CHEAP_ROUTE_IDENTITIES only after that run"
-      },
       "selectionEnabled": false,
-      "status": "declared_unproven"
+      "status": "declared_unproven",
+      "qualificationEvidence": {
+        "observedAt": "2026-09-23",
+        "result": "max-reasoning-json-readonly-pass-root-oracle-2-of-2",
+        "rolloutSha256": "50e0c857352994dfbd57ee143fc05088daeea743993b581e41228e8365bcd0ef",
+        "runnerVersion": "orch-native-luna-rust-v1",
+        "threadId": "01a0cf94-82fa-7cd1-abe3-f895b869b4da",
+        "harnessRelease": "0.156.1",
+        "observedModel": "gpt-6-luna",
+        "receipt": "~/.codex/tmp/workers/luna-qual/receipt-codex-luna-6-max.json"
+      },
+      "supersededBy": "codex-luna-max: qualification is per family since 3912a2b and both routes dispatch the latest Luna; kept unselectable for history"
     },
     "codex-luna-isolated-write": {
       "agentModeId": "codex-cli-permission-profile-write",
@@ -675,19 +682,18 @@
       "harnessId": "codex-cli-0.156.1",
       "modelTargetId": "openai-luna-max",
       "qualificationEvidence": {
-        "observedAt": "2026-09-09",
-        "result": "max-reasoning-json-readonly-pass",
-        "rolloutSha256": "b1a9ffdd55ee251e6933e6905de8f26442cf1a55a4384b2e510f2adc6e932498",
+        "observedAt": "2026-09-23",
+        "result": "max-reasoning-json-readonly-pass-root-oracle-2-of-2",
+        "rolloutSha256": "d65f01e958a9473df9f4ef4c1360a57f4b6489089945fdbefb66396c7aebf1bc",
         "runnerVersion": "orch-native-luna-rust-v1",
-        "threadId": "01a0867f-281d-76e2-8e44-6e3ff6ac2c4e",
-        "harnessRelease": "0.153.4"
+        "threadId": "01a0cf95-34c2-7a30-a8a4-748eca95defe",
+        "harnessRelease": "0.156.1",
+        "observedModel": "gpt-6-luna",
+        "receipt": "~/.codex/tmp/workers/luna-qual/receipt-codex-luna-max.json",
+        "supersedes": "2026-09-09 evidence on gpt-5.6-luna and Codex 0.153.4 (rollout b1a9ffdd…); family luna, latest by default"
       },
       "selectionEnabled": true,
-      "status": "proven",
-      "pendingHarnessObservation": {
-        "harnessId": "codex-cli-0.156.1",
-        "requires": "one accepted live run through the Scalens Luna runner on codex-cli-0.156.1 with durable rollout evidence; the qualificationEvidence of this route was observed on 0.153.4"
-      }
+      "status": "proven"
     },
     "opencode-go-deepseek-flash-review-max": {
       "agentModeId": "opencode-cli-2.0.14-plan-readonly",

@@ -667,8 +667,9 @@ fn the_cli_selects_independent_review_and_checks_the_reviewer_exactly() {
 fn historical_luna_and_claude_code_records_stay_readable() {
     let manifest = shipped_manifest();
 
-    // gpt-5.6-luna is not retired and stays the qualified model of the cheap
-    // route, which binds the Luna family and prepares on its latest.
+    // gpt-5.6-luna is not retired and stays readable; since the 2026-09-23 live
+    // run the cheap route is qualified on gpt-6-luna, binds the Luna family
+    // and prepares on its latest.
     assert!(routing::retired_model_identity("gpt-5.6-luna").is_none());
     assert!(routing::assert_dispatchable_model("gpt-5.6-luna").is_ok());
     assert_eq!(models::family_of("gpt-5.6-luna"), Some(models::LUNA));
@@ -677,7 +678,7 @@ fn historical_luna_and_claude_code_records_stay_readable() {
     assert_eq!(luna.model, latest(models::LUNA));
     assert_eq!(
         manifest["modelTargets"]["openai-luna-max"]["model"],
-        "gpt-5.6-luna"
+        "gpt-6-luna"
     );
     assert_eq!(
         manifest["modelTargets"]["openai-luna-max"]["family"],

@@ -212,7 +212,7 @@ fn a_matching_vendor_digest_dispatches_and_the_route_decides_the_model() {
     // the exact model, and the qualified ID stays evidence only.
     let model = latest(models::LUNA);
     for (route_id, qualified) in [
-        ("codex-luna-max", "gpt-5.6-luna"),
+        ("codex-luna-max", "gpt-6-luna"),
         ("codex-luna-6-max", "gpt-6-luna"),
     ] {
         let root = TempDir::new().expect("root");
@@ -497,7 +497,11 @@ fn the_shipped_luna_routes_pin_the_vendor_executable_of_0_156_1() {
         luna6["agentModeId"],
         manifest["routes"]["codex-luna-max"]["agentModeId"]
     );
-    assert!(luna6["pendingQualification"]["requires"].is_string());
+    // Qualified live on 2026-09-23 and superseded by the family-qualified
+    // cheap route; kept unselectable for history.
+    assert!(luna6["pendingQualification"].is_null());
+    assert!(luna6["qualificationEvidence"]["rolloutSha256"].is_string());
+    assert!(luna6["supersededBy"].is_string());
 }
 
 #[test]

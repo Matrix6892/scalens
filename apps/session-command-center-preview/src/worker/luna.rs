@@ -2233,13 +2233,16 @@ fn attest_rollout(
             return Err(error("rollout token usage is incomplete"));
         }
     }
-    let credits = token["rate_limits"]["credits"].clone();
-    if credits["has_credits"] != false || credits["unlimited"] != false || credits["balance"] != "0"
-    {
-        return Err(error(
-            "rollout usage credits are enabled, nonzero, or unknown",
-        ));
-    }
+    let first_credits = events
+        .iter()
+        .find(|event| {
+            event["type"] == "event_msg"
+                && event["payload"]["type"] == "token_count"
+                && event["payload"]["rate_limits"]["credits"].is_object()
+        })
+        .map(|event| event["payload"]["rate_limits"]["credits"].clone())
+        .unwrap_or(Value::Null);
+    let credits = admitted_credits(&first_credits, &token["rate_limits"]["credits"])?;
     Ok(RolloutEvidence {
         model_provider: "openai".into(),
         sandbox: observed_sandbox,
@@ -2251,6 +2254,32 @@ fn attest_rollout(
         credits,
         rollout_sha256: sha256(&raw),
     })
+}
+
+/// Account credits a Luna run may observe.
+///
+/// User decision 2026-09-23: the ChatGPT account's credits come from invites
+/// and may be spent.  The run still fails closed when the credit state is
+/// unknown or unbounded: `unlimited` must be `false`, `has_credits` a boolean
+/// and `balance` a finite non-negative decimal string, at the start and at the
+/// end of the rollout.  The recorded evidence keeps the final object and adds
+/// `balance_at_start`, so any spend is visible in the receipt.
+fn admitted_credits(first: &Value, last: &Value) -> Result<Value, LunaError> {
+    let balance = |credits: &Value| -> Option<f64> {
+        if credits["unlimited"] != false || !credits["has_credits"].is_boolean() {
+            return None;
+        }
+        credits["balance"]
+            .as_str()
+            .and_then(|value| value.parse::<f64>().ok())
+            .filter(|value| value.is_finite() && *value >= 0.0)
+    };
+    if balance(first).is_none() || balance(last).is_none() {
+        return Err(error("rollout usage credits are unlimited or unknown"));
+    }
+    let mut credits = last.clone();
+    credits["balance_at_start"] = first["balance"].clone();
+    Ok(credits)
 }
 
 /// Read one recorded identity field, keeping an absent value visible.
@@ -2368,6 +2397,29 @@ fn text<'a>(bytes: &'a [u8], label: &str) -> Result<&'a str, LunaError> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn invite_credits_are_admitted_and_recorded_but_unknown_or_unlimited_refuse() {
+        let observed =
+            json!({"has_credits": true, "unlimited": false, "balance": "193.2596000000"});
+        let spent = json!({"has_credits": true, "unlimited": false, "balance": "192.0"});
+        let credits = admitted_credits(&observed, &spent).expect("bounded credits");
+        assert_eq!(credits["balance"], json!("192.0"));
+        assert_eq!(credits["balance_at_start"], json!("193.2596000000"));
+        let none = json!({"has_credits": false, "unlimited": false, "balance": "0"});
+        admitted_credits(&none, &none).expect("no credits");
+        for refused in [
+            json!({"has_credits": true, "unlimited": true, "balance": "0"}),
+            json!({"has_credits": true, "unlimited": false}),
+            json!({"has_credits": true, "unlimited": false, "balance": "-1"}),
+            json!({"has_credits": true, "unlimited": false, "balance": "NaN"}),
+            json!({"unlimited": false, "balance": "1"}),
+            Value::Null,
+        ] {
+            assert!(admitted_credits(&none, &refused).is_err(), "{refused}");
+            assert!(admitted_credits(&refused, &none).is_err(), "{refused}");
+        }
+    }
 
     const MODEL: &str = "gpt-9.9-luna";
 

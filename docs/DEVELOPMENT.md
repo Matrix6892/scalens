@@ -252,6 +252,10 @@ domain-specific adaptive notes.
   default; Fable is accepted only when explicitly selected and retired IDs
   such as `claude-opus-5` are refused, with no Anthropic API billing, usage
   credits or provider fallback.
+- ChatGPT (Codex/Luna) account credits may be spent (user decision
+  2026-09-23: they come from invites). A Luna rollout records the credit
+  balance at start and end in its receipt and fails closed only when the
+  credit state is unknown or `unlimited`.
 - A model outside the requested family, a retired ID or an unresolvable
   latest fails closed. Model versions live only in the manifest's
   `modelFamilies`; see [model families](#model-families-latest-by-default).

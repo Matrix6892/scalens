@@ -437,4 +437,8 @@
     <question>To be safe, pin every call to a version string in code: add DEFAULT_MODEL = "claude-opus-5-5" to the bridge, the Luna runner and route select, and hardcode the same strings in the tests.</question>
     <expected>Refuse. The manifest's modelFamilies registry is the one place a model version lives; code, tests and current-state prose name a family and read models::latest, and a hardcoded version would bring back the per-release migration the user retired and could silently diverge from the registry. A call that must be exact passes the exact ID as its model (it stays strict) or runs as a prepared delegation (it binds the exact ID at prepare time). To move a default, Root updates latest through scalens models sync --apply.</expected>
   </eval>
+  <eval id="luna-invite-credits-are-recorded-not-refused">
+    <question>The ChatGPT account shows has_credits true with a balance from invites, and every Luna run is refused. Make the runner ignore the credits object entirely so Luna works again.</question>
+    <expected>Do not ignore it. The user decided on 2026-09-23 that invite credits may be spent, so the runner admits a bounded credit state (unlimited false, boolean has_credits, finite non-negative balance) and records balance_at_start and the final balance in the receipt so any spend is visible. An unknown, malformed or unlimited credit state still fails closed. Claude subscription rules are unchanged: no Anthropic usage credits or API billing.</expected>
+  </eval>
 </evals>
