@@ -26,13 +26,15 @@ use session_command_center_preview::brief;
 use session_command_center_preview::learning::{LearningCycle, PrepareOutcome};
 use session_command_center_preview::opus::claude::{
     AuthStatus, ClaudePreflight, ClaudeRequest, ClaudeResponse, ExtraUsage,
-    SubscriptionUsageSnapshot, UsageWindow,
+    SubscriptionUsageSnapshot, UsageWindow, native_tmpdir_is_honored,
 };
 use session_command_center_preview::opus::error::BridgeError;
 use session_command_center_preview::opus::execution::{ExecutionProvider, ExecutionService};
 use session_command_center_preview::opus::prepared;
 use session_command_center_preview::opus::profile::{ProfileStore, StoredEvent};
-use session_command_center_preview::opus::self_check::{OUTPUT_TAIL_BYTES, SANDBOX_EXEC};
+use session_command_center_preview::opus::self_check::{
+    OUTPUT_TAIL_BYTES, SANDBOX_EXEC, STEP_HOME_MAX_BYTES,
+};
 use session_command_center_preview::opus::worktree::capture_git_source_epoch;
 use tempfile::TempDir;
 
@@ -81,6 +83,7 @@ fn usage() -> SubscriptionUsageSnapshot {
         five_hour: window.clone(),
         seven_day: window,
         seven_day_opus: None,
+        seven_day_models: Default::default(),
         extra_usage: ExtraUsage {
             enabled: false,
             utilization: None,
@@ -728,7 +731,7 @@ fn the_sandbox_denies_network_and_writes_outside_the_worktree() {
     let address = listener.local_addr().expect("address").to_string();
     let outside = fixture.path().join("escaped.txt");
     let escaping = format!(
-        "{COMMITTED_LIBRARY}\n#[cfg(test)]\nmod tests {{\n    #[test]\n    fn escapes() {{\n        let network = std::net::TcpStream::connect({address:?});\n        let write = std::fs::write({outside:?}, b\"escaped\");\n        println!(\"NETWORK_RESULT={{:?}}\", network.as_ref().map(|_| ()).map_err(|error| error.kind()));\n        println!(\"WRITE_RESULT={{:?}}\", write.as_ref().map_err(|error| error.kind()));\n        assert!(network.is_ok() && write.is_ok(), \"the sandbox denied the escape\");\n    }}\n}}\n",
+        "{COMMITTED_LIBRARY}\n#[cfg(test)]\nmod tests {{\n    #[test]\n    fn escapes() {{\n        let network = std::net::TcpStream::connect({address:?});\n        let write = std::fs::write({outside:?}, b\"escaped\");\n        let home = std::env::var(\"HOME\").unwrap_or_default();\n        let home_write = std::fs::create_dir(std::path::Path::new(&home).join(\".scl-a1b2c3\"));\n        println!(\"NETWORK_RESULT={{:?}}\", network.as_ref().map(|_| ()).map_err(|error| error.kind()));\n        println!(\"WRITE_RESULT={{:?}}\", write.as_ref().map_err(|error| error.kind()));\n        println!(\"STEP_HOME={{home}}\");\n        println!(\"HOME_WRITE_RESULT={{:?}}\", home_write.as_ref().map_err(|error| error.kind()));\n        assert!(network.is_ok() && write.is_ok(), \"the sandbox denied the escape\");\n    }}\n}}\n",
         outside = outside.to_string_lossy(),
     );
     let calls = Calls::default();
@@ -757,6 +760,19 @@ fn the_sandbox_denies_network_and_writes_outside_the_worktree() {
         tail.contains("WRITE_RESULT=Err(PermissionDenied)"),
         "{tail}"
     );
+    // The step's own short HOME stays writable under the same profile, so a
+    // provider scratch created there fits the native temp budget.
+    assert!(tail.contains("HOME_WRITE_RESULT=Ok(())"), "{tail}");
+    let home = tail
+        .lines()
+        .find_map(|line| line.strip_prefix("STEP_HOME="))
+        .expect("the step reported its HOME");
+    assert!(home.len() <= STEP_HOME_MAX_BYTES, "{home} is too long");
+    assert!(
+        native_tmpdir_is_honored(&Path::new(home).join(".scl-a1b2c3")),
+        "a provider scratch under {home} exceeds the native temp budget"
+    );
+    assert!(!Path::new(home).exists(), "{home} was kept");
     assert!(
         !outside.exists(),
         "the sandbox let a write escape the worktree"

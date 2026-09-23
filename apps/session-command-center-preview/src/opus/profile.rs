@@ -63,6 +63,9 @@ pub struct StoredUsageSnapshot {
     pub five_hour_percent: f64,
     pub seven_day_percent: f64,
     pub seven_day_opus_percent: Option<f64>,
+    /// Every other weekly model window by label. Absent in older snapshots.
+    #[serde(default)]
+    pub seven_day_models_percent: BTreeMap<String, f64>,
     pub maximum_relevant_percent: f64,
     pub extra_usage_enabled: bool,
 }

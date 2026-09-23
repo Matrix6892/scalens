@@ -101,6 +101,21 @@ refusal is a Context Request, never permission to try another tool or path.
 Legacy calls without a prepared binding retain their worktree-wide semantics.
 Post-output fingerprint and protected-skill validation remain required.
 
+Each isolated call gets its own scratch (`~/.scl-XXXXXX`, exported as `TMPDIR`
+and `CLAUDE_CODE_TMPDIR`). Bash may write there through the sandbox. A turn that
+is neither `edit_only_v1` nor response-only may also use native Read, Edit and
+Write there: the settings allow `Edit` and `Read` on that exact path and its
+subtree. The parent, other calls' scratches and host temp roots stay closed, and
+no deny rule is relaxed. The bridge sets `CLAUDE_CODE_SUBPROCESS_ENV_SCRUB=1`, so
+Claude Code forces the permission mode to `default` and suggests declaring
+`allowedTools`. In headless mode, `default` refuses whatever is not allowed, just
+like `dontAsk`, and the scoped `permissions.allow` rules still apply. The bridge
+therefore does not pass `--allowedTools`: that option takes permission rules, and
+the bare names of the enabled tools would allow Edit, Write and Read on every
+path that no deny rule covers. If a Worker only wrote into its own `TMPDIR` and
+the job still ended with `claude_permission_denied`, the cause is the bridge or
+the environment, not the Worker.
+
 Inside that worktree:
 
 - allow writes only to the isolated copy;

@@ -95,6 +95,7 @@ fn usage() -> SubscriptionUsageSnapshot {
         five_hour: window.clone(),
         seven_day: window,
         seven_day_opus: None,
+        seven_day_models: Default::default(),
         extra_usage: ExtraUsage {
             enabled: false,
             utilization: None,

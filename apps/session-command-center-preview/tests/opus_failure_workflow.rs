@@ -611,6 +611,7 @@ fn initiated_attempt() -> DelegationInput {
                 five_hour_percent: 11.0,
                 seven_day_percent: 22.0,
                 seven_day_opus_percent: Some(33.0),
+                seven_day_models_percent: Default::default(),
                 maximum_relevant_percent: 33.0,
                 extra_usage_enabled: false,
             },

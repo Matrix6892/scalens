@@ -623,7 +623,7 @@ fn tool_definitions(include_fixture: bool) -> Vec<Value> {
         json!({
             "name": "opus_status",
             "title": "Check subscription-only Opus bridge",
-            "description": "Check Claude Code 2.1.220+, exact Max subscription authentication, disabled extra usage, and current five-hour/weekly quota. This first-party usage check spends no model quota and never repairs authentication automatically.",
+            "description": "Check Claude Code 2.1.220+, exact Max subscription authentication, disabled extra usage, and current five-hour/weekly quota. subscription_usage.seven_day_models maps each weekly model window other than Opus (for example fable) to utilization_percent and resets_at; the reserve guard counts every one. This first-party usage check spends no model quota and never repairs authentication automatically.",
             "inputSchema": empty_schema(),
             "annotations": { "readOnlyHint": true, "destructiveHint": false, "idempotentHint": true, "openWorldHint": true },
         }),

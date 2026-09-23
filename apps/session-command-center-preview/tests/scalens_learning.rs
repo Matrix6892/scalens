@@ -711,6 +711,7 @@ fn a_validator_rejection_keeps_the_real_cost_and_never_becomes_an_acceptance() {
         five_hour_percent: 41.0,
         seven_day_percent: 12.5,
         seven_day_opus_percent: Some(9.0),
+        seven_day_models_percent: Default::default(),
         maximum_relevant_percent: 41.0,
         extra_usage_enabled: false,
     };
@@ -843,6 +844,7 @@ fn a_correction_turn_is_named_by_its_phase_and_money_stays_separated() {
             resets_at: None,
         },
         seven_day_opus: None,
+        seven_day_models: Default::default(),
         extra_usage: ExtraUsage {
             enabled: false,
             utilization: None,

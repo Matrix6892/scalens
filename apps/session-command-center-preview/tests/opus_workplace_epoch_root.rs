@@ -193,6 +193,7 @@ impl ExecutionProvider for MutatingPreflight {
                     resets_at: None,
                 },
                 seven_day_opus: None,
+                seven_day_models: Default::default(),
                 extra_usage: ExtraUsage {
                     enabled: false,
                     utilization: None,

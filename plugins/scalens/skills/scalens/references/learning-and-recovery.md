@@ -61,8 +61,10 @@ until the mechanical correction turn exists; use `none`.
 After an execution or correction turn passes every post-output check and is
 journaled, the controller runs the steps in order in the retained worktree,
 each under `/usr/bin/sandbox-exec`: network denied; writes only to the
-worktree, the invocation's own `CARGO_TARGET_DIR`, the step's scratch
-`HOME`/`TMPDIR` and per-user macOS temporary directories; no reads of protected
+worktree, the invocation's own `CARGO_TARGET_DIR`, the step's scratch `TMPDIR`,
+its short private `HOME` under `/tmp` (at most 24 bytes, so a provider scratch
+created there fits the native temp budget) and per-user macOS temporary
+directories; no reads of protected
 read paths or credential directories. The model never runs the recipe and gains
 no Bash from it. An understanding turn reports `not_run` with
 `understanding_phase`; an out-of-scope write keeps its refusal and runs nothing.

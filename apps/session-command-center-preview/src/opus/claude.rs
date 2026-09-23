@@ -235,6 +235,10 @@ pub struct SubscriptionUsageSnapshot {
     pub five_hour: UsageWindow,
     pub seven_day: UsageWindow,
     pub seven_day_opus: Option<UsageWindow>,
+    /// Every other weekly model window, keyed by its lowercase model label
+    /// (`fable`, `sonnet`). The maximum below already counts each one.
+    #[serde(default)]
+    pub seven_day_models: BTreeMap<String, UsageWindow>,
     pub extra_usage: ExtraUsage,
     pub maximum_relevant_utilization: f64,
 }
@@ -478,17 +482,21 @@ pub fn parse_subscription_usage<T: Serialize>(
         ));
     }
 
-    let model_utilization = root
-        .iter()
-        .filter(|(key, value)| {
-            // Client shares (e.g. 100% Claude Code) describe the usage mix,
-            // not a quota window. Keep validating all other model windows.
-            key.starts_with("seven_day_") && *key != "seven_day_breakdown" && !value.is_null()
-        })
-        .map(|(key, value)| parse_window(Some(value), key).map(|window| window.utilization))
-        .collect::<Result<Vec<_>, _>>()?
-        .into_iter()
-        .fold(0.0_f64, f64::max);
+    let mut model_utilization = 0.0_f64;
+    let mut seven_day_models = BTreeMap::new();
+    for (key, value) in root.iter().filter(|(key, value)| {
+        // Client shares (e.g. 100% Claude Code) describe the usage mix,
+        // not a quota window. Keep validating all other model windows.
+        key.starts_with("seven_day_") && *key != "seven_day_breakdown" && !value.is_null()
+    }) {
+        let window = parse_window(Some(value), key)?;
+        model_utilization = model_utilization.max(window.utilization);
+        if key != "seven_day_opus" {
+            let label = model_window_label(key.strip_prefix("seven_day_").unwrap_or(key));
+            let window = larger_window(seven_day_models.remove(&label), window);
+            seven_day_models.insert(label, window);
+        }
+    }
     let five_hour_utilization = five_hour.utilization;
     let seven_day_utilization = seven_day.utilization;
     let opus_utilization = seven_day_opus
@@ -504,6 +512,7 @@ pub fn parse_subscription_usage<T: Serialize>(
         five_hour,
         seven_day,
         seven_day_opus,
+        seven_day_models,
         extra_usage: ExtraUsage {
             enabled: false,
             utilization: optional_number(extra.get("utilization")),
@@ -562,6 +571,15 @@ fn larger_window(current: Option<UsageWindow>, window: UsageWindow) -> UsageWind
         Some(current) if current.utilization >= window.utilization => current,
         _ => window,
     }
+}
+
+/// One label for a weekly model window, whichever source reported it:
+/// `Current week (Sonnet only)` and the endpoint's `seven_day_sonnet` are both
+/// `sonnet`.
+fn model_window_label(label: &str) -> String {
+    let label = label.trim().to_ascii_lowercase();
+    let label = label.strip_suffix(" only").unwrap_or(&label);
+    label.split_whitespace().collect::<Vec<_>>().join("_")
 }
 
 fn usage_token_is_zero(root: &Map<String, Value>, key: &str) -> bool {
@@ -768,8 +786,20 @@ pub fn combine_subscription_usage(
             })
         }
     };
-    // The endpoint maximum already covers its seven_day_* model windows
-    // (Fable and others) that the snapshot has no field for.
+    // Each model window reported by either source, at its larger reading.
+    let mut seven_day_models = endpoint.seven_day_models.clone();
+    for (label, window) in &command.seven_day_models {
+        let label = model_window_label(label);
+        let merged = match seven_day_models.remove(&label) {
+            None => window.clone(),
+            Some(current) => UsageWindow {
+                utilization: current.utilization.max(window.utilization),
+                resets_at: current.resets_at.or_else(|| window.resets_at.clone()),
+            },
+        };
+        seven_day_models.insert(label, merged);
+    }
+    // The endpoint maximum already covers its own seven_day_* model windows.
     let maximum_relevant_utilization = command
         .seven_day_models
         .values()
@@ -803,6 +833,7 @@ pub fn combine_subscription_usage(
             }),
         },
         seven_day_opus,
+        seven_day_models,
         extra_usage: endpoint.extra_usage.clone(),
         maximum_relevant_utilization,
     }
@@ -1325,6 +1356,23 @@ fn claude_settings(request: &ClaudeRequest, scratch: Option<&Path>) -> Value {
         allow_rules.push(format!("Read({})", permission_path(&scratch)));
         allow_rules.push(format!("Read({}/**)", permission_path(&scratch)));
         allow_read.push(scratch);
+    }
+    // Every brief allows writes inside the worktree and this call's TMPDIR, so
+    // native Edit/Write may use that exact scratch as Bash already does. Never
+    // its parent, a sibling call's scratch or a host temp root, and no deny
+    // rule above is relaxed. Edit-only and response-only turns get no write.
+    if request.filesystem_access == FilesystemAccess::IsolatedWorktree
+        && !is_edit_only
+        && !response_only(request)
+        && let Some(scratch) = scratch
+    {
+        let scratch = permission_path(&scratch.display().to_string());
+        allow_rules.extend([
+            format!("Edit({scratch})"),
+            format!("Edit({scratch}/**)"),
+            format!("Read({scratch})"),
+            format!("Read({scratch}/**)"),
+        ]);
     }
     let credential_files = credentials
         .iter()

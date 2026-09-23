@@ -118,6 +118,19 @@ fn lists_only_production_tools_when_fixture_is_disabled() {
             "get_claude_job",
         ]
     );
+    let status = listed["tools"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|tool| tool["name"] == "opus_status")
+        .unwrap();
+    // Root can see which weekly model window is close to its limit.
+    assert!(
+        status["description"]
+            .as_str()
+            .unwrap()
+            .contains("subscription_usage.seven_day_models")
+    );
     let delegate = listed["tools"]
         .as_array()
         .unwrap()

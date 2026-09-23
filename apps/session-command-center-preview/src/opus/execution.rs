@@ -1769,6 +1769,10 @@ pub(super) fn usage_output(usage: &SubscriptionUsageSnapshot) -> Value {
             "utilization_percent": window.utilization,
             "resets_at": window.resets_at,
         })).unwrap_or(Value::Null),
+        "seven_day_models": usage.seven_day_models.iter().map(|(label, window)| (label.clone(), json!({
+            "utilization_percent": window.utilization,
+            "resets_at": window.resets_at,
+        }))).collect::<Map<_, _>>(),
         "maximum_relevant_utilization_percent": usage.maximum_relevant_utilization,
         "extra_usage": {
             "enabled": usage.extra_usage.enabled,
@@ -1849,6 +1853,11 @@ fn stored_usage(usage: &SubscriptionUsageSnapshot) -> StoredUsageSnapshot {
         five_hour_percent: usage.five_hour.utilization,
         seven_day_percent: usage.seven_day.utilization,
         seven_day_opus_percent: usage.seven_day_opus.as_ref().map(|value| value.utilization),
+        seven_day_models_percent: usage
+            .seven_day_models
+            .iter()
+            .map(|(label, window)| (label.clone(), window.utilization))
+            .collect(),
         maximum_relevant_percent: usage.maximum_relevant_utilization,
         extra_usage_enabled: usage.extra_usage.enabled,
     }
@@ -1919,4 +1928,105 @@ fn workflow_features(
         features.push("isolated-worktree".into());
     }
     features
+}
+
+#[cfg(test)]
+mod usage_output_tests {
+    use super::*;
+
+    /// Root sees which weekly model window is close to its limit, in
+    /// opus_status and in the stored delegation snapshot.
+    #[test]
+    fn every_weekly_model_window_reaches_status_and_the_stored_snapshot() {
+        let command = claude::parse_claude_usage_command(
+            json!({
+                "is_error": false,
+                "duration_api_ms": 0,
+                "num_turns": 0,
+                "total_cost_usd": 0,
+                "usage": {
+                    "input_tokens": 0,
+                    "cache_creation_input_tokens": 0,
+                    "cache_read_input_tokens": 0,
+                    "output_tokens": 0
+                },
+                "modelUsage": {},
+                "subtype": "success",
+                "result": "You are currently using your subscription to power your Claude Code usage\n\nCurrent session: 3% used · resets Sep 23 at 10pm\nCurrent week (all models): 6% used · resets Sep 28 at 5pm\nCurrent week (Fable): 88% used · resets Sep 28 at 5pm\nCurrent week (Sonnet only): 9% used · resets Sep 28 at 5pm"
+            }),
+            "now",
+        )
+        .expect("usage proof");
+        let endpoint = claude::parse_subscription_usage(
+            json!({
+                "five_hour": {"utilization": 3, "resets_at": "five"},
+                "seven_day": {"utilization": 6, "resets_at": "week"},
+                "seven_day_opus": null,
+                "seven_day_fable": {"utilization": 71, "resets_at": "fable-week"},
+                "seven_day_sonnet": {"utilization": 12, "resets_at": "sonnet-week"},
+                "extra_usage": {
+                    "is_enabled": false,
+                    "utilization": 0,
+                    "monthly_limit": 0,
+                    "used_credits": 0
+                }
+            }),
+            "max",
+            "now",
+        )
+        .expect("endpoint usage");
+        let usage = claude::combine_subscription_usage(&command, &endpoint);
+
+        let status = usage_output(&usage);
+        assert_eq!(
+            status["seven_day_models"],
+            json!({
+                "fable": {"utilization_percent": 88.0, "resets_at": "fable-week"},
+                "sonnet": {"utilization_percent": 12.0, "resets_at": "sonnet-week"},
+            })
+        );
+        // The windows are shown, and the guard reads them exactly as before.
+        assert_eq!(status["maximum_relevant_utilization_percent"], json!(88.0));
+        assert_eq!(status["seven_day_opus"], Value::Null);
+
+        let stored = stored_usage(&usage);
+        assert_eq!(
+            stored.seven_day_models_percent,
+            [("fable".to_owned(), 88.0), ("sonnet".to_owned(), 12.0)].into()
+        );
+        let round_trip: StoredUsageSnapshot =
+            serde_json::from_value(serde_json::to_value(&stored).expect("stored JSON"))
+                .expect("stored snapshot");
+        assert_eq!(round_trip, stored);
+    }
+
+    #[test]
+    fn snapshots_written_before_model_windows_stay_readable() {
+        let stored: StoredUsageSnapshot = serde_json::from_value(json!({
+            "checkedAt": "2026-09-01T00:00:00Z",
+            "fiveHourPercent": 1.0,
+            "sevenDayPercent": 2.0,
+            "sevenDayOpusPercent": null,
+            "maximumRelevantPercent": 2.0,
+            "extraUsageEnabled": false
+        }))
+        .expect("an old stored snapshot");
+        assert!(stored.seven_day_models_percent.is_empty());
+
+        let usage: SubscriptionUsageSnapshot = serde_json::from_value(json!({
+            "checkedAt": "2026-09-01T00:00:00Z",
+            "source": "claude_subscription_usage_endpoint",
+            "billingMode": "claude.ai_subscription",
+            "subscriptionType": "max",
+            "subscriptionConfirmed": true,
+            "fiveHour": {"utilization": 1.0, "resetsAt": null},
+            "sevenDay": {"utilization": 2.0, "resetsAt": null},
+            "sevenDayOpus": null,
+            "extraUsage": {"enabled": false, "utilization": null, "monthlyLimit": null, "usedCredits": null},
+            "maximumRelevantUtilization": 2.0
+        }))
+        .expect("an old usage snapshot");
+        assert!(usage.seven_day_models.is_empty());
+        assert_eq!(usage_output(&usage)["seven_day_models"], json!({}));
+    }
 }

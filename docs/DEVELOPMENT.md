@@ -350,6 +350,18 @@ output is recorded as a rejected attempt with identity, usage, launch and
 partial-text digest/byte-count evidence; the partial text itself and any retry
 permission stay out of the receipt. Retry and reslicing remain Root decisions.
 
+The controller self-check gives each recipe step a fresh 0700 `HOME` directly
+under `/tmp` (`/private/tmp/scXXXX` on macOS, at most 24 bytes). The step's
+sandbox profile allows writes there just as it does for the step scratch, and
+the home is removed together with the scratch. `TMPDIR` stays in the step
+scratch, and `CARGO_HOME`/`RUSTUP_HOME` still resolve from the bridge's real
+`HOME`. The home has to be this short because bridge tests such as
+`--test opus_claude` create the provider scratch under `HOME`, and that scratch
+must fit Claude Code's 44-byte native temp budget. A controller that cannot
+create the home reports `not_run` with `evidence_unavailable`. The same cause
+makes the `self_check` bench unit tests fail in a Worker sandbox that denies
+writes to `/tmp`: that failure comes from the environment, not the code.
+
 ## Live testing
 
 Use only the `scalens` MCP surface. Never invoke `claude` directly or

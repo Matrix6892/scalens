@@ -19,7 +19,7 @@ use session_command_center_preview::opus::claude::{
     sanitized_environment, validate_runtime_models, validate_subscription_auth, version_at_least,
 };
 use session_command_center_preview::opus::policy::{
-    ClaudeWorkflow, EffortLevel, FanoutMode, FilesystemAccess,
+    ClaudeWorkflow, EffortLevel, ExecutionPolicy, FanoutMode, FilesystemAccess,
 };
 
 /// The exact Opus ID the fixture provider below reports.  It is an
@@ -496,6 +496,7 @@ fn quota_and_prompt_limits_are_strict() {
             resets_at: None,
         },
         seven_day_opus: None,
+        seven_day_models: Default::default(),
         extra_usage: ExtraUsage {
             enabled: false,
             utilization: None,
@@ -1173,6 +1174,109 @@ fn isolated_settings_allow_the_exact_scratch_and_keep_every_denied_root() {
         build_claude_settings(&delegated)["sandbox"]["filesystem"]["allowWrite"],
         json!(["/bridge/worktree"])
     );
+}
+
+#[test]
+fn native_file_tools_may_write_the_exact_scratch_of_a_writable_isolated_call() {
+    // Job 67e575a6 finished its work and then wrote a draft into its per-call
+    // TMPDIR with the native Write tool. The brief allowed that directory but
+    // only Bash could write there, so the finished job failed with
+    // claude_permission_denied.
+    let _lock = claude_environment_lock();
+    let scratch = PathBuf::from("/Users/example/.scl-a1b2c3");
+    let settings_of = |request: &ClaudeRequest| -> Value {
+        let args = build_claude_args(request, Some(&scratch));
+        let index = args
+            .iter()
+            .position(|arg| arg == "--settings")
+            .expect("settings argument");
+        serde_json::from_str(&args[index + 1]).expect("settings payload")
+    };
+    let rules = |settings: &Value, kind: &str| -> Vec<String> {
+        settings["permissions"][kind]
+            .as_array()
+            .expect("permission rules")
+            .iter()
+            .filter_map(Value::as_str)
+            .map(str::to_owned)
+            .collect()
+    };
+    // The same prefix semantics Claude Code gives `Edit(//path/**)`.
+    let covers = |rules: &[String], tool: &str, path: &str| {
+        rules.iter().any(|rule| {
+            let Some(pattern) = rule
+                .strip_prefix(tool)
+                .and_then(|rest| rest.strip_prefix("(/"))
+                .and_then(|rest| rest.strip_suffix(')'))
+            else {
+                return false;
+            };
+            match pattern.strip_suffix("/**") {
+                Some(directory) => path == directory || path.starts_with(&format!("{directory}/")),
+                None => path == pattern,
+            }
+        })
+    };
+    let draft = "/Users/example/.scl-a1b2c3/scalens-work/draft/lint.rs";
+
+    let writable = request(|_| {});
+    let settings = settings_of(&writable);
+    let allow = rules(&settings, "allow");
+    for rule in [
+        "Edit(//Users/example/.scl-a1b2c3)",
+        "Edit(//Users/example/.scl-a1b2c3/**)",
+        "Read(//Users/example/.scl-a1b2c3)",
+        "Read(//Users/example/.scl-a1b2c3/**)",
+    ] {
+        assert!(allow.iter().any(|value| value == rule), "{rule} is missing");
+    }
+    assert!(covers(&allow, "Edit", draft), "the draft is not writable");
+    assert!(covers(&allow, "Read", draft), "the draft is not readable");
+    // Only that exact scratch: never a sibling call's scratch, its parent or
+    // a host temp root.
+    for outside in [
+        "/Users/example/.scl-a1b2c4/draft.rs",
+        "/Users/example/.scl-a1b2c3-sibling/draft.rs",
+        "/Users/example/draft.rs",
+        "/Users/example",
+        "/tmp/draft.rs",
+    ] {
+        assert!(
+            !covers(&allow, "Edit", outside),
+            "{outside} became writable"
+        );
+        assert!(
+            !covers(&allow, "Read", outside),
+            "{outside} became readable"
+        );
+    }
+    // Every deny rule stays exactly as it is without a scratch.
+    assert_eq!(
+        rules(&settings, "deny"),
+        rules(&build_claude_settings(&writable), "deny")
+    );
+
+    // Edit-only and response-only turns never gain a write through it.
+    let edit_only = request(|request| {
+        request.execution_policy = Some(ExecutionPolicy::EditOnlyV1);
+        request.prepared_writable_paths = Some(vec!["/bridge/worktree/src/lib.rs".to_owned()]);
+    });
+    let response_only = request(|request| {
+        request.prepared_writable_paths = Some(Vec::new());
+    });
+    for (label, request) in [("edit_only", edit_only), ("response-only", response_only)] {
+        let allow = rules(&settings_of(&request), "allow");
+        assert!(
+            !covers(&allow, "Edit", draft),
+            "{label} may write the scratch: {allow:?}"
+        );
+        assert!(
+            !allow
+                .iter()
+                .any(|rule| rule.starts_with("Edit(//Users/example")),
+            "{label} gained a scratch Edit rule: {allow:?}"
+        );
+    }
 }
 
 #[test]

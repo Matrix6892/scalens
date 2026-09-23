@@ -4,9 +4,9 @@
 //! `execution_binding.self_check`. After a turn's output passed every
 //! post-output check, the controller runs that recipe in the retained worktree
 //! under `sandbox-exec`: no network, writes only to the worktree, the
-//! invocation's own target directory and scratch, and no reads of protected or
-//! credential paths. The model never chooses or runs the recipe and gets no
-//! Bash through it.
+//! invocation's own target directory and scratch and each step's short
+//! `HOME`, and no reads of protected or credential paths. The model never
+//! chooses or runs the recipe and gets no Bash through it.
 //!
 //! The result is mechanical evidence beside the delivery. A failed step never
 //! turns the delivery into an error, and `passed` only means the recipe built
@@ -71,6 +71,16 @@ const SANDBOX_PROBE_PROGRAM: &str = "/usr/bin/true";
 /// Per-user macOS temporary and cache directories. The linker toolchain
 /// writes there regardless of `TMPDIR`.
 const DARWIN_USER_DIRECTORIES: &str = "/private/var/folders";
+/// Longest absolute `HOME` a step gets. Bridge tests create the provider
+/// scratch under `HOME`, and that scratch must stay within
+/// [`claude::NATIVE_TMPDIR_BUDGET_BYTES`]; a home in the evidence tree is far
+/// longer.
+pub const STEP_HOME_MAX_BYTES: usize = 24;
+/// Short step homes live directly under this root, resolved (`/private/tmp`
+/// on macOS), with a short random name.
+const STEP_HOME_ROOT: &str = "/tmp";
+const STEP_HOME_PREFIX: &str = "sc";
+const STEP_HOME_RANDOM_CHARS: usize = 4;
 const NOTE: &str = "Worker-side mechanical evidence: the frozen recipe ran in the retained worktree under the controller's sandbox. passed means it built and its tests passed; it is not acceptance, and Root's own gate still decides.";
 
 /// The Cargo subcommands a recipe may run.
@@ -402,10 +412,10 @@ fn sbpl_string(path: &Path) -> Result<String, String> {
 }
 
 /// The environment of one step: the sanitized probe environment with a
-/// minimal `PATH`, `HOME` and `TMPDIR` in the step scratch, the invocation's
-/// own target directory and offline Cargo. `CARGO_HOME` and `RUSTUP_HOME`
-/// keep pointing at the bridge's toolchain, which the sandbox leaves
-/// read-only.
+/// minimal `PATH`, the step's short `HOME`, `TMPDIR` in the step scratch, the
+/// invocation's own target directory and offline Cargo. `CARGO_HOME` and
+/// `RUSTUP_HOME` keep pointing at the bridge's toolchain, which the sandbox
+/// leaves read-only.
 pub fn step_environment(
     base: &BTreeMap<String, String>,
     cargo: &Path,
@@ -682,7 +692,7 @@ fn run_with_launcher(
             );
         }
     };
-    let layout = match Layout::create(placement.state_dir, placement.invocation_id) {
+    let layout = match Layout::create(placement.state_dir, placement.invocation_id, &spec.steps) {
         Ok(layout) => layout,
         Err(cause) => return Report::not_run(spec, "evidence_unavailable", cause),
     };
@@ -727,7 +737,15 @@ fn run_steps(
         worktree.to_path_buf(),
         layout.target.clone(),
         layout.scratch.clone(),
-    ];
+    ]
+    .into_iter()
+    .chain(
+        layout
+            .homes
+            .iter()
+            .map(|(_, home)| home.path().to_path_buf()),
+    )
+    .collect::<Vec<_>>();
     let profile = match sandbox_profile(&writable, &denied) {
         Ok(profile) => profile,
         Err(cause) => {
@@ -987,12 +1005,24 @@ struct Layout {
     root: PathBuf,
     target: PathBuf,
     scratch: PathBuf,
+    /// One fresh short `HOME` per step ID, outside the evidence tree.
+    homes: Vec<(String, tempfile::TempDir)>,
 }
 
 impl Layout {
-    fn create(state_dir: &Path, invocation_id: Uuid) -> Result<Self, String> {
+    fn create(
+        state_dir: &Path,
+        invocation_id: Uuid,
+        steps: &[SelfCheckStep],
+    ) -> Result<Self, String> {
         let unavailable =
             |cause: String| format!("The self-check evidence directory is unavailable: {cause}");
+        // Created first, so any later refusal drops and removes them.
+        let homes = steps
+            .iter()
+            .map(|step| step_home().map(|home| (step.id.clone(), home)))
+            .collect::<Result<Vec<_>, _>>()
+            .map_err(|cause| format!("The self-check step HOME is unavailable: {cause}"))?;
         let base = state_dir.join("self-check");
         fs::create_dir_all(&base).map_err(|cause| unavailable(cause.to_string()))?;
         let metadata =
@@ -1020,22 +1050,33 @@ impl Layout {
             root,
             target,
             scratch,
+            homes,
         })
     }
 
     /// `HOME` and `TMPDIR` of one step.
     fn step_scratch(&self, id: &str) -> Result<(PathBuf, PathBuf), String> {
-        let home = self.scratch.join(id);
-        let tmp = home.join("tmp");
-        private_directory(&home)?;
+        let home = self
+            .homes
+            .iter()
+            .find(|(step, _)| step == id)
+            .map(|(_, home)| home.path().to_path_buf())
+            .ok_or_else(|| format!("No HOME was prepared for step {id}."))?;
+        let scratch = self.scratch.join(id);
+        let tmp = scratch.join("tmp");
+        private_directory(&scratch)?;
         private_directory(&tmp)?;
         Ok((home, tmp))
     }
 
-    /// The build cache and scratch are never reused, so they go once the
-    /// recipe finished. The logs and the profile stay as evidence.
-    fn cleanup(&self) -> Result<(), String> {
-        for directory in [&self.target, &self.scratch] {
+    /// The build cache, scratch and step homes are never reused, so they go
+    /// once the recipe finished. The logs and the profile stay as evidence.
+    fn cleanup(self) -> Result<(), String> {
+        let homes = self.homes.iter().map(|(_, home)| home.path());
+        for directory in [self.target.as_path(), self.scratch.as_path()]
+            .into_iter()
+            .chain(homes)
+        {
             match fs::remove_dir_all(directory) {
                 Ok(()) => {}
                 Err(cause) if cause.kind() == std::io::ErrorKind::NotFound => {}
@@ -1044,6 +1085,27 @@ impl Layout {
         }
         Ok(())
     }
+}
+
+/// A fresh 0700 `HOME` for one step, at most [`STEP_HOME_MAX_BYTES`] long.
+/// Its handle removes it if the recipe never reaches cleanup.
+fn step_home() -> Result<tempfile::TempDir, String> {
+    let root = Path::new(STEP_HOME_ROOT)
+        .canonicalize()
+        .map_err(|cause| format!("{STEP_HOME_ROOT}: {cause}"))?;
+    let home = tempfile::Builder::new()
+        .prefix(STEP_HOME_PREFIX)
+        .rand_bytes(STEP_HOME_RANDOM_CHARS)
+        .permissions(fs::Permissions::from_mode(0o700))
+        .tempdir_in(&root)
+        .map_err(|cause| cause.to_string())?;
+    if home.path().as_os_str().len() > STEP_HOME_MAX_BYTES {
+        return Err(format!(
+            "{} exceeds the {STEP_HOME_MAX_BYTES} byte step HOME budget",
+            home.path().display()
+        ));
+    }
+    Ok(home)
 }
 
 fn private_directory(path: &Path) -> Result<(), String> {
@@ -1279,11 +1341,11 @@ mod tests {
             &base,
             Path::new("/opt/tools/bin/cargo"),
             Path::new("/state/self-check/i/target"),
-            Path::new("/state/self-check/i/scratch/check"),
+            Path::new("/private/tmp/scAb12"),
             Path::new("/state/self-check/i/scratch/check/tmp"),
         );
         assert_eq!(environment["PATH"], "/opt/tools/bin:/usr/bin:/bin");
-        assert_eq!(environment["HOME"], "/state/self-check/i/scratch/check");
+        assert_eq!(environment["HOME"], "/private/tmp/scAb12");
         assert_eq!(
             environment["TMPDIR"],
             "/state/self-check/i/scratch/check/tmp"
@@ -1442,6 +1504,59 @@ mod tests {
         let repeated = run_bench(&bench, vec![step("check", "check", json!([]))], invocation);
         assert_eq!(repeated["status"], "not_run");
         assert_eq!(repeated["reason"], "evidence_unavailable");
+    }
+
+    /// Each step gets its own short `HOME`: bridge tests create the provider
+    /// scratch there, which Claude Code keeps only within its native temp
+    /// budget. The profile allows writes there like the step scratch, and the
+    /// home is gone after the recipe.
+    #[test]
+    fn each_step_gets_a_short_writable_home_that_is_removed_afterwards() {
+        let bench = bench(
+            "#!/bin/sh\nshift 2\nif [ \"$1\" = /usr/bin/true ]; then exec \"$@\"; fi\nmkdir \"$HOME/.scl-a1b2c3\" || exit 3\nprintf 'step-home=%s\\n' \"$HOME\"\nexec \"$@\"\n",
+            "",
+        );
+        let report = run_bench(
+            &bench,
+            vec![
+                step("check", "check", json!([])),
+                step("recheck", "check", json!([])),
+            ],
+            Uuid::new_v4(),
+        );
+        assert_eq!(report["status"], "passed", "{report:#}");
+        let profile =
+            fs::read_to_string(report["sandbox"]["profile_path"].as_str().expect("profile"))
+                .expect("recorded profile");
+        let writable = profile
+            .split("(deny file-read* file-write*")
+            .next()
+            .expect("allow rules");
+        let homes = report["steps"]
+            .as_array()
+            .expect("steps")
+            .iter()
+            .map(|step| {
+                let tail = step["output_tail"].as_str().expect("tail");
+                tail.lines()
+                    .find_map(|line| line.strip_prefix("step-home="))
+                    .expect("the step reported its HOME")
+                    .to_owned()
+            })
+            .collect::<Vec<_>>();
+        assert_ne!(homes[0], homes[1], "two steps shared one HOME");
+        for home in &homes {
+            assert!(home.len() <= STEP_HOME_MAX_BYTES, "{home} is too long");
+            assert!(
+                claude::native_tmpdir_is_honored(&Path::new(home).join(".scl-a1b2c3")),
+                "a provider scratch under {home} exceeds the native temp budget"
+            );
+            assert!(
+                writable.contains(&format!("(subpath \"{home}\")")),
+                "the profile does not allow writes to {home}: {profile}"
+            );
+            assert!(!Path::new(home).exists(), "{home} was kept");
+        }
     }
 
     /// The runner's time and output bounds are the step's own. Each keeps the
