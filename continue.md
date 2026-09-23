@@ -1,12 +1,9 @@
-# Current: finish line F1–F6, latest-by-default models, 2026-09-23
+# Current: finish line F1–F6, latest by default, observed harnesses, `scalens cycle`, 2026-09-24
 
 Root in this session: Claude Opus 5.5 in Claude Code, by the user's choice.
 Active plan: [finish line](docs/architecture/scalens-finish-line-20260922.md).
-The user accepted F1–F6, deferred cycle composition E, chose a controller-run
-check recipe for F4 (the model still gets no Bash), and then asked to retire
-Opus 5.0, remove documentation drift and contradictions, and finish the
-`orch`/`delegate-to-opus` → Scalens rename. Local commits are approved;
-nothing is pushed.
+Every commit is pushed to the private remote `origin`
+(`github.com/Matrix6892/scalens`) right after its green gate.
 
 Done and committed (each with a green `./scripts/check.sh`):
 
@@ -64,45 +61,55 @@ Done and committed (each with a green `./scripts/check.sh`):
   `scalens models status|sync [--apply]`, doctor `models`. Live: `opus`
   resolved to `claude-opus-5-5`, no drift. Gate: 681 tests, 111 evals.
 
+- `2d31c7c` credits (user decision 2026-09-23): the ChatGPT invite credits
+  may be spent; the Luna rollout records the balance at start and end and
+  still fails closed on an unknown or unlimited state. `codex-luna-max` is
+  proven on gpt-6-luna; `codex-luna-6-max` is superseded.
+- `63fd998` B learning without Root context: `scalens learning capture`
+  writes an experience row from a bridge job record, `brief lint` turns
+  lessons into zero-context checks, `learning card` is a routing card of at
+  most 1500 bytes, `learning ledger --format md` renders the ledger.
+- `73925ce` D bridge fixes: native Write into the per-call scratch is
+  granted, the self-check `HOME` is short (under `/tmp`), `opus_status`
+  shows the weekly model windows.
+- `5515b52` the Claude stream bound is 32 MB (was 8 MB; job A was killed by it).
+- `f2c9ad2` A observed harnesses: routes bind `claude-code`, `codex-cli`,
+  `opencode-cli` families, never a release. Each dispatch reads the release
+  and digest, checks the required options in `--help`, records
+  `harness_observed`; `scalens harness status`, doctor `harnesses`. A prepared
+  delegation refuses `harness_changed_since_prepare`.
+- E `scalens cycle start|status|accept|reject|resume|finish`: one prepared
+  Opus delegation as a persisted state machine under
+  `<bridge state>/cycles/<id>/`, composing route select, `learning prepare`,
+  `brief lint`, the durable jobs, `accept-understanding` and `learning
+  capture`. `cycle accept` is Root's judgment; there is no auto-accept.
+- C documentation sweep (Luna ledger experiment): current prose names model
+  families; dated history and qualification evidence keep exact IDs.
+
 Frozen on purpose, with the reason in SKILL.md: hash domains,
 `orch-brief-v2`, `orch-adaptive-briefing`, the `orch-worker` skill ID, runner
 versions and `.orch-cell*` markers (hashed or persisted), plus dated history,
 ADR file names and research documents.
 
-Blocked on the user:
-- Live Luna runs through `scalens worker luna` fail closed with
-  `rollout usage credits are enabled, nonzero, or unknown`: the ChatGPT
-  account holds usage credits (`has_credits: true`, balance 193.26, unchanged
-  across runs, so nothing was spent) since at least 2026-09-18. Turning
-  credits off (or an explicit policy decision) unblocks the qualification of
-  `codex-luna-6-max` and the `pendingHarnessObservation` of the 0.156.1 Luna
-  routes. The guard stays as it is.
+Open Root decisions:
+- A adds `codex exec --disable` for host features, so the Codex argv differs
+  from the qualified Luna runs; one live Luna re-qualification is advisable.
+- `scalens harness status` exits 0 even on red; `INSTALLED_CODEX_BIN` is still
+  a hardcoded path.
+- The brief lint rules carry no evidence IDs yet, so `scalens brief
+  lint-rules` exits 1; the routing card's `covers_cards` is empty.
+- `scalens cycle` treats `interrupted` as terminal; no test covers a dead job
+  owner (a known gap named by the worker).
 
-Known defects for the next front:
-- The controller self-check sets `HOME` to a long per-step scratch path, so
-  bridge tests that create provider scratch under `HOME` (44-byte native temp
-  budget) fail inside the recipe. Not a product regression; recipes for this
-  repository should avoid `--test opus_claude` until fixed.
-- `opus_status` shows no per-family weekly windows (the snapshot has no field
-  for them; the guard already counts them).
-- `codex-luna-6-review-high` still pins Codex 0.148.0, which the runner now
-  refuses; re-pin it with one observation.
-- OpenCode auto-updated to 2.0.15, which no `opencode-cli` Harness pins, so
-  `scalens models status` cannot resolve the Flash/Muse families and the
-  Flash reviewer routes are unresolvable until re-pinned (same lesson as
-  Codex: pin the real binary digest, one live observation).
-- With latest by default, `codex-luna-max` (qualified on gpt-5.6-luna) and
-  `codex-luna-6-max` both dispatch the latest Luna (gpt-6-luna). Root
-  decision: qualification is per family; the first live run after the
-  credits question is resolved is its evidence, and `codex-luna-6-max` can
-  then be folded into `codex-luna-max`.
-- Current prose outside the T4 scope still names versions: `README.md`,
-  `LLM-INDEX.md`, `src/deepseek-worker-skills/orch-worker/SKILL.md`,
-  `docs/architecture|product|research`. A cheap docs task.
+Known bridge behavior: any single permission denial fails the whole job even
+when the diff is complete (kept fail-closed; the worktree retains the work).
+Briefs say "do not probe paths outside the worktree and `$TMPDIR`".
 
 Worker data: experience store rows `w1-*` … `w4-*`,
 `opus55-route-migration-20260922`, `f4-*`, `f5-*`, `c2-*`, `c3-*`,
-`docs-rename-*`, `f6-t1-*`, `f6-t2-*`, `f6-t3-*`, `t4-*`; summary in the ledger.
+`docs-rename-*`, `f6-t1-*`, `f6-t2-*`, `f6-t3-*`, `t4-*` and
+`capture-bridge-job-*` (B, D, A, E); summary in the
+[ledger](docs/worker-trust-ledger.md).
 
 Earlier handoffs: [reliable cycle, 2026-09-22](docs/archive/2026-09-waves/continue-reliable-cycle-20260922.md)
 and the [wave handoff history](docs/audits/scalens-wave-handoff-history-20260909.md).
