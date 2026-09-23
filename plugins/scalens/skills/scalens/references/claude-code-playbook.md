@@ -61,6 +61,45 @@ Use reliable equivalents instead of terminal keystrokes:
 - bound context with the MCP schemas and the bridge’s byte budget rather than `/context`;
 - check Max subscription and quota through the bridge’s zero-token headless `/usage` preflight rather than typing `/usage`; the bridge also reads Claude Code's current credential store only to prove the account-level usage-credit flag (macOS Keychain, Linux/Windows credential file), never exposing a token.
 
+## Options the bridge uses
+
+The bridge pins no Claude Code release. Every preflight observes the installed
+CLI (the `claude-code` harness family): it resolves the native executable
+behind `~/.local/bin/claude` or `OPUS_BRIDGE_CLAUDE_PATH`, reads `--version`,
+hashes the bytes and checks the options below in `claude --help` and
+`claude auth status --help`, with no token and no network. A missing required
+option refuses as `harness_capability_missing` before `auth status` runs; a
+script entry point refuses as `harness_executable_unresolved`. A release never
+seen before runs and reports `first_observation: true`; `scalens harness
+status` shows it.
+
+Required: `--print`, `--safe-mode`, `--no-chrome`, `--strict-mcp-config`,
+`--mcp-config`, `--settings`, `--prompt-suggestions`, `--tools`,
+`--permission-mode` with `dontAsk`, `--model`, `--effort`, `--output-format`
+with `stream-json`, `--verbose`, `--append-system-prompt`, `--name`,
+`--add-dir`, `--resume`, `--session-id`, `--no-session-persistence` (the
+zero-token usage preflight) and `auth status --json`.
+
+Optional, used only when the observed `--help` lists them; without them the
+fallback argv is the required set alone:
+
+| Option | `--help` evidence | Gain |
+|---|---|---|
+| `--permission-prompts none` | "Who answers permission prompts with --print: "host" … or "none" (nobody: anything that would prompt is denied automatically; the permission mode still decides everything else)" | A print-mode Worker has no host to answer a prompt; a prompt is denied at once instead of stalling until the call timeout. `dontAsk` still decides everything else, so nothing is allowed that was not before. |
+| `--exclude-dynamic-system-prompt-sections` | "Move per-machine sections (cwd, env info, memory paths, git status) from the system prompt into the first user message. Improves cross-user prompt-cache reuse. Only applies with the default system prompt" | Every delegation runs in its own worktree, so the cwd and git status changed the system prompt per call. Moved out, the prefix is shared and cacheable across delegations. The bridge appends to the default prompt (`--append-system-prompt`), so it applies. |
+
+Refused even when offered, and listed as refused by `scalens harness status`:
+`--dangerously-skip-permissions` and `--allow-dangerously-skip-permissions`
+(permission bypass), `--fallback-model` (silently runs another model),
+`--bare` (API-key or helper authentication, off the Max subscription),
+`--betas` (API-key billing headers), `--chrome` (a browser outside the
+sandbox), `--plugin-url` and `--plugin-dir` (unreviewed plugins), `--agents`
+(agents beyond the bounded fan-out), `--remote-control`, `--cloud`,
+`--teleport` and `--background` (the session leaves the bounded controller)
+and `--worktree` (Git worktrees in the source repository). A capability never
+widens authority: a new option is adopted only when it narrows or stabilizes
+a call, with its gain recorded in the manifest.
+
 ## Effort
 
 Prefer `effort: "auto"`. The resolver applies a quality-first floor, so an explicit low value cannot downgrade a complex task.

@@ -315,7 +315,7 @@ fn the_validator_refuses_an_active_route_on_the_expired_identity() {
     assert!(error.to_string().contains(RETIRED_REASON), "{error}");
 
     // The retired route restored as an unselectable active route, with a
-    // resolvable Harness, mode and profile.
+    // resolvable harness family, mode and profile.
     let mut restored = shipped_manifest();
     restored["modelTargets"]["deepseek-beta-flash-max"] = json!({
         "provider": "deepseek-official",
@@ -323,7 +323,7 @@ fn the_validator_refuses_an_active_route_on_the_expired_identity() {
         "reasoning": "max",
     });
     restored["routes"][routing::EXACT_BETA_ROUTE_ID] = json!({
-        "harnessId": "codex-cli-0.156.1",
+        "harnessFamily": "codex-cli",
         "agentModeId": "codex-cli-readonly",
         "modelTargetId": "deepseek-beta-flash-max",
         "capabilityProfileId": "read-only-worker",

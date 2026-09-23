@@ -400,20 +400,23 @@ Worker; consequential work uses `claude-code-opus-xhigh`.
 The cheap primary route is `codex-luna-max`: the `luna` family (qualified on
 `gpt-5.6-luna`; the latest Luna runs), max reasoning,
 ChatGPT authentication, a read-only sandbox and durable rollout evidence on the
-Harness `codex-cli-0.156.1`. It cannot write a checkout. The separate
-`codex-luna-isolated-write` route runs the same release under a named managed
+`codex-cli` harness family. It cannot write a checkout. The separate
+`codex-luna-isolated-write` route runs the same family under a named managed
 permission profile and is also promoted, but each dispatch still requires a
 matching exact-cell `WriteQualification` over `src`, `target`, `scratch` and
-`tmp`, recorded on `0.156.1`. Both routes' evidence was observed on `0.153.4`
-and waits for one accepted live run on `0.156.1`. The Harness `commit` is the
-SHA-256 of the native vendor executable behind `~/.local/bin/codex`, not of the
-npm launcher script, which does not change between releases. The runner takes
-the model family and reasoning from the route (`--route`), verifies that digest
-before any process starts, checks `--version`, resolves the exact model from
-the attested CLI's bundled catalog (`codex debug models --bundled`), and checks the rollout release
-exactly;
-`scalens doctor` reports the same comparison as `codex_luna_pin`, so an
-auto-update shows up before any dispatch. `codex-luna-6-max` (target qualified
+`tmp`, recorded on the Codex release observed at that dispatch. Both routes'
+evidence was observed on `0.153.4` and waits for one accepted live run through
+the runner. No release is pinned: at each dispatch the runner resolves the
+native vendor executable behind `~/.local/bin/codex` (never the npm launcher
+script, which does not change between releases), hashes it, reads its
+`--version`, checks the required `exec` options in `codex exec --help` and
+records `harness_observed`. It takes the model family and reasoning from the
+route (`--route`), resolves the exact model from the observed CLI's bundled
+catalog (`codex debug models --bundled`), checks the digest again before the
+spawn and requires the rollout to record the observed release;
+`scalens doctor` prints a `harnesses` line per family and
+`scalens harness status` the full observation, so an update shows up as a first
+observation before any dispatch. `codex-luna-6-max` (target qualified
 on `gpt-6-luna`, the same `luna` family, at max) is declared but not selectable
 until Root's live run. Cell creation and
 qualification have library APIs only; there is no generic public create
@@ -467,11 +470,30 @@ history keep their literal IDs. `tests/model_registry.rs` moves every
 family's `latest` and shows that nothing else needs an edit. Never pin a
 version string in code; the registry is the one place.
 
+### Harness families
+
+CLI releases work the same way. The manifest's `harnessFamilies`
+(`claude-code`, `codex-cli`, `opencode-cli`) declare the entry point, the
+`--version` pattern, the help probes and the required and optional
+capabilities; routes bind a family and `src/harness.rs` observes it at each
+dispatch (native executable, release, SHA-256, capabilities; cached per digest
+under `<bridge state>/harness/`). A CLI update needs no code or manifest edit:
+the next dispatch records `harness_observed` with `first_observation: true`,
+and `scalens harness status [--json] [--claude-bin|--codex-bin|--opencode-bin
+FILE] [--bridge-state DIR]` shows it without recording anything. An adapter
+that starts using a new option adds it as an optional capability with its
+`gain`; a family that declares an authority-widening option fails validation.
+
+Tests never pin a release. Fake CLIs live in `tests/fixtures/fake_harness.rs`
+(native fakes compiled with `rustc`, help texts built from the required
+options), and `tests/luna_codex_pin.rs` shows that changing a fake's release
+string needs no other edit.
+
 ### Environment variables
 
 | Variable | Effect |
 | --- | --- |
-| `OPUS_BRIDGE_CLAUDE_PATH` | use this Claude Code binary instead of `claude` on PATH; disables the sealed harness-release pin lookup |
+| `OPUS_BRIDGE_CLAUDE_PATH` | use this Claude Code entry point instead of `~/.local/bin/claude`; it must resolve to a native executable; disables the sealed-release versions-directory lookup |
 | `CODEX_HOME` | Codex home for Luna rollouts and skill activation |
 | `CLAUDE_CONFIG_DIR` | Claude Code configuration directory used for credentials |
 | `DEEPSEEK_HARNESS_DIR` | overrides the DSH harness root |
@@ -557,8 +579,13 @@ apps/session-command-center-preview/target/release/scalens doctor
 apps/session-command-center-preview/target/release/scalens doctor --json --repository-root /path/to/scalens
 ```
 
-`scalens doctor [--json] [--repository-root DIR]` performs local inspections and
-qualified tool probes. It checks the pinned DSH checkout, built Harness files,
+`scalens doctor [--json] [--repository-root DIR] [--bridge-state DIR]
+[--claude-bin|--codex-bin|--opencode-bin FILE]` performs local inspections and
+qualified tool probes. It prints one `harnesses` line per harness family from
+the read-only observation (`--version` and help listings only): green (with
+`first observed <time>` once a dispatch recorded the release), amber for a
+first observation (ready), red for a missing required capability or an
+unresolvable executable (not ready). It checks the pinned DSH checkout, built Harness files,
 Node/nono/RTK identities, sandbox profile and route patches, required skill
 files, managed cell root and build/check tools on `PATH`. It also checks bounded
 presence of pnpm's `node_modules/.modules.yaml` and `package.json` for the CLI's

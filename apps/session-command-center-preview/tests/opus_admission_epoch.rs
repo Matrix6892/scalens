@@ -14,6 +14,7 @@ use std::process::Command;
 
 use serde_json::{Value, json};
 use session_command_center_preview::brief;
+use session_command_center_preview::harness::Seal;
 use session_command_center_preview::learning::{LearningCycle, PrepareOutcome};
 use session_command_center_preview::opus::jobs;
 use session_command_center_preview::opus::worktree::capture_git_source_epoch;
@@ -85,19 +86,28 @@ fn not_a_checkout(base: &Path) -> PathBuf {
     directory
 }
 
+/// The Claude Code release and digest observed when the delegation is
+/// prepared: the release the selection request names.
+fn observed(request: &Value) -> Seal {
+    Seal {
+        family: request["harness"]
+            .as_str()
+            .expect("request harness")
+            .to_owned(),
+        release: request["harness_release"]
+            .as_str()
+            .expect("request release")
+            .to_owned(),
+        sha256: "1f0f6a4dbb2f4c5a9e0c58a2d1b47c3e5a6f7089badc0ffee1234567890abcde".to_owned(),
+    }
+}
+
 fn manifest() -> Value {
     json!({
         "schemaVersion": 2,
-        "harnesses": {
-            "claude-code-2.1.220": {
-                "harness": "claude-code",
-                "release": "2.1.220",
-                "commit": "sha256:1f0f6a4dbb2f4c5a9e0c58a2d1b47c3e5a6f7089badc0ffee1234567890abcde",
-            },
-        },
         "agentModes": {
             "claude-code-worktree": {
-                "harnessId": "claude-code-2.1.220",
+                "harnessFamily": "claude-code",
                 "nativePreset": "stream-json-isolated-worktree",
                 "status": "proven",
             },
@@ -117,7 +127,7 @@ fn manifest() -> Value {
         },
         "routes": {
             ROUTE: {
-                "harnessId": "claude-code-2.1.220",
+                "harnessFamily": "claude-code",
                 "agentModeId": "claude-code-worktree",
                 "modelTargetId": "anthropic-claude-opus-5-xhigh",
                 "capabilityProfileId": "opus-bridge-worker",
@@ -275,6 +285,7 @@ fn prepared(base: &Path, source_epoch: &str) -> Value {
             &staged_skills(base),
             None,
             Some(NOW),
+            &observed(&selection_request()),
         )
         .expect("prepare delegation");
     match outcome {

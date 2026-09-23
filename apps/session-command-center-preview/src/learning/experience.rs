@@ -496,6 +496,11 @@ impl Reader {
             .ok_or_else(|| contract(format!("{}.{name} is required", self.path)))
     }
 
+    /// A field older records do not carry.
+    fn take_optional(&mut self, name: &str) -> Option<Value> {
+        self.map.remove(name)
+    }
+
     fn finish(self) -> Result<()> {
         match self.map.keys().next() {
             Some(name) => Err(contract(format!(
@@ -682,6 +687,36 @@ fn validate_outcome(value: &Value, path: &str) -> Result<()> {
     reader.finish()
 }
 
+/// The harness a Worker receipt observed, copied into the row unchanged:
+/// family, release, executable digest and whether that release was first
+/// seen on that dispatch.  Optional, so rows recorded before the observed
+/// harness existed stay valid.
+fn validate_harness_observed(value: &Value, path: &str) -> Result<()> {
+    let mut reader = Reader::new(value, path)?;
+    let family = text(
+        &reader.take("family")?,
+        &format!("{path}.family"),
+        MAX_SHORT,
+    )?;
+    if !crate::harness::FAMILIES.contains(&family.as_str()) {
+        return Err(contract(format!(
+            "{path}.family {family} is not a harness family"
+        )));
+    }
+    text(
+        &reader.take("release")?,
+        &format!("{path}.release"),
+        MAX_SHORT,
+    )?;
+    hex_digest(&reader.take("sha256")?, &format!("{path}.sha256"))?;
+    if !reader.take("first_observation")?.is_boolean() {
+        return Err(contract(format!(
+            "{path}.first_observation must be a boolean"
+        )));
+    }
+    reader.finish()
+}
+
 fn validate_cost(value: &Value, path: &str) -> Result<()> {
     let mut reader = Reader::new(value, path)?;
     optional_money(
@@ -771,6 +806,9 @@ fn validate_record(event: &Value) -> Result<Record> {
         MAX_LONG,
     )?;
     validate_list(&reader.take("tags")?, "experience.tags", 0, 16, MAX_SHORT)?;
+    if let Some(observed) = reader.take_optional("harness_observed") {
+        validate_harness_observed(&observed, "experience.harness_observed")?;
+    }
     reader.finish()?;
 
     Ok(Record {

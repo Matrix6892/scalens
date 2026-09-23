@@ -3,25 +3,16 @@
     "claude-subscription-isolated": {
       "cacheFootprint": "stable-brief-prefix",
       "compaction": "available",
-      "harnessId": "claude-code-2.1.280",
+      "harnessFamily": "claude-code",
       "nativePreset": "bridge-isolated-worktree",
       "status": "proven",
       "toolsMode": "native",
       "trust": "isolated-worktree-worker"
     },
-    "codex-cli-0.148.0-readonly": {
-      "cacheFootprint": "codex-session-dependent",
-      "compaction": "available",
-      "harnessId": "codex-cli-0.148.0",
-      "nativePreset": "exec-json-readonly",
-      "status": "proven",
-      "toolsMode": "native",
-      "trust": "read-only-disposable-cell"
-    },
     "codex-cli-permission-profile-write": {
       "cacheFootprint": "codex-session-dependent",
       "compaction": "available",
-      "harnessId": "codex-cli-0.156.1",
+      "harnessFamily": "codex-cli",
       "nativePreset": "exec-json-permission-profile",
       "status": "proven",
       "toolsMode": "native",
@@ -30,16 +21,16 @@
     "codex-cli-readonly": {
       "cacheFootprint": "codex-session-dependent",
       "compaction": "available",
-      "harnessId": "codex-cli-0.156.1",
+      "harnessFamily": "codex-cli",
       "nativePreset": "exec-json-readonly",
       "status": "proven",
       "toolsMode": "native",
       "trust": "read-only-disposable-cell"
     },
-    "opencode-cli-2.0.14-plan-readonly": {
+    "opencode-cli-plan-readonly": {
       "cacheFootprint": "provider-and-session-dependent",
       "compaction": "available",
-      "harnessId": "opencode-cli-2.0.14",
+      "harnessFamily": "opencode-cli",
       "nativePreset": "run-agent-plan",
       "status": "declared_unproven",
       "toolsMode": "native",
@@ -48,7 +39,7 @@
     "opencode-cli-public-readonly": {
       "cacheFootprint": "provider-and-session-dependent",
       "compaction": "available",
-      "harnessId": "opencode-cli-1.18.23",
+      "harnessFamily": "opencode-cli",
       "nativePreset": "run-json-durable",
       "status": "proven",
       "toolsMode": "native",
@@ -160,6 +151,342 @@
     "wayfinder": "no_change"
   },
   "defaultRoute": "claude-code-opus-high",
+  "harnessFamilies": {
+    "claude-code": {
+      "connector": "scalens opus",
+      "executable": {
+        "default": "~/.local/bin/claude",
+        "environment": "OPUS_BRIDGE_CLAUDE_PATH",
+        "resolution": "native"
+      },
+      "optionalCapabilities": {
+        "exclude-dynamic-system-prompt-sections": {
+          "gain": "every delegation runs in its own worktree, so the cwd and git status in the default system prompt changed its prefix per call; moved into the first user message, the system prompt prefix is shared and cacheable across delegations",
+          "option": "--exclude-dynamic-system-prompt-sections",
+          "probe": "root"
+        },
+        "permission-prompts-none": {
+          "gain": "a print-mode call has no host to answer a permission prompt; anything that would prompt is denied at once instead of stalling until the call timeout, and dontAsk still decides everything else",
+          "option": "--permission-prompts",
+          "probe": "root",
+          "text": "\"none\""
+        }
+      },
+      "probes": {
+        "auth-status": [
+          "auth",
+          "status",
+          "--help"
+        ],
+        "root": [
+          "--help"
+        ]
+      },
+      "requiredCapabilities": {
+        "add-dir": {
+          "option": "--add-dir",
+          "probe": "root"
+        },
+        "append-system-prompt": {
+          "option": "--append-system-prompt",
+          "probe": "root"
+        },
+        "auth": {
+          "option": "--json",
+          "probe": "auth-status"
+        },
+        "effort": {
+          "option": "--effort",
+          "probe": "root"
+        },
+        "mcp-config": {
+          "option": "--mcp-config",
+          "probe": "root"
+        },
+        "model": {
+          "option": "--model",
+          "probe": "root"
+        },
+        "name": {
+          "option": "--name",
+          "probe": "root"
+        },
+        "no-chrome": {
+          "option": "--no-chrome",
+          "probe": "root"
+        },
+        "no-session-persistence": {
+          "option": "--no-session-persistence",
+          "probe": "root"
+        },
+        "output-format-stream-json": {
+          "option": "--output-format",
+          "probe": "root",
+          "text": "\"stream-json\""
+        },
+        "permission-mode-dont-ask": {
+          "option": "--permission-mode",
+          "probe": "root",
+          "text": "\"dontAsk\""
+        },
+        "print": {
+          "option": "--print",
+          "probe": "root"
+        },
+        "prompt-suggestions": {
+          "option": "--prompt-suggestions",
+          "probe": "root"
+        },
+        "resume": {
+          "option": "--resume",
+          "probe": "root"
+        },
+        "safe-mode": {
+          "option": "--safe-mode",
+          "probe": "root"
+        },
+        "session-id": {
+          "option": "--session-id",
+          "probe": "root"
+        },
+        "settings": {
+          "option": "--settings",
+          "probe": "root"
+        },
+        "strict-mcp-config": {
+          "option": "--strict-mcp-config",
+          "probe": "root"
+        },
+        "tools": {
+          "option": "--tools",
+          "probe": "root"
+        },
+        "verbose": {
+          "option": "--verbose",
+          "probe": "root"
+        }
+      },
+      "version": {
+        "args": [
+          "--version"
+        ],
+        "pattern": "^([0-9]+\\.[0-9]+\\.[0-9]+(?:-[0-9A-Za-z.]+)?) \\(Claude Code\\)$"
+      }
+    },
+    "codex-cli": {
+      "connector": "scalens worker luna",
+      "executable": {
+        "default": "~/.local/bin/codex",
+        "resolution": "npm-vendor"
+      },
+      "optionalCapabilities": {
+        "exec.disable": {
+          "gain": "turns host features off by name; every disable-feature capability below needs it",
+          "option": "--disable",
+          "probe": "exec"
+        },
+        "disable-feature.apps": {
+          "entry": "apps",
+          "gain": "ChatGPT app connectors are network tools a code Worker never needs",
+          "probe": "features"
+        },
+        "disable-feature.browser_use": {
+          "entry": "browser_use",
+          "gain": "no browser tool in a code cell",
+          "probe": "features"
+        },
+        "disable-feature.browser_use_external": {
+          "entry": "browser_use_external",
+          "gain": "no external browser tool in a code cell",
+          "probe": "features"
+        },
+        "disable-feature.computer_use": {
+          "entry": "computer_use",
+          "gain": "no desktop control from a code cell",
+          "probe": "features"
+        },
+        "disable-feature.image_generation": {
+          "entry": "image_generation",
+          "gain": "no image generation tool in a code cell",
+          "probe": "features"
+        },
+        "disable-feature.plugins": {
+          "entry": "plugins",
+          "gain": "host plugins stay out of the cell; Scalens passes the skills it binds",
+          "probe": "features"
+        },
+        "disable-feature.remote_plugin": {
+          "entry": "remote_plugin",
+          "gain": "no remote plugin loading",
+          "probe": "features"
+        },
+        "disable-feature.skill_mcp_dependency_install": {
+          "entry": "skill_mcp_dependency_install",
+          "gain": "a skill cannot install MCP dependencies from the network",
+          "probe": "features"
+        },
+        "disable-feature.tool_suggest": {
+          "entry": "tool_suggest",
+          "gain": "no suggestions to install further tools",
+          "probe": "features"
+        }
+      },
+      "probes": {
+        "debug-models": [
+          "debug",
+          "models",
+          "--help"
+        ],
+        "exec": [
+          "exec",
+          "--help"
+        ],
+        "features": [
+          "features",
+          "list"
+        ],
+        "login": [
+          "login",
+          "--help"
+        ],
+        "root": [
+          "--help"
+        ]
+      },
+      "requiredCapabilities": {
+        "debug-models-bundled": {
+          "option": "--bundled",
+          "probe": "debug-models"
+        },
+        "exec": {
+          "entry": "exec",
+          "probe": "root"
+        },
+        "exec.cd": {
+          "option": "--cd",
+          "probe": "exec"
+        },
+        "exec.config": {
+          "option": "--config",
+          "probe": "exec"
+        },
+        "exec.ignore-rules": {
+          "option": "--ignore-rules",
+          "probe": "exec"
+        },
+        "exec.ignore-user-config": {
+          "option": "--ignore-user-config",
+          "probe": "exec"
+        },
+        "exec.json": {
+          "option": "--json",
+          "probe": "exec"
+        },
+        "exec.model": {
+          "option": "--model",
+          "probe": "exec"
+        },
+        "exec.output-last-message": {
+          "option": "--output-last-message",
+          "probe": "exec"
+        },
+        "exec.output-schema": {
+          "option": "--output-schema",
+          "probe": "exec"
+        },
+        "exec.sandbox-read-only": {
+          "option": "--sandbox",
+          "probe": "exec",
+          "text": "read-only"
+        },
+        "exec.skip-git-repo-check": {
+          "option": "--skip-git-repo-check",
+          "probe": "exec"
+        },
+        "login-status": {
+          "entry": "status",
+          "probe": "login"
+        }
+      },
+      "version": {
+        "args": [
+          "--version"
+        ],
+        "pattern": "^codex-cli ([0-9]+\\.[0-9]+\\.[0-9]+(?:-[0-9A-Za-z.]+)?)$"
+      }
+    },
+    "opencode-cli": {
+      "connector": "scalens worker opencode",
+      "executable": {
+        "default": "opencode",
+        "resolution": "native"
+      },
+      "optionalCapabilities": {
+        "run.model-variant-suffix": {
+          "gain": "a release without --variant still receives the route variant, as the documented provider/model#variant suffix",
+          "option": "--model",
+          "probe": "run",
+          "text": "provider/model#variant"
+        },
+        "run.standalone": {
+          "gain": "the session runs on a private server of the observed binary, so the release and digest Scalens recorded are the code that ran, not a background service of another release",
+          "option": "--standalone",
+          "probe": "run"
+        },
+        "run.variant": {
+          "gain": "the route variant as its own flag, on releases that offer it",
+          "option": "--variant",
+          "probe": "run"
+        }
+      },
+      "probes": {
+        "models": [
+          "models",
+          "--help"
+        ],
+        "root": [
+          "--help"
+        ],
+        "run": [
+          "run",
+          "--help"
+        ]
+      },
+      "requiredCapabilities": {
+        "models": {
+          "probe": "models",
+          "text": "opencode models"
+        },
+        "run": {
+          "probe": "run",
+          "text": "opencode run"
+        },
+        "run.agent": {
+          "option": "--agent",
+          "probe": "run"
+        },
+        "run.format-json": {
+          "option": "--format",
+          "probe": "run",
+          "text": "json"
+        },
+        "run.model": {
+          "option": "--model",
+          "probe": "run"
+        },
+        "run.session": {
+          "option": "--session",
+          "probe": "run"
+        }
+      },
+      "version": {
+        "args": [
+          "--version"
+        ],
+        "pattern": "^(?:opencode )?v?([0-9]+\\.[0-9]+\\.[0-9]+(?:-[0-9A-Za-z.]+)?)$"
+      }
+    }
+  },
   "harnesses": {
     "claude-code-2.1.266": {
       "capabilities": {
@@ -245,7 +572,7 @@
         "readOnlySandbox": "declared_unproven"
       },
       "commit": "sha256:0196e89fe5a7598f816ee54232c3d7c26d75e502ab5cfe2c9240e81d90f7255a",
-      "commitScope": "native vendor executable resolved from the launcher; the runner and scalens doctor hash these bytes before any dispatch",
+      "commitScope": "native vendor executable resolved from the launcher; evidence of the release Root observed, not a pin: the runner observes and records whatever release is installed",
       "connector": "scalens worker luna",
       "environmentEvidence": {
         "launcher": "/Users/mshkurat/.local/bin/codex -> ../lib/node_modules/@openai/codex/bin/codex.js",
@@ -573,7 +900,7 @@
     "claude-code-opus-high": {
       "agentModeId": "claude-subscription-isolated",
       "capabilityProfileId": "scalens-worker",
-      "harnessId": "claude-code-2.1.280",
+      "harnessFamily": "claude-code",
       "modelTargetId": "anthropic-opus-5-high",
       "qualificationEvidence": {
         "actualModel": "claude-opus-5-5",
@@ -591,7 +918,7 @@
     "claude-code-opus-xhigh": {
       "agentModeId": "claude-subscription-isolated",
       "capabilityProfileId": "scalens-worker",
-      "harnessId": "claude-code-2.1.280",
+      "harnessFamily": "claude-code",
       "modelTargetId": "anthropic-opus-5-xhigh",
       "qualificationEvidence": {
         "actualModel": "claude-opus-5-5",
@@ -606,9 +933,9 @@
       "status": "proven"
     },
     "codex-luna-6-review-high": {
-      "agentModeId": "codex-cli-0.148.0-readonly",
+      "agentModeId": "codex-cli-readonly",
       "capabilityProfileId": "read-only-worker",
-      "harnessId": "codex-cli-0.148.0",
+      "harnessFamily": "codex-cli",
       "modelTargetId": "openai-luna-6-high",
       "observationEvidence": {
         "ledger": "docs/worker-trust-ledger.md",
@@ -620,8 +947,8 @@
         "scope": "one Root-verified read-only review outside the Scalens runner; findings are hypotheses Root verifies; an observation, not a qualification"
       },
       "pendingQualification": {
-        "requires": "a live read-only run through the Scalens Luna runner with durable rollout evidence at exactly gpt-6-luna, high and Codex CLI 0.148.0",
-        "runnerGap": "the runner now takes model and reasoning from the route, but it is pinned to Codex CLI 0.156.1 and this route's Harness codex-cli-0.148.0 pins only the launcher digest, so the runner refuses it until Root re-pins the route"
+        "requires": "a live read-only run through the Scalens Luna runner with durable rollout evidence at exactly gpt-6-luna and high on the Codex CLI release observed at that dispatch",
+        "harnessNote": "the route binds the codex-cli family since the observed-harness change; the ledger observation above ran on Codex CLI 0.148.0 outside the runner"
       },
       "selectionEnabled": true,
       "status": "declared_unproven"
@@ -629,7 +956,7 @@
     "codex-luna-6-max": {
       "agentModeId": "codex-cli-readonly",
       "capabilityProfileId": "read-only-worker",
-      "harnessId": "codex-cli-0.156.1",
+      "harnessFamily": "codex-cli",
       "modelTargetId": "openai-luna-6-max",
       "selectionEnabled": false,
       "status": "declared_unproven",
@@ -648,7 +975,7 @@
     "codex-luna-isolated-write": {
       "agentModeId": "codex-cli-permission-profile-write",
       "capabilityProfileId": "isolated-write-worker",
-      "harnessId": "codex-cli-0.156.1",
+      "harnessFamily": "codex-cli",
       "modelTargetId": "openai-luna-max",
       "selectionEnabled": true,
       "status": "proven",
@@ -671,15 +998,15 @@
         ]
       },
       "pendingHarnessObservation": {
-        "harnessId": "codex-cli-0.156.1",
-        "requires": "one accepted live run through the Scalens Luna runner on codex-cli-0.156.1 with durable rollout evidence; the qualificationEvidence of this route was observed on 0.153.4",
-        "writeQualification": "a WriteQualification recorded on 0.153.4 is refused; a fresh bounded probe on 0.156.1 must produce the next one"
+        "harnessFamily": "codex-cli",
+        "requires": "one accepted live run through the Scalens Luna runner with durable rollout evidence on the Codex CLI release observed at that dispatch; the qualificationEvidence of this route was observed on 0.153.4",
+        "writeQualification": "a WriteQualification binds the Codex CLI release observed when it was recorded; after an update it is refused and a fresh bounded probe on the observed release must produce the next one"
       }
     },
     "codex-luna-max": {
       "agentModeId": "codex-cli-readonly",
       "capabilityProfileId": "read-only-worker",
-      "harnessId": "codex-cli-0.156.1",
+      "harnessFamily": "codex-cli",
       "modelTargetId": "openai-luna-max",
       "qualificationEvidence": {
         "observedAt": "2026-09-23",
@@ -696,9 +1023,9 @@
       "status": "proven"
     },
     "opencode-go-deepseek-flash-review-max": {
-      "agentModeId": "opencode-cli-2.0.14-plan-readonly",
+      "agentModeId": "opencode-cli-plan-readonly",
       "capabilityProfileId": "read-only-worker",
-      "harnessId": "opencode-cli-2.0.14",
+      "harnessFamily": "opencode-cli",
       "modelTargetId": "opencode-go-deepseek-flash-max",
       "observationEvidence": {
         "effortGap": "the read-only review was observed at high; max was observed only in opencode build tasks",
@@ -711,15 +1038,15 @@
         "scope": "one Root-verified read-only review outside the Scalens runner; findings are hypotheses Root verifies; an observation, not a qualification"
       },
       "pendingQualification": {
-        "requires": "a live read-only run with --agent plan at exactly opencode-go/deepseek-v4.1-flash#max on OpenCode CLI 2.0.14 with durable session evidence"
+        "requires": "a live read-only run with --agent plan at exactly opencode-go/deepseek-v4.1-flash#max on the OpenCode CLI release observed at that dispatch, with durable session evidence"
       },
       "selectionEnabled": true,
       "status": "declared_unproven"
     },
     "opencode-go-glm-flash-review-max": {
-      "agentModeId": "opencode-cli-2.0.14-plan-readonly",
+      "agentModeId": "opencode-cli-plan-readonly",
       "capabilityProfileId": "read-only-worker",
-      "harnessId": "opencode-cli-2.0.14",
+      "harnessFamily": "opencode-cli",
       "modelTargetId": "opencode-go-glm-flash-max",
       "observationEvidence": {
         "effortGap": "the read-only review was observed at high; max was observed only in opencode build tasks",
@@ -732,7 +1059,7 @@
         "scope": "one Root-verified read-only review outside the Scalens runner; findings are hypotheses Root verifies; an observation, not a qualification"
       },
       "pendingQualification": {
-        "requires": "a live read-only run with --agent plan at exactly opencode-go/glm-5.3-flash#max on OpenCode CLI 2.0.14 with durable session evidence"
+        "requires": "a live read-only run with --agent plan at exactly opencode-go/glm-5.3-flash#max on the OpenCode CLI release observed at that dispatch, with durable session evidence"
       },
       "selectionEnabled": true,
       "status": "declared_unproven"
@@ -740,7 +1067,7 @@
     "opencode-zen-muse-spark-free-xhigh": {
       "agentModeId": "opencode-cli-public-readonly",
       "capabilityProfileId": "public-read-only-worker",
-      "harnessId": "opencode-cli-1.18.23",
+      "harnessFamily": "opencode-cli",
       "modelTargetId": "opencode-zen-muse-spark-contributor-free-xhigh",
       "qualificationEvidence": {
         "catalogApi": "https://opencode.ai/zen/v1",

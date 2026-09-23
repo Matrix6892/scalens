@@ -15,6 +15,7 @@ use std::rc::Rc;
 
 use serde_json::{Map, Value, json};
 use session_command_center_preview::brief;
+use session_command_center_preview::harness::Seal;
 use session_command_center_preview::models::{self, Registry, latest};
 use session_command_center_preview::opus::claude::{
     AuthStatus, ClaudePreflight, ClaudeRequest, ClaudeResponse, ExtraUsage,
@@ -73,6 +74,7 @@ impl ExecutionProvider for Controlled {
         };
         Ok(ClaudePreflight {
             ok: true,
+            harness: None,
             claude_path: "/controlled/claude".into(),
             claude_version: "2.1.280 (Claude Code)".into(),
             auth: AuthStatus {
@@ -640,6 +642,15 @@ const MOVED: [(&str, &str); 7] = [
     (models::MUSE, "muse-spark-99-contributor-free"),
 ];
 
+/// What a dispatch observed for `family`.
+fn observed(family: &str) -> Seal {
+    Seal {
+        family: family.to_owned(),
+        release: "7.7.7".to_owned(),
+        sha256: "f".repeat(64),
+    }
+}
+
 #[test]
 fn moving_every_family_latest_needs_no_other_edit() {
     let shipped = shipped_manifest();
@@ -666,10 +677,11 @@ fn moving_every_family_latest_needs_no_other_edit() {
 
     // Prepared delegations bind the moved latest of their route's family.
     for route in ["claude-code-opus-high", "claude-code-opus-xhigh"] {
-        let identity = brief::route_identity(&moved, route).expect(route);
+        let identity = brief::route_identity(&moved, route, &observed("claude-code")).expect(route);
         assert_eq!(identity.model, "claude-opus-99-9", "{route}");
     }
-    let identity = brief::route_identity(&moved, "codex-luna-max").expect("Luna route");
+    let identity = brief::route_identity(&moved, "codex-luna-max", &observed("codex-cli"))
+        .expect("Luna route");
     assert_eq!(identity.model, "gpt-99-luna");
     // The Luna runner starts from the moved latest; the qualified ID stays.
     for route in ["codex-luna-max", "codex-luna-6-max"] {

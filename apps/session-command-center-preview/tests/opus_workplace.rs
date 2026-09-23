@@ -23,6 +23,7 @@ use std::rc::Rc;
 
 use serde_json::{Map, Value, json};
 use session_command_center_preview::brief;
+use session_command_center_preview::harness::{Observation, Seal};
 use session_command_center_preview::learning::{LearningCycle, PrepareOutcome};
 use session_command_center_preview::opus::claude::{
     AuthStatus, ClaudePreflight, ClaudeRequest, ClaudeResponse, ExtraUsage,
@@ -79,6 +80,8 @@ struct Controlled {
     during_preflight: Option<(PathBuf, Vec<u8>)>,
     /// Installed harness releases, as the native adapter would report them.
     versions_dir: Option<PathBuf>,
+    /// The harness the preflight observed, as the native adapter reports it.
+    observed: Option<Observation>,
 }
 
 fn usage() -> SubscriptionUsageSnapshot {
@@ -126,6 +129,7 @@ impl ExecutionProvider for Controlled {
         }
         Ok(ClaudePreflight {
             ok: true,
+            harness: self.observed.clone(),
             claude_path: "/controlled/claude".into(),
             // The fixture route is prepared for this release.
             claude_version: "2.1.220 (Claude Code)".into(),
@@ -178,6 +182,24 @@ fn execute(
     execute_with_versions(state, calls, during_preflight, None, arguments)
 }
 
+/// [`execute`] with an adapter whose preflight observed `observed`.
+fn execute_observed(
+    state: &Path,
+    calls: &Calls,
+    observed: Observation,
+    arguments: &Map<String, Value>,
+) -> Result<Value, BridgeError> {
+    let store = ProfileStore::new(state);
+    store.initialize()?;
+    let provider = Controlled {
+        calls: calls.clone(),
+        during_preflight: None,
+        versions_dir: None,
+        observed: Some(observed),
+    };
+    ExecutionService::with_provider(store, provider).execute(arguments)
+}
+
 /// [`execute`] with an adapter that reports installed harness releases.
 fn execute_with_versions(
     state: &Path,
@@ -192,6 +214,7 @@ fn execute_with_versions(
         calls: calls.clone(),
         during_preflight,
         versions_dir,
+        observed: None,
     };
     ExecutionService::with_provider(store, provider).execute(arguments)
 }
@@ -341,19 +364,28 @@ fn legacy_binding(source_epoch: &str) -> Value {
     })
 }
 
+/// The Claude Code release and digest observed when the delegation is
+/// prepared: the release the selection request names.
+fn observed(request: &Value) -> Seal {
+    Seal {
+        family: request["harness"]
+            .as_str()
+            .expect("request harness")
+            .to_owned(),
+        release: request["harness_release"]
+            .as_str()
+            .expect("request release")
+            .to_owned(),
+        sha256: hex::encode(Sha256::digest(HARNESS_BYTES)),
+    }
+}
+
 fn manifest() -> Value {
     json!({
         "schemaVersion": 2,
-        "harnesses": {
-            "claude-code-2.1.220": {
-                "harness": "claude-code",
-                "release": "2.1.220",
-                "commit": format!("sha256:{}", hex::encode(Sha256::digest(HARNESS_BYTES))),
-            },
-        },
         "agentModes": {
             "claude-code-worktree": {
-                "harnessId": "claude-code-2.1.220",
+                "harnessFamily": "claude-code",
                 "nativePreset": "stream-json-isolated-worktree",
                 "status": "proven",
             },
@@ -373,7 +405,7 @@ fn manifest() -> Value {
         },
         "routes": {
             ROUTE: {
-                "harnessId": "claude-code-2.1.220",
+                "harnessFamily": "claude-code",
                 "agentModeId": "claude-code-worktree",
                 "modelTargetId": "anthropic-claude-opus-5-xhigh",
                 "capabilityProfileId": "opus-bridge-worker",
@@ -496,6 +528,7 @@ fn prepare(base: &Path, binding: Value) -> Value {
             &staged_skills(base),
             None,
             Some(NOW),
+            &observed(&selection_request()),
         )
         .expect("prepare delegation");
     match outcome {
@@ -1443,4 +1476,69 @@ fn the_sealed_harness_release_is_attested_and_a_wrong_binary_is_refused_first() 
     assert_eq!(error.code, "phase_harness_pin_mismatch");
     assert_eq!(calls.observed(), (0, 0));
     assert!(calls.pinned.borrow().is_empty());
+}
+
+/// What the native adapter's preflight observed: `release` with `sha256`.
+fn claude_observation(release: &str, sha256: &str) -> Observation {
+    Observation {
+        family: "claude-code".to_owned(),
+        launcher: PathBuf::from("/controlled/claude"),
+        executable: PathBuf::from("/controlled/claude"),
+        release: release.to_owned(),
+        version_output: format!("{release} (Claude Code)"),
+        sha256: sha256.to_owned(),
+        first_observation: false,
+        required_missing: Vec::new(),
+        optional_present: Vec::new(),
+        optional_missing: Vec::new(),
+        refused_offered: Vec::new(),
+        probe_failures: Vec::new(),
+        cached: true,
+    }
+}
+
+// Design point 3: Claude Code updated itself between preparation and
+// dispatch.  The same release with other bytes is refused after the
+// preflight observation and before the model; the sealed bytes run, and the
+// job result records what was observed.
+#[test]
+fn a_prepared_delegation_whose_binary_changed_is_refused_before_the_model() {
+    let fixture = temporary();
+    let source = checkout(fixture.path());
+    let epoch = capture_git_source_epoch(&source).expect("prepared epoch");
+    let prepared = prepare(fixture.path(), binding(&epoch, workplace_spec()));
+    let sealed = observed(&selection_request());
+
+    let state = temporary();
+    let calls = Calls::default();
+    let error = execute_observed(
+        state.path(),
+        &calls,
+        claude_observation(&sealed.release, &"d".repeat(64)),
+        &arguments("understanding", prepared.clone(), &source, None),
+    )
+    .expect_err("another binary than the sealed one");
+    assert_eq!(error.code, "harness_changed_since_prepare");
+    assert!(error.next_action.contains("scalens learning prepare"));
+    assert_eq!(calls.observed(), (1, 0), "refused before the model");
+
+    let state = temporary();
+    let calls = Calls::default();
+    let result = execute_observed(
+        state.path(),
+        &calls,
+        claude_observation(&sealed.release, &sealed.sha256),
+        &arguments("understanding", prepared, &source, None),
+    )
+    .expect("the sealed release and digest run");
+    assert_eq!(calls.observed(), (1, 1));
+    assert_eq!(
+        result["harness_observed"],
+        json!({
+            "family": "claude-code",
+            "release": sealed.release,
+            "sha256": sealed.sha256,
+            "first_observation": false,
+        })
+    );
 }

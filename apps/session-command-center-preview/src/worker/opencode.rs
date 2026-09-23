@@ -4,6 +4,13 @@
 //! `family`.  A family is resolved before the launch from `opencode models`:
 //! the registry latest is used only while that catalog lists it, and anything
 //! else refuses with the listed candidates, so nothing runs on a guess.
+//!
+//! The OpenCode release is observed, never pinned ([`crate::harness`]): the
+//! native executable is resolved, hashed, its release read and its options
+//! probed before anything runs, and a missing required capability refuses.
+//! The receipt records the observed release and digest.  When the observed
+//! binary offers `--standalone`, it serves the session itself instead of a
+//! background service that another release may have started.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::OsString;
@@ -19,6 +26,7 @@ use thiserror::Error;
 
 use super::process;
 use super::{sha256, sha256_file, write_json_new};
+use crate::harness::{self, HarnessError, Observation, Recording, opencode as capability};
 use crate::models;
 
 pub const RUNNER_VERSION: &str = "orch-opencode-durable-rust-v1";
@@ -34,13 +42,16 @@ pub enum OpenCodeError {
     /// Nothing was launched.
     #[error("{0}")]
     ModelUnresolved(models::ModelError),
+    /// The observed OpenCode harness refused before anything was launched.
+    #[error("{0}")]
+    Harness(#[from] HarnessError),
 }
 
 impl OpenCodeError {
     pub fn exit_code(&self) -> i32 {
         match self {
             Self::Busy(_) => 2,
-            Self::Failed(_) | Self::ModelUnresolved(_) => 1,
+            Self::Failed(_) | Self::ModelUnresolved(_) | Self::Harness(_) => 1,
         }
     }
 }
@@ -59,6 +70,8 @@ pub struct RecoveryRequest {
     pub failure_receipt: Option<PathBuf>,
     pub timeout: Duration,
     pub route: Vec<(String, String)>,
+    /// Where harness observations are cached and recorded (the bridge state).
+    pub harness_state: PathBuf,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -72,7 +85,6 @@ struct DatabaseEvidence {
 }
 
 pub fn recover(request: &RecoveryRequest) -> Result<Value, OpenCodeError> {
-    require_executable(&request.opencode_binary)?;
     let database = regular_file(&request.database, "database")?;
     if request.timeout.is_zero() {
         return Err(error("timeout must be positive"));
@@ -84,12 +96,20 @@ pub fn recover(request: &RecoveryRequest) -> Result<Value, OpenCodeError> {
         }
         ensure_fresh_receipt(failure)?;
     }
-    let (route, model_resolution) = resolve_route(request)?;
-    let command = build_command(
+    // The receipt paths are checked first, so a refused observation leaves
+    // nothing behind.  The observation is recorded before the launch.
+    let observation = harness::shipped().require(harness::OPENCODE_CLI)?.observe(
         &request.opencode_binary,
+        &request.harness_state,
+        Recording::Record,
+    )?;
+    let (route, model_resolution) = resolve_route(request, Some(&observation))?;
+    let command = build_observed_command(
+        &observation.executable,
         &request.session_id,
         &request.prompt,
         &route,
+        Some(&observation),
     )?;
     let baseline_connection = read_only_connection(&database).map_err(map_baseline_error)?;
     let baseline = assistant_messages(&baseline_connection, &request.session_id)
@@ -101,8 +121,17 @@ pub fn recover(request: &RecoveryRequest) -> Result<Value, OpenCodeError> {
         .collect::<BTreeSet<_>>();
     let identity_before = file_identity(&database)?;
 
+    // The bytes that run are the bytes this launch observed.
+    let digest = harness::sha256_stream(&observation.executable).map_err(error)?;
+    if digest != observation.sha256 {
+        return Err(error(format!(
+            "OpenCode changed after it was observed: {} is sha256:{digest}, observed sha256:{}",
+            observation.executable.display(),
+            observation.sha256
+        )));
+    }
     let launched = process::run(
-        &request.opencode_binary,
+        &observation.executable,
         &command[1..],
         &[],
         request.timeout,
@@ -181,6 +210,7 @@ pub fn recover(request: &RecoveryRequest) -> Result<Value, OpenCodeError> {
         let rejection = rejection_receipt(
             "incomplete_output",
             request,
+            &observation,
             &launch,
             &before,
             json!({
@@ -217,6 +247,7 @@ pub fn recover(request: &RecoveryRequest) -> Result<Value, OpenCodeError> {
         let rejection = rejection_receipt(
             "zero_delivery",
             request,
+            &observation,
             &launch,
             &before,
             json!({
@@ -256,6 +287,8 @@ pub fn recover(request: &RecoveryRequest) -> Result<Value, OpenCodeError> {
         "runner_version": RUNNER_VERSION,
         "status": "recovered",
         "session_id": request.session_id,
+        "harness_observed": observation.to_json(),
+        "harness_capabilities": {"optional_used": optional_used(&observation)},
         "model_resolution": model_resolution,
         "launch": launch,
         "database": {"device": before.device, "inode": before.inode},
@@ -279,32 +312,21 @@ pub fn recover(request: &RecoveryRequest) -> Result<Value, OpenCodeError> {
     Ok(receipt)
 }
 
-/// The `opencode models` listing of a pinned OpenCode CLI, for a read-only
-/// status report.  The executable must hash to the commit of an
-/// `opencode-cli` Harness in `manifest` before it is run, so unqualified bytes
-/// are never executed; `Err` names why no listing was read.
-pub fn pinned_catalog(manifest: &Value, binary: &Path) -> Result<String, String> {
-    let executable = binary
-        .canonicalize()
-        .map_err(|cause| format!("{} does not resolve: {cause}", binary.display()))?;
-    let digest = sha256_file(&executable)?;
-    let commit = format!("sha256:{digest}");
-    let pinned = manifest["harnesses"]
-        .as_object()
-        .into_iter()
-        .flatten()
-        .any(|(_, harness)| {
-            harness["harness"] == "opencode-cli" && harness["commit"].as_str() == Some(&commit)
-        });
-    if !pinned {
-        return Err(format!(
-            "{} is {commit}, which no opencode-cli Harness pins",
-            executable.display()
-        ));
-    }
+/// The `opencode models` listing of the OpenCode CLI behind `binary`, for a
+/// read-only status report.  The harness is observed first without recording
+/// anything, and a CLI that lacks a required capability is never run; `Err`
+/// names why no listing was read.
+pub fn observed_catalog(manifest: &Value, binary: &Path, state: &Path) -> Result<String, String> {
+    let observation = harness::Registry::for_manifest(manifest)
+        .and_then(|families| {
+            families
+                .require(harness::OPENCODE_CLI)?
+                .observe(binary, state, Recording::ReadOnly)
+        })
+        .map_err(|cause| cause.to_string())?;
     let listed = process::run(
-        &executable,
-        &["models".into()],
+        &observation.executable,
+        &models_args(Some(&observation)),
         &[],
         Duration::from_secs(60),
         &[],
@@ -325,6 +347,7 @@ pub fn pinned_catalog(manifest: &Value, binary: &Path) -> Result<String, String>
 /// an unreadable catalog, or a registry latest the catalog does not list.
 fn resolve_route(
     request: &RecoveryRequest,
+    observation: Option<&Observation>,
 ) -> Result<(Vec<(String, String)>, Value), OpenCodeError> {
     let registry = models::registry();
     let family = request.route.iter().find(|(name, _)| name == "family");
@@ -350,9 +373,10 @@ fn resolve_route(
         .family(name)
         .filter(|spec| *spec.resolver() == models::Resolver::OpencodeCatalog)
         .ok_or_else(|| error(format!("{name} is not an OpenCode catalog model family")))?;
+    let program = observation.map_or(&request.opencode_binary, |seen| &seen.executable);
     let listed = process::run(
-        &request.opencode_binary,
-        &["models".into()],
+        program,
+        &models_args(observation),
         &[],
         request.timeout.min(Duration::from_secs(120)),
         &[],
@@ -396,11 +420,50 @@ fn resolve_route(
     ))
 }
 
+/// `opencode models`, listed by the observed binary itself when it offers
+/// `--standalone`.
+fn models_args(observation: Option<&Observation>) -> Vec<OsString> {
+    let mut args = vec![OsString::from("models")];
+    if observation.is_some_and(|seen| seen.has(capability::MODELS_STANDALONE)) {
+        args.push("--standalone".into());
+    }
+    args
+}
+
+/// The optional capabilities a launch used.
+fn optional_used(observation: &Observation) -> Vec<&str> {
+    [
+        capability::RUN_STANDALONE,
+        capability::RUN_VARIANT,
+        capability::RUN_MODEL_VARIANT_SUFFIX,
+        capability::MODELS_STANDALONE,
+    ]
+    .into_iter()
+    .filter(|id| observation.has(id))
+    .collect()
+}
+
+/// The fallback launch argv, without any harness observation: the variant
+/// is its own `--variant` flag.
 pub fn build_command(
     binary: &Path,
     session_id: &str,
     prompt: &str,
     route: &[(String, String)],
+) -> Result<Vec<OsString>, OpenCodeError> {
+    build_observed_command(binary, session_id, prompt, route, None)
+}
+
+/// The launch argv for the observed harness: the required options, plus
+/// `--standalone` when offered.  A variant is passed as `--variant` when the
+/// binary offers it, else as the documented `provider/model#variant` suffix;
+/// a variant this binary cannot receive refuses, naming the capability.
+pub fn build_observed_command(
+    binary: &Path,
+    session_id: &str,
+    prompt: &str,
+    route: &[(String, String)],
+    observation: Option<&Observation>,
 ) -> Result<Vec<OsString>, OpenCodeError> {
     if session_id.trim().is_empty() || session_id.starts_with('-') {
         return Err(error(
@@ -413,29 +476,71 @@ pub fn build_command(
         ));
     }
     let mut names = BTreeSet::new();
-    let mut command = vec![
-        binary.as_os_str().to_owned(),
-        "run".into(),
+    let mut command = vec![binary.as_os_str().to_owned(), "run".into()];
+    if observation.is_some_and(|seen| seen.has(capability::RUN_STANDALONE)) {
+        command.push("--standalone".into());
+    }
+    command.extend([
         "--session".into(),
         session_id.into(),
         "--format".into(),
         "json".into(),
-    ];
+    ]);
     for (name, value) in route {
         if !names.insert(name.as_str()) {
             return Err(error("duplicate pinned route argument"));
         }
-        let flag = match name.as_str() {
-            "model" => "--model",
-            "variant" => "--variant",
-            "agent" => "--agent",
-            _ => return Err(error(format!("unsupported pinned route argument: {name}"))),
-        };
+        if !matches!(name.as_str(), "model" | "variant" | "agent") {
+            return Err(error(format!("unsupported pinned route argument: {name}")));
+        }
         if value.trim().is_empty() || value.starts_with('-') {
             return Err(error(format!("pinned route argument {name} is invalid")));
         }
-        command.push(flag.into());
-        command.push(value.into());
+    }
+    let axis = |name: &str| {
+        route
+            .iter()
+            .find(|(key, _)| key == name)
+            .map(|(_, value)| value.as_str())
+    };
+    let separate_variant = observation.is_none_or(|seen| seen.has(capability::RUN_VARIANT));
+    let model = match (axis("model"), axis("variant")) {
+        (Some(model), Some(variant)) if !separate_variant => {
+            if !observation.is_some_and(|seen| seen.has(capability::RUN_MODEL_VARIANT_SUFFIX)) {
+                return Err(OpenCodeError::Harness(HarnessError::CapabilityMissing {
+                    family: harness::OPENCODE_CLI.to_owned(),
+                    release: observation
+                        .map(|seen| seen.release.clone())
+                        .unwrap_or_default(),
+                    sha256: observation
+                        .map(|seen| seen.sha256.clone())
+                        .unwrap_or_default(),
+                    missing: vec![format!(
+                        "{} or {} (the route pins variant {variant})",
+                        capability::RUN_VARIANT,
+                        capability::RUN_MODEL_VARIANT_SUFFIX
+                    )],
+                }));
+            }
+            if model.contains('#') || variant.contains('#') {
+                return Err(error("a pinned model or variant may not contain #"));
+            }
+            Some(format!("{model}#{variant}"))
+        }
+        (Some(model), _) => Some(model.to_owned()),
+        (None, Some(_)) if !separate_variant => {
+            return Err(error("a variant without a model needs --variant"));
+        }
+        (None, _) => None,
+    };
+    if let Some(model) = model {
+        command.extend(["--model".into(), model.into()]);
+    }
+    if separate_variant && let Some(variant) = axis("variant") {
+        command.extend(["--variant".into(), variant.into()]);
+    }
+    if let Some(agent) = axis("agent") {
+        command.extend(["--agent".into(), agent.into()]);
     }
     command.push(prompt.into());
     Ok(command)
@@ -444,6 +549,7 @@ pub fn build_command(
 fn rejection_receipt(
     classification: &str,
     request: &RecoveryRequest,
+    observation: &Observation,
     launch: &Value,
     database: &DatabaseEvidence,
     terminal: Value,
@@ -455,6 +561,7 @@ fn rejection_receipt(
         "classification": classification,
         "retry_allowed": false,
         "session_id": request.session_id,
+        "harness_observed": observation.to_json(),
         "launch": launch,
         "database": {"device": database.device, "inode": database.inode},
         "terminal": terminal,
@@ -629,15 +736,6 @@ fn regular_file(path: &Path, label: &str) -> Result<PathBuf, OpenCodeError> {
     Ok(path)
 }
 
-fn require_executable(path: &Path) -> Result<(), OpenCodeError> {
-    let metadata = fs::metadata(path)
-        .map_err(|cause| error(format!("OpenCode binary is unavailable: {cause}")))?;
-    if !metadata.is_file() || metadata.mode() & 0o111 == 0 {
-        return Err(error("OpenCode binary is not executable"));
-    }
-    Ok(())
-}
-
 fn ensure_fresh_receipt(path: &Path) -> Result<(), OpenCodeError> {
     if fs::symlink_metadata(path).is_ok() {
         Err(error(
@@ -716,6 +814,7 @@ mod tests {
             receipt: root.join("receipt.json"),
             failure_receipt: None,
             timeout: Duration::from_secs(30),
+            harness_state: root.join("state"),
             route: route
                 .iter()
                 .map(|(key, value)| ((*key).to_owned(), (*value).to_owned()))
@@ -734,7 +833,7 @@ mod tests {
             &listing,
             &[("family", models::GLM_FLASH), ("variant", "max")],
         );
-        let (route, evidence) = resolve_route(&request).unwrap();
+        let (route, evidence) = resolve_route(&request, None).unwrap();
         assert_eq!(
             route,
             vec![
@@ -758,7 +857,7 @@ mod tests {
             &format!("{newer}\nopencode/other\n"),
             &[("family", models::DEEPSEEK_FLASH)],
         );
-        match resolve_route(&request) {
+        match resolve_route(&request, None) {
             Err(OpenCodeError::ModelUnresolved(models::ModelError::Unresolved {
                 family: name,
                 candidates,
@@ -769,7 +868,7 @@ mod tests {
             }
             other => panic!("an unlisted latest was not refused: {other:?}"),
         }
-        let refusal = resolve_route(&request).unwrap_err();
+        let refusal = resolve_route(&request, None).unwrap_err();
         assert_eq!(refusal.exit_code(), 1);
         assert!(
             refusal.to_string().contains("model_unresolved"),
@@ -781,7 +880,7 @@ mod tests {
     fn an_exact_pin_stays_exact_unless_retired_and_never_combines_with_a_family() {
         let root = tempfile::tempdir().unwrap();
         let exact = resolving(root.path(), "", &[("model", "opencode-go/glm-9.9-flash")]);
-        let (route, evidence) = resolve_route(&exact).unwrap();
+        let (route, evidence) = resolve_route(&exact, None).unwrap();
         assert_eq!(route, exact.route);
         assert_eq!(evidence, Value::Null);
         // No catalog is read for an exact pin.
@@ -795,7 +894,7 @@ mod tests {
             vec![("family", "sonnet")],
         ] {
             let request = resolving(root.path(), "", &refused);
-            assert!(resolve_route(&request).is_err(), "{refused:?}");
+            assert!(resolve_route(&request, None).is_err(), "{refused:?}");
         }
     }
 

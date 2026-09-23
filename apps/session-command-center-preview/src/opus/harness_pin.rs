@@ -1,11 +1,13 @@
 //! Pinned Claude Code binary lookup.
 //!
-//! A prepared job records the exact Claude Code release (for example
-//! `2.1.278`) and the SHA-256 of that binary. Claude Code auto-updates, so the
-//! default `claude` entry point can silently move to a newer release and make a
-//! prepared job fail. Old releases stay installed as version-named files under
-//! `~/.local/share/claude/versions/`, so the bridge re-finds the immutable
-//! release file instead of trusting the mutable entry point. This module
+//! A prepared job seals the Claude Code release observed when it was prepared
+//! and the SHA-256 of that binary. Claude Code auto-updates, so the default
+//! `claude` entry point can move to a newer release in the middle of a cycle.
+//! Old releases stay installed as version-named files under
+//! `~/.local/share/claude/versions/`, so the bridge first re-finds the
+//! immutable sealed release file instead of trusting the mutable entry point;
+//! only when it is gone does the observed entry point decide, and a different
+//! release there is refused as `harness_changed_since_prepare`. This module
 //! provides that lookup as a pure, side-effect-free function.
 
 use std::fs;
@@ -23,7 +25,7 @@ const EXPECTED_HASH_LEN: usize = 64;
 /// Failure modes of [`pinned_claude_binary`].
 #[derive(Debug, PartialEq, Eq)]
 pub enum PinError {
-    /// release is not three dot-separated decimal numbers, e.g. "2.1.278"
+    /// release is not three dot-separated decimal numbers, e.g. "4.5.6"
     InvalidRelease(String),
     /// expected hash is not 64 lowercase hex characters
     InvalidExpectedHash(String),
@@ -157,6 +159,9 @@ fn hash_file(path: &Path) -> Result<String, PinError> {
 mod tests {
     use super::*;
 
+    /// A fixture release name: any three decimal numbers; none is special.
+    const RELEASE: &str = "4.5.6";
+
     /// Compute a digest with `sha2` directly so tests never hardcode hashes.
     fn digest(bytes: &[u8]) -> String {
         let mut hasher = Sha256::new();
@@ -179,10 +184,10 @@ mod tests {
     fn matching_file_returns_exact_path() {
         let dir = tempfile::tempdir().expect("tempdir");
         let content = b"pinned claude binary bytes";
-        let path = write_release(dir.path(), "2.1.278", content);
+        let path = write_release(dir.path(), RELEASE, content);
         let expected = digest(content);
 
-        let result = pinned_claude_binary(dir.path(), "2.1.278", &expected);
+        let result = pinned_claude_binary(dir.path(), RELEASE, &expected);
 
         assert_eq!(result, Ok(Some(path)));
     }
@@ -191,10 +196,10 @@ mod tests {
     fn matching_hash_with_sha256_prefix_is_accepted() {
         let dir = tempfile::tempdir().expect("tempdir");
         let content = b"prefixed digest";
-        let path = write_release(dir.path(), "2.1.278", content);
+        let path = write_release(dir.path(), RELEASE, content);
         let expected = format!("sha256:{}", digest(content));
 
-        let result = pinned_claude_binary(dir.path(), "2.1.278", &expected);
+        let result = pinned_claude_binary(dir.path(), RELEASE, &expected);
 
         assert_eq!(result, Ok(Some(path)));
     }
@@ -203,7 +208,7 @@ mod tests {
     fn missing_release_file_returns_none() {
         let dir = tempfile::tempdir().expect("tempdir");
 
-        let result = pinned_claude_binary(dir.path(), "2.1.278", &valid_hash());
+        let result = pinned_claude_binary(dir.path(), RELEASE, &valid_hash());
 
         assert_eq!(result, Ok(None));
     }
@@ -212,10 +217,10 @@ mod tests {
     fn wrong_content_reports_hash_mismatch_with_real_digest() {
         let dir = tempfile::tempdir().expect("tempdir");
         let content = b"actual on-disk content";
-        let path = write_release(dir.path(), "2.1.278", content);
+        let path = write_release(dir.path(), RELEASE, content);
         let expected = digest(b"some other content");
 
-        let error = pinned_claude_binary(dir.path(), "2.1.278", &expected)
+        let error = pinned_claude_binary(dir.path(), RELEASE, &expected)
             .expect_err("mismatched digest must fail");
 
         assert_eq!(
@@ -234,11 +239,11 @@ mod tests {
         let dir = tempfile::tempdir().expect("tempdir");
         let content = b"symlinked claude binary";
         let target = write_release(dir.path(), "real-binary", content);
-        let link = dir.path().join("2.1.278");
+        let link = dir.path().join(RELEASE);
         std::os::unix::fs::symlink(&target, &link).expect("symlink should be created");
         let expected = digest(content);
 
-        let error = pinned_claude_binary(dir.path(), "2.1.278", &expected)
+        let error = pinned_claude_binary(dir.path(), RELEASE, &expected)
             .expect_err("symlink must not be accepted");
 
         assert_eq!(error, PinError::NotRegularFile(link));
@@ -247,10 +252,10 @@ mod tests {
     #[test]
     fn directory_named_like_release_is_rejected() {
         let dir = tempfile::tempdir().expect("tempdir");
-        let path = dir.path().join("2.1.278");
+        let path = dir.path().join(RELEASE);
         fs::create_dir(&path).expect("directory should be created");
 
-        let error = pinned_claude_binary(dir.path(), "2.1.278", &valid_hash())
+        let error = pinned_claude_binary(dir.path(), RELEASE, &valid_hash())
             .expect_err("directory must not be accepted");
 
         assert_eq!(error, PinError::NotRegularFile(path));
@@ -278,12 +283,9 @@ mod tests {
     fn release_with_path_traversal_is_invalid() {
         let dir = tempfile::tempdir().expect("tempdir");
 
-        let result = pinned_claude_binary(dir.path(), "../2.1.278", &valid_hash());
+        let result = pinned_claude_binary(dir.path(), "../4.5.6", &valid_hash());
 
-        assert_eq!(
-            result,
-            Err(PinError::InvalidRelease("../2.1.278".to_owned()))
-        );
+        assert_eq!(result, Err(PinError::InvalidRelease("../4.5.6".to_owned())));
     }
 
     #[test]
@@ -300,7 +302,7 @@ mod tests {
         let dir = tempfile::tempdir().expect("tempdir");
         let hash = "A".repeat(EXPECTED_HASH_LEN);
 
-        let result = pinned_claude_binary(dir.path(), "2.1.278", &hash);
+        let result = pinned_claude_binary(dir.path(), RELEASE, &hash);
 
         assert_eq!(result, Err(PinError::InvalidExpectedHash(hash)));
     }
@@ -310,7 +312,7 @@ mod tests {
         let dir = tempfile::tempdir().expect("tempdir");
         let hash = "a".repeat(EXPECTED_HASH_LEN - 1);
 
-        let result = pinned_claude_binary(dir.path(), "2.1.278", &hash);
+        let result = pinned_claude_binary(dir.path(), RELEASE, &hash);
 
         assert_eq!(result, Err(PinError::InvalidExpectedHash(hash)));
     }

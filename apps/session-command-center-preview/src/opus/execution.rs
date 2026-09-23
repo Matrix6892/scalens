@@ -362,12 +362,19 @@ pub trait ExecutionProvider {
 }
 
 /// The production route: the existing guarded Claude Code functions, with all
-/// of their own billing, model, permission, freshness and quota checks.
-struct ClaudeCode;
+/// of their own billing, model, permission, freshness and quota checks.  Its
+/// harness observations are recorded under the bridge state.
+struct ClaudeCode {
+    state_dir: PathBuf,
+}
 
 impl ExecutionProvider for ClaudeCode {
     fn preflight(&mut self) -> Result<ClaudePreflight, BridgeError> {
-        claude::preflight()
+        claude::preflight_observed(
+            &claude::claude_path(),
+            &self.state_dir,
+            crate::harness::Recording::Record,
+        )
     }
 
     /// An explicit `OPUS_BRIDGE_CLAUDE_PATH` is Root's own choice of binary,
@@ -381,7 +388,11 @@ impl ExecutionProvider for ClaudeCode {
     }
 
     fn preflight_pinned(&mut self, executable: &Path) -> Result<ClaudePreflight, BridgeError> {
-        claude::preflight_at(executable)
+        claude::preflight_observed(
+            executable,
+            &self.state_dir,
+            crate::harness::Recording::Record,
+        )
     }
 
     fn call(
@@ -429,7 +440,8 @@ impl std::fmt::Debug for ExecutionService {
 
 impl ExecutionService {
     pub fn new(profile_store: ProfileStore) -> Self {
-        Self::with_provider(profile_store, ClaudeCode)
+        let state_dir = profile_store.state_dir.clone();
+        Self::with_provider(profile_store, ClaudeCode { state_dir })
     }
 
     /// The same application with a controlled provider adapter.
@@ -994,12 +1006,20 @@ impl ExecutionService {
         }
         .map_err(|error| observe_rate_limit(&self.profile_store.state_dir, error))?;
         claude::assert_quota_available(&checked_status.subscription_usage, heavy_execution)?;
-        // The attested harness release is only known after preflight, which
-        // spends no model quota. The mismatch is refused here, before any task
-        // or context text is sent to the model.
+        // The observed harness is only known after preflight, which spends
+        // no model quota. A release or digest other than the sealed one is
+        // refused here, before any task or context text is sent to the model.
         if let Some(request) = phase_request {
-            request.assert_harness_release(&checked_status.claude_version)?;
+            request.assert_harness_unchanged(
+                &checked_status.claude_version,
+                checked_status.harness.as_ref(),
+            )?;
         }
+        // Recorded in every receipt, job record and failure of this turn.
+        let harness_observed = checked_status
+            .harness
+            .as_ref()
+            .map_or(Value::Null, crate::harness::Observation::to_json);
 
         let isolated = if effective_access == FilesystemAccess::IsolatedWorktree {
             if let Some(worktree) = &previous.worktree {
@@ -1194,6 +1214,7 @@ impl ExecutionService {
                     "harness": {
                         "prepared_release": phase.harness_release,
                         "attested_version": checked_status.claude_version,
+                        "observed": harness_observed,
                     },
                     "tools": {
                         "current": current_tools,
@@ -1252,6 +1273,7 @@ impl ExecutionService {
                     json!({
                         "prepared_release": phase_request.map(|request| &request.harness_release),
                         "attested_version": checked_status.claude_version,
+                        "observed": harness_observed,
                     }),
                 ),
             ]),
@@ -1309,6 +1331,7 @@ impl ExecutionService {
                     "phase".into(),
                     json!(phase_request.map(|request| request.phase.as_str())),
                 );
+                details.insert("harness_observed".into(), harness_observed.clone());
                 if let Err(secondary) = &publication {
                     details.insert("invocation_evidence_error".into(), secondary.as_json());
                 }
@@ -1413,6 +1436,7 @@ impl ExecutionService {
                 if let Some(snapshot) = worktree_snapshot.as_ref() {
                     details.insert("diff_sha256".into(), json!(snapshot.diff_sha256));
                 }
+                details.insert("harness_observed".into(), harness_observed.clone());
                 BridgeError::new(error.code, error.message, error.next_action).with_details(details)
             };
             let refuse = |error: BridgeError, stage: &str| -> BridgeError {
@@ -1524,6 +1548,9 @@ impl ExecutionService {
             "invocation_evidence": evidence.handle(),
             "actual_models": response.actual_models,
             "requested_model": request.model,
+            // The Claude Code release and digest this turn ran on. A release
+            // never observed before runs and says so here.
+            "harness_observed": harness_observed,
             "model_drift": model_drift.as_ref().map(crate::models::Drift::to_json),
             "model_drift_recorded": model_drift_recorded,
             "billing_mode": "claude.ai_subscription",

@@ -9,6 +9,7 @@ use std::path::Path;
 
 use chrono::{DateTime, Utc};
 use serde_json::{Value, json};
+use session_command_center_preview::harness::Seal;
 use session_command_center_preview::models::latest;
 use session_command_center_preview::worker::deepseek::{
     AdmissionRequest, DIRECT_ENDPOINT, DispatchRequest, GATEWAY_ENDPOINT, GATEWAY_EVIDENCE_SHA256,
@@ -21,8 +22,9 @@ use session_command_center_preview::{brief, profiles, routing};
 
 /// The proposed active catalog, which Root promotes into
 /// `plugins/scalens/assets/capability-profiles.json`, without its
-/// `modelFamilies`: [`manifest`] takes the one shipped registry, so a model
-/// release edits no fixture.  It contains no Ox Alpha,
+/// `modelFamilies` and `harnessFamilies`: [`manifest`] takes the shipped
+/// registries, so neither a model release nor a CLI update edits a fixture.
+/// Routes bind a harness family; the release entries are evidence only.  It contains no Ox Alpha,
 /// V4 or expired exact beta route target, keeps every retired receipt in a
 /// separate archive and
 /// gives the Opus bridge a dedicated profile that requires only its applicable
@@ -116,7 +118,7 @@ const PROPOSED_MANIFEST: &str = r##"{
   },
   "agentModes": {
     "codex-cli-readonly": {
-      "harnessId": "codex-cli-0.148.0",
+      "harnessFamily": "codex-cli",
       "nativePreset": "exec-json-readonly",
       "toolsMode": "native",
       "status": "proven",
@@ -125,7 +127,7 @@ const PROPOSED_MANIFEST: &str = r##"{
       "cacheFootprint": "codex-session-dependent"
     },
     "codex-cli-permission-profile-write": {
-      "harnessId": "codex-cli-0.153.4",
+      "harnessFamily": "codex-cli",
       "nativePreset": "exec-json-permission-profile",
       "toolsMode": "native",
       "status": "declared_unproven",
@@ -134,7 +136,7 @@ const PROPOSED_MANIFEST: &str = r##"{
       "cacheFootprint": "codex-session-dependent"
     },
     "opencode-cli-public-readonly": {
-      "harnessId": "opencode-cli-1.18.23",
+      "harnessFamily": "opencode-cli",
       "nativePreset": "run-json-durable",
       "toolsMode": "native",
       "status": "proven",
@@ -142,8 +144,8 @@ const PROPOSED_MANIFEST: &str = r##"{
       "compaction": "available",
       "cacheFootprint": "provider-and-session-dependent"
     },
-    "opencode-cli-2.0.14-plan-readonly": {
-      "harnessId": "opencode-cli-2.0.14",
+    "opencode-cli-plan-readonly": {
+      "harnessFamily": "opencode-cli",
       "nativePreset": "run-agent-plan",
       "toolsMode": "native",
       "status": "declared_unproven",
@@ -152,7 +154,7 @@ const PROPOSED_MANIFEST: &str = r##"{
       "cacheFootprint": "provider-and-session-dependent"
     },
     "claude-subscription-isolated": {
-      "harnessId": "claude-code-2.1.266",
+      "harnessFamily": "claude-code",
       "nativePreset": "bridge-isolated-worktree",
       "toolsMode": "native",
       "status": "proven",
@@ -284,7 +286,7 @@ const PROPOSED_MANIFEST: &str = r##"{
   },
   "routes": {
     "codex-luna-max": {
-      "harnessId": "codex-cli-0.148.0",
+      "harnessFamily": "codex-cli",
       "agentModeId": "codex-cli-readonly",
       "modelTargetId": "openai-luna-max",
       "capabilityProfileId": "read-only-worker",
@@ -299,7 +301,7 @@ const PROPOSED_MANIFEST: &str = r##"{
       }
     },
     "codex-luna-isolated-write": {
-      "harnessId": "codex-cli-0.153.4",
+      "harnessFamily": "codex-cli",
       "agentModeId": "codex-cli-permission-profile-write",
       "modelTargetId": "openai-luna-max",
       "capabilityProfileId": "isolated-write-worker",
@@ -312,7 +314,7 @@ const PROPOSED_MANIFEST: &str = r##"{
       }
     },
     "opencode-zen-muse-spark-free-xhigh": {
-      "harnessId": "opencode-cli-1.18.23",
+      "harnessFamily": "opencode-cli",
       "agentModeId": "opencode-cli-public-readonly",
       "modelTargetId": "opencode-zen-muse-spark-contributor-free-xhigh",
       "capabilityProfileId": "public-read-only-worker",
@@ -333,7 +335,7 @@ const PROPOSED_MANIFEST: &str = r##"{
       }
     },
     "codex-luna-6-review-high": {
-      "harnessId": "codex-cli-0.148.0",
+      "harnessFamily": "codex-cli",
       "agentModeId": "codex-cli-readonly",
       "modelTargetId": "openai-luna-6-high",
       "capabilityProfileId": "read-only-worker",
@@ -346,8 +348,8 @@ const PROPOSED_MANIFEST: &str = r##"{
       }
     },
     "opencode-go-deepseek-flash-review-max": {
-      "harnessId": "opencode-cli-2.0.14",
-      "agentModeId": "opencode-cli-2.0.14-plan-readonly",
+      "harnessFamily": "opencode-cli",
+      "agentModeId": "opencode-cli-plan-readonly",
       "modelTargetId": "opencode-go-deepseek-flash-max",
       "capabilityProfileId": "read-only-worker",
       "status": "declared_unproven",
@@ -359,8 +361,8 @@ const PROPOSED_MANIFEST: &str = r##"{
       }
     },
     "opencode-go-glm-flash-review-max": {
-      "harnessId": "opencode-cli-2.0.14",
-      "agentModeId": "opencode-cli-2.0.14-plan-readonly",
+      "harnessFamily": "opencode-cli",
+      "agentModeId": "opencode-cli-plan-readonly",
       "modelTargetId": "opencode-go-glm-flash-max",
       "capabilityProfileId": "read-only-worker",
       "status": "declared_unproven",
@@ -372,7 +374,7 @@ const PROPOSED_MANIFEST: &str = r##"{
       }
     },
     "claude-code-opus-high": {
-      "harnessId": "claude-code-2.1.266",
+      "harnessFamily": "claude-code",
       "agentModeId": "claude-subscription-isolated",
       "modelTargetId": "anthropic-opus-5-high",
       "capabilityProfileId": "scalens-worker",
@@ -386,7 +388,7 @@ const PROPOSED_MANIFEST: &str = r##"{
       }
     },
     "claude-code-opus-xhigh": {
-      "harnessId": "claude-code-2.1.266",
+      "harnessFamily": "claude-code",
       "agentModeId": "claude-subscription-isolated",
       "modelTargetId": "anthropic-opus-5-xhigh",
       "capabilityProfileId": "scalens-worker",
@@ -514,6 +516,7 @@ fn manifest() -> Value {
     let mut manifest: Value =
         serde_json::from_str(PROPOSED_MANIFEST).expect("proposed manifest fixture is JSON");
     manifest["modelFamilies"] = shipped_manifest()["modelFamilies"].clone();
+    manifest["harnessFamilies"] = shipped_manifest()["harnessFamilies"].clone();
     manifest
 }
 
@@ -838,46 +841,73 @@ fn retired_evidence_is_preserved_but_never_dispatchable() {
     assert!(error.to_string().contains("SHA-256 digest"));
 }
 
+/// What a dispatch observed for `family`.  The release is deliberately one no
+/// manifest names: the identity takes whatever the installed CLI reports.
+fn observed(family: &str) -> Seal {
+    Seal {
+        family: family.to_owned(),
+        release: "7.7.7".to_owned(),
+        sha256: "f".repeat(64),
+    }
+}
+
 #[test]
 fn the_catalog_and_the_brief_agree_on_every_route_identity() {
     let manifest = manifest();
-    let opus = brief::route_identity(&manifest, "claude-code-opus-xhigh").expect("opus identity");
+    let claude = observed("claude-code");
+    let opus =
+        brief::route_identity(&manifest, "claude-code-opus-xhigh", &claude).expect("opus identity");
     assert_eq!(opus.model, latest(routing::OPUS_FAMILY));
     assert_eq!(opus.reasoning, routing::OPUS_CONSEQUENTIAL_REASONING);
     assert_eq!(opus.provider, "anthropic");
     assert_eq!(opus.harness, "claude-code");
-    assert_eq!(opus.harness_release, "2.1.266");
+    assert_eq!(opus.harness_release, claude.release);
 
     let substantive =
-        brief::route_identity(&manifest, "claude-code-opus-high").expect("opus identity");
+        brief::route_identity(&manifest, "claude-code-opus-high", &claude).expect("opus identity");
     assert_eq!(substantive.reasoning, routing::OPUS_SUBSTANTIVE_REASONING);
 
-    let luna = brief::route_identity(&manifest, routing::LUNA_ROUTE_ID).expect("luna identity");
+    let luna = brief::route_identity(&manifest, routing::LUNA_ROUTE_ID, &observed("codex-cli"))
+        .expect("luna identity");
     assert_eq!(luna.model, latest(routing::LUNA_FAMILY));
     assert_eq!(luna.reasoning, routing::CHEAP_REASONING);
+    assert_eq!(luna.harness, "codex-cli");
+
+    // An observation of another family never becomes this route's identity.
+    let error = brief::route_identity(&manifest, "claude-code-opus-xhigh", &observed("codex-cli"))
+        .expect_err("another family's observation");
+    assert!(error.to_string().contains("not the observed codex-cli"));
 
     // The retired beta and the unqualified write route stay unusable for a
     // new dispatch.
-    assert!(brief::route_identity(&manifest, "dsh-flash-beta-native").is_err());
-    assert!(brief::route_identity(&manifest, "codex-luna-isolated-write").is_err());
+    assert!(brief::route_identity(&manifest, "dsh-flash-beta-native", &claude).is_err());
+    assert!(
+        brief::route_identity(
+            &manifest,
+            "codex-luna-isolated-write",
+            &observed("codex-cli")
+        )
+        .is_err()
+    );
 }
 
 #[test]
 fn a_new_selection_still_requires_an_explicit_true_flag() {
     let production = manifest();
-    assert!(brief::route_identity(&production, "claude-code-opus-xhigh").is_ok());
+    let claude = observed("claude-code");
+    assert!(brief::route_identity(&production, "claude-code-opus-xhigh", &claude).is_ok());
 
     let mut missing = production.clone();
     missing["routes"]["claude-code-opus-xhigh"]
         .as_object_mut()
         .expect("route")
         .remove("selectionEnabled");
-    assert!(brief::route_identity(&missing, "claude-code-opus-xhigh").is_err());
+    assert!(brief::route_identity(&missing, "claude-code-opus-xhigh", &claude).is_err());
 
     let mut malformed = production;
     malformed["routes"]["claude-code-opus-xhigh"]["selectionEnabled"] =
         Value::String("yes".to_owned());
-    assert!(brief::route_identity(&malformed, "claude-code-opus-xhigh").is_err());
+    assert!(brief::route_identity(&malformed, "claude-code-opus-xhigh", &claude).is_err());
 }
 
 // ---------------------------------------------------------------------------

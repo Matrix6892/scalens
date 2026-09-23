@@ -31,6 +31,7 @@ use super::policy::{
     ClaudeWorkflow, EffortLevel, ExecutionPolicy, FanoutMode, FilesystemAccess,
     workflow_needs_fanout,
 };
+use crate::harness::{self, HarnessError, Observation, Recording};
 use crate::models;
 
 /// The model family a call uses when it names none: the latest Opus, which
@@ -107,7 +108,6 @@ fn default_model() -> String {
     DEFAULT_MODEL_FAMILY.to_owned()
 }
 
-pub const MINIMUM_VERSION: &str = "2.1.220";
 pub const ORDINARY_QUOTA_THRESHOLD: f64 = 90.0;
 pub const HEAVY_QUOTA_THRESHOLD: f64 = 75.0;
 pub const MAX_SUBAGENTS: usize = 4;
@@ -327,6 +327,11 @@ pub struct ClaudePreflight {
     pub required_model: String,
     pub billing_mode: String,
     pub subscription_usage: SubscriptionUsageSnapshot,
+    /// The Claude Code harness observed at `claude_path`: release, digest and
+    /// capabilities.  None only for a controlled test adapter, which then
+    /// runs the fallback argv.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub harness: Option<Observation>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -1115,11 +1120,43 @@ pub fn resolve_working_directory(candidate: Option<&str>) -> Result<String, Brid
     Ok(resolved.to_string_lossy().into_owned())
 }
 
+/// The Claude Code entry point of the shipped `claude-code` harness family:
+/// `OPUS_BRIDGE_CLAUDE_PATH` when set, else its default.
 pub fn claude_path() -> PathBuf {
-    env::var_os("OPUS_BRIDGE_CLAUDE_PATH")
-        .map(PathBuf::from)
-        .or_else(|| env::var_os("HOME").map(|home| PathBuf::from(home).join(".local/bin/claude")))
+    harness::shipped()
+        .family(harness::CLAUDE_CODE)
+        .and_then(harness::Family::entry_point)
         .unwrap_or_else(|| PathBuf::from(".local/bin/claude"))
+}
+
+/// Where the bridge records harness observations when no store is named.
+pub fn default_harness_state() -> PathBuf {
+    env::var_os("HOME")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| PathBuf::from("."))
+        .join(".codex/state/scalens-bridge")
+}
+
+/// A harness refusal as a bridge error with the same stable code.
+pub fn harness_error(error: HarnessError) -> BridgeError {
+    let next_action = match &error {
+        HarnessError::CapabilityMissing { .. } => {
+            "Install a Claude Code release that offers every required capability; `scalens harness status` names what is missing. The bridge never runs without one."
+        }
+        HarnessError::ExecutableUnresolved { .. } => {
+            "Install the official native Claude Code CLI, or point OPUS_BRIDGE_CLAUDE_PATH at its native executable. A script entry point is refused."
+        }
+        HarnessError::State(_) => {
+            "Make the bridge state directory writable by this user and retry."
+        }
+        _ => "Repair the Claude Code installation, then check it with `scalens harness status`.",
+    };
+    BridgeError::with_detail_values(
+        error.code(),
+        error.to_string(),
+        next_action,
+        [("harness_family", json!(harness::CLAUDE_CODE))],
+    )
 }
 
 fn permission_path(candidate: &str) -> String {
@@ -1512,7 +1549,20 @@ pub fn build_claude_usage_args() -> Vec<String> {
     .collect()
 }
 
+/// The fallback task argv: every required capability and no optional one.
 pub fn build_claude_args(request: &ClaudeRequest, scratch: Option<&Path>) -> Vec<String> {
+    build_observed_claude_args(request, scratch, None)
+}
+
+/// The task argv for the observed harness: [`build_claude_args`] plus the
+/// optional capabilities the observed binary offers.  Each one narrows or
+/// stabilizes the call; none widens a permission, a tool or the model.
+pub fn build_observed_claude_args(
+    request: &ClaudeRequest,
+    scratch: Option<&Path>,
+    observation: Option<&Observation>,
+) -> Vec<String> {
+    let offered = |id: &str| observation.is_some_and(|seen| seen.has(id));
     let model = launch_model(&request.model);
     let mut args = vec![
         "--safe-mode".to_owned(),
@@ -1529,6 +1579,17 @@ pub fn build_claude_args(request: &ClaudeRequest, scratch: Option<&Path>) -> Vec
         enabled_claude_tools(request).join(","),
         "--permission-mode".to_owned(),
         "dontAsk".to_owned(),
+    ];
+    if offered(harness::claude::PERMISSION_PROMPTS_NONE) {
+        // Print mode has no host to answer a prompt: deny it at once.
+        args.extend(["--permission-prompts".to_owned(), "none".to_owned()]);
+    }
+    if offered(harness::claude::EXCLUDE_DYNAMIC_SYSTEM_PROMPT) {
+        // Each delegation runs in its own worktree; moving the cwd and git
+        // status out of the system prompt keeps its prefix cacheable.
+        args.push("--exclude-dynamic-system-prompt-sections".to_owned());
+    }
+    args.extend([
         "--model".to_owned(),
         model.to_owned(),
         "--effort".to_owned(),
@@ -1554,7 +1615,7 @@ pub fn build_claude_args(request: &ClaudeRequest, scratch: Option<&Path>) -> Vec
         ),
         "--name".to_owned(),
         "sol-opus-delegation".to_owned(),
-    ];
+    ]);
     if request.filesystem_access == FilesystemAccess::IsolatedWorktree
         && let Some(worktree_root) = request.worktree_root.as_deref()
         && request.cwd != worktree_root
@@ -2737,46 +2798,52 @@ pub fn is_rate_limit_message(message: &str) -> bool {
         .is_match(message)
 }
 
+/// The read-only status preflight: the default entry point is observed
+/// without recording, so a status check never consumes a first observation.
 pub fn preflight() -> Result<ClaudePreflight, BridgeError> {
-    preflight_at(&claude_path())
+    preflight_observed(
+        &claude_path(),
+        &default_harness_state(),
+        Recording::ReadOnly,
+    )
 }
 
-/// [`preflight`] of one exact Claude Code binary, such as a pinned release.
-/// The returned `claude_path` names that binary, so its task call can run
-/// the same file whose version was attested.
+/// [`preflight`] of one exact Claude Code binary, such as a pinned release,
+/// recording its observation under the default bridge state.
 pub fn preflight_at(executable: &Path) -> Result<ClaudePreflight, BridgeError> {
+    preflight_observed(executable, &default_harness_state(), Recording::Record)
+}
+
+/// Observe the Claude Code harness behind `launcher`, then run the
+/// credential, billing and usage preflight on the observed executable.
+///
+/// The observation resolves the native executable (never a script), hashes
+/// it, reads its release and probes its options; a missing required
+/// capability refuses here, before any credential or usage command.  The
+/// returned `claude_path` is that executable, so the task call runs the same
+/// bytes, and `claude_version` is its `--version` line.  No release is too
+/// new or too old: a release never observed before is allowed and reported
+/// as a first observation.
+pub fn preflight_observed(
+    launcher: &Path,
+    state: &Path,
+    recording: Recording,
+) -> Result<ClaudePreflight, BridgeError> {
     assert_no_billing_overrides()?;
-    if !executable.exists() {
+    if !launcher.exists() {
         return Err(bridge_error(
             "claude_not_installed",
-            format!("Claude Code was not found at {}.", executable.display()),
-            format!(
-                "Install the official native Claude Code CLI, version {MINIMUM_VERSION} or newer."
-            ),
+            format!("Claude Code was not found at {}.", launcher.display()),
+            "Install the official native Claude Code CLI.",
         ));
     }
+    let observation = harness::shipped()
+        .require(harness::CLAUDE_CODE)
+        .and_then(|family| family.observe(launcher, state, recording))
+        .map_err(harness_error)?;
+    let executable = observation.executable.as_path();
+    let claude_version = observation.version_output.clone();
     let environment = sanitized_environment(current_environment());
-    let version_result = run_process(
-        executable,
-        &["--version".to_owned()],
-        None,
-        Duration::from_secs(15),
-        None,
-        &environment,
-        None,
-    )?;
-    let claude_version = if !version_result.stdout.trim().is_empty() {
-        version_result.stdout.trim().to_owned()
-    } else {
-        version_result.stderr.trim().to_owned()
-    };
-    if !version_at_least(&claude_version, MINIMUM_VERSION)? {
-        return Err(bridge_error(
-            "claude_version_too_old",
-            format!("Claude Code {claude_version} is older than required {MINIMUM_VERSION}."),
-            "Run `claude install latest`, then retry.",
-        ));
-    }
     let auth_result = run_process(
         executable,
         &["auth".to_owned(), "status".to_owned(), "--json".to_owned()],
@@ -2805,6 +2872,7 @@ pub fn preflight_at(executable: &Path) -> Result<ClaudePreflight, BridgeError> {
         required_model: DEFAULT_MODEL_FAMILY.to_owned(),
         billing_mode: "claude.ai_subscription".to_owned(),
         subscription_usage,
+        harness: Some(observation),
     })
 }
 
@@ -2870,7 +2938,38 @@ fn call_claude_captured(
         preflight_at(executable)?
     };
     assert_quota_available(&status.subscription_usage, request.heavy_execution)?;
-    let executable = executable.to_path_buf();
+    // The task runs only the bytes the checked preflight observed.  A stale
+    // preflight refreshed above re-observes, and an executable changed since
+    // the checked observation is refused before anything is spawned.
+    let observed = checked_status
+        .and_then(|checked| checked.harness.as_ref())
+        .or(status.harness.as_ref())
+        .cloned();
+    let executable = match &observed {
+        Some(observed) => {
+            let actual = harness::sha256_stream(&observed.executable).map_err(|reason| {
+                harness_error(HarnessError::ExecutableUnresolved {
+                    family: harness::CLAUDE_CODE.to_owned(),
+                    launcher: observed.executable.clone(),
+                    reason,
+                })
+            })?;
+            if actual != observed.sha256 {
+                return Err(BridgeError::with_detail_values(
+                    "harness_changed_during_dispatch",
+                    "Claude Code changed between its observation and the task call.",
+                    "Retry the call: the next preflight observes the installed release.",
+                    [
+                        ("observed_sha256", json!(observed.sha256)),
+                        ("actual_sha256", json!(actual)),
+                        ("executable", json!(observed.executable)),
+                    ],
+                ));
+            }
+            observed.executable.clone()
+        }
+        None => executable.to_path_buf(),
+    };
     let guard = Arc::new(Mutex::new(ClaudeStreamGuard::with_model(
         request.fanout,
         &request.model,
@@ -2904,9 +3003,10 @@ fn call_claude_captured(
     // retained; a later timeout or cleanup error never replaces it.
     let process_result = run_process_with_limit(
         &executable,
-        &build_claude_args(
+        &build_observed_claude_args(
             request,
             isolated_scratch.as_ref().map(tempfile::TempDir::path),
+            observed.as_ref(),
         ),
         Some(Path::new(&request.cwd)),
         Duration::from_secs(request.timeout_seconds),

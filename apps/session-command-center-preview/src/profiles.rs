@@ -8,6 +8,12 @@
 //! the dedicated Opus profile requires only its applicable skills, and every
 //! independent reviewer the selector can name is bound read-only.
 //!
+//! A route binds a harness *family* (`harnessFamily`), never a release: the
+//! runner observes the installed release at dispatch.  The families are
+//! validated by [`crate::harness::Registry`]; a route or agent mode naming an
+//! unknown family, or still naming a release through `harnessId`, is refused.
+//! Release entries under `harnesses` stay readable as evidence only.
+//!
 //! A target's `model` is the exact ID it was qualified on, which may be older
 //! than the family `latest`; runners dispatch the family.
 //!
@@ -21,6 +27,7 @@ use std::path::Path;
 use serde_json::{Map, Value};
 use thiserror::Error;
 
+use crate::harness;
 use crate::models::{self, Registry};
 use crate::routing::{
     self, OPUS_CONSEQUENTIAL_REASONING, OPUS_FAMILY, OPUS_SUBSTANTIVE_REASONING, ROOT_FAMILY,
@@ -63,7 +70,16 @@ pub fn validate_document(document: &Value) -> Result<(), ProfileError> {
             "modelFamilies must declare the code family {missing}"
         )));
     }
-    let harnesses = object(field(root, "harnesses")?, "harnesses")?;
+    let families =
+        harness::Registry::from_manifest(document).map_err(|cause| error(cause.to_string()))?;
+    if let Some(missing) = harness::FAMILIES
+        .iter()
+        .find(|family| families.family(family).is_none())
+    {
+        return Err(error(format!(
+            "harnessFamilies must declare the code family {missing}"
+        )));
+    }
     let modes = object(field(root, "agentModes")?, "agentModes")?;
     let targets = object(field(root, "modelTargets")?, "modelTargets")?;
     let profiles = object(field(root, "capabilityProfiles")?, "capabilityProfiles")?;
@@ -80,12 +96,14 @@ pub fn validate_document(document: &Value) -> Result<(), ProfileError> {
     }
 
     // Route identity first: a retired target is the most useful diagnostic.
-    validate_routes(routes, harnesses, modes, targets, profiles, &registry)?;
+    validate_routes(routes, &families, modes, targets, profiles, &registry)?;
     validate_reviewer_routes(routes, targets, profiles)?;
     let catalog = string_list(field(root, "skillCatalog")?, "skillCatalog")?;
     validate_profiles(profiles, &catalog)?;
     validate_policy(policy, routes, targets, profiles)?;
-    validate_harness_connectors(harnesses)?;
+    if let Some(harnesses) = root.get("harnesses") {
+        validate_harness_connectors(object(harnesses, "harnesses")?)?;
+    }
     validate_retired_evidence(root, routes, &registry)?;
     validate_fallback_groups(root, routes, targets, &registry)?;
     // Last, so a policy diagnostic about a route names the route first.
@@ -171,7 +189,7 @@ fn validate_profiles(
 /// model.  [`validate_targets`] then binds every target to its family.
 fn validate_routes(
     routes: &Map<String, Value>,
-    harnesses: &Map<String, Value>,
+    families: &harness::Registry,
     modes: &Map<String, Value>,
     targets: &Map<String, Value>,
     profiles: &Map<String, Value>,
@@ -179,12 +197,21 @@ fn validate_routes(
 ) -> Result<(), ProfileError> {
     for (route_name, route_value) in routes {
         let route = object(route_value, route_name)?;
-        let harness_id = string(route, "harnessId")?;
+        if route.contains_key("harnessId") {
+            return Err(error(format!(
+                "route {route_name} binds a harness release; bind a harnessFamily instead"
+            )));
+        }
+        let family = string(route, "harnessFamily")?;
+        if families.family(family).is_none() {
+            return Err(error(format!(
+                "route {route_name} binds unknown harness family {family}"
+            )));
+        }
         let mode_id = string(route, "agentModeId")?;
         let target_id = string(route, "modelTargetId")?;
         let profile_id = string(route, "capabilityProfileId")?;
-        if !harnesses.contains_key(harness_id)
-            || !modes.contains_key(mode_id)
+        if !modes.contains_key(mode_id)
             || !targets.contains_key(target_id)
             || !profiles.contains_key(profile_id)
         {
@@ -192,12 +219,12 @@ fn validate_routes(
                 "route {route_name} has an unresolved identity"
             )));
         }
-        // Redundant bindings must agree: an agent mode names its Harness and
-        // the route names both.
+        // Redundant bindings must agree: an agent mode names its harness
+        // family and the route names both.
         let mode = object(field(modes, mode_id)?, mode_id)?;
-        if string(mode, "harnessId")? != harness_id {
+        if mode.contains_key("harnessId") || string(mode, "harnessFamily")? != family {
             return Err(error(format!(
-                "route {route_name} agent mode belongs to another Harness"
+                "route {route_name} agent mode belongs to another harness family"
             )));
         }
         let mode_status = string(mode, "status")?;
@@ -682,5 +709,78 @@ mod tests {
         let error = validate_profiles(profiles.as_object().expect("profiles"), &catalog)
             .expect_err("unknown skill must be refused");
         assert!(error.to_string().contains("unknown skill"));
+    }
+
+    fn shipped() -> Value {
+        serde_json::from_str(models::SHIPPED_MANIFEST).expect("shipped manifest")
+    }
+
+    #[test]
+    fn the_shipped_manifest_binds_every_route_to_a_family() {
+        validate_document(&shipped()).expect("shipped manifest");
+    }
+
+    #[test]
+    fn a_route_bound_to_an_unknown_family_or_a_release_is_refused() {
+        let mut unknown = shipped();
+        unknown["routes"]["codex-luna-max"]["harnessFamily"] = json!("codex-cli-next");
+        let error = validate_document(&unknown).expect_err("unknown family");
+        assert!(
+            error
+                .to_string()
+                .contains("unknown harness family codex-cli-next"),
+            "{error}"
+        );
+
+        let mut release = shipped();
+        release["routes"]["codex-luna-max"]["harnessId"] = json!("codex-cli-9.9.9");
+        let error = validate_document(&release).expect_err("release binding");
+        assert!(
+            error.to_string().contains("bind a harnessFamily"),
+            "{error}"
+        );
+
+        let mut mode = shipped();
+        mode["agentModes"]["codex-cli-readonly"]["harnessFamily"] = json!("opencode-cli");
+        let error = validate_document(&mode).expect_err("mode of another family");
+        assert!(
+            error.to_string().contains("another harness family"),
+            "{error}"
+        );
+
+        let mut missing = shipped();
+        missing["harnessFamilies"]
+            .as_object_mut()
+            .unwrap()
+            .remove("opencode-cli");
+        let error = validate_document(&missing).expect_err("missing family");
+        assert!(
+            error
+                .to_string()
+                .contains("must declare the code family opencode-cli"),
+            "{error}"
+        );
+    }
+
+    #[test]
+    fn a_family_may_never_declare_an_authority_widening_option() {
+        for (family, option) in [
+            (harness::CLAUDE_CODE, "--dangerously-skip-permissions"),
+            (harness::CLAUDE_CODE, "--fallback-model"),
+            (
+                harness::CODEX_CLI,
+                "--dangerously-bypass-approvals-and-sandbox",
+            ),
+            (harness::OPENCODE_CLI, "--auto"),
+        ] {
+            let mut document = shipped();
+            let optional = &mut document["harnessFamilies"][family]["optionalCapabilities"];
+            optional[harness::code_optional(family)[0]]["option"] = json!(option);
+            let error = validate_document(&document).expect_err(option);
+            assert!(
+                error.to_string().contains("is refused"),
+                "{option}: {error}"
+            );
+        }
     }
 }

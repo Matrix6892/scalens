@@ -317,6 +317,7 @@ fn fresh_preflight() -> ClaudePreflight {
     };
     ClaudePreflight {
         ok: true,
+        harness: None,
         claude_path: "/native/task/fixture".into(),
         claude_version: "2.1.278 (Claude Code)".into(),
         auth: AuthStatus {

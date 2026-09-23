@@ -61,6 +61,17 @@ executable decision. In short:
   `scalens models sync --manifest FILE --apply` when convenient. An exact ID
   request stays strict, and a prepared delegation keeps the exact ID bound at
   prepare time. Never pin a version string in code.
+- **Observed harnesses.** Routes bind a harness family (`claude-code`,
+  `codex-cli`, `opencode-cli`), never a CLI release. Each dispatch resolves the
+  native executable, reads its release and digest, checks the required options
+  in the real `--help` output (no tokens, no network) and records
+  `harness_observed`; a release never seen before runs as
+  `first_observation: true` for Root to review with `scalens harness status`.
+  A CLI update needs no code, manifest or test edit. A prepared delegation
+  refuses `harness_changed_since_prepare` after an update; prepare it again.
+  Optional options are used only when they narrow a call; never adopt a
+  fallback model, a permission or sandbox bypass or network access because a
+  CLI offers it.
 
 - Match the ritual to the risk (R0 review, R1 ordinary change, R2
   recovery/money/concurrency); see the table at the top of the SKILL task loop.
@@ -140,11 +151,13 @@ executable decision. In short:
 ## Runtime commands
 
 `scalens` is the command:
-`learning`, `brief`, `route select`, `models status|sync`,
+`learning`, `brief`, `route select`, `models status|sync`, `harness status`,
 `storage plan|enforce`, `storage cells plan|enforce`,
 `worker luna|opencode|deepseek`, `p00`, `opus mcp`. `scalens models status`
-is read-only, makes no provider call and spends no tokens; `scalens doctor`
-prints one `models` line that turns amber on drift. `scalens learning prepare`
+and `scalens harness status` are read-only, make no provider call and spend no
+tokens; `scalens doctor` prints one `models` line that turns amber on drift
+and one `harnesses` line per family (green; amber for a first observation; red
+for a missing required option or an unresolvable executable). `scalens learning prepare`
 calls the selector before every Brief; invalid output, missing skills and
 validator rejection stay durable rejected attempts. Rust owns the product contracts and launches `git`, Claude Code,
 Codex CLI, OpenCode CLI and the DSH Node CLI only as bounded adapters. Shell

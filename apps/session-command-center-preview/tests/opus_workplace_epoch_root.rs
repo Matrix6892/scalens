@@ -1,4 +1,5 @@
 use serde_json::{Value, json};
+use session_command_center_preview::harness::Seal;
 use session_command_center_preview::opus::{
     claude::{
         AuthStatus, ClaudePreflight, ClaudeRequest, ClaudeResponse, ExtraUsage,
@@ -22,19 +23,28 @@ use std::{
 };
 const ROUTE: &str = "claude-code-opus-5-xhigh";
 const NOW: &str = "2026-09-09T10:00:00Z";
+/// The Claude Code release and digest observed when the delegation is
+/// prepared: the release the selection request names.
+fn observed(request: &Value) -> Seal {
+    Seal {
+        family: request["harness"]
+            .as_str()
+            .expect("request harness")
+            .to_owned(),
+        release: request["harness_release"]
+            .as_str()
+            .expect("request release")
+            .to_owned(),
+        sha256: "1f0f6a4dbb2f4c5a9e0c58a2d1b47c3e5a6f7089badc0ffee1234567890abcde".to_owned(),
+    }
+}
+
 fn manifest() -> Value {
     json!({
         "schemaVersion": 2,
-        "harnesses": {
-            "claude-code-2.1.220": {
-                "harness": "claude-code",
-                "release": "2.1.220",
-                "commit": "sha256:1f0f6a4dbb2f4c5a9e0c58a2d1b47c3e5a6f7089badc0ffee1234567890abcde",
-            },
-        },
         "agentModes": {
             "claude-code-worktree": {
-                "harnessId": "claude-code-2.1.220",
+                "harnessFamily": "claude-code",
                 "nativePreset": "stream-json-isolated-worktree",
                 "status": "proven",
             },
@@ -54,7 +64,7 @@ fn manifest() -> Value {
         },
         "routes": {
             ROUTE: {
-                "harnessId": "claude-code-2.1.220",
+                "harnessFamily": "claude-code",
                 "agentModeId": "claude-code-worktree",
                 "modelTargetId": "anthropic-claude-opus-5-xhigh",
                 "capabilityProfileId": "opus-bridge-worker",
@@ -168,6 +178,7 @@ impl ExecutionProvider for MutatingPreflight {
         fs::write(self.source.join("input.txt"), "changed during preflight\n").unwrap();
         Ok(ClaudePreflight {
             ok: true,
+            harness: None,
             claude_path: "/root/controlled-provider".into(),
             claude_version: "2.1.220 (Claude Code)".into(),
             auth: AuthStatus {
@@ -280,6 +291,7 @@ fn root_actual_snapshot_must_match_the_prepared_epoch_after_preflight() {
             &skills_root,
             None,
             Some(NOW),
+            &observed(&selection_request()),
         )
         .unwrap();
     let PrepareOutcome::Ready(prepared) = outcome else {

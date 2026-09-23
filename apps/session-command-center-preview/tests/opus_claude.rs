@@ -162,6 +162,7 @@ fn main() {
 fn fresh_preflight() -> ClaudePreflight {
     ClaudePreflight {
         ok: true,
+        harness: None,
         claude_path: "test-fixture".to_owned(),
         claude_version: "2.1.220".to_owned(),
         auth: AuthStatus {

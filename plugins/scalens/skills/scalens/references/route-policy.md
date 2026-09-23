@@ -55,27 +55,31 @@ Each runner resolves the family at dispatch and fails closed before spawn:
   prepared (R2) delegation runs only on the exact ID resolved at prepare time.
   A retired ID, or one outside every Claude family, is refused before launch
   with `model_not_allowed`.
-- **Codex (Luna, Astra).** After the pinned executable is attested, the runner
-  reads the pinned executable's bundled catalog, `codex debug models
+- **Codex (Luna, Astra).** After the Codex harness is observed, the runner
+  reads the observed executable's bundled catalog, `codex debug models
   --bundled` (no tokens, no network), and takes the listed slug
   of the family with the highest priority (the smallest `priority`) whose
   `upgrade` is null and that is not retired. None, or a tie, refuses with
-  `model_unresolved`. The Harness pin stays exact.
+  `model_unresolved`. The digest is checked again before the spawn.
 - **OpenCode (Flash, Muse).** The runner reads `opencode models` and launches
   the registry latest only while the listing offers it; otherwise it refuses
   with `model_unresolved`, naming the listed family candidates. An exact
   `provider/model` pin is launched as given unless the registry retired it.
+  The catalog is read without `--standalone`: on OpenCode 2.0.15,
+  `opencode models --standalone` printed nothing, while the plain listing
+  printed 618 models (checked by Root, 2026-09-23). `run --standalone` and the
+  `provider/model#variant` form both passed a live check.
 
 A model outside the requested family, a retired ID or an unresolvable latest
 fails closed.
 
 `scalens models status [--json]` is read-only, makes no provider call and
 spends no tokens: for every family it shows the registry latest, the latest
-the pinned host CLI's own catalog names (it runs only an executable that
-matches a Harness pin, and reads Codex's bundled catalog with
-`codex debug models --bundled`, the same catalog the runner dispatches from,
-so status and dispatch always agree; a new Luna arrives with the next pinned
-Codex release), the
+the observed host CLI's own catalog names (it asks only a CLI that offers
+every required capability of its harness family, and reads Codex's bundled
+catalog with `codex debug models --bundled`, the same catalog the runner
+dispatches from, so status and dispatch always agree; a new Luna arrives with
+the next Codex release), the
 newest ID the bridge observed from a family alias, and any drift. Exact,
 revision and prepared turns never count as alias observations. `scalens
 doctor` prints one `models` line from the registry and the bridge job records
@@ -108,9 +112,9 @@ Rules the policy enforces rather than documents:
 5. There is no third-party routing dependency and no catch-all route.
 6. `independent_review` resolves only to a read-only reviewer, never to a
    writer and never to Opus. The default is `codex-luna-6-review-high`
-   (the `luna` family at `high` on Codex CLI `0.148.0`). A caller may ask for
+   (the `luna` family at `high` on the observed Codex CLI). A caller may ask for
    `opencode-go-deepseek-flash-review-max` or `opencode-go-glm-flash-review-max`
-   (OpenCode CLI `2.0.14`, `--agent plan`, variant `max`) by adding
+   (the observed OpenCode CLI, `--agent plan`, variant `max`) by adding
    `"reviewer": {"route_id", "model", "reasoning"}` to the `route select`
    request, where `model` is the family name or one of its non-retired exact
    IDs. Only an offer whose route, family and effort match
@@ -249,10 +253,11 @@ A proven route needs durable evidence for:
 A provider, model family or reasoning change is a new route that needs its own
 qualification. A newer exact model of the route's own family is not: the runner
 resolves it at dispatch and records it, and the target `model` keeps the ID the
-route was qualified on. A harness release change of the same harness needs a new pinned
-harness entry (release plus SHA-256 of the installed native executable, never
-of a launcher script, which the sealed pin checks) and one accepted observed
-run on it, recorded in the route's `qualificationEvidence`. The Opus route IDs were kept when their targets moved
+route was qualified on. A harness release change of the same harness family
+needs no new entry and no migration: the release is observed at every dispatch
+(see "Observed harnesses"), and a release never seen before runs as a first
+observation that Root reviews with the Worker's result. A family change is a
+new route. The Opus route IDs were kept when their targets moved
 to `claude-opus-5-5` on 2026-09-22; their evidence now cites accepted Opus 5.5
 jobs on Claude Code 2.1.280, and the 2026-09-09 observation on `claude-opus-5`
 is superseded history. The normal repository gate validates saved
@@ -286,7 +291,67 @@ frozen behavioral definitions that `xmllint` checks for well-formedness only.
 Passing XML validation says nothing about any model, and Root records real model
 checks apart from them.
 
-## Luna Codex pin
+## Observed harnesses
+
+A route binds a harness family (`harnessFamily`: `claude-code`, `codex-cli` or
+`opencode-cli`), never a release. The manifest's `harnessFamilies` define, per
+family, the entry point, how the release is read (`--version` and one
+pattern), the help probes, and the required and optional capabilities. The
+validator refuses a route bound to an unknown family, a route or agent mode
+that still names a release through `harnessId`, and a family that declares an
+authority-widening option. The release entries under `harnesses` stay
+readable as evidence of the runs observed on them; nothing selects by them.
+
+At every dispatch the runner observes the installed CLI before any Worker
+process starts. It resolves the native executable (Mach-O or ELF; a launcher
+script is never accepted, because it can stay byte-identical across
+releases), hashes it, reads its release and checks every required capability
+in the real `--help` output. The probes are `--version`, help listings and
+`codex features list`: no token, no network. Their result is cached per digest
+under the bridge state (`harness/<family>/<sha256>.json`, directories `0700`,
+files `0600`), so the same bytes are not probed twice. A missing required
+capability, an unresolvable or script executable, an unreadable release or a
+failed probe refuses before the spawn with a typed code that names the cause:
+`harness_capability_missing` (with the option and the help command that lacks
+it), `harness_executable_unresolved`, `harness_version_unreadable` or
+`harness_probe_failed`. Every exact check compares with the release observed
+at this dispatch: the Codex rollout `cli_version`, the digest checked again
+right before the spawn, and the OpenCode digest before launch.
+
+Every receipt, job record and experience row records
+`harness_observed: {family, release, sha256, first_observation}`. A release
+never observed before is allowed and marked `first_observation: true`; the
+next dispatch of the same bytes records `false`. A first observation is a
+review item, not a qualification and not a migration: after a CLI update Root
+checks `scalens harness status` (executable, release, digest, missing required
+and available optional capabilities) and reviews that dispatch's result as
+usual. Once a dispatch has recorded the release it turns green, and the status
+row keeps `first_observed_at`, so a review after the fact still sees when those
+bytes first ran. No code, manifest or test edit follows a CLI update.
+
+A prepared delegation seals the release and digest observed at
+`scalens learning prepare` (`--harness-bin`, `--harness-state`). When the CLI
+changes before the dispatch, the bridge refuses with
+`harness_changed_since_prepare` after the spend-free preflight and before any
+task or context text is sent; Root prepares the delegation again on the
+installed release. The Claude Code versions directory is still tried first,
+so a sealed release that is still installed runs its own sealed bytes.
+
+The argv is the required options plus the optional ones the observed binary
+offers. Each adopted option only narrows or stabilizes a call, and when it is
+absent the fallback argv runs; `references/claude-code-playbook.md` lists the
+options in use with their `--help` evidence. An option that widens authority
+(a fallback model, a permission, approval or sandbox bypass, network or web
+access, a remote or cloud session, another provider) is never adopted because
+a CLI offers it. The status report lists such offered options as refused.
+
+`scalens doctor` prints one `harnesses` line per family: green when every
+required capability is present, amber for a first observation (ready; review
+it), red for a missing required capability or an unresolvable executable (not
+ready). The doctor and `scalens harness status` run only `--version` and the
+help listings, record nothing and make no provider call.
+
+## Luna Codex harness
 
 Credits: the ChatGPT account's invite credits may be spent (user decision
 2026-09-23). The runner admits a rollout whose `credits` object has
@@ -294,64 +359,51 @@ Credits: the ChatGPT account's invite credits may be spent (user decision
 `balance` at start and end, and records both balances (`balance_at_start`)
 in the receipt; an unknown or unlimited credit state still fails closed.
 
-Both production Luna routes, `codex-luna-max` (read-only) and
-`codex-luna-isolated-write` (named managed permission profile), run on the
-Harness `codex-cli-0.156.1`. Its `commit` is the SHA-256 of the native vendor
-executable
+Every Luna route, `codex-luna-max` (read-only), `codex-luna-isolated-write`
+(named managed permission profile), `codex-luna-6-max` and
+`codex-luna-6-review-high`, binds the `codex-cli` family. The runner resolves
+the native vendor executable
 `@openai/codex/node_modules/@openai/codex-darwin-arm64/vendor/aarch64-apple-darwin/bin/codex`
-behind the launcher `~/.local/bin/codex`, not of the launcher. The runner
-constants `CODEX_VERSION` and `INSTALLED_CODEX_VERSION` are `0.156.1` as well.
-The routes' `qualificationEvidence` was observed on `0.153.4`; each route
-carries a `pendingHarnessObservation` until one accepted live run on `0.156.1`
-is recorded, and a `WriteQualification` recorded on `0.153.4` is refused, so
-the next write needs a fresh bounded probe.
+behind the launcher `~/.local/bin/codex` without running it: it follows the
+launcher's symbolic links to `bin/codex.js` and takes the platform package
+nested in that package's own `node_modules`, or treats a launcher that is
+itself a native executable as the executable. A hoisted or missing platform
+package is unresolved rather than guessed. Version and probes run through the
+launcher, as every dispatch does. The digest is checked again right before
+the Worker spawns; bytes that changed after the observation fail with
+`LunaError::ExecutableDigestMismatch` and nothing spawns. The ChatGPT login
+check follows the observation, and the rollout must record the observed
+release.
 
-The lesson of the 2026-09-23 auto-update: the `0.153.4` and `0.148.0` pins
-hash the npm launcher `bin/codex.js`, a thin script that is byte-identical
-across releases. When npm replaced `0.153.4` with `0.156.1`, that digest did
-not change, `scalens doctor` stayed green and every Luna dispatch failed closed
-on the exact `--version` check. Both old entries stay readable history with a
-`commitNote`; neither is a pin of the executable.
+The routes' `qualificationEvidence` was observed on `0.153.4`; each production
+route carries a `pendingHarnessObservation` until one accepted live run
+through the runner on the release observed at that dispatch is recorded. A
+`WriteQualification` binds the Codex release it was recorded on and is
+refused on any other observed release, so the next write after an update needs
+a fresh bounded probe.
 
-Before any process starts, the runner resolves the native executable from the
-configured launcher without running it: it follows the launcher's symbolic
-links to `bin/codex.js` and takes the platform package nested in that
-package's own `node_modules`, or treats a launcher that is itself a native
-executable as the executable. A script is never accepted as the pinned bytes.
-A hoisted or missing platform package is unresolved rather than guessed.
-Then it hashes those bytes and compares them with the selected route's Harness
-`commit`. A digest that differs fails with
-`LunaError::ExecutableDigestMismatch` and an unresolved executable with
-`LunaError::ExecutableUnresolved`; both name the expected digest and what was
-found, and neither spawns a process. The `--version` and ChatGPT login checks
-still follow, and the rollout must record the same release.
-
-`scalens doctor` runs the check `codex_luna_pin`: it compares the installed
-package version and vendor digest with the Harness that the proven, selectable
-Luna routes pin, executes nothing and calls no provider. After an auto-update
-it turns red and prints the repair line. The repair is never a looser check
-such as "at least" a release: pin the installed release and digest as a new
-Harness, point the routes at it and record one accepted live run, or reinstall
-the pinned release.
+The lesson of the 2026-09-23 auto-update stays history: the `0.153.4` and
+`0.148.0` entries hashed the npm launcher `bin/codex.js`, a thin script that is
+byte-identical across releases, so `scalens doctor` stayed green while every
+dispatch failed closed on the exact `--version` check. Both entries stay
+readable with a `commitNote`. Observation replaces that pin: it hashes the
+vendor executable and reads the release at each dispatch.
 
 The runner takes the model family and reasoning from the selected route's
 model target (`scalens worker luna --route ID`; the default is
 `codex-luna-max`, or `codex-luna-isolated-write` with `--write-cell`) and the
-exact model from the attested CLI's catalog, as described under model
+exact model from the observed CLI's catalog, as described under model
 families. The receipt's `dispatch.model_identity` records the family, the
-registry latest, the qualified model and any `model_drift`. A `--reasoning` that differs
-from the route is refused. The runner also refuses a route whose agent preset
-does not match the containment mode or whose Harness release is not the
-runner's pinned release, so `codex-luna-6-review-high` on `0.148.0` stays
-unrunnable until Root re-pins it.
+registry latest, the qualified model and any `model_drift`. A `--reasoning`
+that differs from the route is refused, and so is a route whose agent preset
+does not match the containment mode. `codex-luna-6-review-high` is no longer
+blocked by the `0.148.0` release it once named; it runs on the observed
+release like every Luna route.
 
 `codex-luna-6-max` (target qualified on `gpt-6-luna` at `max`, the same
-read-only agent mode as `codex-luna-max`, Harness `0.156.1`) is
-`declared_unproven` with `selectionEnabled: false`. Both routes bind the `luna`
-family, so both dispatch the same latest Luna. It is pending one live read-only run through the
-Scalens runner that Root accepts. `simple_checked` stays on `codex-luna-max`
-until then; `LUNA_ROUTE_ID` and `CHEAP_ROUTE_IDENTITIES` move only after that
-run.
+read-only agent mode as `codex-luna-max`) is `declared_unproven` with
+`selectionEnabled: false`. Both routes bind the `luna` family, so both
+dispatch the same latest Luna.
 
 ## Isolated Luna write cell
 
@@ -361,8 +413,9 @@ permission profile. The manifest records the observed rollout digests,
 including two isolated Rust deliveries that passed independent Root oracles on
 2026-09-09 on Codex CLI `0.153.4`. Promotion of the route is not a standing
 write permission: every write dispatch still requires a matching exact-cell
-`WriteQualification` recorded on the route's Harness release, and the older
-`0.148.0` pin is historical evidence rather than a current route.
+`WriteQualification` recorded on the Codex release observed at that dispatch,
+and the older `0.148.0` entry is historical evidence rather than a current
+route.
 
 `worker::luna::WritableCell` declares exactly four writable surfaces inside one
 cell: `src`, `target`, `scratch` and `tmp`. Everything else is refused before a

@@ -14,13 +14,17 @@ use serde_json::Value;
 use session_command_center_preview::models::{self, latest};
 use session_command_center_preview::worker::luna::{
     CELL_PROVENANCE_MARKER, CELL_WRITABLE_DIRS, CellProvenance, DEFAULT_WRITE_ROUTE,
-    DispatchRequest, INSTALLED_CODEX_BIN, INSTALLED_CODEX_VERSION, IsolatedWriteRequest, LunaRoute,
+    DispatchRequest, INSTALLED_CODEX_BIN, IsolatedWriteRequest, LunaRoute,
     PROBE_EXIT_SENTINEL_WRITABLE, PROTECTED_ROOTS, RUST_TOOLCHAIN_BIN, TargetProject, WritableCell,
     WriteQualification, compile_probe, dispatch_isolated_write, exec_permission_selector,
     plan_isolated_write, probe_command, probe_program, write_probe_source,
 };
 
 const PROFILE: &str = "scalens-luna-cell";
+/// The Codex release a fixture qualification was recorded on.  Planning
+/// checks every other boundary; the release is compared with the one
+/// observed at dispatch.
+const QUALIFIED_RELEASE: &str = "9.1.2";
 
 #[test]
 fn malformed_marker_never_attests_bridge_origin() {
@@ -122,6 +126,7 @@ fn dispatch_request(root: &Path, cell: &WritableCell) -> DispatchRequest {
         timeout: Duration::from_secs(120),
         sessions_root: root.join("sessions"),
         codex_binary: PathBuf::from(INSTALLED_CODEX_BIN),
+        harness_state: root.join("harness-state"),
     }
 }
 
@@ -139,7 +144,7 @@ fn write_route() -> LunaRoute {
 fn qualification(cell: &WritableCell) -> WriteQualification {
     WriteQualification {
         observed_at: "2026-09-09T18:30:00Z".to_owned(),
-        codex_version: INSTALLED_CODEX_VERSION.to_owned(),
+        codex_version: QUALIFIED_RELEASE.to_owned(),
         probe_receipt_sha256: "b".repeat(64),
         exec_permission_selector: exec_permission_selector(PROFILE),
         expected_sandbox_policy: Some(cell.expected_containment()),
@@ -456,7 +461,7 @@ fn an_unknown_containment_is_never_a_write_qualification() {
             permission_profile: "probe".to_owned(),
             qualification: Some(WriteQualification {
                 observed_at: "2026-09-09T12:00:00Z".to_owned(),
-                codex_version: INSTALLED_CODEX_VERSION.to_owned(),
+                codex_version: QUALIFIED_RELEASE.to_owned(),
                 probe_receipt_sha256: "b".repeat(64),
                 exec_permission_selector: vec![
                     "-c".to_owned(),
@@ -493,13 +498,18 @@ fn a_legacy_or_foreign_qualification_is_refused() {
     let error = plan_isolated_write(&legacy).expect_err("legacy sandbox flag");
     assert!(error.to_string().contains("does not compose"));
 
+    // A qualification recorded on another release plans like any other: the
+    // release is compared with the one observed at dispatch
+    // (`luna_codex_pin.rs` covers that refusal).
     let mut foreign = write_request(&root, &cell);
     foreign.qualification = Some(WriteQualification {
-        codex_version: "0.148.0".to_owned(),
+        codex_version: format!("{QUALIFIED_RELEASE}-other"),
         ..qualification(&cell)
     });
-    let error = plan_isolated_write(&foreign).expect_err("other release");
-    assert!(error.to_string().contains("another Codex release"));
+    assert_eq!(
+        plan_isolated_write(&foreign).expect("planned before the observation"),
+        plan_isolated_write(&write_request(&root, &cell)).expect("qualified plan")
+    );
 
     // A flag that merely contains the profile name is not the documented
     // selector of this release.
@@ -591,10 +601,9 @@ fn a_refused_write_dispatch_still_leaves_a_receipt() {
     let receipt: Value =
         serde_json::from_slice(&fs::read(&receipt_path).expect("receipt")).expect("receipt json");
     assert_eq!(receipt["status"], "failed");
-    assert_eq!(
-        receipt["dispatch"]["requested_cli_version"],
-        INSTALLED_CODEX_VERSION
-    );
+    // Refused before the harness was observed: no release is claimed.
+    assert!(receipt["dispatch"]["requested_cli_version"].is_null());
+    assert!(receipt["harness_observed"].is_null());
     assert_eq!(receipt["dispatch"]["permission_profile"], PROFILE);
     assert!(
         receipt["error"]

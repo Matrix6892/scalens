@@ -22,8 +22,8 @@ use crate::p00::{
     GitReceipt, ReviewRequest, emit_closure, validate_before_git,
 };
 use crate::{
-    activation, attribution, brief, credentials, critic, learning, models, opus, profiles, routing,
-    trusted_git, validation, worker,
+    activation, attribution, brief, credentials, critic, harness, learning, models, opus, profiles,
+    routing, trusted_git, validation, worker,
 };
 
 /// The one command name.
@@ -234,6 +234,7 @@ fn run() -> Result<i32> {
         Some("credential") => return command_credential(&args[1..]),
         Some("profiles") => return command_profiles(&args[1..]),
         Some("models") => return command_models(&args[1..]),
+        Some("harness") => return command_harness(&args[1..]),
         Some("validate") => return command_validate(&args[1..]),
         Some("receipt") => return command_receipt(&args[1..]),
         Some("route") => return command_route(&args[1..]),
@@ -263,7 +264,7 @@ fn usage_line(tail: &str) -> String {
 
 fn usage() -> String {
     format!(
-        "usage: {PROGRAM} <learning|brief|checkpoint|source|worker|credential|profiles|models|validate|receipt|critic|route|activate|doctor|opus|storage|p00> <command> [options]"
+        "usage: {PROGRAM} <learning|brief|checkpoint|source|worker|credential|profiles|models|harness|validate|receipt|critic|route|activate|doctor|opus|storage|p00> <command> [options]"
     )
 }
 
@@ -279,21 +280,22 @@ fn command_doctor(args: &[String]) -> Result<i32> {
     let root = doctor_repository_root(flags.remove("--repository-root"), || {
         validation::repository_root_from_manifest().map_err(Into::into)
     })?;
-    let codex_launcher = flags.remove("--codex-bin").map_or_else(
-        || PathBuf::from(worker::luna::INSTALLED_CODEX_BIN),
-        PathBuf::from,
+    let launchers = harness_launchers(
+        flags.remove("--claude-bin"),
+        flags.remove("--codex-bin"),
+        flags.remove("--opencode-bin"),
     );
     let bridge_state = flags.remove("--bridge-state").map_or_else(
         || opus::profile::ProfileStore::default_local().state_dir,
         PathBuf::from,
     );
     reject_unknown(&flags)?;
-    let codex_pin = inspect_luna_codex_pin(&root.join(ROUTE_MANIFEST_PATH), &codex_launcher);
+    let harnesses = doctor_harnesses(&root.join(ROUTE_MANIFEST_PATH), &launchers, &bridge_state);
     let models_line = doctor_models_line(&root.join(ROUTE_MANIFEST_PATH), &bridge_state);
     let request =
         worker::deepseek::DispatchRequest::with_defaults(worker::deepseek::DEFAULT_CELL_ROOT, root);
     let mut checks = worker::deepseek::inspect_host_dependencies(&request);
-    checks.push(codex_pin);
+    checks.extend(harness_checks(&harnesses));
     let path = env::var_os("PATH").unwrap_or_default();
     for tool in ["git", "cargo", "rustfmt", "cargo-clippy", "xmllint", "rg"] {
         let available = env::split_paths(&path).any(|directory| {
@@ -310,16 +312,23 @@ fn command_doctor(args: &[String]) -> Result<i32> {
     }
     let ready = checks.iter().all(|check| check.ok);
     if json_count == 1 {
-        print_json(
-            &serde_json::json!({"schema_version": 1, "ready": ready, "checks": checks, "models": models_line}),
-        )?;
+        print_json(&serde_json::json!({
+            "schema_version": 1,
+            "ready": ready,
+            "checks": checks,
+            "harnesses": harnesses,
+            "models": models_line,
+        }))?;
     } else if ready {
         println!(
             "Scalens prerequisites ready ({} checks; no provider calls)",
             checks.len()
         );
     } else {
-        for check in checks.iter().filter(|check| !check.ok) {
+        for check in checks
+            .iter()
+            .filter(|check| !check.ok && check.name != "harnesses")
+        {
             println!(
                 "{}: {}\n  Repair: {}",
                 check.name, check.detail, check.repair
@@ -327,6 +336,13 @@ fn command_doctor(args: &[String]) -> Result<i32> {
         }
     }
     if json_count == 0 {
+        // One line per harness family, whatever its status.
+        for check in checks.iter().filter(|check| check.name == "harnesses") {
+            println!("harnesses: {}", check.detail);
+            if !check.ok {
+                println!("  Repair: {}", check.repair);
+            }
+        }
         println!(
             "models: {}: {}",
             models_line["status"].as_str().unwrap_or_default(),
@@ -336,26 +352,142 @@ fn command_doctor(args: &[String]) -> Result<i32> {
     Ok(if ready { 0 } else { 2 })
 }
 
-/// Compare the installed Codex with the pinned Luna Harness.  An auto-update
-/// turns this red before any dispatch fails; nothing is executed and no
-/// provider is called.
-fn inspect_luna_codex_pin(
+/// Entry-point overrides by harness family, from `--claude-bin`,
+/// `--codex-bin` and `--opencode-bin`.
+fn harness_launchers(
+    claude: Option<String>,
+    codex: Option<String>,
+    opencode: Option<String>,
+) -> BTreeMap<String, PathBuf> {
+    [
+        (harness::CLAUDE_CODE, claude),
+        (harness::CODEX_CLI, codex),
+        (harness::OPENCODE_CLI, opencode),
+    ]
+    .into_iter()
+    .filter_map(|(family, path)| path.map(|path| (family.to_owned(), PathBuf::from(path))))
+    .collect()
+}
+
+/// The read-only harness report of the doctor: the families of the route
+/// manifest, observed without recording and without any provider call.
+fn doctor_harnesses(
     manifest: &Path,
-    launcher: &Path,
-) -> worker::deepseek::HostDependencyCheck {
-    let outcome = brief::read_json(manifest)
-        .map_err(|cause| format!("cannot read the route manifest: {cause}"))
-        .and_then(|manifest| worker::luna::inspect_codex_pin(&manifest, launcher));
-    let (ok, detail) = match outcome {
-        Ok(detail) => (true, detail),
-        Err(detail) => (false, detail),
-    };
-    worker::deepseek::HostDependencyCheck {
-        name: "codex_luna_pin",
-        ok,
-        detail,
-        repair: "Codex changed under the Luna routes (usually an npm auto-update). Do not relax the exact check: pin the installed release as a new codex-cli-<release> Harness whose commit is the SHA-256 of the vendor executable, point the Luna routes at it and record one accepted live run; or reinstall the pinned release with npm install -g @openai/codex@<pinned release>.",
+    launchers: &BTreeMap<String, PathBuf>,
+    state: &Path,
+) -> serde_json::Value {
+    match brief::read_json(manifest)
+        .map_err(|cause| cause.to_string())
+        .and_then(|manifest| {
+            harness::Registry::for_manifest(&manifest).map_err(|cause| cause.to_string())
+        }) {
+        Ok(families) => harness::status_report(&families, launchers, state),
+        Err(cause) => serde_json::json!({
+            "status": "red",
+            "families": [{
+                "family": "harnessFamilies",
+                "status": "red",
+                "error": {"code": "harness_family_invalid", "message": cause},
+            }],
+        }),
     }
+}
+
+/// One `harnesses` doctor line per family.  Red (a required capability is
+/// missing or the executable is unresolvable) is not ready; amber (a release
+/// never observed before) is ready and asks Root to review it.
+fn harness_checks(report: &serde_json::Value) -> Vec<worker::deepseek::HostDependencyCheck> {
+    report["families"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .map(|row| worker::deepseek::HostDependencyCheck {
+            name: "harnesses",
+            ok: row["status"] != "red",
+            detail: harness::status_line(row),
+            repair: "Install or repair that CLI so it offers every required capability, or pass its entry point with --claude-bin, --codex-bin or --opencode-bin. A new release needs no pin: review its first observation with `scalens harness status`.",
+        })
+        .collect()
+}
+
+/// `scalens harness status [--json]`: per harness family, the resolved
+/// executable, release, digest, first-observation flag, missing required and
+/// available optional capabilities.  Read-only: nothing is recorded, no
+/// Worker runs and no token is spent.
+fn command_harness(args: &[String]) -> Result<i32> {
+    let usage = || {
+        usage_line(
+            "harness status [--json] [--manifest FILE] [--bridge-state DIR] [--claude-bin FILE] [--codex-bin FILE] [--opencode-bin FILE]",
+        )
+    };
+    ensure!(args.first().map(String::as_str) == Some("status"), usage());
+    let json_count = args[1..]
+        .iter()
+        .filter(|arg| arg.as_str() == "--json")
+        .count();
+    ensure!(json_count <= 1, usage());
+    let rest = args[1..]
+        .iter()
+        .filter(|arg| arg.as_str() != "--json")
+        .cloned()
+        .collect::<Vec<_>>();
+    let mut flags = parse_multi_flags(&rest)?;
+    let manifest_path = match take_one(&mut flags, "--manifest", false)? {
+        Some(path) => PathBuf::from(path),
+        None => default_route_manifest()?,
+    };
+    let state = take_one(&mut flags, "--bridge-state", false)?.map_or_else(
+        || opus::profile::ProfileStore::default_local().state_dir,
+        PathBuf::from,
+    );
+    let launchers = harness_launchers(
+        take_one(&mut flags, "--claude-bin", false)?,
+        take_one(&mut flags, "--codex-bin", false)?,
+        take_one(&mut flags, "--opencode-bin", false)?,
+    );
+    reject_unknown_multi(&flags)?;
+    let manifest = brief::read_json(&manifest_path)?;
+    let families = harness::Registry::for_manifest(&manifest)?;
+    let report = harness::status_report(&families, &launchers, &state);
+    if json_count == 1 {
+        print_json(&report)?;
+    } else {
+        println!(
+            "harness status: {} (read-only; no provider calls)",
+            report["status"].as_str().unwrap_or_default()
+        );
+        for row in report["families"].as_array().into_iter().flatten() {
+            println!("  {}", harness::status_line(row));
+        }
+    }
+    Ok(0)
+}
+
+/// Observe, read-only, the harness family a route binds, so a preparation
+/// seals the release and digest that will run.  `binary` overrides the
+/// family's entry point; `state` is where observations are cached.
+fn observe_route_harness(
+    manifest: &serde_json::Value,
+    route: &str,
+    binary: Option<String>,
+    state: Option<String>,
+) -> Result<harness::Seal> {
+    let family = brief::route_harness_family(manifest, route)?;
+    let families = harness::Registry::for_manifest(manifest)?;
+    let family = families.require(&family)?;
+    let launcher = binary.map(PathBuf::from).or_else(|| family.entry_point()).ok_or_else(|| {
+        anyhow!(
+            "harness_executable_unresolved: no {} entry point is configured; pass --harness-bin",
+            family.name()
+        )
+    })?;
+    let state = state.map_or_else(
+        || opus::profile::ProfileStore::default_local().state_dir,
+        PathBuf::from,
+    );
+    Ok(family
+        .observe(&launcher, &state, harness::Recording::ReadOnly)?
+        .seal())
 }
 
 /// The shipped route manifest, relative to the repository root.
@@ -746,9 +878,12 @@ fn command_learning(args: &[String]) -> Result<i32> {
             let understanding =
                 take_one(&mut flags, "--accepted-understanding-receipt-digest", false)?;
             let now = take_one(&mut flags, "--now", false)?;
+            let harness_bin = take_one(&mut flags, "--harness-bin", false)?;
+            let harness_state = take_one(&mut flags, "--harness-state", false)?;
             let packet = learning::read_json(Path::new(&packet_path), "packet")?;
             let request = learning::read_json(Path::new(&request_path), "selection request")?;
             let manifest = learning::read_json(Path::new(&manifest_path), "route manifest")?;
+            let observed = observe_route_harness(&manifest, &route, harness_bin, harness_state)?;
             let signals = signals_path
                 .as_deref()
                 .map(|path| learning::read_json(Path::new(path), "understanding signals"))
@@ -764,6 +899,7 @@ fn command_learning(args: &[String]) -> Result<i32> {
                 Path::new(&skills_root),
                 understanding.as_deref(),
                 now.as_deref(),
+                &observed,
             )?;
             (outcome.value().clone(), outcome.is_blocked())
         }
@@ -931,8 +1067,11 @@ fn command_brief(args: &[String]) -> Result<i32> {
             let skills = take_many(&mut flags, "--skill");
             let skills_root = take_one(&mut flags, "--skills-root", true)?.expect("required");
             let signals_path = take_one(&mut flags, "--signals", false)?;
+            let harness_bin = take_one(&mut flags, "--harness-bin", false)?;
+            let harness_state = take_one(&mut flags, "--harness-state", false)?;
             let packet = brief::read_json(Path::new(&packet_path))?;
             let manifest = brief::read_json(Path::new(&manifest_path))?;
+            let observed = observe_route_harness(&manifest, &route, harness_bin, harness_state)?;
             let signals = signals_path
                 .as_deref()
                 .map(|path| brief::read_json(Path::new(path)))
@@ -945,6 +1084,7 @@ fn command_brief(args: &[String]) -> Result<i32> {
                 &skills,
                 &signals,
                 Path::new(&skills_root),
+                &observed,
             )?
         }
         "skeleton" => {
@@ -1498,9 +1638,9 @@ fn command_models(args: &[String]) -> Result<i32> {
     let manifest = brief::read_json(&manifest_path)?;
     let registry = models::Registry::from_manifest(&manifest)?;
     let observed = alias_observations(&registry, &state)?;
-    let codex = worker::luna::pinned_codex_catalog(&manifest, &codex_bin);
+    let codex = worker::luna::observed_codex_catalog(&manifest, &codex_bin, &state);
     let opencode = match &opencode_bin {
-        Some(binary) => worker::opencode::pinned_catalog(&manifest, binary),
+        Some(binary) => worker::opencode::observed_catalog(&manifest, binary, &state),
         None => Err("opencode is not on PATH; pass --opencode-bin".to_owned()),
     };
     let catalogs = models::HostCatalogs {
@@ -1710,7 +1850,9 @@ fn doctor_models_line(manifest: &Path, state: &Path) -> serde_json::Value {
         .and_then(|manifest| Ok(models::Registry::from_manifest(&manifest)?))
         .and_then(|registry| {
             let observed = alias_observations(&registry, state)?;
-            let unread = || "the doctor never runs host CLIs; see scalens models status".to_owned();
+            let unread = || {
+                "the doctor never reads host model catalogs; see scalens models status".to_owned()
+            };
             Ok(registry.status_report(
                 &models::HostCatalogs {
                     codex: Err(unread()),
@@ -2039,11 +2181,15 @@ fn command_luna_worker(args: &[String]) -> Result<i32> {
     let sessions_root = take_one(&mut flags, "--sessions-root", false)?
         .map(PathBuf::from)
         .unwrap_or_else(default_sessions_root);
-    // The configured launcher is used as given: the runner resolves and pins
-    // the native executable behind it before anything runs.
+    // The configured launcher is used as given: the runner resolves, hashes
+    // and probes the native executable behind it before anything runs.
     let codex_binary = take_one(&mut flags, "--codex-bin", false)?
         .map(PathBuf::from)
         .unwrap_or_else(|| PathBuf::from(worker::luna::INSTALLED_CODEX_BIN));
+    let harness_state = take_one(&mut flags, "--harness-state", false)?.map_or_else(
+        || opus::profile::ProfileStore::default_local().state_dir,
+        PathBuf::from,
+    );
     let write_cell = take_one(&mut flags, "--write-cell", false)?;
     let source_root = take_one(&mut flags, "--source-root", false)?;
     let qualification = take_one(&mut flags, "--write-qualification", false)?;
@@ -2079,6 +2225,7 @@ fn command_luna_worker(args: &[String]) -> Result<i32> {
         timeout: Duration::from_secs(timeout),
         sessions_root,
         codex_binary,
+        harness_state,
     };
     let outcome = if let Some(cell) = write_cell {
         let source = source_root.context("--source-root is required for isolated writes")?;
@@ -2134,6 +2281,10 @@ fn command_opencode_worker(args: &[String]) -> Result<i32> {
         })
         .transpose()?
         .unwrap_or(900);
+    let harness_state = take_one(&mut flags, "--harness-state", false)?.map_or_else(
+        || opus::profile::ProfileStore::default_local().state_dir,
+        PathBuf::from,
+    );
     reject_unknown_multi(&flags)?;
     let request = worker::opencode::RecoveryRequest {
         opencode_binary,
@@ -2144,6 +2295,7 @@ fn command_opencode_worker(args: &[String]) -> Result<i32> {
         failure_receipt,
         timeout: Duration::from_secs(timeout),
         route,
+        harness_state,
     };
     match worker::opencode::recover(&request) {
         Ok(receipt) => {

@@ -21,6 +21,7 @@ use super::policy::{EffortInput, EffortLevel, ExecutionPolicy, WorkplaceSpec};
 use super::profile::{StoredPreparedBinding, StoredSkillBinding};
 use super::self_check::{Correction, SelfCheckSpec};
 use crate::brief;
+use crate::harness::Observation;
 use crate::learning::PreparedDelegation;
 use crate::models;
 
@@ -429,12 +430,56 @@ impl PhaseRequest {
         }
     }
 
-    /// Compare the prepared harness release with the locally attested version.
+    /// Compare the harness sealed at preparation with the one observed at
+    /// this dispatch.
     ///
-    /// The attested version comes from the subscription preflight, so this
-    /// check runs after that preflight and before any task or context text is
-    /// sent to the model.
-    pub fn assert_harness_release(&self, attested: &str) -> Result<(), BridgeError> {
+    /// A prepared delegation seals the release and digest observed when it
+    /// was prepared.  An update in the middle of the cycle is refused with
+    /// `harness_changed_since_prepare`, after the preflight observation and
+    /// before any task or context text is sent, and Root prepares again
+    /// against the installed release.  A controlled adapter observes nothing;
+    /// its attested version is compared with the sealed release instead.
+    pub fn assert_harness_unchanged(
+        &self,
+        attested: &str,
+        observed: Option<&Observation>,
+    ) -> Result<(), BridgeError> {
+        let Some(observed) = observed else {
+            return self.assert_harness_release(attested);
+        };
+        let sealed_sha256 = self
+            .harness_commit
+            .as_deref()
+            .map(|commit| commit.strip_prefix("sha256:").unwrap_or(commit));
+        if observed.release == self.harness_release
+            && sealed_sha256.is_none_or(|sealed| sealed == observed.sha256)
+        {
+            return Ok(());
+        }
+        Err(BridgeError::with_detail_values(
+            "harness_changed_since_prepare",
+            format!(
+                "Claude Code changed since this delegation was prepared: sealed {} ({}), observed {} (sha256:{}).",
+                self.harness_release,
+                self.harness_commit.as_deref().unwrap_or("no sealed digest"),
+                observed.release,
+                observed.sha256
+            ),
+            "Nothing was sent. Prepare the delegation again with `scalens learning prepare`, which seals the installed release; a delegation is never moved to another release silently.",
+            [
+                ("field", json!("harness_release")),
+                ("sealed_release", json!(self.harness_release)),
+                ("sealed_commit", json!(self.harness_commit)),
+                ("observed_release", json!(observed.release)),
+                ("observed_sha256", json!(observed.sha256)),
+                ("harness_observed", observed.to_json()),
+            ],
+        ))
+    }
+
+    /// Compare the prepared harness release with the attested version of an
+    /// adapter that observes no harness.
+    fn assert_harness_release(&self, attested: &str) -> Result<(), BridgeError> {
         let expected = claude::parse_version(&self.harness_release).map_err(|_| {
             BridgeError::new(
                 "phase_harness_release_unknown",
@@ -450,9 +495,9 @@ impl PhaseRequest {
             return Ok(());
         }
         Err(binding_error(
-            "phase_harness_release_mismatch",
+            "harness_changed_since_prepare",
             "The local harness release is not the release this delegation was prepared for.",
-            "Prepare the delegation against the installed harness release, or restore the prepared release before dispatching.",
+            "Nothing was sent. Prepare the delegation again with `scalens learning prepare`, which seals the installed release.",
             "harness_release",
             &self.harness_release,
             attested,

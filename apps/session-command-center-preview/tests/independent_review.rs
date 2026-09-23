@@ -11,6 +11,7 @@ use std::process::Command;
 
 use serde_json::{Value, json};
 use session_command_center_preview::brief::{self, BriefError};
+use session_command_center_preview::harness::Seal;
 use session_command_center_preview::learning::{LearningCycle, LearningError};
 use session_command_center_preview::models::{self, latest};
 use session_command_center_preview::opus::harness_pin::pinned_claude_binary;
@@ -166,11 +167,37 @@ fn staged_skills(base: &Path) -> PathBuf {
     root
 }
 
+/// What a dispatch observed for the harness family `route_id` binds.  The
+/// release is one no manifest names: identities take the observed release.
+fn observed(manifest: &Value, route_id: &str) -> Seal {
+    Seal {
+        family: brief::route_harness_family(manifest, route_id).unwrap_or_default(),
+        release: "7.7.7".to_owned(),
+        sha256: "f".repeat(64),
+    }
+}
+
 fn compile(
     manifest: &Value,
     route_id: &str,
     packet: &Value,
     skills_root: &Path,
+) -> brief::Result<Value> {
+    compile_observed(
+        manifest,
+        route_id,
+        packet,
+        skills_root,
+        &observed(manifest, route_id),
+    )
+}
+
+fn compile_observed(
+    manifest: &Value,
+    route_id: &str,
+    packet: &Value,
+    skills_root: &Path,
+    observed: &Seal,
 ) -> brief::Result<Value> {
     brief::compile_brief(
         packet,
@@ -179,6 +206,7 @@ fn compile(
         &["orch-worker".to_owned()],
         &json!({}),
         skills_root,
+        observed,
     )
 }
 
@@ -382,10 +410,18 @@ fn the_shipped_manifest_binds_every_reviewer_read_only_without_claiming_qualific
     let opencode = &manifest["harnesses"]["opencode-cli-2.0.14"];
     assert_eq!(opencode["release"], "2.0.14");
     assert_eq!(opencode["connector"], "scalens worker opencode");
+    // Reviewer routes bind a harness family; the release entry above is
+    // evidence of an observed run, never a pin.
     assert_eq!(
-        manifest["routes"][routing::REVIEW_LUNA_ROUTE_ID]["harnessId"],
-        "codex-cli-0.148.0"
+        manifest["routes"][routing::REVIEW_LUNA_ROUTE_ID]["harnessFamily"],
+        "codex-cli"
     );
+    for (route_id, _) in flash_reviewers() {
+        assert_eq!(
+            manifest["routes"][route_id]["harnessFamily"], "opencode-cli",
+            "{route_id}"
+        );
+    }
     // A reviewer route is never named by a production slot.
     for slot in manifest["workerRoutePolicy"]
         .as_object()
@@ -543,6 +579,7 @@ fn a_write_packet_on_each_reviewer_route_is_refused_by_learning_prepare() {
                 &skills,
                 None,
                 Some("2026-09-23T00:00:00Z"),
+                &observed(&manifest, route_id),
             )
             .expect_err("reviewer write refused");
         match error {
@@ -674,7 +711,12 @@ fn historical_luna_and_claude_code_records_stay_readable() {
     assert!(routing::assert_dispatchable_model("gpt-5.6-luna").is_ok());
     assert_eq!(models::family_of("gpt-5.6-luna"), Some(models::LUNA));
     assert!(routing::CHEAP_ROUTE_IDENTITIES.contains(&(routing::LUNA_ROUTE_ID, models::LUNA)));
-    let luna = brief::route_identity(&manifest, routing::LUNA_ROUTE_ID).expect("Luna route");
+    let luna = brief::route_identity(
+        &manifest,
+        routing::LUNA_ROUTE_ID,
+        &observed(&manifest, routing::LUNA_ROUTE_ID),
+    )
+    .expect("Luna route");
     assert_eq!(luna.model, latest(models::LUNA));
     assert_eq!(
         manifest["modelTargets"]["openai-luna-max"]["model"],
@@ -685,8 +727,10 @@ fn historical_luna_and_claude_code_records_stay_readable() {
         models::LUNA
     );
 
-    // Claude Code 2.1.266 keeps its entry for historical packets, while new
-    // preparations bind the installed 2.1.280.
+    // Claude Code 2.1.266 and 2.1.280 keep their entries as evidence for
+    // historical packets.  Routes bind the family, and a new preparation
+    // binds the release and digest observed when it is prepared; here that
+    // observation is the recorded 2.1.280 binary.
     let old = &manifest["harnesses"]["claude-code-2.1.266"];
     assert_eq!(old["release"], "2.1.266");
     assert_eq!(
@@ -700,12 +744,21 @@ fn historical_luna_and_claude_code_records_stay_readable() {
         "sha256:387a5c5dcdbb815085edf0baf79591f9d8894efe922bceaf3d75b1b08055229d"
     );
     assert_eq!(
-        manifest["agentModes"]["claude-subscription-isolated"]["harnessId"],
-        "claude-code-2.1.280"
+        manifest["agentModes"]["claude-subscription-isolated"]["harnessFamily"],
+        "claude-code"
     );
+    let installed = Seal {
+        family: "claude-code".to_owned(),
+        release: current["release"].as_str().expect("release").to_owned(),
+        sha256: current["commit"]
+            .as_str()
+            .and_then(|commit| commit.strip_prefix("sha256:"))
+            .expect("commit")
+            .to_owned(),
+    };
     for route_id in ["claude-code-opus-high", "claude-code-opus-xhigh"] {
-        let identity = brief::route_identity(&manifest, route_id).expect("Opus route");
-        assert_eq!(identity.harness_release, "2.1.280");
+        let identity = brief::route_identity(&manifest, route_id, &installed).expect("Opus route");
+        assert_eq!(identity.harness_release, installed.release);
         assert_eq!(identity.model, latest(routing::OPUS_FAMILY));
     }
 
@@ -721,17 +774,21 @@ fn historical_luna_and_claude_code_records_stay_readable() {
         );
     }
 
-    // A compiled Opus Brief carries the 2.1.280 release and commit the pin
+    // A compiled Opus Brief carries the observed release and commit the pin
     // looks up.
     let skills = staged_skills(empty.path());
-    let compiled = compile(
+    let compiled = compile_observed(
         &manifest,
         "claude-code-opus-xhigh",
         &packet(Some(json!(["src/lib.rs"]))),
         &skills,
+        &installed,
     )
     .expect("Opus Brief");
-    assert_eq!(compiled["invocation_plan"]["harness_release"], "2.1.280");
+    assert_eq!(
+        compiled["invocation_plan"]["harness_release"],
+        json!(installed.release)
+    );
     assert_eq!(
         compiled["invocation_plan"]["harness_commit"],
         current["commit"]

@@ -14,6 +14,8 @@ use serde_json::{Map, Value, json};
 use sha2::{Digest, Sha256};
 use thiserror::Error;
 
+use crate::harness;
+
 pub mod lint;
 
 pub const BRIEF_VERSION: &str = "orch-brief-v2";
@@ -416,7 +418,31 @@ fn entry_text(entry: &Value, field: &str, label: &str) -> Result<String> {
     )
 }
 
-fn load_route(manifest: &Value, route_id: &str) -> Result<LoadedRoute> {
+/// The harness family a route binds.  A route that still binds a release
+/// through `harnessId` is refused: the release is observed, never declared.
+fn bound_family(route: &Value, route_id: &str) -> Result<String> {
+    if route.get("harnessId").is_some() {
+        return Err(contract(format!(
+            "route {route_id} binds a harness release; bind a harnessFamily instead"
+        )));
+    }
+    entry_text(route, "harnessFamily", "route")
+}
+
+/// The harness family `route_id` binds, so a caller can observe that
+/// harness before it prepares or compiles for the route.
+pub fn route_harness_family(manifest: &Value, route_id: &str) -> Result<String> {
+    bound_family(manifest_entry(manifest, "routes", route_id)?, route_id)
+}
+
+/// Load one selectable route with the harness observed for it.
+///
+/// The identity's `harness` is the route's family and its `harness_release`
+/// and commit are the ones `observed` read from the installed executable, so
+/// a prepared delegation seals what will actually run.  Error modes: an
+/// unknown, unproven or unselectable route, a release-bound route, an unknown
+/// family, or an observation of another family.
+fn load_route(manifest: &Value, route_id: &str, observed: &harness::Seal) -> Result<LoadedRoute> {
     if manifest.get("schemaVersion").and_then(Value::as_u64) != Some(2) {
         return Err(contract("manifest schemaVersion must be 2"));
     }
@@ -429,11 +455,24 @@ fn load_route(manifest: &Value, route_id: &str) -> Result<LoadedRoute> {
             "route {route_id} is not explicitly enabled for new selection"
         )));
     }
-    let harness_id = entry_text(route, "harnessId", "route")?;
+    let family = bound_family(route, route_id)?;
     let mode_id = entry_text(route, "agentModeId", "route")?;
     let model_id = entry_text(route, "modelTargetId", "route")?;
     let profile_id = entry_text(route, "capabilityProfileId", "route")?;
-    let harness = manifest_entry(manifest, "harnesses", &harness_id)?;
+    harness::Registry::for_manifest(manifest)
+        .and_then(|families| families.require(&family).map(|_| ()))
+        .map_err(|cause| contract(format!("route {route_id}: {cause}")))?;
+    if observed.family != family {
+        return Err(contract(format!(
+            "route {route_id} binds harness family {family}, not the observed {}",
+            observed.family
+        )));
+    }
+    if observed.release.trim().is_empty() || observed.sha256.len() != 64 {
+        return Err(contract(format!(
+            "route {route_id} needs an observed harness release and digest"
+        )));
+    }
     let mode = manifest_entry(manifest, "agentModes", &mode_id)?;
     let model = manifest_entry(manifest, "modelTargets", &model_id)?;
     let profile = manifest_entry(manifest, "capabilityProfiles", &profile_id)?;
@@ -453,8 +492,10 @@ fn load_route(manifest: &Value, route_id: &str) -> Result<LoadedRoute> {
     if mode.get("status").and_then(Value::as_str) != Some("proven") {
         return Err(contract(format!("agent mode {mode_id} is not proven")));
     }
-    if mode.get("harnessId").and_then(Value::as_str) != Some(harness_id.as_str()) {
-        return Err(contract("route agent mode belongs to another Harness"));
+    if mode.get("harnessFamily").and_then(Value::as_str) != Some(family.as_str()) {
+        return Err(contract(
+            "route agent mode belongs to another harness family",
+        ));
     }
     let required_skills = string_list(
         profile.get("requiredSkills").unwrap_or(&Value::Null),
@@ -465,13 +506,13 @@ fn load_route(manifest: &Value, route_id: &str) -> Result<LoadedRoute> {
             route_id: route_id.to_owned(),
             provider: entry_text(model, "provider", "modelTarget")?,
             model: bound_model,
-            harness: entry_text(harness, "harness", "harness")?,
-            harness_release: entry_text(harness, "release", "harness")?,
+            harness: family,
+            harness_release: observed.release.clone(),
             reasoning: entry_text(model, "reasoning", "modelTarget")?,
             agent_mode: mode_id,
             capability_profile: profile_id,
         },
-        harness_commit: entry_text(harness, "commit", "harness")?,
+        harness_commit: format!("sha256:{}", observed.sha256),
         native_preset: entry_text(mode, "nativePreset", "agentMode")?,
         required_skills,
         input_policy: profile
@@ -504,8 +545,14 @@ fn prepared_model(manifest: &Value, route_id: &str, target: &Value) -> Result<St
     })
 }
 
-pub fn route_identity(manifest: &Value, route_id: &str) -> Result<RouteIdentity> {
-    Ok(load_route(manifest, route_id)?.identity)
+/// The identity a new preparation binds: the route with the harness release
+/// and digest observed for it.
+pub fn route_identity(
+    manifest: &Value,
+    route_id: &str,
+    observed: &harness::Seal,
+) -> Result<RouteIdentity> {
+    Ok(load_route(manifest, route_id, observed)?.identity)
 }
 
 /// Refuse a write grant on a route whose capability profile is read-only.
@@ -826,6 +873,7 @@ pub fn compile_brief(
     skills: &[String],
     signals: &Value,
     skills_root: &Path,
+    observed: &harness::Seal,
 ) -> Result<Value> {
     compile_brief_for_role(
         packet,
@@ -835,6 +883,7 @@ pub fn compile_brief(
         signals,
         skills_root,
         None,
+        observed,
     )
 }
 
@@ -847,10 +896,11 @@ pub fn compile_brief_for_role(
     signals: &Value,
     skills_root: &Path,
     task_role: Option<&str>,
+    observed: &harness::Seal,
 ) -> Result<Value> {
     validate_packet(packet)?;
     assert_route_write_scope(manifest, route_id, packet)?;
-    let route = load_route(manifest, route_id)?;
+    let route = load_route(manifest, route_id, observed)?;
     let classification = packet
         .get("data_classification")
         .and_then(Value::as_str)

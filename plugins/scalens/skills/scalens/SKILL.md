@@ -80,6 +80,16 @@ manifest `../../assets/capability-profiles.json` is the identity source of truth
   host-resolved latest, the last observed ID and drift; Root applies a move
   with `scalens models sync --manifest FILE --apply`. A target's `model` is
   the ID its route was qualified on and stays evidence.
+- **Observed harnesses.** Routes bind a harness family (`claude-code`,
+  `codex-cli`, `opencode-cli`), never a CLI release. Each dispatch observes
+  the installed CLI (native executable, release, SHA-256, required options in
+  its real `--help`; no tokens, no network), refuses before spawn when a
+  required option is missing, and records `harness_observed`. A CLI update
+  needs no edit: it runs as `first_observation: true`, which Root reviews in
+  `scalens harness status`. A prepared delegation refuses
+  `harness_changed_since_prepare` after an update; prepare it again. Never
+  adopt a fallback model, a permission or sandbox bypass or network access
+  because a CLI offers it.
 - The `orchestration` row is the manifest's `rootModel`; the host may run Root
   as any model listed under Authority.
 - Ordinary substantive implementation is the latest Opus at `high`. Financial,
@@ -180,8 +190,9 @@ See [learning after every result](references/learning-and-recovery.md#learning-a
    failure triggers the [recurrence review](references/recurrence-review.md)
    before another exposed packet; settlement alone does not clear it.
    Run `scalens route select --request FILE` with the work
-   class. Done when provider, model, reasoning, harness release, agent mode and
-   runtime route ID are frozen; an unknown identity, billing, quota, sandbox or
+   class. Done when provider, model, reasoning, harness release (the one
+   `scalens harness status` observes), agent mode and runtime route ID are
+   frozen; an unknown identity, billing, quota, sandbox or
    qualification state makes the route unavailable.
 4. **Stage the skills.** Implementation, root-cause debugging and simplification
    bind internal Ponytail/full with the [Worker skill](../../../../src/deepseek-worker-skills/orch-worker/SKILL.md) **before**
@@ -266,7 +277,8 @@ may take longer.
 For synchronous CLI diagnostics and the shared execution boundary, read
 [shared entry points](references/learning-and-recovery.md#shared-execution-entry-points).
 After a 429, `provider_cooldown_active` is a shared pause, not a failure to
-retry around; a prepared phase runs its sealed installed harness release
+retry around; a prepared phase runs its sealed harness release while it is
+installed and otherwise refuses `harness_changed_since_prepare`
 ([pause and pin](references/learning-and-recovery.md#provider-pause-and-harness-pin)).
 
 ## Shared meaning is the deliverable

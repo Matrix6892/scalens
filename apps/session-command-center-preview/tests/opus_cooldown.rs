@@ -84,6 +84,7 @@ impl ExecutionProvider for Controlled {
         }
         Ok(ClaudePreflight {
             ok: true,
+            harness: None,
             claude_path: "/controlled/claude".into(),
             claude_version: "2.1.280 (Claude Code)".into(),
             auth: AuthStatus {

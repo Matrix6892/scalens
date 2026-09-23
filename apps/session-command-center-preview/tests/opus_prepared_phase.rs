@@ -11,6 +11,7 @@ use std::path::{Path, PathBuf};
 
 use serde_json::{Map, Value, json};
 use session_command_center_preview::brief;
+use session_command_center_preview::harness::{Observation, Seal};
 use session_command_center_preview::learning::{LearningCycle, PrepareOutcome};
 use session_command_center_preview::opus::claude::{ClaudeRequest, build_claude_settings};
 use session_command_center_preview::opus::mcp::{McpServer, handle_request};
@@ -115,19 +116,28 @@ fn temporary() -> tempfile::TempDir {
     tempfile::tempdir_in(root).expect("tempdir")
 }
 
+/// The Claude Code release and digest observed when the delegation is
+/// prepared: the release the selection request names.
+fn observed(request: &Value) -> Seal {
+    Seal {
+        family: request["harness"]
+            .as_str()
+            .expect("request harness")
+            .to_owned(),
+        release: request["harness_release"]
+            .as_str()
+            .expect("request release")
+            .to_owned(),
+        sha256: "1f0f6a4dbb2f4c5a9e0c58a2d1b47c3e5a6f7089badc0ffee1234567890abcde".to_owned(),
+    }
+}
+
 fn manifest() -> Value {
     json!({
         "schemaVersion": 2,
-        "harnesses": {
-            "claude-code-2.1.220": {
-                "harness": "claude-code",
-                "release": "2.1.220",
-                "commit": "sha256:1f0f6a4dbb2f4c5a9e0c58a2d1b47c3e5a6f7089badc0ffee1234567890abcde",
-            },
-        },
         "agentModes": {
             "claude-code-worktree": {
-                "harnessId": "claude-code-2.1.220",
+                "harnessFamily": "claude-code",
                 "nativePreset": "stream-json-isolated-worktree",
                 "status": "proven",
             },
@@ -147,7 +157,7 @@ fn manifest() -> Value {
         },
         "routes": {
             ROUTE: {
-                "harnessId": "claude-code-2.1.220",
+                "harnessFamily": "claude-code",
                 "agentModeId": "claude-code-worktree",
                 "modelTargetId": "anthropic-claude-opus-5-xhigh",
                 "capabilityProfileId": "opus-bridge-worker",
@@ -397,6 +407,7 @@ fn prepare(
             &staged_skills(base),
             accepted,
             Some(NOW),
+            &observed(&request),
         )
         .expect("prepare delegation");
     match outcome {
@@ -405,11 +416,12 @@ fn prepare(
     }
 }
 
-/// Prepare against a route that claims another provider or harness.
+/// Prepare against a route that claims another provider or harness family.
 fn prepared_route_value(base: &Path, provider: &str, harness: &str) -> Value {
     let mut manifest = manifest();
     manifest["modelTargets"]["anthropic-claude-opus-5-xhigh"]["provider"] = json!(provider);
-    manifest["harnesses"]["claude-code-2.1.220"]["harness"] = json!(harness);
+    manifest["routes"][ROUTE]["harnessFamily"] = json!(harness);
+    manifest["agentModes"]["claude-code-worktree"]["harnessFamily"] = json!(harness);
     let mut request = selection_request();
     request["provider"] = json!(provider);
     request["harness"] = json!(harness);
@@ -1124,7 +1136,7 @@ fn wrong_provider_or_harness_cannot_masquerade_as_the_claude_bridge() {
     let base = temporary();
     for (provider, harness) in [
         ("unrelated-provider", "claude-code"),
-        ("anthropic", "unrelated-harness"),
+        ("anthropic", "codex-cli"),
     ] {
         let prepared = prepared_route_value(base.path(), provider, harness);
         let error = prepared::parse(&arguments("understanding", prepared))
@@ -1361,6 +1373,65 @@ fn bound_phase_effort_follows_the_prepared_route() {
         .expect("prepared model");
 }
 
+/// What a dispatch's preflight observed: `release` with digest `sha256`.
+fn claude_observation(release: &str, sha256: &str) -> Observation {
+    Observation {
+        family: "claude-code".to_owned(),
+        launcher: PathBuf::from("/fixture/claude"),
+        executable: PathBuf::from("/fixture/claude"),
+        release: release.to_owned(),
+        version_output: format!("{release} (Claude Code)"),
+        sha256: sha256.to_owned(),
+        first_observation: true,
+        required_missing: Vec::new(),
+        optional_present: Vec::new(),
+        optional_missing: Vec::new(),
+        refused_offered: Vec::new(),
+        probe_failures: Vec::new(),
+        cached: false,
+    }
+}
+
+// A self-update between preparation and dispatch is refused with the typed
+// code, whether it changed the release or only the bytes of the same release.
+#[test]
+fn a_harness_changed_since_prepare_is_refused_before_anything_is_sent() {
+    let base = temporary();
+    let prepared = prepared_value(base.path(), valid_binding(), None);
+    let sealed = observed(&selection_request());
+    assert_eq!(
+        prepared["route_identity"]["harness_release"],
+        json!(sealed.release)
+    );
+    let request = phase_request("understanding", prepared);
+
+    request
+        .assert_harness_unchanged(
+            "ignored when observed",
+            Some(&claude_observation(&sealed.release, &sealed.sha256)),
+        )
+        .expect("the sealed release and digest are what runs");
+    for (observed_release, observed_sha256) in [
+        (format!("{}-next", sealed.release), sealed.sha256.clone()),
+        (sealed.release.clone(), "d".repeat(64)),
+    ] {
+        let observation = claude_observation(&observed_release, &observed_sha256);
+        let error = request
+            .assert_harness_unchanged(&observation.version_output, Some(&observation))
+            .expect_err("a changed harness");
+        assert_eq!(error.code, "harness_changed_since_prepare");
+        assert!(error.next_action.contains("scalens learning prepare"));
+        let details = error.details.expect("typed details");
+        assert_eq!(details["sealed_release"], json!(sealed.release));
+        assert_eq!(details["observed_release"], json!(observed_release));
+        assert_eq!(details["observed_sha256"], json!(observed_sha256));
+        assert_eq!(
+            details["harness_observed"]["first_observation"],
+            json!(true)
+        );
+    }
+}
+
 // B2 and B3: the harness release and the compiled brief bind the turn.
 #[test]
 fn harness_release_and_compiled_brief_bind_the_turn() {
@@ -1371,14 +1442,14 @@ fn harness_release_and_compiled_brief_bind_the_turn() {
     );
 
     request
-        .assert_harness_release("2.1.220 (Claude Code)")
+        .assert_harness_unchanged("2.1.220 (Claude Code)", None)
         .expect("attested release matches");
     assert_eq!(
         request
-            .assert_harness_release("2.1.219 (Claude Code)")
+            .assert_harness_unchanged("2.1.219 (Claude Code)", None)
             .expect_err("older release")
             .code,
-        "phase_harness_release_mismatch"
+        "harness_changed_since_prepare"
     );
 
     assert!(request.brief_markdown.contains("scalens-b-fixture"));

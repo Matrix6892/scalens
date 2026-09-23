@@ -2,51 +2,47 @@
 //!
 //! Two containment modes exist and neither one trusts the other's evidence:
 //!
-//! * [`dispatch`] runs a read-only route on the pinned [`CODEX_VERSION`] CLI
-//!   and requires the disposable cell to stay unchanged.
-//! * [`dispatch_isolated_write`] runs the installed [`INSTALLED_CODEX_VERSION`]
-//!   CLI inside a named permission profile that maps exactly the declared
-//!   source, build, scratch and temporary directories to write.  It stays
-//!   refused until a real [`WriteQualification`] from the bounded probe path
-//!   exists, and it still verifies afterwards that every changed path is one
-//!   of the declared surfaces.
+//! * [`dispatch`] runs a read-only route and requires the disposable cell to
+//!   stay unchanged.
+//! * [`dispatch_isolated_write`] runs inside a named permission profile that
+//!   maps exactly the declared source, build, scratch and temporary
+//!   directories to write.  It stays refused until a real
+//!   [`WriteQualification`] recorded on the observed Codex release exists, and
+//!   it still verifies afterwards that every changed path is one of the
+//!   declared surfaces.
 //!
-//! Both modes take their model family, reasoning and Harness from one manifest
-//! route ([`LunaRoute`]).  Before any process starts, the native executable
-//! behind the configured `codex` launcher must hash to the route's Harness
-//! `commit`; the npm launcher script itself proves nothing, because it is
-//! byte-identical across releases.  The exact model is then resolved from the
-//! attested CLI's own catalog (`codex debug models`, which spends no token),
-//! so a new Luna release needs no code change; an unresolvable latest refuses
-//! before the Worker is spawned.
+//! Both modes take their model family, reasoning and harness family from one
+//! manifest route ([`LunaRoute`]).  The Codex release is observed, never
+//! pinned: before any Worker process starts, the native executable behind the
+//! configured `codex` launcher is resolved (the npm launcher script proves
+//! nothing, because it is byte-identical across releases), hashed, its
+//! release read and its capabilities probed ([`crate::harness`]).  A missing
+//! required capability refuses; a release never seen before runs and is
+//! recorded as a first observation.  The rollout must then report the same
+//! release, and the digest is checked again right before the Worker spawns.
+//! The exact model is resolved from the observed CLI's own catalog
+//! (`codex debug models`, which spends no token), so neither a new Luna model
+//! nor a new Codex release needs a code or manifest change.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::OsString;
-use std::fs::{self, OpenOptions};
-use std::io::Read;
-use std::os::unix::fs::OpenOptionsExt;
+use std::fs;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
-use sha2::{Digest, Sha256};
 use tempfile::tempdir;
 use thiserror::Error;
 use walkdir::WalkDir;
 
 use super::process;
 use super::{read_file, sha256, sha256_file, write_json_new};
+use crate::harness::{self, HarnessError, Observation, Recording};
 use crate::models::{self, Registry};
 use crate::storage::{CacheBudget, cells};
 
-/// CLI release the read-only runner is written for.  A route whose Harness
-/// names another release is refused, whatever the manifest says.
-pub const CODEX_VERSION: &str = "0.156.1";
-/// CLI release installed on this host.  It carries the named permission
-/// profile sandbox and needs its own qualification before it may write.
-pub const INSTALLED_CODEX_VERSION: &str = "0.156.1";
 /// The configured `codex` launcher: an npm global install whose native
 /// executable lives in the platform package beside it.
 pub const INSTALLED_CODEX_BIN: &str = "/Users/mshkurat/.local/bin/codex";
@@ -137,27 +133,33 @@ const PROVIDER_OVERRIDE_ENV: &[&str] = &[
 pub enum LunaError {
     #[error("{0}")]
     Refused(String),
-    /// The native executable behind the launcher is not the pinned Harness.
+    /// The native executable changed between the observation of this
+    /// dispatch and the Worker spawn.
     #[error(
         "codex_executable_digest_mismatch: {executable} is sha256:{actual}, \
-         the route Harness pins sha256:{expected}"
+         this dispatch observed sha256:{expected}"
     )]
     ExecutableDigestMismatch {
         executable: PathBuf,
         expected: String,
         actual: String,
     },
-    /// No native executable could be resolved behind the launcher, so nothing
-    /// can be compared with the pin.
+    /// No native executable could be resolved behind the launcher when the
+    /// observed digest was checked again.
     #[error(
-        "codex_executable_unresolved: {launcher} resolves to no pinnable executable \
-         ({reason}); the route Harness pins sha256:{expected}, actual is unknown"
+        "codex_executable_unresolved: {launcher} resolves to no native executable \
+         ({reason}); this dispatch observed sha256:{expected}"
     )]
     ExecutableUnresolved {
         launcher: PathBuf,
         expected: String,
         reason: String,
     },
+    /// The observed harness refused before any Worker process: unresolved
+    /// or script executable, unreadable release, failed probe or missing
+    /// required capability.
+    #[error("{0}")]
+    Harness(#[from] HarnessError),
 }
 
 fn error(message: impl Into<String>) -> LunaError {
@@ -174,12 +176,14 @@ pub struct DispatchRequest {
     pub output_schema: PathBuf,
     pub parent_packet_digest: String,
     pub receipt: PathBuf,
-    /// The selected manifest route.  Model family, reasoning and the pinned
-    /// Harness all come from it.
+    /// The selected manifest route.  Model family, reasoning and the harness
+    /// family all come from it.
     pub route: LunaRoute,
     pub timeout: Duration,
     pub sessions_root: PathBuf,
     pub codex_binary: PathBuf,
+    /// Where harness observations are cached and recorded (the bridge state).
+    pub harness_state: PathBuf,
 }
 
 /// The exact identity of one Luna route, resolved from the manifest.
@@ -187,12 +191,9 @@ pub struct DispatchRequest {
 pub struct LunaRoute {
     pub route_id: String,
     pub status: String,
-    pub harness_id: String,
-    /// The Harness `release`, compared with `--version` and the rollout.
-    pub cli_version: String,
-    /// The Harness `commit` without its `sha256:` prefix: the digest of the
-    /// native executable, never of the launcher script.
-    pub executable_sha256: String,
+    /// The Codex harness family the route binds.  Its release is observed at
+    /// dispatch, never declared.
+    pub harness: harness::Family,
     pub native_preset: String,
     /// The registry family the route binds.
     pub family: models::Family,
@@ -206,13 +207,14 @@ pub struct LunaRoute {
 }
 
 impl LunaRoute {
-    /// Resolve one route through its Harness, agent mode and model target.
+    /// Resolve one route through its harness family, agent mode and model
+    /// target.
     ///
-    /// Error modes: an unknown or incomplete route, a Harness that is not the
-    /// Codex CLI behind this runner, a commit that is not a SHA-256 digest, an
-    /// agent mode bound to another Harness, a non-OpenAI target, a target that
-    /// binds no Codex-catalog family of the manifest registry, or an
-    /// unsupported reasoning effort.
+    /// Error modes: an unknown or incomplete route, a route that binds a
+    /// release (`harnessId`) or a family that is not the Codex CLI behind this
+    /// runner, an agent mode bound to another family, a non-OpenAI target, a
+    /// target that binds no Codex-catalog family of the manifest registry, or
+    /// an unsupported reasoning effort.
     pub fn from_manifest(manifest: &Value, route_id: &str) -> Result<Self, LunaError> {
         let entry = |section: &str, id: &str| {
             manifest[section]
@@ -230,34 +232,29 @@ impl LunaRoute {
         };
         let route = entry("routes", route_id)?;
         let owner = format!("route {route_id}");
-        let harness_id = text(route, "harnessId", &owner)?;
+        if route.contains_key("harnessId") {
+            return Err(error(format!(
+                "route {route_id} binds a harness release; bind a harnessFamily instead"
+            )));
+        }
+        let family_name = text(route, "harnessFamily", &owner)?;
         let mode_id = text(route, "agentModeId", &owner)?;
         let target_id = text(route, "modelTargetId", &owner)?;
-        let harness = entry("harnesses", &harness_id)?;
         let mode = entry("agentModes", &mode_id)?;
         let target = entry("modelTargets", &target_id)?;
-        if text(harness, "harness", &harness_id)? != "codex-cli"
-            || text(harness, "connector", &harness_id)? != LUNA_CONNECTOR
-        {
+        let harness = harness::Registry::for_manifest(manifest)?
+            .require(&family_name)?
+            .clone();
+        if harness.name() != harness::CODEX_CLI || harness.connector() != LUNA_CONNECTOR {
             return Err(error(format!(
                 "route {route_id} is not a Codex route of the Luna runner"
             )));
         }
-        if text(mode, "harnessId", &mode_id)? != harness_id {
+        if text(mode, "harnessFamily", &mode_id)? != family_name {
             return Err(error(format!(
-                "route {route_id} agent mode belongs to another Harness"
+                "route {route_id} agent mode belongs to another harness family"
             )));
         }
-        let commit = text(harness, "commit", &harness_id)?;
-        let executable_sha256 = commit
-            .strip_prefix("sha256:")
-            .ok_or_else(|| {
-                error(format!(
-                    "Harness {harness_id} commit is not sha256:<digest>"
-                ))
-            })?
-            .to_owned();
-        require_digest(&executable_sha256, "Harness commit")?;
         if text(target, "provider", &target_id)? != "openai" {
             return Err(error(format!(
                 "route {route_id} does not target the OpenAI provider"
@@ -267,22 +264,20 @@ impl LunaRoute {
         validate_reasoning(&reasoning)?;
         let registry =
             Registry::for_manifest(manifest).map_err(|cause| error(cause.to_string()))?;
-        let family_name = text(target, "family", &target_id)?;
+        let model_family = text(target, "family", &target_id)?;
         let family = registry
-            .family(&family_name)
+            .family(&model_family)
             .filter(|family| *family.resolver() == models::Resolver::CodexCatalog)
             .ok_or_else(|| {
                 error(format!(
-                    "route {route_id} binds no Codex catalog family: {family_name}"
+                    "route {route_id} binds no Codex catalog family: {model_family}"
                 ))
             })?
             .clone();
         Ok(Self {
             route_id: route_id.to_owned(),
             status: text(route, "status", &owner)?,
-            cli_version: text(harness, "release", &harness_id)?,
-            harness_id,
-            executable_sha256,
+            harness,
             native_preset: text(mode, "nativePreset", &mode_id)?,
             model: family.latest().to_owned(),
             qualified_model: text(target, "model", &target_id)?,
@@ -318,132 +313,46 @@ impl LunaRoute {
         })
     }
 
-    /// Refuse a route this containment mode and runner release cannot run.
-    fn require_mode(&self, preset: &str, runner_release: &str) -> Result<(), LunaError> {
+    /// Refuse a route this containment mode cannot run.
+    fn require_mode(&self, preset: &str) -> Result<(), LunaError> {
         if self.native_preset != preset {
             return Err(error(format!(
                 "route {} uses agent preset {}, this dispatch needs {preset}",
                 self.route_id, self.native_preset
             )));
         }
-        if self.cli_version != runner_release {
-            return Err(error(format!(
-                "route {} pins Codex CLI {}, this runner is pinned to {runner_release}",
-                self.route_id, self.cli_version
-            )));
-        }
         Ok(())
+    }
+
+    /// Observe the Codex harness behind `launcher` for one dispatch and
+    /// record the observation.  Nothing of the Worker has started yet.
+    fn observe(&self, launcher: &Path, state: &Path) -> Result<Observation, LunaError> {
+        Ok(self.harness.observe(launcher, state, Recording::Record)?)
     }
 
     fn to_json(&self) -> Value {
         json!({
             "route_id": self.route_id,
             "route_status": self.status,
-            "harness_id": self.harness_id,
-            "executable_sha256": self.executable_sha256,
+            "harness_family": self.harness.name(),
         })
     }
 }
 
 // ---------------------------------------------------------------------------
-// Pinned native executable
+// Observed native executable
 // ---------------------------------------------------------------------------
 
 /// The target triple and npm platform package the launcher selects on this
 /// host, exactly as `@openai/codex/bin/codex.js` maps them.
 pub fn codex_vendor_target() -> Option<(&'static str, &'static str)> {
-    match (std::env::consts::OS, std::env::consts::ARCH) {
-        ("macos", "aarch64") => Some(("aarch64-apple-darwin", "@openai/codex-darwin-arm64")),
-        ("macos", "x86_64") => Some(("x86_64-apple-darwin", "@openai/codex-darwin-x64")),
-        ("linux", "aarch64") => Some(("aarch64-unknown-linux-musl", "@openai/codex-linux-arm64")),
-        ("linux", "x86_64") => Some(("x86_64-unknown-linux-musl", "@openai/codex-linux-x64")),
-        _ => None,
-    }
+    harness::codex_vendor_target()
 }
 
 /// The native executable one `codex` launcher runs, resolved without running
-/// anything.
-///
-/// The launcher is canonicalized through its symbolic links.  An npm
-/// `bin/codex.js` launcher runs the vendor executable of the platform package
-/// nested in its own `node_modules`; that is the only layout followed, so a
-/// hoisted or missing platform package is unresolved rather than guessed.  A
-/// launcher that is itself a native executable is its own executable.  A
-/// script is never accepted as the pinned bytes.
+/// anything; see [`harness::resolve_npm_vendor`].  A script is never accepted.
 pub fn resolve_codex_executable(launcher: &Path) -> Result<PathBuf, String> {
-    let canonical = launcher
-        .canonicalize()
-        .map_err(|cause| format!("the launcher does not resolve: {cause}"))?;
-    let is_npm_launcher = canonical.file_name().is_some_and(|name| name == "codex.js")
-        && canonical
-            .parent()
-            .and_then(Path::file_name)
-            .is_some_and(|name| name == "bin");
-    let executable = if is_npm_launcher {
-        let package = canonical
-            .parent()
-            .and_then(Path::parent)
-            .ok_or("the launcher has no package root")?;
-        let (triple, platform_package) =
-            codex_vendor_target().ok_or("this host has no Codex platform package")?;
-        package
-            .join("node_modules")
-            .join(platform_package)
-            .join("vendor")
-            .join(triple)
-            .join("bin")
-            .join("codex")
-    } else {
-        canonical
-    };
-    let metadata = fs::symlink_metadata(&executable)
-        .map_err(|cause| format!("{} is missing: {cause}", executable.display()))?;
-    if !metadata.is_file() {
-        return Err(format!("{} is not a regular file", executable.display()));
-    }
-    let mut magic = [0_u8; 4];
-    OpenOptions::new()
-        .read(true)
-        .custom_flags(libc::O_NOFOLLOW)
-        .open(&executable)
-        .and_then(|mut file| file.read_exact(&mut magic))
-        .map_err(|cause| format!("cannot read {}: {cause}", executable.display()))?;
-    // Mach-O (thin and universal) or ELF.  A script launcher is identical
-    // across releases, so its digest would never notice an update.
-    if !matches!(
-        magic,
-        [0xcf, 0xfa, 0xed, 0xfe]
-            | [0xce, 0xfa, 0xed, 0xfe]
-            | [0xca, 0xfe, 0xba, 0xbe]
-            | [0x7f, b'E', b'L', b'F']
-    ) {
-        return Err(format!(
-            "{} is not a native executable",
-            executable.display()
-        ));
-    }
-    Ok(executable)
-}
-
-/// Stream the SHA-256 of one executable without loading it into memory.
-fn sha256_stream(path: &Path) -> Result<String, String> {
-    let mut file = OpenOptions::new()
-        .read(true)
-        .custom_flags(libc::O_NOFOLLOW)
-        .open(path)
-        .map_err(|cause| format!("cannot read {}: {cause}", path.display()))?;
-    let mut hasher = Sha256::new();
-    let mut buffer = vec![0_u8; 1024 * 1024];
-    loop {
-        let read = file
-            .read(&mut buffer)
-            .map_err(|cause| format!("cannot read {}: {cause}", path.display()))?;
-        if read == 0 {
-            break;
-        }
-        hasher.update(&buffer[..read]);
-    }
-    Ok(hex::encode(hasher.finalize()))
+    harness::resolve_npm_vendor(launcher)
 }
 
 /// The resolved native executable and its digest.
@@ -456,12 +365,13 @@ pub struct CodexExecutable {
 /// Resolve and hash the executable behind `launcher`, without running it.
 pub fn inspect_codex_executable(launcher: &Path) -> Result<CodexExecutable, String> {
     let path = resolve_codex_executable(launcher)?;
-    let sha256 = sha256_stream(&path)?;
+    let sha256 = harness::sha256_stream(&path)?;
     Ok(CodexExecutable { path, sha256 })
 }
 
-/// Refuse, before any process starts, an executable that is not the one the
-/// route's Harness pins.
+/// Refuse an executable that is no longer the one this dispatch observed.
+/// Checked again right before the Worker spawns, so an update between the
+/// observation and the spawn never runs unobserved bytes.
 pub fn verify_codex_executable(
     launcher: &Path,
     expected_sha256: &str,
@@ -482,76 +392,31 @@ pub fn verify_codex_executable(
     Ok(executable)
 }
 
-/// Compare the installed Codex with the Harness the proven, selectable Luna
-/// routes pin.  Nothing is executed: the version comes from the npm package
-/// metadata and the digest from the executable bytes.
-///
-/// `Ok` carries a ready line; `Err` carries what differs.
-pub fn inspect_codex_pin(manifest: &Value, launcher: &Path) -> Result<String, String> {
-    let routes = manifest["routes"]
-        .as_object()
-        .ok_or("the manifest has no routes")?;
-    let mut pinned = BTreeMap::<String, Vec<String>>::new();
-    for (route_id, route) in routes {
-        let harness_id = route["harnessId"].as_str().unwrap_or_default();
-        let harness = &manifest["harnesses"][harness_id];
-        if harness["connector"] == LUNA_CONNECTOR
-            && route["status"] == "proven"
-            && route["selectionEnabled"] == true
-        {
-            pinned
-                .entry(harness_id.to_owned())
-                .or_default()
-                .push(route_id.clone());
-        }
-    }
-    let (harness_id, route_ids) = match pinned.len() {
-        1 => pinned.into_iter().next().expect("one Harness"),
-        0 => return Err("no proven, selectable Luna route names a Codex Harness".to_owned()),
-        _ => {
-            return Err(format!(
-                "proven Luna routes disagree on the Codex Harness: {}",
-                pinned.keys().cloned().collect::<Vec<_>>().join(", ")
-            ));
-        }
+/// `--disable <feature>` for every host feature the observed CLI lists among
+/// the optional `disable-feature.*` capabilities, when it offers `--disable`.
+/// Each one only narrows the Worker's tool surface; absent, the argv is the
+/// fallback one.
+fn disabled_features(observation: Option<&Observation>) -> Vec<OsString> {
+    let Some(observation) = observation.filter(|seen| seen.has(harness::codex::EXEC_DISABLE))
+    else {
+        return Vec::new();
     };
-    let route =
-        LunaRoute::from_manifest(manifest, &route_ids[0]).map_err(|cause| cause.to_string())?;
-    let pin = format!(
-        "{harness_id} pins codex-cli {} sha256:{} for {}",
-        route.cli_version,
-        route.executable_sha256,
-        route_ids.join(", ")
-    );
-    let executable = inspect_codex_executable(launcher)
-        .map_err(|reason| format!("{}: {reason}; {pin}", launcher.display()))?;
-    let version =
-        installed_package_version(&executable.path).unwrap_or_else(|| "unknown".to_owned());
-    let installed = format!(
-        "installed codex-cli {version} sha256:{} at {}",
-        executable.sha256,
-        executable.path.display()
-    );
-    if version == route.cli_version && executable.sha256 == route.executable_sha256 {
-        Ok(format!("{installed}; matches {pin}"))
-    } else {
-        Err(format!("{installed}; {pin}"))
-    }
+    observation
+        .optional_present
+        .iter()
+        .filter_map(|id| id.strip_prefix(harness::DISABLE_FEATURE_PREFIX))
+        .flat_map(|feature| [OsString::from("--disable"), OsString::from(feature)])
+        .collect()
 }
 
-/// The `@openai/codex` package version that owns a vendor executable, read
-/// from its `package.json` rather than by running anything.
-fn installed_package_version(executable: &Path) -> Option<String> {
-    let package = executable
-        .ancestors()
-        .find(|path| path.file_name().is_some_and(|name| name == "node_modules"))?
-        .parent()?
-        .join("package.json");
-    let bytes = read_file(&package, 1024 * 1024, "Codex package metadata").ok()?;
-    let metadata: Value = serde_json::from_slice(&bytes).ok()?;
-    (metadata["name"] == "@openai/codex")
-        .then(|| metadata["version"].as_str().map(str::to_owned))
-        .flatten()
+/// The optional capabilities one argv used, for the receipt.
+fn capabilities_json(observation: &Observation) -> Value {
+    let used = if observation.has(harness::codex::EXEC_DISABLE) {
+        observation.optional_present.clone()
+    } else {
+        Vec::new()
+    };
+    json!({"optional_used": used, "refused_offered": observation.refused_offered})
 }
 
 #[derive(Debug)]
@@ -584,15 +449,15 @@ pub fn dispatch(request: &DispatchRequest) -> Result<Value, LunaError> {
         return Err(error("timeout must be positive"));
     }
     let route = &request.route;
-    route.require_mode(READ_ONLY_PRESET, CODEX_VERSION)?;
+    route.require_mode(READ_ONLY_PRESET)?;
     let Inputs {
         bytes,
         effective_prompt,
         bindings,
     } = load_inputs(request)?;
 
-    verify_codex_executable(&request.codex_binary, &route.executable_sha256)?;
-    attest_cli(&request.codex_binary, &route.cli_version, request.timeout)?;
+    let observation = route.observe(&request.codex_binary, &request.harness_state)?;
+    attest_login(&request.codex_binary, request.timeout)?;
     let route = &route.resolved(&codex_catalog(&request.codex_binary, request.timeout)?)?;
 
     let workspace =
@@ -606,7 +471,9 @@ pub fn dispatch(request: &DispatchRequest) -> Result<Value, LunaError> {
         &bytes["output_schema"].0,
         &result_path,
         route,
+        Some(&observation),
     );
+    verify_codex_executable(&request.codex_binary, &observation.sha256)?;
     let completed = checked_run(
         &request.codex_binary,
         &command,
@@ -645,6 +512,7 @@ pub fn dispatch(request: &DispatchRequest) -> Result<Value, LunaError> {
         &exec.thread_id,
         workspace.path(),
         route,
+        &observation.release,
         &SandboxExpectation::ReadOnly,
     )?;
     if snapshot(workspace.path())? != before {
@@ -660,6 +528,8 @@ pub fn dispatch(request: &DispatchRequest) -> Result<Value, LunaError> {
         "runner_version": RUNNER_VERSION,
         "status": "attested",
         "route": route.to_json(),
+        "harness_observed": observation.to_json(),
+        "harness_capabilities": capabilities_json(&observation),
         "dispatch": {
             "thread_id": exec.thread_id,
             "requested_model": route.model,
@@ -667,7 +537,7 @@ pub fn dispatch(request: &DispatchRequest) -> Result<Value, LunaError> {
             "model_identity": route.model_json(),
             "requested_reasoning_effort": route.reasoning,
             "reasoning_effort": rollout.observed_effort,
-            "requested_cli_version": route.cli_version,
+            "requested_cli_version": observation.release,
             "cli_version": rollout.observed_cli_version,
             "auth_route": "chatgpt",
             "model_provider": rollout.model_provider,
@@ -1128,11 +998,22 @@ pub struct WriteQualification {
 }
 
 impl WriteQualification {
-    fn validate(&self, profile: &str, cell: &WritableCell, release: &str) -> Result<(), LunaError> {
-        if self.codex_version != release {
-            return Err(error(
-                "write qualification was recorded on another Codex release",
-            ));
+    /// `release` is the Codex release observed for this dispatch; `None`
+    /// before the observation, which checks every other boundary first.
+    fn validate(
+        &self,
+        profile: &str,
+        cell: &WritableCell,
+        release: Option<&str>,
+    ) -> Result<(), LunaError> {
+        if let Some(release) = release
+            && self.codex_version != release
+        {
+            return Err(error(format!(
+                "write qualification was recorded on Codex {}, this dispatch observed {release}; \
+                 run the bounded probe on the observed release",
+                self.codex_version
+            )));
         }
         DateTime::parse_from_rfc3339(&self.observed_at)
             .map_err(|_| error("write qualification observed_at must be RFC 3339"))?;
@@ -1190,13 +1071,26 @@ pub struct WritePlan {
 
 /// Check every boundary and build the exact command without running it.
 ///
+/// This is the fallback argv, before any harness observation: the Codex
+/// release a qualification names is checked once the release is observed.
+///
 /// Error modes: an unqualified or unknown containment, a cell whose origin is
 /// unverified, a packet input inside a writable surface, a cell that overlaps a
 /// protected root, or a selector that would reintroduce the legacy sandbox.
 pub fn plan_isolated_write(request: &IsolatedWriteRequest) -> Result<WritePlan, LunaError> {
+    plan_observed_write(request, None)
+}
+
+/// [`plan_isolated_write`] for the observed harness: the qualification must
+/// name the observed release, and the optional capabilities the observed CLI
+/// offers join the argv.
+fn plan_observed_write(
+    request: &IsolatedWriteRequest,
+    observation: Option<&Observation>,
+) -> Result<WritePlan, LunaError> {
     validate_profile_name(&request.permission_profile)?;
     let route = &request.dispatch.route;
-    route.require_mode(PERMISSION_PROFILE_PRESET, INSTALLED_CODEX_VERSION)?;
+    route.require_mode(PERMISSION_PROFILE_PRESET)?;
     let qualification = request
         .qualification
         .as_ref()
@@ -1204,7 +1098,7 @@ pub fn plan_isolated_write(request: &IsolatedWriteRequest) -> Result<WritePlan, 
     qualification.validate(
         &request.permission_profile,
         &request.cell,
-        &route.cli_version,
+        observation.map(|seen| seen.release.as_str()),
     )?;
     if request.cell.provenance() == CellProvenance::Unverified {
         return Err(error(
@@ -1251,6 +1145,9 @@ pub fn plan_isolated_write(request: &IsolatedWriteRequest) -> Result<WritePlan, 
         "features.skip_host_skill_discovery=true".into(),
         "-c".into(),
         "features.multi_agent=false".into(),
+    ]);
+    args.extend(disabled_features(observation));
+    args.extend([
         "--ignore-user-config".into(),
         "--ignore-rules".into(),
         "--json".into(),
@@ -1286,9 +1183,10 @@ pub fn dispatch_isolated_write_with_budget(
     budget: CacheBudget,
 ) -> Result<Value, LunaError> {
     let mut lifecycle = CellLifecycle::begin(request, budget);
+    let mut observation = None;
     let outcome = lifecycle
         .admitted()
-        .and_then(|()| run_isolated_write(request));
+        .and_then(|()| run_isolated_write(request, &mut observation));
     // The cell is left terminal for both outcomes: this controller has proven
     // that no work of its own is live in it any more.
     lifecycle.finish(&observed_usage(&outcome));
@@ -1304,12 +1202,17 @@ pub fn dispatch_isolated_write_with_budget(
                 "runner_version": WRITE_RUNNER_VERSION,
                 "status": "failed",
                 "error": failure.to_string(),
+                "error_code": match &failure {
+                    LunaError::Harness(cause) => Some(cause.code()),
+                    _ => None,
+                },
                 "route": request.dispatch.route.to_json(),
+                "harness_observed": observation.as_ref().map(Observation::to_json),
                 "dispatch": {
                     "model_family": request.dispatch.route.family.name(),
                     "model": request.dispatch.route.model,
                     "reasoning_effort": request.dispatch.route.reasoning,
-                    "requested_cli_version": request.dispatch.route.cli_version,
+                    "requested_cli_version": observation.as_ref().map(|seen| seen.release.clone()),
                     "permission_profile": request.permission_profile,
                     "cell_root": request.cell.root(),
                 },
@@ -1431,7 +1334,12 @@ impl CellLifecycle {
     }
 }
 
-fn run_isolated_write(request: &IsolatedWriteRequest) -> Result<Value, LunaError> {
+/// `slot` receives the harness observation as soon as it exists, so a
+/// failure receipt records it too.
+fn run_isolated_write(
+    request: &IsolatedWriteRequest,
+    slot: &mut Option<Observation>,
+) -> Result<Value, LunaError> {
     if request.dispatch.skills.is_empty() {
         return Err(error("at least one frozen skill is required"));
     }
@@ -1442,15 +1350,13 @@ fn run_isolated_write(request: &IsolatedWriteRequest) -> Result<Value, LunaError
     // runs is rebuilt below with the model the attested catalog names.
     plan_isolated_write(request)?;
     let inputs = load_inputs(&request.dispatch)?;
-    verify_codex_executable(
+    let observation: &Observation = slot.insert(request.dispatch.route.observe(
         &request.dispatch.codex_binary,
-        &request.dispatch.route.executable_sha256,
-    )?;
-    attest_cli(
-        &request.dispatch.codex_binary,
-        &request.dispatch.route.cli_version,
-        request.dispatch.timeout,
-    )?;
+        &request.dispatch.harness_state,
+    )?);
+    // The qualification must name the release this dispatch observed.
+    plan_observed_write(request, Some(observation))?;
+    attest_login(&request.dispatch.codex_binary, request.dispatch.timeout)?;
     let catalog = codex_catalog(&request.dispatch.codex_binary, request.dispatch.timeout)?;
     let request = &IsolatedWriteRequest {
         dispatch: DispatchRequest {
@@ -1459,7 +1365,7 @@ fn run_isolated_write(request: &IsolatedWriteRequest) -> Result<Value, LunaError
         },
         ..request.clone()
     };
-    let plan = plan_isolated_write(request)?;
+    let plan = plan_observed_write(request, Some(observation))?;
     let route = &request.dispatch.route;
     let control =
         tempdir().map_err(|cause| error(format!("cannot create control directory: {cause}")))?;
@@ -1473,6 +1379,7 @@ fn run_isolated_write(request: &IsolatedWriteRequest) -> Result<Value, LunaError
         result_path.as_os_str().to_owned(),
         "-".into(),
     ]);
+    verify_codex_executable(&plan.program, &observation.sha256)?;
     let completed = checked_run(
         &plan.program,
         &args,
@@ -1510,6 +1417,7 @@ fn run_isolated_write(request: &IsolatedWriteRequest) -> Result<Value, LunaError
         &exec.thread_id,
         request.cell.root(),
         route,
+        &observation.release,
         &SandboxExpectation::NamedPermissionProfile {
             cell: &request.cell,
         },
@@ -1525,6 +1433,8 @@ fn run_isolated_write(request: &IsolatedWriteRequest) -> Result<Value, LunaError
         "runner_version": WRITE_RUNNER_VERSION,
         "status": "attested",
         "route": route.to_json(),
+        "harness_observed": observation.to_json(),
+        "harness_capabilities": capabilities_json(observation),
         "dispatch": {
             "thread_id": exec.thread_id,
             "requested_model": route.model,
@@ -1532,7 +1442,7 @@ fn run_isolated_write(request: &IsolatedWriteRequest) -> Result<Value, LunaError
             "model_identity": route.model_json(),
             "requested_reasoning_effort": route.reasoning,
             "reasoning_effort": rollout.observed_effort,
-            "requested_cli_version": route.cli_version,
+            "requested_cli_version": observation.release,
             "cli_version": rollout.observed_cli_version,
             "auth_route": "chatgpt",
             "model_provider": rollout.model_provider,
@@ -1878,8 +1788,16 @@ fn resolve_for_write(path: &Path) -> Result<PathBuf, LunaError> {
     Ok(resolved)
 }
 
-fn codex_args(workspace: &Path, schema: &Path, result: &Path, route: &LunaRoute) -> Vec<OsString> {
-    vec![
+/// The read-only Worker argv: the required capabilities, plus the optional
+/// ones the observed CLI offers.  Without an observation it is the fallback.
+fn codex_args(
+    workspace: &Path,
+    schema: &Path,
+    result: &Path,
+    route: &LunaRoute,
+    observation: Option<&Observation>,
+) -> Vec<OsString> {
+    let mut args: Vec<OsString> = vec![
         "exec".into(),
         "--model".into(),
         route.model.as_str().into(),
@@ -1895,6 +1813,9 @@ fn codex_args(workspace: &Path, schema: &Path, result: &Path, route: &LunaRoute)
         "features.skip_host_skill_discovery=true".into(),
         "--config".into(),
         "features.multi_agent=false".into(),
+    ];
+    args.extend(disabled_features(observation));
+    args.extend([
         "--output-schema".into(),
         schema.as_os_str().to_owned(),
         "--output-last-message".into(),
@@ -1904,7 +1825,8 @@ fn codex_args(workspace: &Path, schema: &Path, result: &Path, route: &LunaRoute)
         workspace.as_os_str().to_owned(),
         "--skip-git-repo-check".into(),
         "-".into(),
-    ]
+    ]);
+    args
 }
 
 fn build_prompt(
@@ -1996,11 +1918,11 @@ fn parse_exec_events(stdout: &str) -> Result<ExecEvidence, LunaError> {
     })
 }
 
-/// The attested CLI's model catalog.  `codex debug models --bundled` spends no
+/// The observed CLI's model catalog.  `codex debug models --bundled` spends no
 /// token and makes no network call: it reads only the catalog shipped inside
-/// the pinned executable, so dispatch and `scalens models status` resolve the
-/// same latest model, and a newer model arrives with the next pinned release.  Output that is not
-/// JSON refuses the dispatch as unresolvable.
+/// the observed executable, so dispatch and `scalens models status` resolve
+/// the same latest model, and a newer model arrives with the next Codex
+/// release.  Output that is not JSON refuses the dispatch as unresolvable.
 fn codex_catalog(binary: &Path, timeout: Duration) -> Result<Value, LunaError> {
     let args = [
         OsString::from("debug"),
@@ -2016,22 +1938,28 @@ fn codex_catalog(binary: &Path, timeout: Duration) -> Result<Value, LunaError> {
     })
 }
 
-/// The bundled model catalog of the pinned Codex CLI behind `launcher`, for a
-/// read-only status report that makes no provider call.  The launcher's
-/// executable must match the Harness the proven Luna routes pin before it is
-/// run; `Err` names why no catalog was read.
-pub fn pinned_codex_catalog(manifest: &Value, launcher: &Path) -> Result<Value, String> {
-    inspect_codex_pin(manifest, launcher)?;
+/// The bundled model catalog of the Codex CLI behind `launcher`, for a
+/// read-only status report that makes no provider call.  The harness is
+/// observed first without recording anything, and a CLI that lacks a
+/// required capability is never run; `Err` names why no catalog was read.
+pub fn observed_codex_catalog(
+    manifest: &Value,
+    launcher: &Path,
+    state: &Path,
+) -> Result<Value, String> {
+    harness::Registry::for_manifest(manifest)
+        .and_then(|families| {
+            families
+                .require(harness::CODEX_CLI)?
+                .observe(launcher, state, Recording::ReadOnly)
+        })
+        .map_err(|cause| cause.to_string())?;
     codex_catalog(launcher, Duration::from_secs(60)).map_err(|cause| cause.to_string())
 }
 
-/// Prove the CLI on disk is the exact release the route declares and that it
-/// authenticates through the subscription, before any packet reaches it.
-fn attest_cli(binary: &Path, expected: &str, timeout: Duration) -> Result<(), LunaError> {
-    let version = checked_run(binary, &[OsString::from("--version")], &[], timeout)?;
-    if text(&version.stdout, "codex version")?.trim() != format!("codex-cli {expected}") {
-        return Err(error("Codex CLI version does not match the frozen route"));
-    }
+/// Prove the observed CLI authenticates through the subscription, before any
+/// packet reaches it.  Its release was read by the observation.
+fn attest_login(binary: &Path, timeout: Duration) -> Result<(), LunaError> {
     let login = checked_run(
         binary,
         &[OsString::from("login"), OsString::from("status")],
@@ -2132,11 +2060,15 @@ fn observed_containment(context: &serde_json::Map<String, Value>) -> Result<Stri
     Ok(observed)
 }
 
+/// Attest the durable rollout of one dispatch.  `release` is the Codex
+/// release observed at this dispatch: a rollout reporting another release is
+/// not this dispatch's evidence.
 fn attest_rollout(
     path: &Path,
     thread_id: &str,
     workspace: &Path,
     route: &LunaRoute,
+    release: &str,
     sandbox: &SandboxExpectation<'_>,
 ) -> Result<RolloutEvidence, LunaError> {
     let raw = read_file(path, 1024 * 1024 * 1024, "rollout").map_err(error)?;
@@ -2162,10 +2094,14 @@ fn attest_rollout(
         })
         .and_then(|event| event["payload"].as_object())
         .ok_or_else(|| error("rollout lacks durable usage or credit evidence"))?;
-    if metadata.get("cli_version").and_then(Value::as_str) != Some(route.cli_version.as_str())
-        || metadata.get("model_provider").and_then(Value::as_str) != Some("openai")
-    {
+    if metadata.get("model_provider").and_then(Value::as_str) != Some("openai") {
         return Err(error("rollout CLI or provider identity differs from route"));
+    }
+    if metadata.get("cli_version").and_then(Value::as_str) != Some(release) {
+        return Err(error(format!(
+            "rollout CLI release {} differs from the release {release} observed at this dispatch",
+            observed(metadata, "cli_version")
+        )));
     }
     let cwd = metadata
         .get("cwd")
@@ -2422,10 +2358,13 @@ mod tests {
     }
 
     const MODEL: &str = "gpt-9.9-luna";
+    /// A Codex release no manifest names: the release is observed, so any
+    /// value works and none is special.
+    const RELEASE: &str = "9.1.2";
 
-    /// A route identity on `release`, as the manifest would resolve it and
-    /// the catalog would name `MODEL` as the latest Luna.
-    fn route(release: &str, effort: &str) -> LunaRoute {
+    /// A route identity as the manifest would resolve it, with the catalog
+    /// naming `MODEL` as the latest Luna.
+    fn route(effort: &str) -> LunaRoute {
         let family = models::registry()
             .family(models::LUNA)
             .expect("shipped Luna family")
@@ -2433,9 +2372,10 @@ mod tests {
         LunaRoute {
             route_id: "codex-luna-max".to_owned(),
             status: "proven".to_owned(),
-            harness_id: format!("codex-cli-{release}"),
-            cli_version: release.to_owned(),
-            executable_sha256: "c".repeat(64),
+            harness: harness::shipped()
+                .require(harness::CODEX_CLI)
+                .expect("shipped Codex family")
+                .clone(),
             native_preset: READ_ONLY_PRESET.to_owned(),
             qualified_model: family.latest().to_owned(),
             family,
@@ -2541,7 +2481,7 @@ mod tests {
         let path = rollout(
             directory.path(),
             directory.path(),
-            CODEX_VERSION,
+            RELEASE,
             json!({"sandbox_policy": {"type": "read-only"}}),
             "max",
         );
@@ -2549,26 +2489,31 @@ mod tests {
             &path,
             "t1",
             directory.path(),
-            &route(CODEX_VERSION, "max"),
+            &route("max"),
+            RELEASE,
             &SandboxExpectation::ReadOnly,
         )
         .expect("read-only attestation");
         assert_eq!(evidence.observed_model, MODEL);
         assert_eq!(evidence.observed_effort, "max");
-        assert_eq!(evidence.observed_cli_version, CODEX_VERSION);
+        assert_eq!(evidence.observed_cli_version, RELEASE);
         assert_eq!(evidence.sandbox, "read-only");
         assert_eq!(evidence.usage["total_tokens"], 33);
 
-        // A rollout from another CLI release is not this route's evidence.
+        // A rollout reporting another release than the one observed at this
+        // dispatch is not this dispatch's evidence.
+        let failure = attest_rollout(
+            &path,
+            "t1",
+            directory.path(),
+            &route("max"),
+            "9.1.3",
+            &SandboxExpectation::ReadOnly,
+        )
+        .expect_err("another release");
         assert!(
-            attest_rollout(
-                &path,
-                "t1",
-                directory.path(),
-                &route("0.148.0", "max"),
-                &SandboxExpectation::ReadOnly,
-            )
-            .is_err()
+            failure.to_string().contains("observed at this dispatch"),
+            "{failure}"
         );
     }
 
@@ -2582,7 +2527,7 @@ mod tests {
         let unrecorded = rollout(
             directory.path(),
             cell.root(),
-            INSTALLED_CODEX_VERSION,
+            RELEASE,
             json!({"sandbox_policy": {"type": "workspace-write"}}),
             "max",
         );
@@ -2590,7 +2535,8 @@ mod tests {
             &unrecorded,
             "t1",
             cell.root(),
-            &route(INSTALLED_CODEX_VERSION, "max"),
+            &route("max"),
+            RELEASE,
             &SandboxExpectation::NamedPermissionProfile { cell: &cell },
         )
         .expect_err("unrecorded containment");
@@ -2601,7 +2547,7 @@ mod tests {
         let managed = rollout(
             directory.path(),
             cell.root(),
-            INSTALLED_CODEX_VERSION,
+            RELEASE,
             managed_profile(&cell),
             "max",
         );
@@ -2609,7 +2555,8 @@ mod tests {
             &managed,
             "t1",
             cell.root(),
-            &route(INSTALLED_CODEX_VERSION, "max"),
+            &route("max"),
+            RELEASE,
             &SandboxExpectation::NamedPermissionProfile { cell: &cell },
         )
         .expect("managed profile attestation");
@@ -2624,19 +2571,14 @@ mod tests {
                 "access": "write",
                 "path": {"path": directory.path().join("elsewhere"), "type": "path"},
             }));
-        let wider = rollout(
-            directory.path(),
-            cell.root(),
-            INSTALLED_CODEX_VERSION,
-            widened,
-            "max",
-        );
+        let wider = rollout(directory.path(), cell.root(), RELEASE, widened, "max");
         assert!(
             attest_rollout(
                 &wider,
                 "t1",
                 cell.root(),
-                &route(INSTALLED_CODEX_VERSION, "max"),
+                &route("max"),
+                RELEASE,
                 &SandboxExpectation::NamedPermissionProfile { cell: &cell },
             )
             .is_err()
@@ -2650,7 +2592,7 @@ mod tests {
         let qualification =
             |selector: Vec<String>, containment: Option<String>| WriteQualification {
                 observed_at: "2026-09-09T12:00:00Z".to_owned(),
-                codex_version: INSTALLED_CODEX_VERSION.to_owned(),
+                codex_version: RELEASE.to_owned(),
                 probe_receipt_sha256: "b".repeat(64),
                 exec_permission_selector: selector,
                 expected_sandbox_policy: containment,
@@ -2662,16 +2604,22 @@ mod tests {
         );
 
         qualification(selector.clone(), Some(cell.expected_containment()))
-            .validate("probe", &cell, INSTALLED_CODEX_VERSION)
+            .validate("probe", &cell, Some(RELEASE))
             .expect("documented selector and exact containment");
+        // Recorded on another release than the one observed: refused, and
+        // named, so Root knows to run the bounded probe again.
+        let failure = qualification(selector.clone(), Some(cell.expected_containment()))
+            .validate("probe", &cell, Some("9.1.3"))
+            .expect_err("another observed release");
+        assert!(failure.to_string().contains("observed 9.1.3"), "{failure}");
         assert!(
             qualification(selector.clone(), None)
-                .validate("probe", &cell, INSTALLED_CODEX_VERSION)
+                .validate("probe", &cell, Some(RELEASE))
                 .is_err()
         );
         assert!(
             qualification(selector.clone(), Some("unrecorded".to_owned()))
-                .validate("probe", &cell, INSTALLED_CODEX_VERSION)
+                .validate("probe", &cell, Some(RELEASE))
                 .is_err()
         );
         // A flag that merely mentions the profile name proves nothing.
@@ -2680,7 +2628,7 @@ mod tests {
                 vec!["--permission-profile".to_owned(), "probe".to_owned()],
                 Some(cell.expected_containment()),
             )
-            .validate("probe", &cell, INSTALLED_CODEX_VERSION)
+            .validate("probe", &cell, Some(RELEASE))
             .is_err()
         );
     }

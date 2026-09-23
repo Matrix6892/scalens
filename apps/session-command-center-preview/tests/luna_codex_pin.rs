@@ -1,9 +1,16 @@
-//! The Luna runner pins the native Codex executable and takes its identity
-//! from the selected route.
+//! The Luna runner observes the installed Codex CLI at dispatch and takes the
+//! model identity from the selected route.
 //!
 //! Every test builds a fake npm install: a launcher script at the real
 //! `bin/codex.js` position and a fake native vendor executable whose bytes
-//! decide the digest.  No test reaches a provider or a real Codex CLI.
+//! decide the digest.  The launcher answers the `--version` line, the help
+//! probes and the listings the `codex-cli` harness family reads.  No test
+//! reaches a provider or a real Codex CLI, and no release is pinned anywhere:
+//! [`RELEASE`] is the only release string, and changing it changes nothing
+//! else.
+
+#[path = "fixtures/fake_harness.rs"]
+mod fake_harness;
 
 use std::fs;
 use std::os::unix::fs::PermissionsExt;
@@ -11,11 +18,13 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::time::Duration;
 
+use fake_harness::{CodexExtras, codex_help};
 use serde_json::{Value, json};
+use session_command_center_preview::harness::HarnessError;
 use session_command_center_preview::models::{self, latest};
 use session_command_center_preview::profiles;
 use session_command_center_preview::worker::luna::{
-    self, CODEX_VERSION, DispatchRequest, IsolatedWriteRequest, LunaError, LunaRoute, WritableCell,
+    self, DispatchRequest, IsolatedWriteRequest, LunaError, LunaRoute, WritableCell,
     WriteQualification,
 };
 use sha2::{Digest, Sha256};
@@ -23,6 +32,8 @@ use tempfile::TempDir;
 
 const SCALENS: &str = env!("CARGO_BIN_EXE_scalens");
 const PROFILE: &str = "luna-pin-cell";
+/// The release every fake reports unless a test chooses another one.
+const RELEASE: &str = "3.4.5";
 
 fn shipped_manifest() -> Value {
     serde_json::from_slice(include_bytes!(
@@ -31,14 +42,16 @@ fn shipped_manifest() -> Value {
     .expect("shipped manifest is JSON")
 }
 
-/// A fake npm install of Codex `version` under `root`.
+/// A fake npm install of Codex under `root`.
 ///
-/// The launcher answers `--version`, `login status` and `debug models` (from
-/// `catalog.json`, which [`default_catalog`] seeds), and for `exec` writes a
-/// durable rollout that echoes the requested model and effort, exactly as the
-/// real CLI records them.  Every invocation is appended to `calls.log`, so a
-/// test can prove that nothing was spawned.
+/// The launcher answers `--version`, the help probes (`help`), `login status`
+/// and `debug models --bundled` (from `catalog.json`, which
+/// [`default_catalog`] seeds), and for `exec` writes a durable rollout that
+/// echoes the requested model and effort, exactly as the real CLI records
+/// them.  Every invocation is appended to `calls.log`, so a test can prove
+/// what ran and that nothing was spawned.
 struct FakeCodex {
+    root: PathBuf,
     launcher: PathBuf,
     vendor: PathBuf,
     calls: PathBuf,
@@ -47,7 +60,22 @@ struct FakeCodex {
 }
 
 impl FakeCodex {
-    fn install(root: &Path, version: &str, vendor_bytes: Option<&[u8]>) -> Self {
+    /// A complete install of `version` whose vendor bytes are unique to it.
+    fn release(root: &Path, version: &str) -> Self {
+        Self::install(
+            root,
+            version,
+            Some(&native_bytes(&format!("codex {version}"))),
+            &codex_help(&[], &CodexExtras::default()),
+        )
+    }
+
+    fn install(
+        root: &Path,
+        version: &str,
+        vendor_bytes: Option<&[u8]>,
+        help: &[(String, String)],
+    ) -> Self {
         let (triple, platform_package) = luna::codex_vendor_target().expect("supported host");
         let package = root.join("npm/lib/node_modules/@openai/codex");
         let vendor = package
@@ -62,18 +90,27 @@ impl FakeCodex {
         fs::create_dir_all(package.join("bin")).expect("package bin");
         fs::write(&catalog, default_catalog().to_string()).expect("model catalog");
         fs::create_dir_all(vendor.parent().expect("vendor bin")).expect("vendor directory");
-        fs::write(
-            package.join("package.json"),
-            json!({"name": "@openai/codex", "version": version}).to_string(),
-        )
-        .expect("package metadata");
         if let Some(bytes) = vendor_bytes {
             fs::write(&vendor, bytes).expect("vendor executable");
         }
+        let help_dir = root.join("help");
+        fs::create_dir_all(&help_dir).expect("help directory");
+        let mut answers = String::new();
+        for (index, (args, output)) in help.iter().enumerate() {
+            let file = help_dir.join(format!("{index}.txt"));
+            fs::write(&file, output).expect("help text");
+            answers.push_str(&format!(
+                "  '{args}') cat '{}'; exit 0 ;;\n",
+                file.display()
+            ));
+        }
         let script = LAUNCHER
+            .replace("@ANSWERS@", &answers)
             .replace("@CALLS@", &calls.display().to_string())
             .replace("@SESSIONS@", &sessions.display().to_string())
             .replace("@CATALOG@", &catalog.display().to_string())
+            .replace("@VENDOR@", &vendor.display().to_string())
+            .replace("@ROOT@", &root.display().to_string())
             .replace("@VERSION@", version);
         let target = package.join("bin/codex.js");
         fs::write(&target, script).expect("launcher");
@@ -84,6 +121,7 @@ impl FakeCodex {
         std::os::unix::fs::symlink("../lib/node_modules/@openai/codex/bin/codex.js", &launcher)
             .expect("launcher link");
         Self {
+            root: root.to_path_buf(),
             launcher,
             vendor,
             calls,
@@ -96,6 +134,17 @@ impl FakeCodex {
         fs::write(&self.catalog, catalog.to_string()).expect("model catalog");
     }
 
+    /// The durable rollout records `release` instead of the `--version` one.
+    fn set_rollout_release(&self, release: &str) {
+        fs::write(self.root.join("rollout-version"), release).expect("rollout release");
+    }
+
+    /// The vendor executable is replaced while the model catalog is read,
+    /// after the observation and before the Worker spawn.
+    fn update_while_reading_the_catalog(&self) {
+        fs::write(self.root.join("update-on-catalog"), "").expect("update flag");
+    }
+
     fn spawned(&self) -> bool {
         self.calls.exists()
     }
@@ -103,17 +152,37 @@ impl FakeCodex {
     fn calls(&self) -> String {
         fs::read_to_string(&self.calls).unwrap_or_default()
     }
+
+    /// Whether a Worker, a login check or a catalog read ran; help probes and
+    /// `--version` are not any of these.
+    fn ran_beyond_probes(&self) -> bool {
+        self.calls().lines().any(|line| {
+            (line.starts_with("exec") && line != "exec --help")
+                || line == "login status"
+                || line == "debug models --bundled"
+        })
+    }
+
+    fn vendor_digest(&self) -> String {
+        digest(&fs::read(&self.vendor).expect("vendor bytes"))
+    }
 }
 
 const LAUNCHER: &str = r#"#!/bin/sh
 echo "$*" >> '@CALLS@'
-case "$1" in
+case "$*" in
   --version) echo 'codex-cli @VERSION@'; exit 0 ;;
-  login) echo 'Logged in using ChatGPT'; exit 0 ;;
-  debug) cat '@CATALOG@'; exit 0 ;;
+@ANSWERS@  'login status') echo 'Logged in using ChatGPT'; exit 0 ;;
+  'debug models --bundled')
+    if [ -f '@ROOT@/update-on-catalog' ]; then printf 'updated' >> '@VENDOR@'; fi
+    cat '@CATALOG@'; exit 0 ;;
+esac
+case "$1" in
   exec) ;;
   *) exit 64 ;;
 esac
+release='@VERSION@'
+if [ -f '@ROOT@/rollout-version' ]; then release=$(cat '@ROOT@/rollout-version'); fi
 model=''; effort=''; result=''; cwd=''
 while [ $# -gt 0 ]; do
   case "$1" in
@@ -132,7 +201,7 @@ cat > /dev/null
 printf '{"ok":true}' > "$result"
 mkdir -p '@SESSIONS@/2026/09/23'
 {
-  printf '{"type":"session_meta","payload":{"id":"t-fake","cli_version":"@VERSION@","model_provider":"openai","cwd":"%s"}}\n' "$cwd"
+  printf '{"type":"session_meta","payload":{"id":"t-fake","cli_version":"%s","model_provider":"openai","cwd":"%s"}}\n' "$release" "$cwd"
   printf '{"type":"turn_context","payload":{"model":"%s","effort":"%s","approval_policy":"never","sandbox_policy":{"type":"read-only"}}}\n' "$model" "$effort"
   printf '%s\n' '{"type":"event_msg","payload":{"type":"token_count","info":{"total_token_usage":{"input_tokens":1,"output_tokens":2,"total_tokens":3}},"rate_limits":{"credits":{"has_credits":false,"unlimited":false,"balance":"0"}}}}'
   printf '%s\n' '{"type":"event_msg","payload":{"type":"task_complete"}}'
@@ -165,13 +234,6 @@ fn digest(bytes: &[u8]) -> String {
     hex::encode(Sha256::digest(bytes))
 }
 
-/// The shipped manifest with the 0.156.1 Harness re-pinned to `sha256`.
-fn manifest_pinned_to(sha256: &str) -> Value {
-    let mut manifest = shipped_manifest();
-    manifest["harnesses"]["codex-cli-0.156.1"]["commit"] = json!(format!("sha256:{sha256}"));
-    manifest
-}
-
 fn frozen_inputs(root: &Path) -> PathBuf {
     let inputs = root.join("inputs");
     fs::create_dir_all(&inputs).expect("inputs");
@@ -188,7 +250,14 @@ fn frozen_inputs(root: &Path) -> PathBuf {
     inputs
 }
 
-fn request(root: &Path, fake: &FakeCodex, route: LunaRoute, receipt: &str) -> DispatchRequest {
+/// One dispatch request; observations are recorded under `state`.
+fn request(
+    root: &Path,
+    fake: &FakeCodex,
+    route: LunaRoute,
+    receipt: &str,
+    state: &Path,
+) -> DispatchRequest {
     let inputs = frozen_inputs(root);
     DispatchRequest {
         packet: inputs.join("packet.json"),
@@ -203,12 +272,32 @@ fn request(root: &Path, fake: &FakeCodex, route: LunaRoute, receipt: &str) -> Di
         timeout: Duration::from_secs(60),
         sessions_root: fake.sessions.clone(),
         codex_binary: fake.launcher.clone(),
+        harness_state: state.to_path_buf(),
     }
+}
+
+fn shipped_route(route_id: &str) -> LunaRoute {
+    LunaRoute::from_manifest(&shipped_manifest(), route_id).expect("route")
+}
+
+/// Dispatch the cheap route once against a fresh install of `version`.
+fn dispatch_release(version: &str) -> (TempDir, FakeCodex, Value) {
+    let root = TempDir::new().expect("root");
+    let fake = FakeCodex::release(&root.path().join("codex"), version);
+    let receipt = luna::dispatch(&request(
+        root.path(),
+        &fake,
+        shipped_route("codex-luna-max"),
+        "receipt.json",
+        &root.path().join("state"),
+    ))
+    .unwrap_or_else(|failure| panic!("{version}: {failure}; calls: {}", fake.calls()));
+    (root, fake, receipt)
 }
 
 #[test]
 fn a_matching_vendor_digest_dispatches_and_the_route_decides_the_model() {
-    // Both routes bind the Luna family; the catalog of the attested CLI names
+    // Both routes bind the Luna family; the catalog of the observed CLI names
     // the exact model, and the qualified ID stays evidence only.
     let model = latest(models::LUNA);
     for (route_id, qualified) in [
@@ -216,24 +305,30 @@ fn a_matching_vendor_digest_dispatches_and_the_route_decides_the_model() {
         ("codex-luna-6-max", "gpt-6-luna"),
     ] {
         let root = TempDir::new().expect("root");
-        let bytes = native_bytes("codex 0.156.1");
-        let fake = FakeCodex::install(root.path(), CODEX_VERSION, Some(&bytes));
-        let manifest = manifest_pinned_to(&digest(&bytes));
-        let route = LunaRoute::from_manifest(&manifest, route_id).expect("route");
+        let fake = FakeCodex::release(root.path(), RELEASE);
+        let route = shipped_route(route_id);
         assert_eq!(route.family.name(), models::LUNA);
         assert_eq!(route.qualified_model, qualified);
         assert_eq!(route.model, model);
         assert_eq!(route.reasoning, "max");
 
-        let receipt = luna::dispatch(&request(root.path(), &fake, route, "receipt.json"))
-            .unwrap_or_else(|failure| panic!("{route_id}: {failure}; calls: {}", fake.calls()));
+        let receipt = luna::dispatch(&request(
+            root.path(),
+            &fake,
+            route,
+            "receipt.json",
+            &root.path().join("state"),
+        ))
+        .unwrap_or_else(|failure| panic!("{route_id}: {failure}; calls: {}", fake.calls()));
         assert_eq!(receipt["status"], "attested");
         assert_eq!(receipt["route"]["route_id"], route_id);
-        assert_eq!(receipt["route"]["executable_sha256"], digest(&bytes));
+        assert_eq!(receipt["route"]["harness_family"], "codex-cli");
+        assert_eq!(receipt["harness_observed"]["sha256"], fake.vendor_digest());
         assert_eq!(receipt["dispatch"]["requested_model"], model);
         assert_eq!(receipt["dispatch"]["model"], model);
         assert_eq!(receipt["dispatch"]["requested_reasoning_effort"], "max");
-        assert_eq!(receipt["dispatch"]["cli_version"], CODEX_VERSION);
+        assert_eq!(receipt["dispatch"]["requested_cli_version"], RELEASE);
+        assert_eq!(receipt["dispatch"]["cli_version"], RELEASE);
         assert_eq!(
             receipt["dispatch"]["model_identity"],
             json!({
@@ -244,8 +339,8 @@ fn a_matching_vendor_digest_dispatches_and_the_route_decides_the_model() {
             })
         );
         assert_eq!(receipt["result"], json!({"ok": true}));
-        // The model reached the CLI from the catalog, not from a constant, and
-        // the catalog was read after the pinned CLI was attested.
+        // The model reached the CLI from the catalog, not from a constant.
+        // The observation came first, then login, the catalog and the Worker.
         let calls = fake.calls();
         assert!(
             calls.contains(&format!("--model {model} ")),
@@ -253,19 +348,102 @@ fn a_matching_vendor_digest_dispatches_and_the_route_decides_the_model() {
         );
         assert!(calls.contains("model_reasoning_effort=\"max\""), "{calls}");
         let order = calls.lines().collect::<Vec<_>>();
-        let catalog = order
+        let at = |wanted: &str| order.iter().position(|line| *line == wanted);
+        let exec = order
             .iter()
-            .position(|line| *line == "debug models --bundled");
-        let exec = order.iter().position(|line| line.starts_with("exec"));
-        assert!(catalog.is_some() && catalog < exec, "{calls}");
+            .position(|line| line.starts_with("exec ") && *line != "exec --help");
+        assert!(at("--version") < at("exec --help"), "{calls}");
+        assert!(at("exec --help") < at("login status"), "{calls}");
+        assert!(at("login status") < at("debug models --bundled"), "{calls}");
+        assert!(at("debug models --bundled") < exec, "{calls}");
+    }
+}
+
+/// Design point 6: a never-seen release dispatches as a first observation,
+/// the next dispatch of the same bytes is not first, and an update is first
+/// again.  The observation is cached per digest in `0600` files.
+#[test]
+fn a_new_release_is_a_first_observation_once_and_an_update_is_first_again() {
+    let root = TempDir::new().expect("root");
+    let state = root.path().join("state");
+    let fake = FakeCodex::release(&root.path().join("codex"), RELEASE);
+    let dispatch = |name: &str, fake: &FakeCodex| {
+        luna::dispatch(&request(
+            root.path(),
+            fake,
+            shipped_route("codex-luna-max"),
+            name,
+            &state,
+        ))
+        .unwrap_or_else(|failure| panic!("{name}: {failure}; calls: {}", fake.calls()))
+    };
+
+    let first = dispatch("first.json", &fake);
+    assert_eq!(
+        first["harness_observed"],
+        json!({
+            "family": "codex-cli",
+            "release": RELEASE,
+            "sha256": fake.vendor_digest(),
+            "first_observation": true,
+        })
+    );
+    let cache = state
+        .join("harness/codex-cli")
+        .join(format!("{}.json", fake.vendor_digest()));
+    let mode = |path: &Path| fs::metadata(path).expect("mode").permissions().mode() & 0o777;
+    assert_eq!(mode(&cache), 0o600);
+    assert_eq!(mode(&state.join("harness")), 0o700);
+    assert_eq!(mode(&state.join("harness/codex-cli")), 0o700);
+
+    let probes_before = fake
+        .calls()
+        .lines()
+        .filter(|line| line.ends_with("--help"))
+        .count();
+    let second = dispatch("second.json", &fake);
+    assert_eq!(second["harness_observed"]["first_observation"], false);
+    assert_eq!(
+        second["harness_observed"]["sha256"],
+        first["harness_observed"]["sha256"]
+    );
+    // A cached digest is not probed again.
+    assert_eq!(
+        fake.calls()
+            .lines()
+            .filter(|line| line.ends_with("--help"))
+            .count(),
+        probes_before
+    );
+
+    // The CLI updated itself overnight: new bytes, new release, no edit.
+    let updated_release = format!("{RELEASE}-next.1");
+    let updated = FakeCodex::release(&root.path().join("updated"), &updated_release);
+    let third = dispatch("third.json", &updated);
+    assert_eq!(third["harness_observed"]["first_observation"], true);
+    assert_eq!(third["harness_observed"]["release"], json!(updated_release));
+    assert_eq!(third["dispatch"]["cli_version"], json!(updated_release));
+}
+
+/// Design point 6: the release string of the fake is the only input; every
+/// value below follows it without another edit of this test or the code.
+#[test]
+fn changing_the_fake_release_string_needs_no_other_edit() {
+    for version in [RELEASE, "0.0.1", "12.34.56", "7.0.0-alpha.3"] {
+        let (_root, fake, receipt) = dispatch_release(version);
+        assert_eq!(receipt["status"], "attested", "{version}");
+        assert_eq!(receipt["harness_observed"]["release"], version);
+        assert_eq!(receipt["harness_observed"]["first_observation"], true);
+        assert_eq!(receipt["harness_observed"]["sha256"], fake.vendor_digest());
+        assert_eq!(receipt["dispatch"]["requested_cli_version"], version);
+        assert_eq!(receipt["dispatch"]["cli_version"], version);
     }
 }
 
 #[test]
 fn a_newer_luna_in_the_catalog_dispatches_with_drift_and_no_code_change() {
     let root = TempDir::new().expect("root");
-    let bytes = native_bytes("codex 0.156.1");
-    let fake = FakeCodex::install(root.path(), CODEX_VERSION, Some(&bytes));
+    let fake = FakeCodex::release(root.path(), RELEASE);
     let newer = "gpt-99-luna";
     fake.set_catalog(&json!([
         {"slug": "gpt-100-luna", "visibility": "hide", "priority": 0, "upgrade": null},
@@ -273,10 +451,14 @@ fn a_newer_luna_in_the_catalog_dispatches_with_drift_and_no_code_change() {
         {"slug": latest(models::LUNA), "visibility": "list", "priority": 2,
          "upgrade": {"model": newer}},
     ]));
-    let manifest = manifest_pinned_to(&digest(&bytes));
-    let route = LunaRoute::from_manifest(&manifest, "codex-luna-max").expect("route");
-    let receipt = luna::dispatch(&request(root.path(), &fake, route, "receipt.json"))
-        .unwrap_or_else(|failure| panic!("{failure}; calls: {}", fake.calls()));
+    let receipt = luna::dispatch(&request(
+        root.path(),
+        &fake,
+        shipped_route("codex-luna-max"),
+        "receipt.json",
+        &root.path().join("state"),
+    ))
+    .unwrap_or_else(|failure| panic!("{failure}; calls: {}", fake.calls()));
     assert_eq!(receipt["status"], "attested");
     assert_eq!(receipt["dispatch"]["requested_model"], newer);
     assert_eq!(receipt["dispatch"]["model"], newer);
@@ -308,87 +490,115 @@ fn an_unresolvable_luna_latest_refuses_before_the_worker_spawns() {
         json!("unavailable"),
     ] {
         let root = TempDir::new().expect("root");
-        let bytes = native_bytes("codex 0.156.1");
-        let fake = FakeCodex::install(root.path(), CODEX_VERSION, Some(&bytes));
+        let fake = FakeCodex::release(root.path(), RELEASE);
         fake.set_catalog(&catalog);
-        let manifest = manifest_pinned_to(&digest(&bytes));
-        let route = LunaRoute::from_manifest(&manifest, "codex-luna-max").expect("route");
-        let failure = luna::dispatch(&request(root.path(), &fake, route, "receipt.json"))
-            .expect_err("an unresolvable latest must refuse");
+        let failure = luna::dispatch(&request(
+            root.path(),
+            &fake,
+            shipped_route("codex-luna-max"),
+            "receipt.json",
+            &root.path().join("state"),
+        ))
+        .expect_err("an unresolvable latest must refuse");
         assert!(
             failure.to_string().contains("model_unresolved"),
             "{catalog}: {failure}"
         );
         let calls = fake.calls();
-        assert!(calls.contains("debug models"), "{calls}");
+        assert!(calls.contains("debug models --bundled"), "{calls}");
         assert!(
-            !calls.lines().any(|line| line.starts_with("exec")),
+            !calls
+                .lines()
+                .any(|line| line.starts_with("exec") && line != "exec --help"),
             "{calls}"
         );
         assert!(!root.path().join("receipt.json").exists());
     }
 }
 
+/// Design point 6: a CLI without a required flag is refused before any
+/// Worker, login check or catalog read, with the missing flag named.
 #[test]
-fn a_mismatched_vendor_digest_refuses_before_any_process_starts() {
+fn a_cli_missing_a_required_flag_refuses_before_spawn_and_names_it() {
     let root = TempDir::new().expect("root");
-    let installed = native_bytes("codex 0.156.2 after an auto-update");
-    let fake = FakeCodex::install(root.path(), CODEX_VERSION, Some(&installed));
-    let pinned = digest(&native_bytes("codex 0.156.1"));
-    let route =
-        LunaRoute::from_manifest(&manifest_pinned_to(&pinned), "codex-luna-max").expect("route");
-
-    let failure = luna::dispatch(&request(root.path(), &fake, route, "receipt.json"))
-        .expect_err("a foreign executable must be refused");
+    let fake = FakeCodex::install(
+        root.path(),
+        RELEASE,
+        Some(&native_bytes("codex without output schema")),
+        &codex_help(&["--output-schema"], &CodexExtras::default()),
+    );
+    let failure = luna::dispatch(&request(
+        root.path(),
+        &fake,
+        shipped_route("codex-luna-max"),
+        "receipt.json",
+        &root.path().join("state"),
+    ))
+    .expect_err("a missing required capability");
     match &failure {
-        LunaError::ExecutableDigestMismatch {
-            executable,
-            expected,
-            actual,
-        } => {
-            assert_eq!(expected, &pinned);
-            assert_eq!(actual, &digest(&installed));
-            assert_eq!(executable, &fake.vendor.canonicalize().expect("vendor"));
+        LunaError::Harness(HarnessError::CapabilityMissing {
+            family,
+            release,
+            missing,
+            ..
+        }) => {
+            assert_eq!(family, "codex-cli");
+            assert_eq!(release, RELEASE);
+            assert_eq!(missing.len(), 1, "{missing:?}");
+            assert!(missing[0].starts_with("exec.output-schema"), "{missing:?}");
         }
-        other => panic!("expected a typed digest mismatch, got {other:?}"),
+        other => panic!("expected a typed missing capability, got {other:?}"),
     }
     let message = failure.to_string();
-    assert!(message.contains(&pinned) && message.contains(&digest(&installed)));
-    assert!(!fake.spawned(), "nothing may run: {}", fake.calls());
+    assert!(message.contains("harness_capability_missing"), "{message}");
+    assert!(message.contains("--output-schema"), "{message}");
+    assert!(message.contains("codex exec --help"), "{message}");
+    assert!(!fake.ran_beyond_probes(), "{}", fake.calls());
     assert!(!root.path().join("receipt.json").exists());
 }
 
+/// Design point 6: a script, or nothing, where the native vendor executable
+/// belongs is refused before anything runs; so is the launcher script named
+/// directly.  A script can stay byte-identical across releases, so its digest
+/// would never notice an update.
 #[test]
-fn a_missing_vendor_executable_refuses_before_any_process_starts() {
-    let root = TempDir::new().expect("root");
-    let fake = FakeCodex::install(root.path(), CODEX_VERSION, None);
-    let pinned = digest(&native_bytes("codex 0.156.1"));
-    let route =
-        LunaRoute::from_manifest(&manifest_pinned_to(&pinned), "codex-luna-6-max").expect("route");
-
-    let failure = luna::dispatch(&request(root.path(), &fake, route, "receipt.json"))
-        .expect_err("an unresolved executable must be refused");
-    match &failure {
-        LunaError::ExecutableUnresolved {
-            launcher, expected, ..
-        } => {
-            assert_eq!(launcher, &fake.launcher);
-            assert_eq!(expected, &pinned);
+fn a_script_or_a_missing_vendor_is_never_the_observed_executable() {
+    for vendor in [Some(&b"#!/bin/sh\nexit 0\n"[..]), None] {
+        let root = TempDir::new().expect("root");
+        let fake = FakeCodex::install(
+            root.path(),
+            RELEASE,
+            vendor,
+            &codex_help(&[], &CodexExtras::default()),
+        );
+        let failure = luna::dispatch(&request(
+            root.path(),
+            &fake,
+            shipped_route("codex-luna-6-max"),
+            "receipt.json",
+            &root.path().join("state"),
+        ))
+        .expect_err("no native executable");
+        match &failure {
+            LunaError::Harness(error @ HarnessError::ExecutableUnresolved { launcher, .. }) => {
+                assert_eq!(error.code(), "harness_executable_unresolved");
+                assert_eq!(launcher, &fake.launcher);
+            }
+            other => panic!("expected an unresolved executable, got {other:?}"),
         }
-        other => panic!("expected an unresolved executable, got {other:?}"),
+        assert!(!fake.spawned(), "nothing may run: {}", fake.calls());
+        assert!(!root.path().join("state").exists());
     }
-    assert!(!fake.spawned(), "nothing may run: {}", fake.calls());
-}
 
-/// A script is never accepted as the pinned bytes: pinning the launcher is
-/// exactly what let the 2026-09-23 auto-update through unnoticed.
-#[test]
-fn a_script_is_never_the_pinned_executable() {
     let root = TempDir::new().expect("root");
-    let fake = FakeCodex::install(root.path(), CODEX_VERSION, Some(b"#!/bin/sh\nexit 0\n"));
+    let fake = FakeCodex::install(
+        root.path(),
+        RELEASE,
+        Some(b"#!/bin/sh\nexit 0\n"),
+        &codex_help(&[], &CodexExtras::default()),
+    );
     let error = luna::resolve_codex_executable(&fake.launcher).expect_err("script vendor");
     assert!(error.contains("not a native executable"), "{error}");
-    // The launcher script itself is refused too when it is named directly.
     let launcher_digest = digest(&fs::read(fake.launcher.canonicalize().unwrap()).unwrap());
     let error = luna::verify_codex_executable(
         &root
@@ -396,7 +606,7 @@ fn a_script_is_never_the_pinned_executable() {
             .join("npm/lib/node_modules/@openai/codex/bin/codex.js"),
         &launcher_digest,
     )
-    .expect_err("the launcher digest is not a pin");
+    .expect_err("the launcher digest is not an observation");
     assert!(
         matches!(error, LunaError::ExecutableUnresolved { .. }),
         "{error}"
@@ -404,22 +614,173 @@ fn a_script_is_never_the_pinned_executable() {
     assert!(!fake.spawned());
 }
 
+/// Bytes replaced between the observation and the spawn never run.
 #[test]
-fn an_isolated_write_refuses_a_foreign_executable_before_any_process_starts() {
+fn an_update_after_the_observation_refuses_before_the_worker_spawns() {
     let root = TempDir::new().expect("root");
-    let installed = native_bytes("codex 0.156.2");
-    let fake = FakeCodex::install(root.path(), CODEX_VERSION, Some(&installed));
-    let pinned = digest(&native_bytes("codex 0.156.1"));
-    let route = LunaRoute::from_manifest(&manifest_pinned_to(&pinned), "codex-luna-isolated-write")
-        .expect("write route");
+    let fake = FakeCodex::release(root.path(), RELEASE);
+    let observed = fake.vendor_digest();
+    fake.update_while_reading_the_catalog();
+    let failure = luna::dispatch(&request(
+        root.path(),
+        &fake,
+        shipped_route("codex-luna-max"),
+        "receipt.json",
+        &root.path().join("state"),
+    ))
+    .expect_err("bytes changed after the observation");
+    match &failure {
+        LunaError::ExecutableDigestMismatch {
+            executable,
+            expected,
+            actual,
+        } => {
+            assert_eq!(expected, &observed);
+            assert_eq!(actual, &fake.vendor_digest());
+            assert_ne!(expected, actual);
+            assert_eq!(executable, &fake.vendor.canonicalize().expect("vendor"));
+        }
+        other => panic!("expected a typed digest mismatch, got {other:?}"),
+    }
+    assert!(
+        !fake
+            .calls()
+            .lines()
+            .any(|line| line.starts_with("exec ") && line != "exec --help"),
+        "{}",
+        fake.calls()
+    );
+    assert!(!root.path().join("receipt.json").exists());
+}
+
+/// Design point 6: the rollout must report the release observed at this
+/// dispatch, not any fixed one.
+#[test]
+fn a_rollout_reporting_another_release_refuses() {
+    let root = TempDir::new().expect("root");
+    let fake = FakeCodex::release(root.path(), RELEASE);
+    let other = format!("{RELEASE}-other");
+    fake.set_rollout_release(&other);
+    let failure = luna::dispatch(&request(
+        root.path(),
+        &fake,
+        shipped_route("codex-luna-max"),
+        "receipt.json",
+        &root.path().join("state"),
+    ))
+    .expect_err("another release in the rollout");
+    let message = failure.to_string();
+    assert!(message.contains(&other), "{message}");
+    assert!(message.contains("observed at this dispatch"), "{message}");
+    assert!(!root.path().join("receipt.json").exists());
+}
+
+/// Design point 6: an optional capability the CLI offers changes the argv;
+/// absent, the fallback argv runs.  An offered authority-widening option is
+/// reported and never used.
+#[test]
+fn an_offered_disable_option_narrows_the_argv_and_its_absence_falls_back() {
+    let exec_line = |fake: &FakeCodex| {
+        fake.calls()
+            .lines()
+            .find(|line| line.starts_with("exec ") && *line != "exec --help")
+            .map(str::to_owned)
+            .expect("the Worker ran")
+    };
+
+    let root = TempDir::new().expect("root");
+    let offered = FakeCodex::install(
+        root.path(),
+        RELEASE,
+        Some(&native_bytes("codex with --disable")),
+        &codex_help(
+            &[],
+            &CodexExtras {
+                disable: true,
+                features: vec!["apps", "hooks", "image_generation", "plugins", "shell_tool"],
+            },
+        ),
+    );
+    let receipt = luna::dispatch(&request(
+        root.path(),
+        &offered,
+        shipped_route("codex-luna-max"),
+        "receipt.json",
+        &root.path().join("state"),
+    ))
+    .unwrap_or_else(|failure| panic!("{failure}; calls: {}", offered.calls()));
+    let line = exec_line(&offered);
+    for feature in ["apps", "image_generation", "plugins"] {
+        assert!(line.contains(&format!("--disable {feature} ")), "{line}");
+    }
+    // Only features the family names are turned off; a user hook stays.
+    assert!(!line.contains("--disable hooks"), "{line}");
+    assert!(!line.contains("--disable shell_tool"), "{line}");
+    assert!(!line.contains("dangerously"), "{line}");
+    let used = receipt["harness_capabilities"]["optional_used"]
+        .as_array()
+        .expect("optional capabilities used");
+    for id in [
+        "exec.disable",
+        "disable-feature.apps",
+        "disable-feature.plugins",
+    ] {
+        assert!(used.contains(&json!(id)), "{used:?}");
+    }
+    assert_eq!(
+        receipt["harness_capabilities"]["refused_offered"],
+        json!(["--dangerously-bypass-approvals-and-sandbox"])
+    );
+
+    // The same features listed without `--disable`: the fallback argv.
+    let root = TempDir::new().expect("root");
+    let fallback = FakeCodex::install(
+        root.path(),
+        RELEASE,
+        Some(&native_bytes("codex without --disable")),
+        &codex_help(
+            &[],
+            &CodexExtras {
+                disable: false,
+                features: vec!["apps", "plugins"],
+            },
+        ),
+    );
+    let receipt = luna::dispatch(&request(
+        root.path(),
+        &fallback,
+        shipped_route("codex-luna-max"),
+        "receipt.json",
+        &root.path().join("state"),
+    ))
+    .unwrap_or_else(|failure| panic!("{failure}; calls: {}", fallback.calls()));
+    assert_eq!(receipt["status"], "attested");
+    assert!(!exec_line(&fallback).contains("--disable"));
+    assert_eq!(receipt["harness_capabilities"]["optional_used"], json!([]));
+}
+
+/// A write qualification recorded on another release than the observed one
+/// is refused after the observation and before login, catalog or Worker; the
+/// failure receipt names what was observed.
+#[test]
+fn an_isolated_write_qualified_on_another_release_refuses_before_any_worker() {
+    let root = TempDir::new().expect("root");
+    let fake = FakeCodex::release(&root.path().join("codex"), RELEASE);
     let cell = WritableCell::create_bridge_cell(root.path(), "cell").expect("bridge cell");
-    let mut dispatch = request(root.path(), &fake, route, "unused.json");
+    let mut dispatch = request(
+        root.path(),
+        &fake,
+        shipped_route("codex-luna-isolated-write"),
+        "unused.json",
+        &root.path().join("state"),
+    );
     dispatch.receipt = cell.scratch().join("receipt.json");
+    let qualified_on = format!("{RELEASE}-before");
     let write = IsolatedWriteRequest {
         dispatch,
         qualification: Some(WriteQualification {
             observed_at: "2026-09-23T18:00:00Z".to_owned(),
-            codex_version: CODEX_VERSION.to_owned(),
+            codex_version: qualified_on.clone(),
             probe_receipt_sha256: "b".repeat(64),
             exec_permission_selector: luna::exec_permission_selector(PROFILE),
             expected_sandbox_policy: Some(cell.expected_containment()),
@@ -427,69 +788,74 @@ fn an_isolated_write_refuses_a_foreign_executable_before_any_process_starts() {
         cell,
         permission_profile: PROFILE.to_owned(),
     };
-    let failure = luna::dispatch_isolated_write(&write).expect_err("foreign executable");
+    let failure = luna::dispatch_isolated_write(&write).expect_err("another release");
+    let message = failure.to_string();
     assert!(
-        matches!(failure, LunaError::ExecutableDigestMismatch { .. }),
-        "{failure}"
+        message.contains(&qualified_on) && message.contains(&format!("observed {RELEASE}")),
+        "{message}"
     );
-    assert!(!fake.spawned(), "nothing may run: {}", fake.calls());
+    assert!(!fake.ran_beyond_probes(), "{}", fake.calls());
     let receipt: Value =
         serde_json::from_slice(&fs::read(&write.dispatch.receipt).expect("failure receipt"))
             .expect("receipt json");
     assert_eq!(receipt["status"], "failed");
     assert_eq!(receipt["route"]["route_id"], "codex-luna-isolated-write");
-    assert!(
-        receipt["error"]
-            .as_str()
-            .is_some_and(|text| text.contains("codex_executable_digest_mismatch"))
-    );
+    assert_eq!(receipt["harness_observed"]["release"], RELEASE);
+    assert_eq!(receipt["harness_observed"]["sha256"], fake.vendor_digest());
+    assert_eq!(receipt["dispatch"]["requested_cli_version"], RELEASE);
 }
 
 #[test]
-fn a_route_is_only_run_by_its_own_containment_mode_and_release() {
-    let manifest = shipped_manifest();
+fn a_route_is_only_run_by_its_own_containment_mode() {
     let root = TempDir::new().expect("root");
-    let bytes = native_bytes("codex 0.156.1");
-    let fake = FakeCodex::install(root.path(), CODEX_VERSION, Some(&bytes));
+    let fake = FakeCodex::release(root.path(), RELEASE);
 
     // The write route is never run through the read-only path.
-    let write = LunaRoute::from_manifest(&manifest, "codex-luna-isolated-write").expect("route");
-    let failure = luna::dispatch(&request(root.path(), &fake, write, "a.json")).expect_err("mode");
+    let write = shipped_route("codex-luna-isolated-write");
+    let failure = luna::dispatch(&request(
+        root.path(),
+        &fake,
+        write,
+        "a.json",
+        &root.path().join("state"),
+    ))
+    .expect_err("mode");
     assert!(
         failure.to_string().contains("exec-json-readonly"),
         "{failure}"
     );
+    assert!(!fake.spawned());
 
-    // The historical 0.148.0 reviewer is refused by release before any hash.
-    let reviewer = LunaRoute::from_manifest(&manifest, "codex-luna-6-review-high").expect("route");
+    // The reviewer route binds the same family; it is no longer refused for
+    // a release it once named.
+    let reviewer = shipped_route("codex-luna-6-review-high");
     assert_eq!(reviewer.model, latest(models::LUNA));
     assert_eq!(reviewer.qualified_model, "gpt-6-luna");
-    let failure =
-        luna::dispatch(&request(root.path(), &fake, reviewer, "b.json")).expect_err("release");
-    assert!(failure.to_string().contains("0.148.0"), "{failure}");
-    assert!(!fake.spawned());
+    assert_eq!(reviewer.harness.name(), "codex-cli");
 }
 
 #[test]
-fn the_shipped_luna_routes_pin_the_vendor_executable_of_0_156_1() {
+fn the_shipped_luna_routes_bind_the_codex_family_and_keep_old_releases_as_evidence() {
     let manifest = shipped_manifest();
-    let vendor = "0196e89fe5a7598f816ee54232c3d7c26d75e502ab5cfe2c9240e81d90f7255a";
     for route_id in [
         "codex-luna-max",
         "codex-luna-isolated-write",
         "codex-luna-6-max",
+        "codex-luna-6-review-high",
     ] {
         let route = LunaRoute::from_manifest(&manifest, route_id).expect("route");
-        assert_eq!(route.harness_id, "codex-cli-0.156.1", "{route_id}");
-        assert_eq!(route.cli_version, CODEX_VERSION, "{route_id}");
-        assert_eq!(route.executable_sha256, vendor, "{route_id}");
+        assert_eq!(route.harness.name(), "codex-cli", "{route_id}");
+        assert_eq!(manifest["routes"][route_id]["harnessFamily"], "codex-cli");
+        assert!(manifest["routes"][route_id].get("harnessId").is_none());
     }
-    assert_eq!(CODEX_VERSION, "0.156.1");
-    assert_eq!(luna::INSTALLED_CODEX_VERSION, "0.156.1");
-    // The old pins stay readable history.
-    for old in ["codex-cli-0.153.4", "codex-cli-0.148.0"] {
-        assert!(manifest["harnesses"][old]["commit"].is_string(), "{old}");
-    }
+    // The old release entries stay readable history.
+    let evidence = manifest["harnesses"]
+        .as_object()
+        .expect("release evidence")
+        .values()
+        .filter(|entry| entry["harness"] == "codex-cli")
+        .count();
+    assert!(evidence >= 2, "{evidence}");
     let luna6 = &manifest["routes"]["codex-luna-6-max"];
     assert_eq!(luna6["status"], "declared_unproven");
     assert_eq!(luna6["selectionEnabled"], false);
@@ -502,6 +868,15 @@ fn the_shipped_luna_routes_pin_the_vendor_executable_of_0_156_1() {
     assert!(luna6["pendingQualification"].is_null());
     assert!(luna6["qualificationEvidence"]["rolloutSha256"].is_string());
     assert!(luna6["supersededBy"].is_string());
+
+    // A route that still binds a release is refused by the runner.
+    let mut pinned = manifest.clone();
+    pinned["routes"]["codex-luna-max"]["harnessId"] = json!("codex-cli-0.0.0");
+    let error = LunaRoute::from_manifest(&pinned, "codex-luna-max").expect_err("release bound");
+    assert!(
+        error.to_string().contains("bind a harnessFamily"),
+        "{error}"
+    );
 }
 
 #[test]
@@ -519,22 +894,52 @@ fn the_validator_accepts_the_new_entries_but_never_a_selectable_unproven_route()
     );
 }
 
-fn doctor(root: &Path, launcher: &Path) -> Value {
+/// The `codex-cli` row of `scalens doctor --json`, and whether the doctor
+/// passed as a whole.
+fn doctor(root: &Path, launcher: &Path, state: &Path) -> Value {
+    let missing = root.join("no-such-cli");
     let output = Command::new(SCALENS)
         .args(["doctor", "--json", "--repository-root"])
         .arg(root)
+        .arg("--bridge-state")
+        .arg(state)
         .arg("--codex-bin")
         .arg(launcher)
+        .arg("--claude-bin")
+        .arg(&missing)
+        .arg("--opencode-bin")
+        .arg(&missing)
         .output()
         .expect("doctor runs");
     let report: Value = serde_json::from_slice(&output.stdout).expect("typed diagnostic report");
-    report["checks"]
+    assert!(
+        report["checks"]
+            .as_array()
+            .expect("checks")
+            .iter()
+            .all(|check| check["name"] != "codex_luna_pin"),
+        "the release pin check is gone"
+    );
+    let line = report["checks"]
         .as_array()
         .expect("checks")
         .iter()
-        .find(|check| check["name"] == "codex_luna_pin")
+        .find(|check| {
+            check["name"] == "harnesses"
+                && check["detail"]
+                    .as_str()
+                    .is_some_and(|detail| detail.starts_with("codex-cli:"))
+        })
         .cloned()
-        .expect("the Codex pin check")
+        .expect("the codex-cli harnesses line");
+    let row = report["harnesses"]["families"]
+        .as_array()
+        .expect("harness rows")
+        .iter()
+        .find(|row| row["family"] == "codex-cli")
+        .cloned()
+        .expect("codex-cli row");
+    json!({"check": line, "row": row})
 }
 
 fn repository_with(manifest: &Value) -> TempDir {
@@ -551,81 +956,88 @@ fn repository_with(manifest: &Value) -> TempDir {
     root
 }
 
+/// Design point 5: amber for a release never observed, green once a
+/// dispatch recorded it, red for a missing required capability or no native
+/// executable.  The doctor never runs a Worker, a login check or a catalog.
 #[test]
-fn doctor_turns_red_after_an_auto_update_without_running_codex() {
+fn the_doctor_line_is_amber_then_green_and_red_without_running_codex() {
     let host = TempDir::new().expect("host");
-    let pinned = native_bytes("codex 0.156.1");
+    let repository = repository_with(&shipped_manifest());
+    let state = host.path().join("state");
 
-    // Installed exactly as pinned: green.
-    let exact = FakeCodex::install(&host.path().join("exact"), CODEX_VERSION, Some(&pinned));
-    let repository = repository_with(&manifest_pinned_to(&digest(&pinned)));
-    let check = doctor(repository.path(), &exact.launcher);
-    assert_eq!(check["ok"], true, "{check}");
+    let fake = FakeCodex::release(&host.path().join("codex"), RELEASE);
+    let amber = doctor(repository.path(), &fake.launcher, &state);
+    assert_eq!(amber["row"]["status"], "amber", "{amber}");
+    assert_eq!(amber["row"]["first_observation"], true);
+    assert_eq!(amber["row"]["release"], RELEASE);
+    assert_eq!(amber["check"]["ok"], true, "{amber}");
+    let detail = amber["check"]["detail"].as_str().expect("detail");
+    assert!(detail.contains("first observation"), "{detail}");
+    assert!(detail.contains(&fake.vendor_digest()), "{detail}");
+    // The doctor recorded nothing, so the release is still unobserved.
+    assert!(!state.join("harness").exists());
+    assert!(!fake.ran_beyond_probes(), "{}", fake.calls());
 
-    // An auto-update replaced the vendor executable and the package version.
-    let updated_bytes = native_bytes("codex 0.157.0");
-    let updated = FakeCodex::install(
-        &host.path().join("updated"),
-        "0.157.0",
-        Some(&updated_bytes),
-    );
-    let check = doctor(repository.path(), &updated.launcher);
-    assert_eq!(check["ok"], false, "{check}");
-    let detail = check["detail"].as_str().expect("detail");
-    for expected in [
-        "0.157.0",
-        "0.156.1",
-        digest(&updated_bytes).as_str(),
-        digest(&pinned).as_str(),
-        "codex-cli-0.156.1",
-    ] {
-        assert!(
-            detail.contains(expected),
-            "{expected} missing from {detail}"
-        );
-    }
+    let root = TempDir::new().expect("dispatch root");
+    luna::dispatch(&request(
+        root.path(),
+        &fake,
+        shipped_route("codex-luna-max"),
+        "receipt.json",
+        &state,
+    ))
+    .unwrap_or_else(|failure| panic!("{failure}; calls: {}", fake.calls()));
+    let green = doctor(repository.path(), &fake.launcher, &state);
+    assert_eq!(green["row"]["status"], "green", "{green}");
+    assert_eq!(green["row"]["first_observation"], false);
+    assert_eq!(green["row"]["cached"], true);
+    let first_observed_at = green["row"]["first_observed_at"]
+        .as_str()
+        .expect("the dispatch recorded when it first observed the release");
+    let detail = green["check"]["detail"].as_str().expect("detail");
     assert!(
-        check["repair"]
-            .as_str()
-            .is_some_and(|repair| repair.contains("Do not relax the exact check")),
-        "{check}"
+        detail.contains(&format!("first observed {first_observed_at}")),
+        "{detail}"
     );
+    assert_eq!(amber["row"]["first_observed_at"], Value::Null);
 
-    // A digest change alone, with the version string unchanged, is also red.
-    let rebuilt = FakeCodex::install(
-        &host.path().join("rebuilt"),
-        CODEX_VERSION,
-        Some(&native_bytes("codex 0.156.1 rebuilt")),
+    let lacking = FakeCodex::install(
+        &host.path().join("lacking"),
+        RELEASE,
+        Some(&native_bytes("codex without --ignore-rules")),
+        &codex_help(&["--ignore-rules"], &CodexExtras::default()),
     );
-    assert_eq!(doctor(repository.path(), &rebuilt.launcher)["ok"], false);
-
-    // A missing vendor executable is red with the launcher named.
-    let missing = FakeCodex::install(&host.path().join("missing"), CODEX_VERSION, None);
-    let check = doctor(repository.path(), &missing.launcher);
-    assert_eq!(check["ok"], false);
+    let red = doctor(repository.path(), &lacking.launcher, &state);
+    assert_eq!(red["row"]["status"], "red", "{red}");
+    assert_eq!(red["check"]["ok"], false);
+    let detail = red["check"]["detail"].as_str().expect("detail");
     assert!(
-        check["detail"].as_str().unwrap().contains("missing"),
-        "{check}"
+        detail.contains("missing required: exec.ignore-rules"),
+        "{detail}"
     );
+    assert!(!lacking.ran_beyond_probes(), "{}", lacking.calls());
 
-    for fake in [&exact, &updated, &rebuilt, &missing] {
-        assert!(
-            !fake.spawned(),
-            "doctor must never run Codex: {}",
-            fake.calls()
-        );
-    }
+    let missing = FakeCodex::install(
+        &host.path().join("missing"),
+        RELEASE,
+        None,
+        &codex_help(&[], &CodexExtras::default()),
+    );
+    let red = doctor(repository.path(), &missing.launcher, &state);
+    assert_eq!(red["row"]["status"], "red");
+    assert_eq!(red["row"]["error"]["code"], "harness_executable_unresolved");
+    assert!(!missing.spawned(), "{}", missing.calls());
 }
 
-/// `scalens models status` reads the catalog of the pinned Codex CLI only:
+/// `scalens models status` reads the catalog of the observed Codex CLI only:
 /// the registry latest listed on top is current, a newer listed Luna is drift
-/// that `models sync` would patch, and a foreign executable is never run.
+/// that `models sync` would patch, an updated CLI is read with no edit, and a
+/// CLI that lacks a required capability is never asked for its catalog.
 #[test]
-fn models_status_reads_only_the_pinned_codex_catalog() {
+fn models_status_reads_only_the_catalog_of_an_observed_codex() {
     let host = TempDir::new().expect("host");
-    let pinned = native_bytes("codex 0.156.1");
-    let fake = FakeCodex::install(&host.path().join("codex"), CODEX_VERSION, Some(&pinned));
-    let repository = repository_with(&manifest_pinned_to(&digest(&pinned)));
+    let fake = FakeCodex::release(&host.path().join("codex"), RELEASE);
+    let repository = repository_with(&shipped_manifest());
     let manifest = repository
         .path()
         .join("plugins/scalens/assets/capability-profiles.json");
@@ -685,8 +1097,14 @@ fn models_status_reads_only_the_pinned_codex_catalog() {
     assert!(
         calls
             .lines()
-            .all(|line| !line.starts_with("exec") && line != "debug models"),
+            .all(|line| (!line.starts_with("exec") || line == "exec --help")
+                && line != "debug models"
+                && line != "login status"),
         "{calls}"
+    );
+    assert!(
+        !state.join("harness").exists(),
+        "a status report records nothing"
     );
 
     let newer = "gpt-99-luna";
@@ -719,15 +1137,20 @@ fn models_status_reads_only_the_pinned_codex_catalog() {
         }])
     );
 
-    // An auto-updated executable is reported, never run.
-    let updated_bytes = native_bytes("codex 0.157.0");
-    let updated = FakeCodex::install(
-        &host.path().join("updated"),
-        "0.157.0",
-        Some(&updated_bytes),
-    );
+    // An updated CLI is simply observed and read: nothing to migrate.
+    let updated = FakeCodex::release(&host.path().join("updated"), &format!("{RELEASE}-next"));
     let report = run("status", &updated.launcher);
+    assert_eq!(family(&report, models::LUNA)["host"]["status"], "resolved");
+
+    // A CLI without a required capability is reported, its catalog unread.
+    let lacking = FakeCodex::install(
+        &host.path().join("lacking"),
+        RELEASE,
+        Some(&native_bytes("codex without --json")),
+        &codex_help(&["--json"], &CodexExtras::default()),
+    );
+    let report = run("status", &lacking.launcher);
     let luna = family(&report, models::LUNA);
     assert_eq!(luna["host"]["status"], "unavailable", "{luna}");
-    assert!(!updated.spawned(), "{}", updated.calls());
+    assert!(!lacking.ran_beyond_probes(), "{}", lacking.calls());
 }

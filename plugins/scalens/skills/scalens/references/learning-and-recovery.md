@@ -93,13 +93,18 @@ by ID meanwhile. The first request after the pause is the single probe: success
 clears the file, another 429 lengthens the pause. An unreadable file refuses as
 `provider_cooldown_unreadable`; never delete it to get past an active limit.
 
-A prepared phase whose compiled plan seals `harness_release` and
-`harness_commit` runs the installed `~/.local/share/claude/versions/<release>`
-when its SHA-256 equals that commit, so an auto-updated default `claude` no
-longer causes `phase_harness_release_mismatch`. The same attested binary runs
-the task. Bytes that differ refuse as `phase_harness_pin_mismatch` before
-preflight; an uninstalled release keeps the release check. An explicit
-`OPUS_BRIDGE_CLAUDE_PATH` is Root's choice and disables the pin.
+A prepared phase seals the Claude Code release and digest observed at
+`learning prepare` as `harness_release` and `harness_commit`. The bridge first
+looks for `~/.local/share/claude/versions/<release>` and runs it when its
+SHA-256 equals that commit, so an auto-updated default `claude` does not
+refuse a delegation whose sealed release is still installed. The same
+observed binary runs the task. Bytes that differ in that directory refuse as
+`phase_harness_pin_mismatch` before preflight. Otherwise the preflight
+observes the default entry point, and a release or digest other than the
+sealed one refuses as `harness_changed_since_prepare` before any task text is
+sent: prepare the delegation again on the installed release. Never point
+`OPUS_BRIDGE_CLAUDE_PATH` at another binary to get past it; an explicit path is
+Root's choice of binary and disables the versions-directory lookup.
 
 ## Opus incident discovery
 

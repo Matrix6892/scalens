@@ -2,6 +2,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use serde_json::{Value, json};
+use session_command_center_preview::harness::Seal;
 use session_command_center_preview::learning::{LearningCycle, PrepareOutcome, PreparedDelegation};
 use session_command_center_preview::models::{self, latest};
 use tempfile::TempDir;
@@ -69,6 +70,19 @@ fn request(project: &str, task_family: &str) -> Value {
         "task_role": "implementation",
         "runtime_host_route_id": ROUTE,
     })
+}
+
+/// The Claude Code release and digest observed when the delegation is
+/// prepared: the release the selection request names.
+fn observed() -> Seal {
+    Seal {
+        family: "claude-code".to_owned(),
+        release: request("project-a", "flow-family")["harness_release"]
+            .as_str()
+            .expect("request release")
+            .to_owned(),
+        sha256: "e".repeat(64),
+    }
 }
 
 /// The same selection request, plus the input identity of the packet being
@@ -211,6 +225,7 @@ fn prepare(cycle: &LearningCycle, base: &Path) -> PreparedDelegation {
             &staged_skills(base),
             Some("cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"),
             Some(NOW),
+            &observed(),
         )
         .expect("prepare delegation");
     match outcome {
@@ -745,6 +760,7 @@ fn a_single_oversized_lesson_blocks_on_the_context_budget() {
             &staged_skills(temporary.path()),
             None,
             Some(NOW),
+            &observed(),
         )
         .expect("blocked preparation receipt");
     let PrepareOutcome::Blocked(blocked) = outcome else {
@@ -875,6 +891,7 @@ fn four_applicable_lessons_block_before_brief_or_attempt() {
             &staged_skills(temporary.path()),
             None,
             Some(NOW),
+            &observed(),
         )
         .expect("blocked preparation receipt");
     let PrepareOutcome::Blocked(blocked) = outcome else {
@@ -969,6 +986,7 @@ fn the_prepared_object_carries_an_input_identity_it_cannot_fake() {
             &staged_skills(temporary.path()),
             Some("cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"),
             Some(NOW),
+            &observed(),
         )
     };
 
@@ -1077,6 +1095,7 @@ fn missing_or_corrupt_ledger_blocks_preparation() {
             &staged_skills(temporary.path()),
             None,
             Some(NOW),
+            &observed(),
         )
     };
     assert!(invoke().is_err());
@@ -1164,6 +1183,7 @@ fn settlement_uses_frozen_assigned_skills_instead_of_actor_role_or_a_global_pair
             &staged_skills(temporary.path()),
             Some("cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"),
             Some(NOW),
+            &observed(),
         )
         .unwrap()
     else {
@@ -1343,6 +1363,7 @@ fn opus_5_history_stays_valid_after_the_route_moves_to_opus_5_5() {
             &staged_skills(temporary.path()),
             Some("cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"),
             Some(NOW),
+            &observed(),
         )
     };
 

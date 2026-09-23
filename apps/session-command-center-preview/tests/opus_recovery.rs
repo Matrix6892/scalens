@@ -106,6 +106,7 @@ impl ExecutionProvider for Controlled {
         self.calls.preflight.set(self.calls.preflight.get() + 1);
         Ok(ClaudePreflight {
             ok: true,
+            harness: None,
             claude_path: "/controlled/claude".into(),
             claude_version: "2.1.278 (Claude Code)".into(),
             auth: AuthStatus {

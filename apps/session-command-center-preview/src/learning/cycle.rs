@@ -108,6 +108,7 @@ impl LearningCycle {
         skills_root: &Path,
         accepted_understanding_receipt_digest: Option<&str>,
         now: Option<&str>,
+        observed_harness: &crate::harness::Seal,
     ) -> Result<PrepareOutcome> {
         brief::validate_packet(packet)?;
         if packet
@@ -129,7 +130,9 @@ impl LearningCycle {
                 "selection request must bind the exact runtime_host_route_id",
             ));
         }
-        let route = brief::route_identity(manifest, route_id)?;
+        // The route identity seals the harness release and digest observed
+        // for this preparation; a dispatch that observes another refuses.
+        let route = brief::route_identity(manifest, route_id, observed_harness)?;
         validate_request_route(&request, &route)?;
         if request["profile"] != route.capability_profile {
             return Err(contract(
@@ -221,6 +224,7 @@ impl LearningCycle {
             signals,
             skills_root,
             task_role,
+            observed_harness,
         )?;
         if brief::invocation_identity(&compiled)? != route {
             return Err(contract(

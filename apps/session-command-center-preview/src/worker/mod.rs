@@ -5,7 +5,7 @@ pub mod luna;
 pub mod opencode;
 pub mod pilot_preparation;
 pub mod preflight;
-mod process;
+pub(crate) mod process;
 
 use std::fs::{self, OpenOptions};
 use std::io::{Read, Write};
