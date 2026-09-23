@@ -1662,7 +1662,7 @@ promoted from this single observation.
 Current TypeScript bridge получает durable delegation ID before spawn,
 queued/started/progress/heartbeat/completed/failed/cancelled states, bounded
 log/result retrieval, reconnect, reconciliation and versioned liveness policy.
-All exact Opus 5, Claude.ai Max subscription-only, quota, sandbox, worktree and
+All latest Opus, Claude.ai Max subscription-only, quota, sandbox, worktree and
 Sol-validation gates remain unchanged. Crash/disconnect tests prove that the
 same completed result is retrieved without resubmission. This slice may be
 released separately after explicit planning-only scope permission; it does not

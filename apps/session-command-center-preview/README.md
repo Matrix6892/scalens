@@ -149,7 +149,7 @@ scalens opus mcp
 
 `scalens worker deepseek` is the Rust controller of the pinned DSH route. The
 `opus mcp` command starts the bounded MCP (протокол вызова инструментов)
-adapter for exact Claude.ai Max `claude-opus-5-5` (`claude-fable-5-1` only when
+adapter for the latest Opus through Claude.ai Max (latest Fable only when
 explicitly selected; `claude-opus-5` is retired); it does not add remote Git,
 merge, deploy or H00 durable-job authority. `scalens storage` and
 `scalens storage cells` report and enforce the local cache admission budgets;

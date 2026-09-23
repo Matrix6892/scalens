@@ -1,7 +1,7 @@
 # LLM reading router
 
-**Root identity:** Astra (`gpt-6-astra`) at `high` in the Codex host, or Claude
-Opus 5.5 (`claude-opus-5-5`) when the user runs Root in Claude Code — one
+**Root identity:** Astra at `high` in the Codex host, or the latest Opus when
+the user runs Root in Claude Code — one
 host-selected final authority (user decision 2026-09-22).
 [IA-0004](docs/product/worker-orchestration-intent-amendment-0004-root-model-compatibility.md) prospectively supersedes
 Sol-exclusive model wording in older authority documents; historical evidence
@@ -81,7 +81,7 @@ wrappers and are not a second product runtime.
 
 | Intended work | Load next | Load only if needed |
 | --- | --- | --- |
-| Orchestrate work through the current Scalens work-class policy (exact Opus 5.5/high for substantive work, Opus 5.5/xhigh for financial, recovery and complex code, qualified Luna/max for cheap checked work, Muse/xhigh for explicitly public input only) | [Canonical orchestration skill](plugins/scalens/skills/scalens/SKILL.md), then the pinned capability manifest | [Route policy](plugins/scalens/skills/scalens/references/route-policy.md), learning mechanism and exact Worker-cell receipts only when the packet needs them |
+| Orchestrate work through the current Scalens work-class policy (latest Opus/high for substantive work, latest Opus/xhigh for financial, recovery and complex code, latest Luna/max for simple checkable work, latest Luna/high for read-only review, Flash reviewers only on explicit request, Muse/xhigh for explicitly public input only) | [Canonical orchestration skill](plugins/scalens/skills/scalens/SKILL.md), then the model and harness registry | [Route policy](plugins/scalens/skills/scalens/references/route-policy.md), learning mechanism and exact Worker-cell receipts only when the packet needs them |
 | Freeze a shared component boundary or an ambiguous term before parallel Workers | [Boundary and terminology](plugins/scalens/skills/scalens/references/boundary-and-terminology.md), then the source its `evidence` handle names | The Rust packet validator in `apps/session-command-center-preview/src/brief.rs` when the machine-checked fields are in question |
 | Cover a known September 8 failure family in a new packet | [Scoped known failures](plugins/scalens/skills/scalens/references/known-failures-2026-09-08.md) | Only the row that matches the packet; these are historical source-error records, not accepted-execution evidence |
 | Prepare, settle, record, select, activate or evaluate delegation learning evidence | The release binary `apps/session-command-center-preview/target/release/scalens learning ...`, especially `prepare`, `settle` and `evaluate-lessons`; the [current handoff](continue.md) explains the receipt chain | New events/registry are explicitly namespaced; legacy unnamespaced evidence remains a separate historical cohort. Load only cited runtime handles, never commit runtime state or infer cross-project/H1 authority |

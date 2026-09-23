@@ -10,7 +10,7 @@ remain `orch-worker`; use that exact ID in packet and receipt skill fields.
 Existing prepared snapshots keep their original bytes and digests.
 
 Root is the one acceptance owner assigned by the Brief. The current Scalens
-policy uses Astra/high (`gpt-6-astra`). A Worker remains bounded regardless of
+policy uses Astra/high. A Worker remains bounded regardless of
 its model identity. Historical Sol field names keep their wire compatibility.
 
 Use this skill for work delegated through Scalens. The Brief is the authority for
