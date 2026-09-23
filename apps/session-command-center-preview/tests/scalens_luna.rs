@@ -224,6 +224,9 @@ fn a_cell_may_not_overlap_a_protected_root() {
     // The Root gate directory and the primary checkout are both listed.
     assert!(PROTECTED_ROOTS.contains(&"/Users/mshkurat/repos/scalens"));
     assert!(PROTECTED_ROOTS.contains(&"/Users/mshkurat/.claude"));
+    // The Scalens subscription bridge state and its legacy symlink are too.
+    assert!(PROTECTED_ROOTS.contains(&"/Users/mshkurat/.codex/state/scalens-bridge"));
+    assert!(PROTECTED_ROOTS.contains(&"/Users/mshkurat/.codex/state/delegate-to-opus"));
 }
 
 /// The Scalens state moved, and its legacy location stays behind as a symlink.

@@ -410,7 +410,7 @@ the `read-only-worker` profile and refuse any `writable_paths`.
 | `OPUS_BRIDGE_CLAUDE_PATH` | use this Claude Code binary instead of `claude` on PATH; disables the sealed harness-release pin lookup |
 | `CODEX_HOME` | Codex home for Luna rollouts and skill activation |
 | `CLAUDE_CONFIG_DIR` | Claude Code configuration directory used for credentials |
-| `DEEPSEEK_HARNESS_DIR` | overrides the DSH harness root, even after `--beta-config` |
+| `DEEPSEEK_HARNESS_DIR` | overrides the DSH harness root |
 | `DEEPSEEK_HARNESS_ALLOW_LOCAL_UNSAFE` | allows an unpinned local DSH harness (diagnostics only) |
 | `OPUS_BRIDGE_STATE_DIR`, `OPUS_BRIDGE_CREDENTIALS_PATH` | honoured only when `NODE_ENV=test` (test isolation) |
 | `OPUS_BRIDGE_E3_FIXTURE[_STOP_AFTER_RECORD]` | E3 fixture tools for tests |

@@ -332,14 +332,18 @@ fn the_validator_refuses_an_active_route_on_the_expired_identity() {
         "{error}"
     );
 
-    // Naming it again in the cheap branch is refused too.
+    // A cheap branch may not name a route the live catalog no longer holds.
     let mut cheap_slot = restored.clone();
     cheap_slot["routes"]
         .as_object_mut()
         .expect("routes")
         .remove(routing::EXACT_BETA_ROUTE_ID);
-    cheap_slot["workerRoutePolicy"]["cheapSecondaryRoute"] = json!(routing::EXACT_BETA_ROUTE_ID);
-    assert!(profiles::validate_document(&cheap_slot).is_err());
+    cheap_slot["workerRoutePolicy"]["cheapPrimaryRoute"] = json!(routing::EXACT_BETA_ROUTE_ID);
+    let error = profiles::validate_document(&cheap_slot).expect_err("unresolved cheap branch");
+    assert!(
+        error.to_string().contains(routing::EXACT_BETA_ROUTE_ID),
+        "{error}"
+    );
 }
 
 // ---------------------------------------------------------------------------
@@ -455,6 +459,25 @@ fn the_code_flag_is_rejected_as_an_unknown_option() {
         assert!(stderr.contains("unknown option: --code"), "{stderr}");
     }
     assert_eq!(fs::read_dir(host.path()).expect("dir").count(), 0);
+}
+
+#[test]
+fn the_beta_config_flag_is_rejected_as_an_unknown_option() {
+    let host = temporary();
+    let workspace = host.path().join("workspace");
+    fs::create_dir_all(&workspace).expect("workspace");
+    let output = scalens(&[
+        "worker",
+        "deepseek",
+        "--workspace",
+        workspace.to_str().expect("workspace"),
+        "--beta-config",
+        "x.json",
+    ]);
+    assert_eq!(output.status.code(), Some(2));
+    let stderr = String::from_utf8(output.stderr).expect("stderr");
+    assert!(stderr.contains("unknown option: --beta-config"), "{stderr}");
+    assert_eq!(fs::read_dir(&workspace).expect("dir").count(), 0);
 }
 
 // ---------------------------------------------------------------------------

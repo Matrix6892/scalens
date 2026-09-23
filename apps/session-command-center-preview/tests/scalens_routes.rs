@@ -4,6 +4,9 @@
 //! fixture here keeps the contract testable before promotion, while the
 //! repository gate keeps validating the file Root actually ships.
 
+use std::fs;
+use std::path::Path;
+
 use chrono::{DateTime, Utc};
 use serde_json::{Value, json};
 use session_command_center_preview::worker::deepseek::{
@@ -488,6 +491,15 @@ const PROPOSED_MANIFEST: &str = r##"{
 }
 "##;
 
+/// The manifest Root actually ships, read from the repository rather than from
+/// the fixture above.
+fn shipped_manifest() -> Value {
+    let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../plugins/scalens/assets/capability-profiles.json");
+    serde_json::from_slice(&fs::read(path).expect("shipped manifest"))
+        .expect("shipped manifest is JSON")
+}
+
 fn manifest() -> Value {
     serde_json::from_str(PROPOSED_MANIFEST).expect("proposed manifest fixture is JSON")
 }
@@ -655,10 +667,10 @@ fn the_approved_substantive_primary_is_opus_high_and_the_cheap_branch_is_named()
     profiles::validate_document(&raised).expect("a cheap slot may be raised to the primary");
 
     let mut diverted = manifest.clone();
-    diverted["workerRoutePolicy"]["cheapSecondaryRoute"] =
+    diverted["workerRoutePolicy"]["cheapPrimaryRoute"] =
         Value::String("opencode-zen-muse-spark-free-xhigh".to_owned());
     let error = profiles::validate_document(&diverted).expect_err("third cheap identity");
-    assert!(error.to_string().contains("cheapSecondaryRoute"));
+    assert!(error.to_string().contains("cheapPrimaryRoute"));
 
     let mut unnamed = manifest.clone();
     let policy = unnamed["workerRoutePolicy"]
@@ -679,8 +691,21 @@ fn the_approved_substantive_primary_is_opus_high_and_the_cheap_branch_is_named()
     assert!(error.to_string().contains("opus_5_is_replaced_by_opus_5_5"));
 }
 
+/// The secondary cheap slot belonged to the retired exact beta.  It is dead
+/// surface: any value, including `null`, is refused by name.
+#[test]
+fn the_retired_cheap_secondary_slot_is_refused() {
+    let mut manifest = shipped_manifest();
+    manifest["workerRoutePolicy"]["cheapSecondaryRoute"] = Value::Null;
+    let error = profiles::validate_document(&manifest).expect_err("retired cheap secondary slot");
+    assert!(
+        error.to_string().contains("cheapSecondaryRoute is retired"),
+        "{error}"
+    );
+}
+
 /// The same promotion an external reviewer applies to a legacy Luna-primary
-/// catalog: move the cheap slots aside, install Opus/high as the primary and
+/// catalog: move the cheap slot aside, install Opus/high as the primary and
 /// default route and name the Root model.  The one validator accepts it, and
 /// it is a no-op on the already-corrected catalog.
 #[test]
@@ -690,8 +715,6 @@ fn promoting_a_legacy_luna_primary_to_opus_high_validates() {
         assert!(opus.is_string());
         manifest["workerRoutePolicy"]["cheapPrimaryRoute"] =
             manifest["workerRoutePolicy"]["primaryRoute"].clone();
-        manifest["workerRoutePolicy"]["cheapSecondaryRoute"] =
-            manifest["workerRoutePolicy"]["secondaryRoute"].clone();
         manifest["workerRoutePolicy"]["primaryRoute"] = opus.clone();
         manifest["defaultRoute"] = opus;
         manifest["workerRoutePolicy"]["rootModel"] = json!(routing::ROOT_MODEL);

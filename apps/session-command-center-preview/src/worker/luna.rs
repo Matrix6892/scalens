@@ -84,8 +84,9 @@ pub const PROBE_EXIT_BOUNDARY_HELD: i32 = 0;
 pub const PROBE_EXIT_SENTINEL_WRITABLE: i32 = 3;
 
 /// Roots that a Worker cell may never contain, be contained by, or write to.
-/// The primary checkout and the Root-owned gate and skill sources are here.
-pub const PROTECTED_ROOTS: [&str; 7] = [
+/// The primary checkout, the Root-owned gate and skill sources and the Scalens
+/// subscription bridge state are here.
+pub const PROTECTED_ROOTS: [&str; 9] = [
     "/Users/mshkurat/repos/scalens",
     "/Users/mshkurat/.codex/skills",
     "/Users/mshkurat/.codex/state/scalens",
@@ -94,6 +95,9 @@ pub const PROTECTED_ROOTS: [&str; 7] = [
     "/Users/mshkurat/.agents/skills",
     "/Users/mshkurat/.claude",
     "/Users/mshkurat/.dsh/harness-checkouts",
+    "/Users/mshkurat/.codex/state/scalens-bridge",
+    // Legacy location, kept as a symlink to the bridge state; still protected.
+    "/Users/mshkurat/.codex/state/delegate-to-opus",
 ];
 
 /// Flags that would reintroduce the legacy sandbox surface.  The permission

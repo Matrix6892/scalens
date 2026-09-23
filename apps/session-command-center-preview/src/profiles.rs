@@ -311,11 +311,14 @@ fn validate_policy(
 /// The cheap branch is named in the policy instead of being inferred from the
 /// primary slot.
 ///
-/// A named slot must resolve to a route that carries one of the exact
-/// [`routing::CHEAP_ROUTE_IDENTITIES`] at `max`.  The only other value a slot
-/// may hold is the substantive Opus primary itself, because raising a cheap
-/// slot to the approved primary costs money but never lowers quality, while
-/// pointing it at any other identity would silently invent another cheap route.
+/// `cheapPrimaryRoute` is the only cheap branch field and must be present.  It
+/// must resolve to a route that carries one of the exact
+/// [`routing::CHEAP_ROUTE_IDENTITIES`] at `max`.  The only other value it may
+/// hold is the substantive Opus primary itself, because raising the cheap slot
+/// to the approved primary costs money but never lowers quality, while pointing
+/// it at any other identity would silently invent another cheap route.  The
+/// retired `cheapSecondaryRoute` slot is refused as dead surface, whatever
+/// value it carries.
 ///
 /// Whether a named route may be selected today is a separate question, decided
 /// by its own qualification status, so an unproven cheap route may be named
@@ -325,38 +328,34 @@ fn validate_cheap_branch(
     routes: &Map<String, Value>,
     targets: &Map<String, Value>,
 ) -> Result<(), ProfileError> {
-    const CHEAP_BRANCH_FIELDS: [&str; 2] = ["cheapPrimaryRoute", "cheapSecondaryRoute"];
-    if !CHEAP_BRANCH_FIELDS
-        .iter()
-        .any(|name| policy.contains_key(*name))
-    {
+    if policy.contains_key("cheapSecondaryRoute") {
+        return Err(error(
+            "cheapSecondaryRoute is retired; cheapPrimaryRoute is the only cheap branch field",
+        ));
+    }
+    let Some(value) = policy.get("cheapPrimaryRoute") else {
         return Err(error(
             "workerRoutePolicy must name the cheap branch explicitly",
         ));
+    };
+    if value.is_null() {
+        return Ok(());
     }
+    let route_id = value
+        .as_str()
+        .ok_or_else(|| error("cheapPrimaryRoute must name a route"))?;
+    let route = object(field(routes, route_id)?, route_id)?;
+    let target = object(field(targets, string(route, "modelTargetId")?)?, route_id)?;
+    let model = string(target, "model")?;
+    let cheap = routing::CHEAP_ROUTE_IDENTITIES
+        .iter()
+        .any(|(_, cheap_model)| *cheap_model == model)
+        && string(target, "reasoning")? == routing::CHEAP_REASONING;
     let substantive = string(policy, "opusSubstantiveRoute")?;
-    for policy_field in CHEAP_BRANCH_FIELDS {
-        let Some(value) = policy.get(policy_field) else {
-            continue;
-        };
-        if value.is_null() {
-            continue;
-        }
-        let route_id = value
-            .as_str()
-            .ok_or_else(|| error(format!("{policy_field} must name a route")))?;
-        let route = object(field(routes, route_id)?, route_id)?;
-        let target = object(field(targets, string(route, "modelTargetId")?)?, route_id)?;
-        let model = string(target, "model")?;
-        let cheap = routing::CHEAP_ROUTE_IDENTITIES
-            .iter()
-            .any(|(_, cheap_model)| *cheap_model == model)
-            && string(target, "reasoning")? == routing::CHEAP_REASONING;
-        if !cheap && route_id != substantive {
-            return Err(error(format!(
-                "{policy_field} binds neither an exact cheap identity nor the substantive primary"
-            )));
-        }
+    if !cheap && route_id != substantive {
+        return Err(error(
+            "cheapPrimaryRoute binds neither an exact cheap identity nor the substantive primary",
+        ));
     }
     Ok(())
 }

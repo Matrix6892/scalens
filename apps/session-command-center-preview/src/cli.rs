@@ -1020,7 +1020,6 @@ fn command_deepseek_worker(args: &[String]) -> Result<i32> {
     let mut local_unsafe = false;
     let mut selected_skills = Vec::new();
     let mut brief_file = None;
-    let mut beta_config = None;
     let mut cache_flags = BTreeMap::new();
     let mut task_parts = Vec::new();
     let mut index = 0;
@@ -1038,7 +1037,7 @@ fn command_deepseek_worker(args: &[String]) -> Result<i32> {
                 index += 2;
             }
             "--workspace" | "--control-dir" | "--project-root" | "--route" | "--skill"
-            | "--brief" | "--beta-config" => {
+            | "--brief" => {
                 ensure!(index + 1 < args.len(), "{} requires one value", args[index]);
                 let value = args[index + 1].clone();
                 match args[index].as_str() {
@@ -1065,10 +1064,6 @@ fn command_deepseek_worker(args: &[String]) -> Result<i32> {
                             "duplicate --brief"
                         )
                     }
-                    "--beta-config" => ensure!(
-                        beta_config.replace(value).is_none(),
-                        "duplicate --beta-config"
-                    ),
                     _ => unreachable!(),
                 }
                 index += 2;
@@ -1128,25 +1123,6 @@ fn command_deepseek_worker(args: &[String]) -> Result<i32> {
     request.selected_skills = selected_skills;
     request.brief_file = brief_file;
     request.task = (!task_parts.is_empty()).then(|| task_parts.join(" "));
-    if let Some(path) = beta_config {
-        #[derive(serde::Deserialize)]
-        #[serde(deny_unknown_fields)]
-        struct BetaConfig {
-            harness_root: PathBuf,
-            expected_harness_commit: String,
-            harness_qualification: worker::deepseek::HarnessRecord,
-            beta_patch: PathBuf,
-            beta_patch_sha256: String,
-            admission: worker::deepseek::AdmissionRequest,
-        }
-        let config: BetaConfig = serde_json::from_value(brief::read_json(Path::new(&path))?)?;
-        request.harness_root = config.harness_root;
-        request.expected_harness_commit = config.expected_harness_commit;
-        request.harness_qualification = Some(config.harness_qualification);
-        request.beta_patch = Some(config.beta_patch);
-        request.beta_patch_sha256 = Some(config.beta_patch_sha256);
-        request.beta_admission = Some(config.admission);
-    }
     if let Some(path) = env::var_os("DEEPSEEK_HARNESS_DIR") {
         request.harness_root = PathBuf::from(path);
     }
