@@ -130,7 +130,11 @@ pub const NATIVE_TMPDIR_BUDGET_BYTES: usize = 44;
 /// is charged against [`NATIVE_TMPDIR_BUDGET_BYTES`].
 const PROVIDER_SCRATCH_PREFIX: &str = ".scl-";
 
-const MAX_PROCESS_OUTPUT_BYTES: usize = 8_000_000;
+/// Retained `stream-json --verbose` output of one Claude Code call. An `xhigh`
+/// implementation turn emits about 6 MB per hour (2026-09-23: 4.4 MB in 42
+/// minutes; 8 MB was reached after 78 minutes and killed a finished-looking
+/// job), so the bound leaves room for the 2-hour job timeout twice over.
+const MAX_PROCESS_OUTPUT_BYTES: usize = 32_000_000;
 const MAX_WORKFLOW_METRIC_SCAN_DEPTH: usize = 8;
 const MAX_WORKFLOW_METRIC_TEXT_BYTES: usize = 200_000;
 const USAGE_ENDPOINT: &str = "https://api.anthropic.com/api/oauth/usage";
@@ -2185,7 +2189,7 @@ fn read_pipe<R: Read + AsRawFd>(
             shared.truncated.store(true, Ordering::SeqCst);
             shared.fail(bridge_error(
                 "claude_output_too_large",
-                "Claude Code exceeded the bridge's 8 MB output limit.",
+                "Claude Code exceeded the bridge's 32 MB output limit.",
                 "Request a smaller deliverable or split the delegation into focused parts.",
             ));
             return;

@@ -48,10 +48,13 @@ const CONTROLLER_TEST: &str = "case_1_controller_child";
 const INIT: &str = r#"{"type":"system","subtype":"init","model":"claude-opus-5-5"}"#;
 const WRONG_INIT: &str = r#"{"type":"system","subtype":"init","model":"claude-sonnet-5"}"#;
 /// The aggregate bound the runner keeps across stdout and stderr, in bytes.
-const OUTPUT_BOUND: u64 = 8_000_000;
+const OUTPUT_BOUND: u64 = 32_000_000;
 /// What each stream of the overflow fixture writes: less than the bound, so
 /// neither stream can reach it alone.
-const OVERFLOW_PER_STREAM: u64 = 80 * 65_536;
+const OVERFLOW_PER_STREAM: u64 = OVERFLOW_CHUNKS as u64 * 65_536;
+/// 64 KiB chunks per stream: 20.97 MB each, 41.9 MB together. The fixture
+/// source is compiled on its own and repeats this literal.
+const OVERFLOW_CHUNKS: usize = 320;
 const OWNER_LOST: &str =
     "Worker exited without a terminal receipt. Execution is not automatically repeated.";
 
@@ -188,14 +191,14 @@ fn main() {
             let writer = std::thread::spawn(|| {
                 let chunk = vec![b'e'; 65_536];
                 let mut err = io::stderr();
-                for _ in 0..80 {
+                for _ in 0..320 {
                     if err.write_all(&chunk).is_err() {
                         break;
                     }
                 }
             });
             let chunk = vec![b'o'; 65_536];
-            for _ in 0..80 {
+            for _ in 0..320 {
                 if out.write_all(&chunk).is_err() {
                     break;
                 }
