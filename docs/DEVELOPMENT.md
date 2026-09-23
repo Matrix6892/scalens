@@ -362,14 +362,23 @@ up the group. This process budget does not replace per-route preflight checks.
 The manifest's primary route is `claude-code-opus-high`, the isolated Opus
 Worker; consequential work uses `claude-code-opus-xhigh`.
 
-The cheap primary route is `codex-luna-max`. Its runner pins Codex CLI
-`0.153.4`, `gpt-5.6-luna`, max reasoning, ChatGPT authentication, a read-only
-sandbox and durable rollout evidence. It cannot write a checkout. The separate
+The cheap primary route is `codex-luna-max`: `gpt-5.6-luna`, max reasoning,
+ChatGPT authentication, a read-only sandbox and durable rollout evidence on the
+Harness `codex-cli-0.156.1`. It cannot write a checkout. The separate
 `codex-luna-isolated-write` route runs the same release under a named managed
 permission profile and is also promoted, but each dispatch still requires a
 matching exact-cell `WriteQualification` over `src`, `target`, `scratch` and
-`tmp`. Cell creation and qualification have library APIs only; there is no
-generic public create command.
+`tmp`, recorded on `0.156.1`. Both routes' evidence was observed on `0.153.4`
+and waits for one accepted live run on `0.156.1`. The Harness `commit` is the
+SHA-256 of the native vendor executable behind `~/.local/bin/codex`, not of the
+npm launcher script, which does not change between releases. The runner takes
+model and reasoning from the route (`--route`), verifies that digest before any
+process starts, then checks `--version` and the rollout release exactly;
+`scalens doctor` reports the same comparison as `codex_luna_pin`, so an
+auto-update shows up before any dispatch. `codex-luna-6-max` (`gpt-6-luna` at
+max) is declared but not selectable until Root's live run. Cell creation and
+qualification have library APIs only; there is no generic public create
+command.
 
 The former cheap secondary route `dsh-flash-beta-native` (exact
 `deepseek-v4.1-flash-expires-on-0910`) expired on 2026-09-10 and is retired;

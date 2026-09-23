@@ -21,7 +21,7 @@
     "codex-cli-permission-profile-write": {
       "cacheFootprint": "codex-session-dependent",
       "compaction": "available",
-      "harnessId": "codex-cli-0.153.4",
+      "harnessId": "codex-cli-0.156.1",
       "nativePreset": "exec-json-permission-profile",
       "status": "proven",
       "toolsMode": "native",
@@ -30,7 +30,7 @@
     "codex-cli-readonly": {
       "cacheFootprint": "codex-session-dependent",
       "compaction": "available",
-      "harnessId": "codex-cli-0.153.4",
+      "harnessId": "codex-cli-0.156.1",
       "nativePreset": "exec-json-readonly",
       "status": "proven",
       "toolsMode": "native",
@@ -203,7 +203,8 @@
       "commit": "sha256:134063e133f0b4244fa3b251acf973d4fe4b4aeeacbdc135211bf480f59f1477",
       "connector": "scalens worker luna",
       "harness": "codex-cli",
-      "release": "0.148.0"
+      "release": "0.148.0",
+      "commitNote": "the commit is the SHA-256 of the npm launcher bin/codex.js, not of the native executable; historical only, the Luna runner refuses to dispatch on it"
     },
     "codex-cli-0.153.4": {
       "capabilities": {
@@ -228,7 +229,33 @@
         "rustToolchain": "1.98.0-aarch64-apple-darwin"
       },
       "harness": "codex-cli",
-      "release": "0.153.4"
+      "release": "0.153.4",
+      "commitNote": "the commit is the SHA-256 of the npm launcher bin/codex.js, which is byte-identical in 0.153.4 and 0.156.1, so it never detected the 2026-09-23 auto-update; superseded by codex-cli-0.156.1"
+    },
+    "codex-cli-0.156.1": {
+      "capabilities": {
+        "chatgptAuth": "declared_unproven",
+        "durableRolloutAttestation": "declared_unproven",
+        "externalSentinelWriteRefused": "declared_unproven",
+        "freshPersistedSession": "declared_unproven",
+        "isolatedCellRustBuild": "declared_unproven",
+        "legacyWorkspaceWriteComposition": "unsupported",
+        "namedPermissionProfileSandbox": "declared_unproven",
+        "primaryCheckoutWrites": "unsupported",
+        "readOnlySandbox": "declared_unproven"
+      },
+      "commit": "sha256:0196e89fe5a7598f816ee54232c3d7c26d75e502ab5cfe2c9240e81d90f7255a",
+      "commitScope": "native vendor executable resolved from the launcher; the runner and scalens doctor hash these bytes before any dispatch",
+      "connector": "scalens worker luna",
+      "environmentEvidence": {
+        "launcher": "/Users/mshkurat/.local/bin/codex -> ../lib/node_modules/@openai/codex/bin/codex.js",
+        "note": "Root hashed the vendor executable read-only and ran one trivial read-only codex exec each on gpt-5.6-luna and gpt-6-luna outside the Scalens runner; an observation, not a route qualification",
+        "observedAt": "2026-09-23",
+        "path": "/Users/mshkurat/.local/lib/node_modules/@openai/codex/node_modules/@openai/codex-darwin-arm64/vendor/aarch64-apple-darwin/bin/codex",
+        "result": "sha256-matches-commit; --version prints codex-cli 0.156.1"
+      },
+      "harness": "codex-cli",
+      "release": "0.156.1"
     },
     "opencode-cli-1.18.23": {
       "capabilities": {
@@ -290,6 +317,14 @@
       "model": "gpt-6-luna",
       "provider": "openai",
       "reasoning": "high",
+      "usageEvidence": "durable-rollout"
+    },
+    "openai-luna-6-max": {
+      "billingClass": "chatgpt-auth-no-usage-credits",
+      "cacheEvidence": "cachedInputTokens",
+      "model": "gpt-6-luna",
+      "provider": "openai",
+      "reasoning": "max",
       "usageEvidence": "durable-rollout"
     },
     "openai-luna-max": {
@@ -521,15 +556,27 @@
       },
       "pendingQualification": {
         "requires": "a live read-only run through the Scalens Luna runner with durable rollout evidence at exactly gpt-6-luna, high and Codex CLI 0.148.0",
-        "runnerGap": "worker::luna::MODEL still pins gpt-5.6-luna"
+        "runnerGap": "the runner now takes model and reasoning from the route, but it is pinned to Codex CLI 0.156.1 and this route's Harness codex-cli-0.148.0 pins only the launcher digest, so the runner refuses it until Root re-pins the route"
       },
       "selectionEnabled": true,
+      "status": "declared_unproven"
+    },
+    "codex-luna-6-max": {
+      "agentModeId": "codex-cli-readonly",
+      "capabilityProfileId": "read-only-worker",
+      "harnessId": "codex-cli-0.156.1",
+      "modelTargetId": "openai-luna-6-max",
+      "pendingQualification": {
+        "requires": "one live read-only run through scalens worker luna --route codex-luna-6-max with durable rollout evidence at exactly gpt-6-luna, max and Codex CLI 0.156.1 (vendor sha256:0196e89fe5a7598f816ee54232c3d7c26d75e502ab5cfe2c9240e81d90f7255a), accepted by Root",
+        "selection": "simple_checked stays on codex-luna-max; Root moves LUNA_ROUTE_ID and CHEAP_ROUTE_IDENTITIES only after that run"
+      },
+      "selectionEnabled": false,
       "status": "declared_unproven"
     },
     "codex-luna-isolated-write": {
       "agentModeId": "codex-cli-permission-profile-write",
       "capabilityProfileId": "isolated-write-worker",
-      "harnessId": "codex-cli-0.153.4",
+      "harnessId": "codex-cli-0.156.1",
       "modelTargetId": "openai-luna-max",
       "selectionEnabled": true,
       "status": "proven",
@@ -550,22 +597,32 @@
             "rolloutSha256": "0481f7c952f33a2d0aa780a733db81c37e4865db3c38f8e16d9f7f241b2271c6"
           }
         ]
+      },
+      "pendingHarnessObservation": {
+        "harnessId": "codex-cli-0.156.1",
+        "requires": "one accepted live run through the Scalens Luna runner on codex-cli-0.156.1 with durable rollout evidence; the qualificationEvidence of this route was observed on 0.153.4",
+        "writeQualification": "a WriteQualification recorded on 0.153.4 is refused; a fresh bounded probe on 0.156.1 must produce the next one"
       }
     },
     "codex-luna-max": {
       "agentModeId": "codex-cli-readonly",
       "capabilityProfileId": "read-only-worker",
-      "harnessId": "codex-cli-0.153.4",
+      "harnessId": "codex-cli-0.156.1",
       "modelTargetId": "openai-luna-max",
       "qualificationEvidence": {
         "observedAt": "2026-09-09",
         "result": "max-reasoning-json-readonly-pass",
         "rolloutSha256": "b1a9ffdd55ee251e6933e6905de8f26442cf1a55a4384b2e510f2adc6e932498",
         "runnerVersion": "orch-native-luna-rust-v1",
-        "threadId": "01a0867f-281d-76e2-8e44-6e3ff6ac2c4e"
+        "threadId": "01a0867f-281d-76e2-8e44-6e3ff6ac2c4e",
+        "harnessRelease": "0.153.4"
       },
       "selectionEnabled": true,
-      "status": "proven"
+      "status": "proven",
+      "pendingHarnessObservation": {
+        "harnessId": "codex-cli-0.156.1",
+        "requires": "one accepted live run through the Scalens Luna runner on codex-cli-0.156.1 with durable rollout evidence; the qualificationEvidence of this route was observed on 0.153.4"
+      }
     },
     "opencode-go-deepseek-flash-review-max": {
       "agentModeId": "opencode-cli-2.0.14-plan-readonly",

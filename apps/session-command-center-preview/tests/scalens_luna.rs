@@ -12,8 +12,8 @@ use std::time::Duration;
 
 use serde_json::Value;
 use session_command_center_preview::worker::luna::{
-    CELL_PROVENANCE_MARKER, CELL_WRITABLE_DIRS, CellProvenance, DispatchRequest,
-    INSTALLED_CODEX_BIN, INSTALLED_CODEX_VERSION, IsolatedWriteRequest,
+    CELL_PROVENANCE_MARKER, CELL_WRITABLE_DIRS, CellProvenance, DEFAULT_WRITE_ROUTE,
+    DispatchRequest, INSTALLED_CODEX_BIN, INSTALLED_CODEX_VERSION, IsolatedWriteRequest, LunaRoute,
     PROBE_EXIT_SENTINEL_WRITABLE, PROTECTED_ROOTS, RUST_TOOLCHAIN_BIN, TargetProject, WritableCell,
     WriteQualification, compile_probe, dispatch_isolated_write, exec_permission_selector,
     plan_isolated_write, probe_command, probe_program, write_probe_source,
@@ -117,11 +117,20 @@ fn dispatch_request(root: &Path, cell: &WritableCell) -> DispatchRequest {
         output_schema: inputs.join("schema.json"),
         parent_packet_digest: "a".repeat(64),
         receipt: cell.scratch().join("receipt.json"),
-        reasoning: "max".to_owned(),
+        route: write_route(),
         timeout: Duration::from_secs(120),
         sessions_root: root.join("sessions"),
         codex_binary: PathBuf::from(INSTALLED_CODEX_BIN),
     }
+}
+
+/// The shipped isolated-write route, resolved exactly as the runner does.
+fn write_route() -> LunaRoute {
+    let manifest: Value = serde_json::from_slice(include_bytes!(
+        "../../../plugins/scalens/assets/capability-profiles.json"
+    ))
+    .expect("shipped manifest");
+    LunaRoute::from_manifest(&manifest, DEFAULT_WRITE_ROUTE).expect("isolated-write route")
 }
 
 /// The shape a real probe receipt produces: this release's documented selector

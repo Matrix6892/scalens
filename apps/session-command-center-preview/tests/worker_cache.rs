@@ -1000,7 +1000,14 @@ fn luna_request(
             output_schema: inputs.join("schema.json"),
             parent_packet_digest: "a".repeat(64),
             receipt: cell.scratch().join("receipt.json"),
-            reasoning: "max".to_owned(),
+            route: luna::LunaRoute::from_manifest(
+                &serde_json::from_slice(include_bytes!(
+                    "../../../plugins/scalens/assets/capability-profiles.json"
+                ))
+                .expect("shipped manifest"),
+                luna::DEFAULT_WRITE_ROUTE,
+            )
+            .expect("isolated-write route"),
             timeout: Duration::from_secs(120),
             sessions_root: root.join("sessions"),
             codex_binary: root.join("no-such-codex"),

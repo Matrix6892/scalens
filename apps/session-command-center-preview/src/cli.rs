@@ -278,10 +278,16 @@ fn command_doctor(args: &[String]) -> Result<i32> {
     let root = doctor_repository_root(flags.remove("--repository-root"), || {
         validation::repository_root_from_manifest().map_err(Into::into)
     })?;
+    let codex_launcher = flags.remove("--codex-bin").map_or_else(
+        || PathBuf::from(worker::luna::INSTALLED_CODEX_BIN),
+        PathBuf::from,
+    );
     reject_unknown(&flags)?;
+    let codex_pin = inspect_luna_codex_pin(&root.join(ROUTE_MANIFEST_PATH), &codex_launcher);
     let request =
         worker::deepseek::DispatchRequest::with_defaults(worker::deepseek::DEFAULT_CELL_ROOT, root);
     let mut checks = worker::deepseek::inspect_host_dependencies(&request);
+    checks.push(codex_pin);
     let path = env::var_os("PATH").unwrap_or_default();
     for tool in ["git", "cargo", "rustfmt", "cargo-clippy", "xmllint", "rg"] {
         let available = env::split_paths(&path).any(|directory| {
@@ -313,6 +319,35 @@ fn command_doctor(args: &[String]) -> Result<i32> {
         }
     }
     Ok(if ready { 0 } else { 2 })
+}
+
+/// Compare the installed Codex with the pinned Luna Harness.  An auto-update
+/// turns this red before any dispatch fails; nothing is executed and no
+/// provider is called.
+fn inspect_luna_codex_pin(
+    manifest: &Path,
+    launcher: &Path,
+) -> worker::deepseek::HostDependencyCheck {
+    let outcome = brief::read_json(manifest)
+        .map_err(|cause| format!("cannot read the route manifest: {cause}"))
+        .and_then(|manifest| worker::luna::inspect_codex_pin(&manifest, launcher));
+    let (ok, detail) = match outcome {
+        Ok(detail) => (true, detail),
+        Err(detail) => (false, detail),
+    };
+    worker::deepseek::HostDependencyCheck {
+        name: "codex_luna_pin",
+        ok,
+        detail,
+        repair: "Codex changed under the Luna routes (usually an npm auto-update). Do not relax the exact check: pin the installed release as a new codex-cli-<release> Harness whose commit is the SHA-256 of the vendor executable, point the Luna routes at it and record one accepted live run; or reinstall the pinned release with npm install -g @openai/codex@<pinned release>.",
+    }
+}
+
+/// The shipped route manifest, relative to the repository root.
+const ROUTE_MANIFEST_PATH: &str = "plugins/scalens/assets/capability-profiles.json";
+
+fn default_route_manifest() -> Result<PathBuf> {
+    Ok(validation::repository_root_from_manifest()?.join(ROUTE_MANIFEST_PATH))
 }
 
 fn doctor_repository_root(
@@ -1448,7 +1483,12 @@ fn command_luna_worker(args: &[String]) -> Result<i32> {
     let parent_packet_digest =
         take_one(&mut flags, "--parent-packet-digest", true)?.expect("required");
     let receipt = take_one(&mut flags, "--receipt", true)?.expect("required");
-    let reasoning = take_one(&mut flags, "--reasoning", true)?.expect("required");
+    let reasoning = take_one(&mut flags, "--reasoning", false)?;
+    let route_id = take_one(&mut flags, "--route", false)?;
+    let manifest = take_one(&mut flags, "--manifest", false)?
+        .map(PathBuf::from)
+        .map(Ok)
+        .unwrap_or_else(default_route_manifest)?;
     let timeout = take_one(&mut flags, "--timeout-s", false)?
         .map(|value| {
             value
@@ -1460,20 +1500,33 @@ fn command_luna_worker(args: &[String]) -> Result<i32> {
     let sessions_root = take_one(&mut flags, "--sessions-root", false)?
         .map(PathBuf::from)
         .unwrap_or_else(default_sessions_root);
+    // The configured launcher is used as given: the runner resolves and pins
+    // the native executable behind it before anything runs.
     let codex_binary = take_one(&mut flags, "--codex-bin", false)?
         .map(PathBuf::from)
-        .map(Ok)
-        .unwrap_or_else(|| {
-            resolve_program(
-                "codex",
-                Some(Path::new("/Users/mshkurat/.hermes/node/bin/codex")),
-            )
-        })?;
+        .unwrap_or_else(|| PathBuf::from(worker::luna::INSTALLED_CODEX_BIN));
     let write_cell = take_one(&mut flags, "--write-cell", false)?;
     let source_root = take_one(&mut flags, "--source-root", false)?;
     let qualification = take_one(&mut flags, "--write-qualification", false)?;
     let permission_profile = take_one(&mut flags, "--permission-profile", false)?;
     reject_unknown_multi(&flags)?;
+    let route_id = route_id.unwrap_or_else(|| {
+        if write_cell.is_some() {
+            worker::luna::DEFAULT_WRITE_ROUTE.to_owned()
+        } else {
+            worker::luna::DEFAULT_READ_ONLY_ROUTE.to_owned()
+        }
+    });
+    let route = worker::luna::LunaRoute::from_manifest(&brief::read_json(&manifest)?, &route_id)?;
+    // The route decides the effort.  A caller may still state it, and a
+    // statement that disagrees with the route is refused rather than obeyed.
+    if let Some(reasoning) = reasoning {
+        ensure!(
+            reasoning == route.reasoning,
+            "--reasoning {reasoning} differs from route {route_id} reasoning {}",
+            route.reasoning
+        );
+    }
     let request = worker::luna::DispatchRequest {
         packet: packet.into(),
         context: context.into(),
@@ -1483,7 +1536,7 @@ fn command_luna_worker(args: &[String]) -> Result<i32> {
         output_schema: output_schema.into(),
         parent_packet_digest,
         receipt: receipt.into(),
-        reasoning,
+        route,
         timeout: Duration::from_secs(timeout),
         sessions_root,
         codex_binary,
@@ -2408,26 +2461,6 @@ fn git_project(raw: &str) -> Result<PathBuf> {
         "bare repositories are unsupported"
     );
     Ok(top)
-}
-
-fn resolve_program(name: &str, preferred: Option<&Path>) -> Result<PathBuf> {
-    if let Some(path) = preferred
-        && path.is_file()
-    {
-        return path
-            .canonicalize()
-            .with_context(|| format!("canonicalize preferred {name}"));
-    }
-    let path = env::var_os("PATH").ok_or_else(|| anyhow!("PATH is unavailable"))?;
-    for directory in env::split_paths(&path) {
-        let candidate = directory.join(name);
-        if candidate.is_file() {
-            return candidate
-                .canonicalize()
-                .with_context(|| format!("canonicalize {name}"));
-        }
-    }
-    bail!("required executable is unavailable: {name}")
 }
 
 fn default_sessions_root() -> PathBuf {

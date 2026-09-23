@@ -184,9 +184,9 @@ A proven route needs durable evidence for:
 
 A provider, model or reasoning change is a new route that needs its own
 qualification. A harness release change of the same harness needs a new pinned
-harness entry (release plus SHA-256 of the installed binary, which the sealed
-pin checks) and one accepted observed run on it, recorded in the route's
-`qualificationEvidence`. The Opus route IDs were kept when their targets moved
+harness entry (release plus SHA-256 of the installed native executable, never
+of a launcher script, which the sealed pin checks) and one accepted observed
+run on it, recorded in the route's `qualificationEvidence`. The Opus route IDs were kept when their targets moved
 to `claude-opus-5-5` on 2026-09-22; their evidence now cites accepted Opus 5.5
 jobs on Claude Code 2.1.280, and the 2026-09-09 observation on `claude-opus-5`
 is superseded history. The normal repository gate validates saved
@@ -220,16 +220,73 @@ frozen behavioral definitions that `xmllint` checks for well-formedness only.
 Passing XML validation says nothing about any model, and Root records real model
 checks apart from them.
 
+## Luna Codex pin
+
+Both production Luna routes, `codex-luna-max` (read-only) and
+`codex-luna-isolated-write` (named managed permission profile), run on the
+Harness `codex-cli-0.156.1`. Its `commit` is the SHA-256 of the native vendor
+executable
+`@openai/codex/node_modules/@openai/codex-darwin-arm64/vendor/aarch64-apple-darwin/bin/codex`
+behind the launcher `~/.local/bin/codex`, not of the launcher. The runner
+constants `CODEX_VERSION` and `INSTALLED_CODEX_VERSION` are `0.156.1` as well.
+The routes' `qualificationEvidence` was observed on `0.153.4`; each route
+carries a `pendingHarnessObservation` until one accepted live run on `0.156.1`
+is recorded, and a `WriteQualification` recorded on `0.153.4` is refused, so
+the next write needs a fresh bounded probe.
+
+The lesson of the 2026-09-23 auto-update: the `0.153.4` and `0.148.0` pins
+hash the npm launcher `bin/codex.js`, a thin script that is byte-identical
+across releases. When npm replaced `0.153.4` with `0.156.1`, that digest did
+not change, `scalens doctor` stayed green and every Luna dispatch failed closed
+on the exact `--version` check. Both old entries stay readable history with a
+`commitNote`; neither is a pin of the executable.
+
+Before any process starts, the runner resolves the native executable from the
+configured launcher without running it: it follows the launcher's symbolic
+links to `bin/codex.js` and takes the platform package nested in that
+package's own `node_modules`, or treats a launcher that is itself a native
+executable as the executable. A script is never accepted as the pinned bytes.
+A hoisted or missing platform package is unresolved rather than guessed.
+Then it hashes those bytes and compares them with the selected route's Harness
+`commit`. A digest that differs fails with
+`LunaError::ExecutableDigestMismatch` and an unresolved executable with
+`LunaError::ExecutableUnresolved`; both name the expected digest and what was
+found, and neither spawns a process. The `--version` and ChatGPT login checks
+still follow, and the rollout must record the same release.
+
+`scalens doctor` runs the check `codex_luna_pin`: it compares the installed
+package version and vendor digest with the Harness that the proven, selectable
+Luna routes pin, executes nothing and calls no provider. After an auto-update
+it turns red and prints the repair line. The repair is never a looser check
+such as "at least" a release: pin the installed release and digest as a new
+Harness, point the routes at it and record one accepted live run, or reinstall
+the pinned release.
+
+The runner takes the model and reasoning from the selected route's model
+target (`scalens worker luna --route ID`; the default is `codex-luna-max`, or
+`codex-luna-isolated-write` with `--write-cell`). A `--reasoning` that differs
+from the route is refused. The runner also refuses a route whose agent preset
+does not match the containment mode or whose Harness release is not the
+runner's pinned release, so `codex-luna-6-review-high` on `0.148.0` stays
+unrunnable until Root re-pins it.
+
+`codex-luna-6-max` (`gpt-6-luna` at `max`, the same read-only agent mode as
+`codex-luna-max`, Harness `0.156.1`) is `declared_unproven` with
+`selectionEnabled: false`. It is pending one live read-only run through the
+Scalens runner that Root accepts. `simple_checked` stays on `codex-luna-max`
+until then; `LUNA_ROUTE_ID` and `CHEAP_ROUTE_IDENTITIES` move only after that
+run.
+
 ## Isolated Luna write cell
 
-Both Luna routes now run on Codex CLI `0.153.4` and both are promoted on actual
-production evidence: `codex-luna-max` for read-only work and
-`codex-luna-isolated-write` for the named managed permission profile. The
-manifest records the observed rollout digests, including two isolated Rust
-deliveries that passed independent Root oracles on 2026-09-09. Promotion of the
-route is not a standing write permission: every write dispatch still requires a
-matching exact-cell `WriteQualification`, and the older `0.148.0` pin is
-historical evidence rather than a current route.
+Both Luna routes are promoted on actual production evidence: `codex-luna-max`
+for read-only work and `codex-luna-isolated-write` for the named managed
+permission profile. The manifest records the observed rollout digests,
+including two isolated Rust deliveries that passed independent Root oracles on
+2026-09-09 on Codex CLI `0.153.4`. Promotion of the route is not a standing
+write permission: every write dispatch still requires a matching exact-cell
+`WriteQualification` recorded on the route's Harness release, and the older
+`0.148.0` pin is historical evidence rather than a current route.
 
 `worker::luna::WritableCell` declares exactly four writable surfaces inside one
 cell: `src`, `target`, `scratch` and `tmp`. Everything else is refused before a

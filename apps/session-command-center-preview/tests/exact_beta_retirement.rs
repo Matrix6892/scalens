@@ -316,7 +316,7 @@ fn the_validator_refuses_an_active_route_on_the_expired_identity() {
         "reasoning": "max",
     });
     restored["routes"][routing::EXACT_BETA_ROUTE_ID] = json!({
-        "harnessId": "codex-cli-0.153.4",
+        "harnessId": "codex-cli-0.156.1",
         "agentModeId": "codex-cli-readonly",
         "modelTargetId": "deepseek-beta-flash-max",
         "capabilityProfileId": "read-only-worker",
