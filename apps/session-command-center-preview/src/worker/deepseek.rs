@@ -441,10 +441,12 @@ impl SelectedCheapRoute {
         }
     }
 
-    pub const fn model(self) -> &'static str {
+    /// The retired beta keeps its historical exact ID; Luna is the registry
+    /// latest of its family.
+    pub fn model(self) -> &'static str {
         match self {
             Self::ExactBeta => EXACT_BETA_MODEL,
-            Self::Luna => routing::LUNA_MODEL,
+            Self::Luna => crate::models::latest(routing::LUNA_FAMILY),
         }
     }
 }

@@ -22,8 +22,8 @@ use crate::p00::{
     GitReceipt, ReviewRequest, emit_closure, validate_before_git,
 };
 use crate::{
-    activation, attribution, brief, credentials, critic, learning, opus, profiles, routing,
-    validation, worker,
+    activation, attribution, brief, credentials, critic, learning, models, opus, profiles, routing,
+    trusted_git, validation, worker,
 };
 
 /// The one command name.
@@ -233,6 +233,7 @@ fn run() -> Result<i32> {
         Some("worker") => return command_worker(&args[1..]),
         Some("credential") => return command_credential(&args[1..]),
         Some("profiles") => return command_profiles(&args[1..]),
+        Some("models") => return command_models(&args[1..]),
         Some("validate") => return command_validate(&args[1..]),
         Some("receipt") => return command_receipt(&args[1..]),
         Some("route") => return command_route(&args[1..]),
@@ -262,7 +263,7 @@ fn usage_line(tail: &str) -> String {
 
 fn usage() -> String {
     format!(
-        "usage: {PROGRAM} <learning|brief|checkpoint|source|worker|credential|profiles|validate|receipt|critic|route|activate|doctor|opus|storage|p00> <command> [options]"
+        "usage: {PROGRAM} <learning|brief|checkpoint|source|worker|credential|profiles|models|validate|receipt|critic|route|activate|doctor|opus|storage|p00> <command> [options]"
     )
 }
 
@@ -282,8 +283,13 @@ fn command_doctor(args: &[String]) -> Result<i32> {
         || PathBuf::from(worker::luna::INSTALLED_CODEX_BIN),
         PathBuf::from,
     );
+    let bridge_state = flags.remove("--bridge-state").map_or_else(
+        || opus::profile::ProfileStore::default_local().state_dir,
+        PathBuf::from,
+    );
     reject_unknown(&flags)?;
     let codex_pin = inspect_luna_codex_pin(&root.join(ROUTE_MANIFEST_PATH), &codex_launcher);
+    let models_line = doctor_models_line(&root.join(ROUTE_MANIFEST_PATH), &bridge_state);
     let request =
         worker::deepseek::DispatchRequest::with_defaults(worker::deepseek::DEFAULT_CELL_ROOT, root);
     let mut checks = worker::deepseek::inspect_host_dependencies(&request);
@@ -304,7 +310,9 @@ fn command_doctor(args: &[String]) -> Result<i32> {
     }
     let ready = checks.iter().all(|check| check.ok);
     if json_count == 1 {
-        print_json(&serde_json::json!({"schema_version": 1, "ready": ready, "checks": checks}))?;
+        print_json(
+            &serde_json::json!({"schema_version": 1, "ready": ready, "checks": checks, "models": models_line}),
+        )?;
     } else if ready {
         println!(
             "Scalens prerequisites ready ({} checks; no provider calls)",
@@ -317,6 +325,13 @@ fn command_doctor(args: &[String]) -> Result<i32> {
                 check.name, check.detail, check.repair
             );
         }
+    }
+    if json_count == 0 {
+        println!(
+            "models: {}: {}",
+            models_line["status"].as_str().unwrap_or_default(),
+            models_line["detail"].as_str().unwrap_or_default()
+        );
     }
     Ok(if ready { 0 } else { 2 })
 }
@@ -1193,6 +1208,308 @@ fn command_profiles(args: &[String]) -> Result<i32> {
     profiles::validate(Path::new(&manifest))?;
     println!("{PROGRAM}: profiles valid");
     Ok(0)
+}
+
+/// `scalens models status|sync`: the model registry against the free host
+/// catalogs and the models the bridge observed.  Neither calls a provider or
+/// spends a token; only `sync --apply` writes, and only the manifest.
+fn command_models(args: &[String]) -> Result<i32> {
+    let usage = || {
+        usage_line(
+            "models <status [--json] | sync --manifest FILE [--apply]> [--manifest FILE] [--bridge-state DIR] [--codex-bin FILE] [--opencode-bin FILE]",
+        )
+    };
+    let action = args.first().map(String::as_str);
+    ensure!(matches!(action, Some("status" | "sync")), usage());
+    let switch = |name: &str| args[1..].iter().filter(|arg| arg.as_str() == name).count();
+    ensure!(switch("--json") <= 1 && switch("--apply") <= 1, usage());
+    let json_output = switch("--json") == 1;
+    let apply = switch("--apply") == 1;
+    ensure!(action == Some("sync") || !apply, usage());
+    let rest = args[1..]
+        .iter()
+        .filter(|arg| !matches!(arg.as_str(), "--json" | "--apply"))
+        .cloned()
+        .collect::<Vec<_>>();
+    let mut flags = parse_multi_flags(&rest)?;
+    let manifest_path = match take_one(&mut flags, "--manifest", action == Some("sync"))? {
+        Some(path) => PathBuf::from(path),
+        None => default_route_manifest()?,
+    };
+    let state = take_one(&mut flags, "--bridge-state", false)?.map_or_else(
+        || opus::profile::ProfileStore::default_local().state_dir,
+        PathBuf::from,
+    );
+    let codex_bin = take_one(&mut flags, "--codex-bin", false)?.map_or_else(
+        || PathBuf::from(worker::luna::INSTALLED_CODEX_BIN),
+        PathBuf::from,
+    );
+    let opencode_bin = take_one(&mut flags, "--opencode-bin", false)?
+        .map(PathBuf::from)
+        .or_else(|| executable_on_path("opencode"));
+    reject_unknown_multi(&flags)?;
+
+    let manifest = brief::read_json(&manifest_path)?;
+    let registry = models::Registry::from_manifest(&manifest)?;
+    let observed = alias_observations(&registry, &state)?;
+    let codex = worker::luna::pinned_codex_catalog(&manifest, &codex_bin);
+    let opencode = match &opencode_bin {
+        Some(binary) => worker::opencode::pinned_catalog(&manifest, binary),
+        None => Err("opencode is not on PATH; pass --opencode-bin".to_owned()),
+    };
+    let catalogs = models::HostCatalogs {
+        codex: codex.as_ref().map_err(Clone::clone),
+        opencode: opencode.as_deref().map_err(Clone::clone),
+    };
+    if action == Some("status") {
+        let report = registry.status_report(&catalogs, &observed);
+        if json_output {
+            print_json(&report)?;
+        } else {
+            print!("{}", models_status_text(&report));
+        }
+        return Ok(0);
+    }
+    let patch = registry.sync_patch(&registry.sync_targets(&catalogs, &observed));
+    if apply && !patch.is_empty() {
+        apply_model_sync(&manifest_path, &manifest, &patch)?;
+    }
+    print_json(&serde_json::json!({
+        "schema_version": 1,
+        "command": "models.sync",
+        "manifest": manifest_path,
+        "applied": apply && !patch.is_empty(),
+        "patch": patch,
+    }))?;
+    Ok(0)
+}
+
+fn executable_on_path(name: &str) -> Option<PathBuf> {
+    env::split_paths(&env::var_os("PATH")?)
+        .map(|directory| directory.join(name))
+        .find(|path| {
+            fs::metadata(path)
+                .is_ok_and(|meta| meta.is_file() && meta.permissions().mode() & 0o111 != 0)
+        })
+}
+
+/// The newest exact ID Claude Code resolved from each family alias, from the
+/// bridge job records.  Exact, revision and prepared turns ran on an ID fixed
+/// beforehand, so they say nothing about what the alias means today.
+fn alias_observations(
+    registry: &models::Registry,
+    state: &Path,
+) -> Result<BTreeMap<String, models::Observation>> {
+    let mut observed = BTreeMap::new();
+    for job in opus::jobs::observed_models(state)
+        .map_err(|error| anyhow!("{}: {}", error.code, error.message))?
+        .into_iter()
+        .filter(|job| job.alias_resolved)
+    {
+        for model in &job.models {
+            let Some(family) = registry.family_of(model) else {
+                continue;
+            };
+            if matches!(
+                registry.family(family).map(models::Family::resolver),
+                Some(models::Resolver::ClaudeAlias { .. })
+            ) {
+                observed.insert(
+                    family.to_owned(),
+                    models::Observation {
+                        model: model.clone(),
+                        at: job.at.clone(),
+                        source: format!("bridge job {}", job.job_id),
+                    },
+                );
+            }
+        }
+    }
+    Ok(observed)
+}
+
+fn models_status_text(report: &serde_json::Value) -> String {
+    let mut text = format!(
+        "{PROGRAM} models status: {} (no provider calls)\n",
+        report["status"].as_str().unwrap_or("unknown")
+    );
+    for family in report["families"].as_array().into_iter().flatten() {
+        let host = &family["host"];
+        let host = match host["latest"].as_str() {
+            Some(latest) => latest.to_owned(),
+            None => format!(
+                "{} ({})",
+                host["status"].as_str().unwrap_or_default(),
+                host["detail"].as_str().unwrap_or_default()
+            ),
+        };
+        let observed = match family["observed"]["model"].as_str() {
+            Some(model) => format!(
+                "{model} at {}",
+                family["observed"]["at"].as_str().unwrap_or_default()
+            ),
+            None => "none".to_owned(),
+        };
+        text.push_str(&format!(
+            "  {}: registry {}; host {host}; observed {observed}; {}\n",
+            family["family"].as_str().unwrap_or_default(),
+            family["registry_latest"].as_str().unwrap_or_default(),
+            family["status"].as_str().unwrap_or_default(),
+        ));
+        for drift in family["drift"].as_array().into_iter().flatten() {
+            text.push_str(&format!(
+                "    drift: {} names {}, registry {}\n",
+                drift["source"].as_str().unwrap_or_default(),
+                drift["observed"].as_str().unwrap_or_default(),
+                drift["registry_latest"].as_str().unwrap_or_default(),
+            ));
+        }
+    }
+    if report["status"] == "drift" {
+        text.push_str(&format!(
+            "Nothing to migrate. When convenient, Root reviews the drift and runs {PROGRAM} models sync --manifest FILE --apply.\n"
+        ));
+    }
+    text
+}
+
+/// Write the `latest` changes of `patch` into the manifest file, and nothing
+/// else.
+///
+/// Root-only: the manifest must be a regular file inside a Git checkout, and
+/// never inside a bridge-owned worktree or a Worker cell, so a delegated
+/// Worker cannot move the registry.  Each change replaces exactly one
+/// `"latest": "<previous>"` occurrence; the result must parse to the old
+/// manifest with only those values changed and must pass the validator before
+/// it atomically replaces the file.
+fn apply_model_sync(
+    path: &Path,
+    manifest: &serde_json::Value,
+    patch: &[serde_json::Value],
+) -> Result<()> {
+    let metadata =
+        fs::symlink_metadata(path).with_context(|| format!("cannot inspect {}", path.display()))?;
+    ensure!(
+        metadata.file_type().is_file(),
+        "models sync --apply refuses {}: not a regular file",
+        path.display()
+    );
+    let canonical = path.canonicalize()?;
+    let directory = canonical
+        .parent()
+        .ok_or_else(|| anyhow!("the manifest has no directory"))?;
+    let inside = trusted_git::command(directory)
+        .map_err(|cause| anyhow!(cause))?
+        .args(["rev-parse", "--is-inside-work-tree"])
+        .output()
+        .context("cannot run git")?;
+    ensure!(
+        inside.status.success() && String::from_utf8_lossy(&inside.stdout).trim() == "true",
+        "models sync --apply refuses {}: not inside a Git checkout",
+        path.display()
+    );
+    let bridge_state = opus::profile::ProfileStore::default_local().state_dir;
+    let bridge_state = bridge_state.canonicalize().unwrap_or(bridge_state);
+    ensure!(
+        !canonical.starts_with(&bridge_state)
+            && !canonical
+                .ancestors()
+                .any(|ancestor| ancestor.join(worker::luna::CELL_PROVENANCE_MARKER).exists()),
+        "models sync --apply is Root-only and refuses a manifest inside a bridge worktree or Worker cell"
+    );
+    let mut text = fs::read_to_string(&canonical)?;
+    let mut expected = manifest.clone();
+    for operation in patch {
+        let family = operation["path"]
+            .as_str()
+            .and_then(|pointer| pointer.strip_prefix("/modelFamilies/"))
+            .and_then(|rest| rest.strip_suffix("/latest"))
+            .ok_or_else(|| anyhow!("unsupported sync operation"))?;
+        let (Some(previous), Some(value)) =
+            (operation["previous"].as_str(), operation["value"].as_str())
+        else {
+            bail!("unsupported sync operation");
+        };
+        let needle = format!("\"latest\": \"{previous}\"");
+        ensure!(
+            text.matches(&needle).count() == 1,
+            "models sync --apply needs exactly one {needle} in {}",
+            path.display()
+        );
+        text = text.replacen(&needle, &format!("\"latest\": \"{value}\""), 1);
+        expected["modelFamilies"][family]["latest"] = serde_json::json!(value);
+    }
+    let written: serde_json::Value = serde_json::from_str(&text)?;
+    ensure!(
+        written == expected,
+        "models sync --apply would change more than the latest values"
+    );
+    profiles::validate_document(&written)?;
+    let mut temporary = tempfile::NamedTempFile::new_in(directory)?;
+    temporary.write_all(text.as_bytes())?;
+    temporary.as_file().sync_all()?;
+    fs::set_permissions(temporary.path(), metadata.permissions())?;
+    temporary
+        .persist(&canonical)
+        .map_err(|cause| anyhow!("cannot replace {}: {}", path.display(), cause.error))?;
+    Ok(())
+}
+
+/// The doctor's model line: amber when an observed model differs from the
+/// registry.  It reads only the manifest and the bridge job records, so it
+/// executes nothing and never changes readiness.
+fn doctor_models_line(manifest: &Path, state: &Path) -> serde_json::Value {
+    let report = brief::read_json(manifest)
+        .map_err(anyhow::Error::from)
+        .and_then(|manifest| Ok(models::Registry::from_manifest(&manifest)?))
+        .and_then(|registry| {
+            let observed = alias_observations(&registry, state)?;
+            let unread = || "the doctor never runs host CLIs; see scalens models status".to_owned();
+            Ok(registry.status_report(
+                &models::HostCatalogs {
+                    codex: Err(unread()),
+                    opencode: Err(unread()),
+                },
+                &observed,
+            ))
+        });
+    match report {
+        Ok(report) if report["status"] == "drift" => {
+            let drift = report["families"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .flat_map(|family| family["drift"].as_array().cloned().unwrap_or_default())
+                .collect::<Vec<_>>();
+            let detail = drift
+                .iter()
+                .map(|drift| {
+                    format!(
+                        "{} registry {}, observed {}",
+                        drift["family"].as_str().unwrap_or_default(),
+                        drift["registry_latest"].as_str().unwrap_or_default(),
+                        drift["observed"].as_str().unwrap_or_default()
+                    )
+                })
+                .collect::<Vec<_>>()
+                .join("; ");
+            serde_json::json!({
+                "status": "amber",
+                "detail": format!("{detail}; nothing to migrate, Root reviews {PROGRAM} models status and runs models sync --apply when convenient"),
+                "drift": drift,
+            })
+        }
+        Ok(_) => serde_json::json!({
+            "status": "green",
+            "detail": "every model the bridge observed from a family alias is the registry latest",
+            "drift": [],
+        }),
+        Err(cause) => serde_json::json!({
+            "status": "amber",
+            "detail": format!("model registry status is unreadable: {cause:#}"),
+            "drift": [],
+        }),
+    }
 }
 
 fn command_activate(args: &[String]) -> Result<i32> {

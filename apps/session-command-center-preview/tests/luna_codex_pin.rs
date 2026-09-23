@@ -12,6 +12,7 @@ use std::process::Command;
 use std::time::Duration;
 
 use serde_json::{Value, json};
+use session_command_center_preview::models::{self, latest};
 use session_command_center_preview::profiles;
 use session_command_center_preview::worker::luna::{
     self, CODEX_VERSION, DispatchRequest, IsolatedWriteRequest, LunaError, LunaRoute, WritableCell,
@@ -32,15 +33,17 @@ fn shipped_manifest() -> Value {
 
 /// A fake npm install of Codex `version` under `root`.
 ///
-/// The launcher answers `--version` and `login status`, and for `exec` writes
-/// a durable rollout that echoes the requested model and effort, exactly as
-/// the real CLI records them.  Every invocation is appended to `calls.log`,
-/// so a test can prove that nothing was spawned.
+/// The launcher answers `--version`, `login status` and `debug models` (from
+/// `catalog.json`, which [`default_catalog`] seeds), and for `exec` writes a
+/// durable rollout that echoes the requested model and effort, exactly as the
+/// real CLI records them.  Every invocation is appended to `calls.log`, so a
+/// test can prove that nothing was spawned.
 struct FakeCodex {
     launcher: PathBuf,
     vendor: PathBuf,
     calls: PathBuf,
     sessions: PathBuf,
+    catalog: PathBuf,
 }
 
 impl FakeCodex {
@@ -55,7 +58,9 @@ impl FakeCodex {
             .join("bin/codex");
         let calls = root.join("calls.log");
         let sessions = root.join("sessions");
+        let catalog = root.join("catalog.json");
         fs::create_dir_all(package.join("bin")).expect("package bin");
+        fs::write(&catalog, default_catalog().to_string()).expect("model catalog");
         fs::create_dir_all(vendor.parent().expect("vendor bin")).expect("vendor directory");
         fs::write(
             package.join("package.json"),
@@ -68,6 +73,7 @@ impl FakeCodex {
         let script = LAUNCHER
             .replace("@CALLS@", &calls.display().to_string())
             .replace("@SESSIONS@", &sessions.display().to_string())
+            .replace("@CATALOG@", &catalog.display().to_string())
             .replace("@VERSION@", version);
         let target = package.join("bin/codex.js");
         fs::write(&target, script).expect("launcher");
@@ -82,7 +88,12 @@ impl FakeCodex {
             vendor,
             calls,
             sessions,
+            catalog,
         }
+    }
+
+    fn set_catalog(&self, catalog: &Value) {
+        fs::write(&self.catalog, catalog.to_string()).expect("model catalog");
     }
 
     fn spawned(&self) -> bool {
@@ -99,6 +110,7 @@ echo "$*" >> '@CALLS@'
 case "$1" in
   --version) echo 'codex-cli @VERSION@'; exit 0 ;;
   login) echo 'Logged in using ChatGPT'; exit 0 ;;
+  debug) cat '@CATALOG@'; exit 0 ;;
   exec) ;;
   *) exit 64 ;;
 esac
@@ -129,6 +141,18 @@ printf '%s\n' '{"type":"thread.started","thread_id":"t-fake"}'
 printf '%s\n' '{"type":"item.completed","item":{"type":"agent_message","text":"{\"ok\":true}"}}'
 printf '%s\n' '{"type":"turn.completed","usage":{"input_tokens":1,"output_tokens":2}}'
 "#;
+
+/// The catalog shape `codex debug models` prints: the registry latest Luna is
+/// the top listed slug; an older Luna carries an `upgrade`, and Astra is
+/// another family.
+fn default_catalog() -> Value {
+    json!({"models": [
+        {"slug": latest(models::ASTRA), "visibility": "list", "priority": 0, "upgrade": null},
+        {"slug": latest(models::LUNA), "visibility": "list", "priority": 1, "upgrade": null},
+        {"slug": "gpt-5.6-luna", "visibility": "list", "priority": 4,
+         "upgrade": {"model": latest(models::LUNA)}},
+    ]})
+}
 
 /// Bytes that look like a Mach-O executable, which is all the resolver reads.
 fn native_bytes(tag: &str) -> Vec<u8> {
@@ -184,7 +208,10 @@ fn request(root: &Path, fake: &FakeCodex, route: LunaRoute, receipt: &str) -> Di
 
 #[test]
 fn a_matching_vendor_digest_dispatches_and_the_route_decides_the_model() {
-    for (route_id, model) in [
+    // Both routes bind the Luna family; the catalog of the attested CLI names
+    // the exact model, and the qualified ID stays evidence only.
+    let model = latest(models::LUNA);
+    for (route_id, qualified) in [
         ("codex-luna-max", "gpt-5.6-luna"),
         ("codex-luna-6-max", "gpt-6-luna"),
     ] {
@@ -193,6 +220,8 @@ fn a_matching_vendor_digest_dispatches_and_the_route_decides_the_model() {
         let fake = FakeCodex::install(root.path(), CODEX_VERSION, Some(&bytes));
         let manifest = manifest_pinned_to(&digest(&bytes));
         let route = LunaRoute::from_manifest(&manifest, route_id).expect("route");
+        assert_eq!(route.family.name(), models::LUNA);
+        assert_eq!(route.qualified_model, qualified);
         assert_eq!(route.model, model);
         assert_eq!(route.reasoning, "max");
 
@@ -205,14 +234,98 @@ fn a_matching_vendor_digest_dispatches_and_the_route_decides_the_model() {
         assert_eq!(receipt["dispatch"]["model"], model);
         assert_eq!(receipt["dispatch"]["requested_reasoning_effort"], "max");
         assert_eq!(receipt["dispatch"]["cli_version"], CODEX_VERSION);
+        assert_eq!(
+            receipt["dispatch"]["model_identity"],
+            json!({
+                "family": models::LUNA,
+                "registry_latest": model,
+                "qualified_model": qualified,
+                "model_drift": null,
+            })
+        );
         assert_eq!(receipt["result"], json!({"ok": true}));
-        // The model reached the CLI from the route, not from a constant.
+        // The model reached the CLI from the catalog, not from a constant, and
+        // the catalog was read after the pinned CLI was attested.
         let calls = fake.calls();
         assert!(
             calls.contains(&format!("--model {model} ")),
             "{route_id}: {calls}"
         );
         assert!(calls.contains("model_reasoning_effort=\"max\""), "{calls}");
+        let order = calls.lines().collect::<Vec<_>>();
+        let catalog = order
+            .iter()
+            .position(|line| *line == "debug models --bundled");
+        let exec = order.iter().position(|line| line.starts_with("exec"));
+        assert!(catalog.is_some() && catalog < exec, "{calls}");
+    }
+}
+
+#[test]
+fn a_newer_luna_in_the_catalog_dispatches_with_drift_and_no_code_change() {
+    let root = TempDir::new().expect("root");
+    let bytes = native_bytes("codex 0.156.1");
+    let fake = FakeCodex::install(root.path(), CODEX_VERSION, Some(&bytes));
+    let newer = "gpt-99-luna";
+    fake.set_catalog(&json!([
+        {"slug": "gpt-100-luna", "visibility": "hide", "priority": 0, "upgrade": null},
+        {"slug": newer, "visibility": "list", "priority": 1, "upgrade": null},
+        {"slug": latest(models::LUNA), "visibility": "list", "priority": 2,
+         "upgrade": {"model": newer}},
+    ]));
+    let manifest = manifest_pinned_to(&digest(&bytes));
+    let route = LunaRoute::from_manifest(&manifest, "codex-luna-max").expect("route");
+    let receipt = luna::dispatch(&request(root.path(), &fake, route, "receipt.json"))
+        .unwrap_or_else(|failure| panic!("{failure}; calls: {}", fake.calls()));
+    assert_eq!(receipt["status"], "attested");
+    assert_eq!(receipt["dispatch"]["requested_model"], newer);
+    assert_eq!(receipt["dispatch"]["model"], newer);
+    assert_eq!(
+        receipt["dispatch"]["model_identity"]["model_drift"],
+        json!({
+            "family": models::LUNA,
+            "registry_latest": latest(models::LUNA),
+            "observed": newer,
+        })
+    );
+    assert!(fake.calls().contains(&format!("--model {newer} ")));
+}
+
+#[test]
+fn an_unresolvable_luna_latest_refuses_before_the_worker_spawns() {
+    for catalog in [
+        // No listed Luna at all.
+        json!({"models": [
+            {"slug": latest(models::ASTRA), "visibility": "list", "priority": 0, "upgrade": null},
+        ]}),
+        // Every Luna is superseded or hidden.
+        json!({"models": [
+            {"slug": latest(models::LUNA), "visibility": "list", "priority": 0,
+             "upgrade": {"model": "elsewhere"}},
+            {"slug": "gpt-99-luna", "visibility": "hide", "priority": 1, "upgrade": null},
+        ]}),
+        // Not a catalog.
+        json!("unavailable"),
+    ] {
+        let root = TempDir::new().expect("root");
+        let bytes = native_bytes("codex 0.156.1");
+        let fake = FakeCodex::install(root.path(), CODEX_VERSION, Some(&bytes));
+        fake.set_catalog(&catalog);
+        let manifest = manifest_pinned_to(&digest(&bytes));
+        let route = LunaRoute::from_manifest(&manifest, "codex-luna-max").expect("route");
+        let failure = luna::dispatch(&request(root.path(), &fake, route, "receipt.json"))
+            .expect_err("an unresolvable latest must refuse");
+        assert!(
+            failure.to_string().contains("model_unresolved"),
+            "{catalog}: {failure}"
+        );
+        let calls = fake.calls();
+        assert!(calls.contains("debug models"), "{calls}");
+        assert!(
+            !calls.lines().any(|line| line.starts_with("exec")),
+            "{calls}"
+        );
+        assert!(!root.path().join("receipt.json").exists());
     }
 }
 
@@ -349,7 +462,8 @@ fn a_route_is_only_run_by_its_own_containment_mode_and_release() {
 
     // The historical 0.148.0 reviewer is refused by release before any hash.
     let reviewer = LunaRoute::from_manifest(&manifest, "codex-luna-6-review-high").expect("route");
-    assert_eq!(reviewer.model, "gpt-6-luna");
+    assert_eq!(reviewer.model, latest(models::LUNA));
+    assert_eq!(reviewer.qualified_model, "gpt-6-luna");
     let failure =
         luna::dispatch(&request(root.path(), &fake, reviewer, "b.json")).expect_err("release");
     assert!(failure.to_string().contains("0.148.0"), "{failure}");
@@ -497,4 +611,119 @@ fn doctor_turns_red_after_an_auto_update_without_running_codex() {
             fake.calls()
         );
     }
+}
+
+/// `scalens models status` reads the catalog of the pinned Codex CLI only:
+/// the registry latest listed on top is current, a newer listed Luna is drift
+/// that `models sync` would patch, and a foreign executable is never run.
+#[test]
+fn models_status_reads_only_the_pinned_codex_catalog() {
+    let host = TempDir::new().expect("host");
+    let pinned = native_bytes("codex 0.156.1");
+    let fake = FakeCodex::install(&host.path().join("codex"), CODEX_VERSION, Some(&pinned));
+    let repository = repository_with(&manifest_pinned_to(&digest(&pinned)));
+    let manifest = repository
+        .path()
+        .join("plugins/scalens/assets/capability-profiles.json");
+    let state = host.path().join("bridge-state");
+    let run = |action: &str, launcher: &Path| -> Value {
+        let output = Command::new(SCALENS)
+            .args(["models", action])
+            .args(if action == "status" {
+                &["--json"][..]
+            } else {
+                &[][..]
+            })
+            .arg("--manifest")
+            .arg(&manifest)
+            .arg("--bridge-state")
+            .arg(&state)
+            .arg("--codex-bin")
+            .arg(launcher)
+            .arg("--opencode-bin")
+            .arg(host.path().join("no-opencode"))
+            .output()
+            .expect("scalens models");
+        assert!(
+            output.status.success(),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        serde_json::from_slice(&output.stdout).expect("json")
+    };
+    let family = |report: &Value, name: &str| {
+        report["families"]
+            .as_array()
+            .expect("families")
+            .iter()
+            .find(|family| family["family"] == name)
+            .cloned()
+            .expect(name)
+    };
+
+    let report = run("status", &fake.launcher);
+    let luna = family(&report, models::LUNA);
+    assert_eq!(luna["host"]["status"], "resolved", "{luna}");
+    assert_eq!(luna["host"]["latest"], latest(models::LUNA));
+    assert_eq!(luna["status"], "current");
+    assert_eq!(
+        family(&report, models::ASTRA)["host"]["latest"],
+        latest(models::ASTRA)
+    );
+    assert_eq!(report["status"], "current");
+    assert_eq!(report["provider_calls"], 0);
+    // Only the bundled catalog is read: no refresh, and never a Worker.
+    let calls = fake.calls();
+    assert!(
+        calls.lines().any(|line| line == "debug models --bundled"),
+        "{calls}"
+    );
+    assert!(
+        calls
+            .lines()
+            .all(|line| !line.starts_with("exec") && line != "debug models"),
+        "{calls}"
+    );
+
+    let newer = "gpt-99-luna";
+    fake.set_catalog(&json!([
+        {"slug": newer, "visibility": "list", "priority": 0, "upgrade": null},
+        {"slug": latest(models::LUNA), "visibility": "list", "priority": 1, "upgrade": {"model": newer}},
+    ]));
+    let report = run("status", &fake.launcher);
+    let luna = family(&report, models::LUNA);
+    assert_eq!(luna["status"], "drift");
+    assert_eq!(
+        luna["drift"],
+        json!([{
+            "family": models::LUNA,
+            "registry_latest": latest(models::LUNA),
+            "observed": newer,
+            "source": "host_catalog",
+        }])
+    );
+    assert_eq!(report["status"], "drift");
+    let sync = run("sync", &fake.launcher);
+    assert_eq!(sync["applied"], false);
+    assert_eq!(
+        sync["patch"],
+        json!([{
+            "op": "replace",
+            "path": "/modelFamilies/luna/latest",
+            "value": newer,
+            "previous": latest(models::LUNA),
+        }])
+    );
+
+    // An auto-updated executable is reported, never run.
+    let updated_bytes = native_bytes("codex 0.157.0");
+    let updated = FakeCodex::install(
+        &host.path().join("updated"),
+        "0.157.0",
+        Some(&updated_bytes),
+    );
+    let report = run("status", &updated.launcher);
+    let luna = family(&report, models::LUNA);
+    assert_eq!(luna["host"]["status"], "unavailable", "{luna}");
+    assert!(!updated.spawned(), "{}", updated.calls());
 }

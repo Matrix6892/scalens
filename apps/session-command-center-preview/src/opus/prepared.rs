@@ -22,6 +22,7 @@ use super::profile::{StoredPreparedBinding, StoredSkillBinding};
 use super::self_check::{Correction, SelfCheckSpec};
 use crate::brief;
 use crate::learning::PreparedDelegation;
+use crate::models;
 
 /// Phase names advertised by both MCP schemas.
 pub const PHASES: &[&str] = &["understanding", "execution", "correction"];
@@ -360,6 +361,23 @@ impl PhaseRequest {
                 })
                 .unwrap_or_default(),
         })
+    }
+
+    /// The exact model a prepared turn runs on: always the one it was prepared
+    /// for, so it never follows a newer family latest.  Naming no model, or
+    /// the family of the prepared model, binds that exact ID; naming another
+    /// exact ID is refused as [`Self::assert_model`] refuses it.
+    pub fn bind_model(&self, requested: Option<&str>) -> Result<String, BridgeError> {
+        match requested {
+            Some(value)
+                if !claude::requested_family(value)
+                    .is_some_and(|family| models::registry().accepts(family, &self.model)) =>
+            {
+                self.assert_model(value)?;
+            }
+            _ => {}
+        }
+        Ok(self.model.clone())
     }
 
     /// The exact model the packet was prepared for.

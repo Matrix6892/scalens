@@ -3,6 +3,7 @@ use std::path::{Path, PathBuf};
 
 use serde_json::{Value, json};
 use session_command_center_preview::learning::{LearningCycle, PrepareOutcome, PreparedDelegation};
+use session_command_center_preview::models::{self, latest};
 use tempfile::TempDir;
 
 const NOW: &str = "2026-08-23T12:00:00Z";
@@ -56,7 +57,7 @@ fn request(project: &str, task_family: &str) -> Value {
         "policy_namespace": "fixture-policy-v1",
         "task_family": task_family,
         "provider": "anthropic",
-        "model": "claude-opus-5-5",
+        "model": latest(models::OPUS),
         "harness": "claude-code",
         "profile": "scalens-worker",
         "reasoning": "high",
@@ -1309,6 +1310,7 @@ fn a_prepared_delegation_written_before_coverage_still_validates() {
 /// Opus 5 is fully replaced by Opus 5.5 without new route IDs. Observations
 /// naming Opus 5 stay recordable history, while no new preparation can bind
 /// Opus 5: neither a manifest that still routes it nor a request naming it.
+/// A current preparation binds the latest Opus.
 #[test]
 fn opus_5_history_stays_valid_after_the_route_moves_to_opus_5_5() {
     let temporary = temporary();
@@ -1353,7 +1355,10 @@ fn opus_5_history_stays_valid_after_the_route_moves_to_opus_5_5() {
     let error = prepare_on(&manifest(), &opus_5).expect_err("Opus 5 is no longer routed");
     assert!(error.to_string().contains("frozen route identity"));
     let current = prepare(&cycle, temporary.path()).into_value();
-    assert_eq!(current["route_identity"]["model"], json!("claude-opus-5-5"));
+    assert_eq!(
+        current["route_identity"]["model"],
+        json!(latest(models::OPUS))
+    );
 }
 
 #[test]

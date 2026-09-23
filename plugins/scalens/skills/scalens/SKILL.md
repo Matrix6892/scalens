@@ -37,19 +37,19 @@ they keep their exact bytes. Never rename them:
 
 ## Authority
 
-**Root** is the host-selected GPT-6 Astra (`gpt-6-astra`) at `high`, or Claude
-Opus 5.5 (`claude-opus-5-5`) when the user runs Root in Claude Code (user
-decision 2026-09-22); GPT-5.6 Sol is historical. Exactly one Root owns planning, integration, policy and final
+**Root** is the host-selected latest Astra at `high`, or the latest Opus when
+the user runs Root in Claude Code (user decision 2026-09-22); GPT-5.6 Sol is
+historical. Exactly one Root owns planning, integration, policy and final
 acceptance.
 [Root compatibility](../../../../docs/product/worker-orchestration-intent-amendment-0004-root-model-compatibility.md)
 keeps legacy role names and receipt fields stable: `SOL_ONLY`, `sol-opus-fuse`
 and `sol_*` fields are unchanged for every Root model, and schema-required
-literals such as `activated_by: "sol"` stay unchanged for Astra and Opus 5.5.
+literals such as `activated_by: "sol"` stay unchanged for Astra and Opus.
 Evidence and actor-ID fields still record the actual Root actor.
 
 A delegated actor coordinates only inside its frozen packet and never becomes a
 second final authority; a model claiming a root identity is still a Worker.
-When Root and a Worker are both Opus 5.5, the host assignment, not the model,
+When Root and a Worker are both Opus, the host assignment, not the model,
 decides who is Root.
 Treat every Worker result as an untrusted specialist draft. Root runs the
 private acceptance oracle; a Worker runs only the public checks its Brief
@@ -61,18 +61,28 @@ grant.
 `scalens route select --request FILE` is the executable decision; the pinned
 manifest `../../assets/capability-profiles.json` is the identity source of truth.
 
-| Work class | Executor | Exact identity | Effort |
+| Work class | Executor | Model family (latest by default) | Effort |
 | --- | --- | --- | --- |
-| `orchestration` | Root | `gpt-6-astra` | `high` |
-| `substantive` | Opus Worker | `claude-opus-5-5` | `high` |
-| `financial`, `recovery`, `complex_code` | Opus Worker | `claude-opus-5-5` | `xhigh` |
+| `orchestration` | Root | `astra` | `high` |
+| `substantive` | Opus Worker | `opus` | `high` |
+| `financial`, `recovery`, `complex_code` | Opus Worker | `opus` | `xhigh` |
 | `mechanical` | deterministic Rust or Root | none | none |
-| `simple_checked` | qualified Luna | `gpt-5.6-luna` | `max` |
-| `independent_review` | read-only reviewer: Luna, or Flash on explicit request; never writes | `gpt-6-luna`; `deepseek-v4.1-flash`, `glm-5.3-flash` (opencode-go) | `high`; `max` |
+| `simple_checked` | qualified Luna route | `luna` | `max` |
+| `independent_review` | read-only reviewer: Luna, or Flash on explicit request; never writes | `luna`; `deepseek-flash`, `glm-flash` (opencode-go) | `high`; `max` |
 
+- **Latest by default.** The manifest's `modelFamilies` registry is the one
+  place an exact model ID lives: each family has its `latest`, an anchored ID
+  pattern, a resolver and its retired IDs. The selector reports the family's
+  latest; each runner resolves it at dispatch (the Claude Code alias, `codex
+  debug models`, `opencode models`) and fails closed before spawn when it
+  cannot. A new release needs no code, test or document change. `scalens
+  models status` (read-only, no provider call, no tokens) shows the registry latest, the
+  host-resolved latest, the last observed ID and drift; Root applies a move
+  with `scalens models sync --manifest FILE --apply`. A target's `model` is
+  the ID its route was qualified on and stays evidence.
 - The `orchestration` row is the manifest's `rootModel`; the host may run Root
   as any model listed under Authority.
-- Ordinary substantive implementation is exact Opus 5.5 at `high`. Financial,
+- Ordinary substantive implementation is the latest Opus at `high`. Financial,
   recovery and complex code stay at `xhigh` even when a cheaper route exists;
   quality is never lowered for price.
 - For Opus, `max` requires an explicit user request; it is never automatic:
@@ -86,8 +96,8 @@ manifest `../../assets/capability-profiles.json` is the identity source of truth
   awaited.
 - No DSH route is selectable. `scalens worker deepseek` has no default route
   and no `--code` mode; without `--route` it refuses with `no DSH route is
-  selectable` before any process starts. The reviewer identity
-  `deepseek-v4.1-flash` is a different, current model and stays read-only.
+  selectable` before any process starts. The reviewer family
+  `deepseek-flash` is a different, current family and stays read-only.
 - Luna read-only and Luna isolated-write are both promoted, but every write
   dispatch still needs a matching exact-cell `WriteQualification` and the named
   managed permission profile over `src`, `target`, `scratch` and `tmp`. There is
@@ -117,7 +127,7 @@ on R1 Root runs the checks. When unsure between two levels, take the higher one.
 
 **Ledger experiments.** To learn which cheaper models to trust, Root may give a
 narrow, objectively checkable task to a model or harness outside the manifest
-(for example `gpt-6-luna` through Codex or a Flash model through OpenCode) in a
+(for example the latest Luna through Codex or a Flash model through OpenCode) in a
 disposable clone outside the primary checkout. Root verifies the result with a
 hidden oracle the Worker never saw, integrates it itself and records the row in
 `docs/worker-trust-ledger.md` plus `learning experience-record`. This is an
@@ -307,14 +317,22 @@ matching oracle ([scoped rows](references/known-failures-2026-09-08.md)).
 Use only the local `scalens` MCP tools: `opus_status`,
 `get_opus_profile`, `run_claude_task`, `record_opus_feedback`,
 `start_claude_job`, `get_claude_job` and `finalize_opus_worktree`. Default to
-exact `claude-opus-5-5`; select `claude-fable-5-1` only on an explicit user
-request. `claude-opus-5` is retired: records naming it stay readable history,
-but every new call, route or preparation naming it is refused; prepare such a
-packet again on Opus 5.5. Never invoke `claude` directly, add a
-fallback model, supply an Anthropic API key, enable usage credits, or route
-through Console, Bedrock, Vertex, Foundry or Sonnet, and always report the
-model that actually answered.
-Stop on `model_mismatch`, `auth_not_subscription`, `billing_override_detected`,
+the latest Opus: omit `model` or name the `opus` family, and Claude Code
+resolves its alias at launch. Select Fable (`fable`, or one exact Fable ID)
+only on an explicit user request. A family call accepts any non-retired exact
+ID of that family, records the ID that actually answered and reports one newer
+than the registry as `model_drift` without failing; nothing is migrated, and
+Root reviews `scalens models status` and runs `scalens models sync --apply`
+when convenient. An exact ID stays strict, a revision keeps its original exact
+ID and a prepared delegation runs only on the exact ID bound at prepare time.
+`claude-opus-5` is retired: records naming it stay readable history, but every
+new call, route or preparation naming it is refused before launch
+(`model_not_allowed`); prepare such a packet again on the latest Opus. Never
+invoke `claude` directly, pin a version string in code, add a fallback model,
+supply an Anthropic API key, enable usage credits, or route through Console,
+Bedrock, Vertex, Foundry or Sonnet, and always report the model that actually
+answered.
+Stop on `model_mismatch`, `model_not_allowed`, `auth_not_subscription`, `billing_override_detected`,
 unknown usage, enabled extra usage or a quota reserve error; on
 `subscription_auth_expired` ask the user to run `claude auth login --claudeai`.
 Never repair one of these by weakening a guard.

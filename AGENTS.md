@@ -5,9 +5,8 @@ cheaper Workers and accept the results without lowering quality. This
 repository is its staged development source. The product runtime is one Rust
 release binary, `apps/session-command-center-preview/target/release/scalens`.
 
-**Root** is GPT-6 Astra (`gpt-6-astra`, high effort) in the Codex host, or
-Claude Opus 5.5 (`claude-opus-5-5`) when the user runs Root in Claude Code
-(user decision 2026-09-22,
+**Root** is the latest Astra (high effort) in the Codex host, or the latest
+Opus when the user runs Root in Claude Code (user decision 2026-09-22,
 [IA-0004](docs/product/worker-orchestration-intent-amendment-0004-root-model-compatibility.md)).
 Root is the sole orchestrator, planner, verifier, integrator, policy owner and
 final acceptance authority.
@@ -41,23 +40,35 @@ final acceptance authority.
 ## Routing today
 
 The versioned manifest `plugins/scalens/assets/capability-profiles.json` owns
-exact identities; `scalens route select --request FILE` is the executable
-decision. In short:
+routes and model families; `scalens route select --request FILE` is the
+executable decision. In short:
 
 | Work | Worker |
 | --- | --- |
-| substantive implementation | Opus 5.5 (`claude-opus-5-5`) at `high` |
-| financial, recovery, complex code | Opus 5.5 at `xhigh` |
-| simple, objectively checkable | qualified Luna at `max` |
-| independent review (read-only) | Luna `gpt-6-luna`/high; Flash reviewers only on explicit request |
+| substantive implementation | latest Opus at `high` |
+| financial, recovery, complex code | latest Opus at `xhigh` |
+| simple, objectively checkable | latest Luna on the qualified route at `max` |
+| independent review (read-only) | latest Luna at `high`; Flash reviewers only on explicit request |
 | mechanical | deterministic Rust or Root |
+
+- **Latest by default.** `modelFamilies` in the manifest is the one place a
+  model version lives. Routes, requests, code, tests and current prose name a
+  family (`opus`, `fable`, `astra`, `luna`, `deepseek-flash`, `glm-flash`,
+  `muse`); the runner resolves its latest at dispatch (the Claude Code alias,
+  `codex debug models`, `opencode models`). A new release needs no code, test
+  or document change: the bridge records the observed exact ID and reports
+  `model_drift`, and Root reviews `scalens models status` and runs
+  `scalens models sync --manifest FILE --apply` when convenient. An exact ID
+  request stays strict, and a prepared delegation keeps the exact ID bound at
+  prepare time. Never pin a version string in code.
 
 - Match the ritual to the risk (R0 review, R1 ordinary change, R2
   recovery/money/concurrency); see the table at the top of the SKILL task loop.
 - For Opus, `max` needs an explicit user request. At most two Workers run at
   the same time; no nested fan-out.
 - The exact beta Flash identity expired on 2026-09-10 and is not dispatchable.
-  Ox Alpha, V4 and `claude-opus-5` are retired; their evidence stays readable
+  Ox Alpha, V4 and `claude-opus-5` are retired as registry data
+  (`modelFamilies.*.retired`); their evidence stays readable
   (`retiredRouteEvidence`, `Route::parse_historical`) and
   `routing::retired_model_identity` refuses any new dispatch naming them.
 - OpenCode Zen Muse is allowed only for packets that explicitly declare public
@@ -76,10 +87,15 @@ decision. In short:
   inside its frozen packet but never widens intent, quality contract, gates,
   routes, surfaces, budget or authority. A model claiming a root identity is
   still a Worker.
-- Claude access is the Claude.ai Max subscription only: exact
-  `claude-opus-5-5` by default, `claude-fable-5-1` only on explicit request.
-  No API billing, fallback provider or usage credits.
-- Unknown billing, model, quota, credential or sandbox state fails closed.
+- Claude access is the Claude.ai Max subscription only: the latest Opus by
+  default, Fable only on explicit request. No API billing, fallback provider
+  or usage credits.
+- Unknown billing, quota, credential or sandbox state fails closed. A model
+  outside the requested family, a retired ID or an unresolvable latest fails
+  closed.
+- Model versions live only in the `modelFamilies` registry. Code, tests and
+  current-state prose name a family; dated history and qualification evidence
+  keep their exact IDs.
 - Muse only with explicitly public data; private or implicit classification
   fails closed, because the provider may train on inputs.
 - An Opus Worker never edits the primary checkout. Its writes happen only in a
@@ -124,11 +140,13 @@ decision. In short:
 ## Runtime commands
 
 `scalens` is the command:
-`learning`, `brief`, `route select`, `storage plan|enforce`,
-`storage cells plan|enforce`, `worker luna|opencode|deepseek`, `p00`,
-`opus mcp`. `scalens learning prepare` calls the selector before every Brief;
-invalid output, missing skills and validator rejection stay durable rejected
-attempts. Rust owns the product contracts and launches `git`, Claude Code,
+`learning`, `brief`, `route select`, `models status|sync`,
+`storage plan|enforce`, `storage cells plan|enforce`,
+`worker luna|opencode|deepseek`, `p00`, `opus mcp`. `scalens models status`
+is read-only, makes no provider call and spends no tokens; `scalens doctor`
+prints one `models` line that turns amber on drift. `scalens learning prepare`
+calls the selector before every Brief; invalid output, missing skills and
+validator rejection stay durable rejected attempts. Rust owns the product contracts and launches `git`, Claude Code,
 Codex CLI, OpenCode CLI and the DSH Node CLI only as bounded adapters. Shell
 remains only for the build and aggregate check scripts.
 

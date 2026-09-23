@@ -10,6 +10,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
 use serde_json::{Value, json};
+use session_command_center_preview::models::{self, latest};
 use session_command_center_preview::worker::deepseek::{
     AdmissionRequest, DIRECT_ENDPOINT, NoSelectableRoute, Route, SelectedCheapRoute,
     admit_exact_beta, cheap_route_offer, current_beta_harness, user_authorized_v4_parity,
@@ -85,7 +86,7 @@ fn the_expired_exact_beta_is_refused_by_exact_match_only() {
     // The read-only reviewer identity is a different, current model, and the
     // successor Opus stays dispatchable.
     for current in [
-        routing::REVIEW_DEEPSEEK_MODEL,
+        latest(routing::REVIEW_DEEPSEEK_FAMILY),
         "deepseek-v4.1-flash",
         "claude-opus-5-5",
     ] {
@@ -110,10 +111,10 @@ fn the_expired_exact_beta_is_refused_by_exact_match_only() {
 fn luna_is_the_only_cheap_identity() {
     assert_eq!(
         routing::CHEAP_ROUTE_IDENTITIES,
-        [(routing::LUNA_ROUTE_ID, routing::LUNA_MODEL)]
+        [(routing::LUNA_ROUTE_ID, routing::LUNA_FAMILY)]
     );
     assert_eq!(routing::LUNA_ROUTE_ID, "codex-luna-max");
-    assert_eq!(routing::LUNA_MODEL, "gpt-5.6-luna");
+    assert_eq!(routing::LUNA_FAMILY, models::LUNA);
 }
 
 #[test]
@@ -121,7 +122,10 @@ fn simple_checked_without_an_offer_selects_qualified_luna() {
     let selection = select(None);
     assert_eq!(selection.executor, routing::Executor::Luna);
     assert_eq!(selection.route_id.as_deref(), Some(routing::LUNA_ROUTE_ID));
-    assert_eq!(selection.model.as_deref(), Some(routing::LUNA_MODEL));
+    assert_eq!(
+        selection.model.as_deref(),
+        Some(latest(routing::LUNA_FAMILY))
+    );
     assert_eq!(
         selection.reasoning.as_deref(),
         Some(routing::CHEAP_REASONING)
@@ -145,7 +149,10 @@ fn simple_checked_records_a_dsh_offer_as_rejected_and_selects_luna() {
         let selection = select(Some(offer));
         assert_eq!(selection.executor, routing::Executor::Luna);
         assert_eq!(selection.route_id.as_deref(), Some(routing::LUNA_ROUTE_ID));
-        assert_eq!(selection.model.as_deref(), Some(routing::LUNA_MODEL));
+        assert_eq!(
+            selection.model.as_deref(),
+            Some(latest(routing::LUNA_FAMILY))
+        );
         assert_eq!(selection.reason, "qualified_luna_is_the_cheap_default");
         assert_eq!(selection.rejected.len(), 1);
         let rejected = &selection.rejected[0];
@@ -209,7 +216,7 @@ fn route_select_keeps_its_output_shape_and_rejects_a_dsh_pricing_offer() {
         );
         assert_eq!(selection["executor"], "luna", "{label}");
         assert_eq!(selection["route_id"], routing::LUNA_ROUTE_ID, "{label}");
-        assert_eq!(selection["model"], routing::LUNA_MODEL, "{label}");
+        assert_eq!(selection["model"], latest(routing::LUNA_FAMILY), "{label}");
         assert_eq!(selection["reasoning"], routing::CHEAP_REASONING, "{label}");
         if label == "none" {
             assert_eq!(selection["rejected"], json!([]));
@@ -227,7 +234,7 @@ fn route_select_keeps_its_output_shape_and_rejects_a_dsh_pricing_offer() {
         );
         let pricing = &value["pricing_admission"];
         assert_eq!(pricing["selected_route_id"], routing::LUNA_ROUTE_ID);
-        assert_eq!(pricing["selected_model"], routing::LUNA_MODEL);
+        assert_eq!(pricing["selected_model"], latest(routing::LUNA_FAMILY));
         assert_eq!(pricing["reason"], REJECTED_REASON);
     }
 }
@@ -288,7 +295,7 @@ fn the_shipped_manifest_archives_the_beta_and_validates() {
     assert_eq!(
         routing::reviewer_identity(routing::REVIEW_DEEPSEEK_ROUTE_ID),
         Some((
-            routing::REVIEW_DEEPSEEK_MODEL,
+            routing::REVIEW_DEEPSEEK_FAMILY,
             routing::REVIEW_FLASH_REASONING
         ))
     );

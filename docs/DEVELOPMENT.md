@@ -30,16 +30,15 @@ plugin and script trees, pruning build/dependency directories. It rejects
 Python/JS/TS source, including JSX; it does not inspect or rewrite third-party
 OpenCode/DSH installations. A future frontend exception must be explicit.
 
-**Root** is the host-selected Astra (`gpt-6-astra`) at `high`, or Claude Opus
-5.5 (`claude-opus-5-5`) when the user runs Root in Claude Code (user decision
-2026-09-22).
+**Root** is the host-selected latest Astra at `high`, or the latest Opus when
+the user runs Root in Claude Code (user decision 2026-09-22).
 See [IA-0004](product/worker-orchestration-intent-amendment-0004-root-model-compatibility.md)
 for role authority and unchanged legacy wire/storage names.
 
 ## Scope
 
 The repository and product name is **Scalens**; this guide covers the
-implemented Rust runtime and the Scalens subscription bridge. Bounded exact-Opus calls and
+implemented Rust runtime and the Scalens subscription bridge. Bounded Opus calls and
 local durable jobs work today; they establish no broader H00 or H1 transport
 authority. Scalens' canonical orchestration skill lives at
 `plugins/scalens/`.
@@ -57,10 +56,9 @@ N-level delegation without reducing H1. Bounded P00 authority was exercised on
 on 2026-08-23; H1 still requires separate Product Owner permission. Do not
 turn planned Worker behavior into current bridge behavior by implication.
 
-The Scalens subscription bridge lets Root obtain one bounded pass from exact
-Claude Opus 5.5 (`claude-opus-5-5`; `claude-fable-5-1` only when explicitly
-selected, retired `claude-opus-5` refused), through the
-user's Claude.ai Max subscription. Root retains planning,
+The Scalens subscription bridge lets Root obtain one bounded pass from the
+latest Claude Opus (Fable only when explicitly selected; retired IDs such as
+`claude-opus-5` refused), through the user's Claude.ai Max subscription. Root retains planning,
 validation, FUSE reduction, integration and final authority.
 
 ## Source and activation
@@ -235,7 +233,7 @@ worktree therefore fails before its helper can execute.
 2. Root freezes an independent validation method: deterministic gate, source
    verification or Root-owned rubric.
 3. The bridge proves Claude.ai Max subscription routing, disabled extra usage,
-   quota reserve and exact model identity before spend.
+   quota reserve and an allowed model family or exact ID before spend.
 4. The bridge maps only allowlisted workflows, effort, web, fan-out and
    filesystem boundaries. Unknown or silently degraded authority fails closed.
 5. Root validates the result. `FUSE` is Root's reducer over substantive
@@ -250,10 +248,13 @@ domain-specific adaptive notes.
 
 ## Invariants that code must enforce
 
-- Claude access is Claude.ai Max subscription only, exact `claude-opus-5-5` by
-  default; `claude-fable-5-1` is accepted only when explicitly selected and
-  retired `claude-opus-5` is refused, with no Anthropic API billing, usage
+- Claude access is Claude.ai Max subscription only, the latest Opus by
+  default; Fable is accepted only when explicitly selected and retired IDs
+  such as `claude-opus-5` are refused, with no Anthropic API billing, usage
   credits or provider fallback.
+- A model outside the requested family, a retired ID or an unresolvable
+  latest fails closed. Model versions live only in the manifest's
+  `modelFamilies`; see [model families](#model-families-latest-by-default).
 - Missing or malformed billing, model, quota, credential, sandbox or capability
   evidence blocks the exact call.
 - Opus never writes to the primary workspace. Any write-capable pass uses a
@@ -336,8 +337,10 @@ add an Anthropic API key to make a smoke test pass. A successful live receipt
 must prove:
 
 - `billing_mode: claude.ai_subscription`;
-- exact model identity is `claude-opus-5-5` (or explicitly requested
-  `claude-fable-5-1`); retired `claude-opus-5` never appears;
+- every observed model is a non-retired ID of the requested family (the
+  latest Opus by default, Fable only when requested) or equals the requested
+  exact ID; a newer one than the registry is reported as `model_drift`, and
+  retired `claude-opus-5` never appears;
 - extra usage and fallback are disabled;
 - requested and effective web, fan-out, filesystem and workflow boundaries
   match.
@@ -362,7 +365,8 @@ up the group. This process budget does not replace per-route preflight checks.
 The manifest's primary route is `claude-code-opus-high`, the isolated Opus
 Worker; consequential work uses `claude-code-opus-xhigh`.
 
-The cheap primary route is `codex-luna-max`: `gpt-5.6-luna`, max reasoning,
+The cheap primary route is `codex-luna-max`: the `luna` family (qualified on
+`gpt-5.6-luna`; the latest Luna runs), max reasoning,
 ChatGPT authentication, a read-only sandbox and durable rollout evidence on the
 Harness `codex-cli-0.156.1`. It cannot write a checkout. The separate
 `codex-luna-isolated-write` route runs the same release under a named managed
@@ -372,11 +376,14 @@ matching exact-cell `WriteQualification` over `src`, `target`, `scratch` and
 and waits for one accepted live run on `0.156.1`. The Harness `commit` is the
 SHA-256 of the native vendor executable behind `~/.local/bin/codex`, not of the
 npm launcher script, which does not change between releases. The runner takes
-model and reasoning from the route (`--route`), verifies that digest before any
-process starts, then checks `--version` and the rollout release exactly;
+the model family and reasoning from the route (`--route`), verifies that digest
+before any process starts, checks `--version`, resolves the exact model from
+the attested CLI's bundled catalog (`codex debug models --bundled`), and checks the rollout release
+exactly;
 `scalens doctor` reports the same comparison as `codex_luna_pin`, so an
-auto-update shows up before any dispatch. `codex-luna-6-max` (`gpt-6-luna` at
-max) is declared but not selectable until Root's live run. Cell creation and
+auto-update shows up before any dispatch. `codex-luna-6-max` (target qualified
+on `gpt-6-luna`, the same `luna` family, at max) is declared but not selectable
+until Root's live run. Cell creation and
 qualification have library APIs only; there is no generic public create
 command.
 
@@ -398,10 +405,35 @@ and a passing per-dispatch preflight. Workers may not receive this repository
 as their writable cell.
 
 Independent review (`route select` class `independent_review`) selects a
-read-only reviewer: Codex `gpt-6-luna`/high by default, or on explicit request
-the exact opencode-go `deepseek-v4.1-flash` or `glm-5.3-flash` at max. These
+read-only reviewer: the latest Codex Luna at high by default, or on explicit
+request the latest opencode-go `deepseek-flash` or `glm-flash` at max. These
 routes are `declared_unproven` with ledger observation evidence, are bound to
 the `read-only-worker` profile and refuse any `writable_paths`.
+
+### Model families: latest by default
+
+The manifest's `modelFamilies` registry is the one place a model version
+lives (`src/models.rs` embeds and reads it; the fields and resolvers are in
+[route policy](../plugins/scalens/skills/scalens/references/route-policy.md)).
+Routes, requests, code and current prose name a family; a model target's
+`model` is the ID its route was qualified on. The Claude bridge launches the
+family alias, the Luna runner reads the attested bundled `codex debug models`, and the
+OpenCode runner checks `opencode models`; each fails closed before spawn when
+the family cannot be resolved.
+
+A model release therefore needs no migration. The bridge accepts and records
+the newer same-family ID and reports `model_drift`. Root reads
+`scalens models status` (read-only, no provider call, no tokens; it reads
+Codex's bundled catalog; `scalens doctor` shows one
+amber `models` line on drift) and, when convenient, runs
+`scalens models sync --manifest FILE` to print the patch and `--apply` to
+write it. `--apply` is Root-only: it edits only `latest` values of a regular
+file inside a Git checkout, never one inside the bridge state or a Worker cell.
+
+Tests that mean "the current default" read `models::latest(...)`; tests about
+history keep their literal IDs. `tests/model_registry.rs` moves every
+family's `latest` and shows that nothing else needs an edit. Never pin a
+version string in code; the registry is the one place.
 
 ### Environment variables
 
@@ -437,8 +469,9 @@ under `retiredRouteEvidence` with its `retiredOn`, `retiredReason`, model and
 digests. The profile validator refuses a retired id that is still an active
 route and refuses a fallback group that contains one, so those ids are absent
 from the active catalog rather than switched off inside it.
-`routing::retired_model_identity` is the single dispatch decision point, applied
-by the manifest validator, the fallback policy and the DeepSeek adapter, so
+`routing::retired_model_identity` is the single dispatch decision point, reading
+the registry's retired data and applied by the manifest validator, the fallback
+policy, the DeepSeek adapter and every family resolver, so
 neither the Brief compiler nor the fallback policy may dispatch one for new
 work. `Route::parse_historical` still resolves historical DSH route ids for
 reading receipts and ledger records, while `Route::parse` adds the retirement

@@ -1,4 +1,9 @@
 //! Launch OpenCode once, then recover the already-durable assistant result.
+//!
+//! A route pins either one exact `model` (`provider/model`) or a registry
+//! `family`.  A family is resolved before the launch from `opencode models`:
+//! the registry latest is used only while that catalog lists it, and anything
+//! else refuses with the listed candidates, so nothing runs on a guess.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::OsString;
@@ -14,6 +19,7 @@ use thiserror::Error;
 
 use super::process;
 use super::{sha256, sha256_file, write_json_new};
+use crate::models;
 
 pub const RUNNER_VERSION: &str = "orch-opencode-durable-rust-v1";
 const MAX_DB_BYTES: u64 = 16 * 1024 * 1024 * 1024;
@@ -24,13 +30,17 @@ pub enum OpenCodeError {
     Busy(String),
     #[error("{0}")]
     Failed(String),
+    /// A family route whose latest the OpenCode catalog does not offer.
+    /// Nothing was launched.
+    #[error("{0}")]
+    ModelUnresolved(models::ModelError),
 }
 
 impl OpenCodeError {
     pub fn exit_code(&self) -> i32 {
         match self {
             Self::Busy(_) => 2,
-            Self::Failed(_) => 1,
+            Self::Failed(_) | Self::ModelUnresolved(_) => 1,
         }
     }
 }
@@ -74,11 +84,12 @@ pub fn recover(request: &RecoveryRequest) -> Result<Value, OpenCodeError> {
         }
         ensure_fresh_receipt(failure)?;
     }
+    let (route, model_resolution) = resolve_route(request)?;
     let command = build_command(
         &request.opencode_binary,
         &request.session_id,
         &request.prompt,
-        &request.route,
+        &route,
     )?;
     let baseline_connection = read_only_connection(&database).map_err(map_baseline_error)?;
     let baseline = assistant_messages(&baseline_connection, &request.session_id)
@@ -143,7 +154,7 @@ pub fn recover(request: &RecoveryRequest) -> Result<Value, OpenCodeError> {
             )));
         }
     };
-    let pinned = request.route.iter().cloned().collect::<BTreeMap<_, _>>();
+    let pinned = route.iter().cloned().collect::<BTreeMap<_, _>>();
     if let Some(model) = pinned.get("model")
         && model != &format!("{provider_id}/{model_id}")
     {
@@ -245,6 +256,7 @@ pub fn recover(request: &RecoveryRequest) -> Result<Value, OpenCodeError> {
         "runner_version": RUNNER_VERSION,
         "status": "recovered",
         "session_id": request.session_id,
+        "model_resolution": model_resolution,
         "launch": launch,
         "database": {"device": before.device, "inode": before.inode},
         "recovery": {
@@ -265,6 +277,123 @@ pub fn recover(request: &RecoveryRequest) -> Result<Value, OpenCodeError> {
     });
     write_json_new(&request.receipt, &receipt).map_err(error)?;
     Ok(receipt)
+}
+
+/// The `opencode models` listing of a pinned OpenCode CLI, for a read-only
+/// status report.  The executable must hash to the commit of an
+/// `opencode-cli` Harness in `manifest` before it is run, so unqualified bytes
+/// are never executed; `Err` names why no listing was read.
+pub fn pinned_catalog(manifest: &Value, binary: &Path) -> Result<String, String> {
+    let executable = binary
+        .canonicalize()
+        .map_err(|cause| format!("{} does not resolve: {cause}", binary.display()))?;
+    let digest = sha256_file(&executable)?;
+    let commit = format!("sha256:{digest}");
+    let pinned = manifest["harnesses"]
+        .as_object()
+        .into_iter()
+        .flatten()
+        .any(|(_, harness)| {
+            harness["harness"] == "opencode-cli" && harness["commit"].as_str() == Some(&commit)
+        });
+    if !pinned {
+        return Err(format!(
+            "{} is {commit}, which no opencode-cli Harness pins",
+            executable.display()
+        ));
+    }
+    let listed = process::run(
+        &executable,
+        &["models".into()],
+        &[],
+        Duration::from_secs(60),
+        &[],
+    )
+    .map_err(|cause| cause.to_string())?;
+    if listed.timed_out || listed.return_code != 0 {
+        return Err(format!("opencode models exited {}", listed.return_code));
+    }
+    String::from_utf8(listed.stdout)
+        .map_err(|cause| format!("opencode models is not UTF-8: {cause}"))
+}
+
+/// The route to launch, with a `family` pair replaced by the exact
+/// `provider/model` the OpenCode catalog offers, and the resolution evidence.
+///
+/// An exact `model` pair is launched as given, unless the registry retired it.
+/// Error modes: both `family` and `model`, an unknown or non-OpenCode family,
+/// an unreadable catalog, or a registry latest the catalog does not list.
+fn resolve_route(
+    request: &RecoveryRequest,
+) -> Result<(Vec<(String, String)>, Value), OpenCodeError> {
+    let registry = models::registry();
+    let family = request.route.iter().find(|(name, _)| name == "family");
+    if let Some((_, model)) = request.route.iter().find(|(name, _)| name == "model") {
+        if family.is_some() {
+            return Err(error(
+                "pin either a model family or an exact model, not both",
+            ));
+        }
+        // The registry may retire the whole `provider/model` pair or the ID.
+        let exact = model.split_once('/').map_or(model.as_str(), |(_, id)| id);
+        if let Some(reason) = crate::routing::retired_model_identity(model)
+            .or_else(|| crate::routing::retired_model_identity(exact))
+        {
+            return Err(error(format!("pinned model {model} is retired: {reason}")));
+        }
+        return Ok((request.route.clone(), Value::Null));
+    }
+    let Some((_, name)) = family else {
+        return Ok((request.route.clone(), Value::Null));
+    };
+    let spec = registry
+        .family(name)
+        .filter(|spec| *spec.resolver() == models::Resolver::OpencodeCatalog)
+        .ok_or_else(|| error(format!("{name} is not an OpenCode catalog model family")))?;
+    let listed = process::run(
+        &request.opencode_binary,
+        &["models".into()],
+        &[],
+        request.timeout.min(Duration::from_secs(120)),
+        &[],
+    )
+    .map_err(|cause| error(format!("model_unresolved: opencode models: {cause}")))?;
+    if listed.timed_out || listed.return_code != 0 {
+        return Err(error(format!(
+            "model_unresolved: opencode models exited {}; stderr_sha256={}",
+            listed.return_code,
+            sha256(&listed.stderr)
+        )));
+    }
+    let listing = std::str::from_utf8(&listed.stdout).map_err(|cause| {
+        error(format!(
+            "model_unresolved: opencode models is not UTF-8: {cause}"
+        ))
+    })?;
+    let exact = spec
+        .resolve_opencode_catalog(listing)
+        .map_err(OpenCodeError::ModelUnresolved)?;
+    let pinned = format!("{}/{exact}", spec.provider());
+    let route = request
+        .route
+        .iter()
+        .map(|(key, value)| {
+            if key == "family" {
+                ("model".to_owned(), pinned.clone())
+            } else {
+                (key.clone(), value.clone())
+            }
+        })
+        .collect();
+    Ok((
+        route,
+        json!({
+            "family": name,
+            "registry_latest": spec.latest(),
+            "resolved_model": pinned,
+            "catalog_sha256": sha256(&listed.stdout),
+        }),
+    ))
 }
 
 pub fn build_command(
@@ -561,6 +690,113 @@ mod tests {
         assert!(
             build_command(binary, "s", "prompt", &[("temperature".into(), "1".into())]).is_err()
         );
+    }
+
+    /// A request whose `opencode models` prints `listing`.
+    fn resolving(root: &Path, listing: &str, route: &[(&str, &str)]) -> RecoveryRequest {
+        use std::os::unix::fs::PermissionsExt;
+        let binary = root.join("opencode");
+        let listing_path = root.join("listing.txt");
+        std::fs::write(&listing_path, listing).unwrap();
+        std::fs::write(
+            &binary,
+            format!(
+                "#!/bin/sh\necho \"$*\" >> '{}'\n[ \"$1\" = models ] && cat '{}'\n",
+                root.join("calls.log").display(),
+                listing_path.display()
+            ),
+        )
+        .unwrap();
+        std::fs::set_permissions(&binary, std::fs::Permissions::from_mode(0o755)).unwrap();
+        RecoveryRequest {
+            opencode_binary: binary,
+            database: root.join("unused.db"),
+            session_id: "session".into(),
+            prompt: "prompt".into(),
+            receipt: root.join("receipt.json"),
+            failure_receipt: None,
+            timeout: Duration::from_secs(30),
+            route: route
+                .iter()
+                .map(|(key, value)| ((*key).to_owned(), (*value).to_owned()))
+                .collect(),
+        }
+    }
+
+    #[test]
+    fn a_family_resolves_to_the_listed_registry_latest() {
+        let root = tempfile::tempdir().unwrap();
+        let family = models::registry().family(models::GLM_FLASH).unwrap();
+        let pinned = format!("{}/{}", family.provider(), family.latest());
+        let listing = format!("opencode/other\n{pinned}\n");
+        let request = resolving(
+            root.path(),
+            &listing,
+            &[("family", models::GLM_FLASH), ("variant", "max")],
+        );
+        let (route, evidence) = resolve_route(&request).unwrap();
+        assert_eq!(
+            route,
+            vec![
+                ("model".to_owned(), pinned.clone()),
+                ("variant".to_owned(), "max".to_owned())
+            ]
+        );
+        assert_eq!(evidence["family"], models::GLM_FLASH);
+        assert_eq!(evidence["registry_latest"], family.latest());
+        assert_eq!(evidence["resolved_model"], pinned);
+        assert_eq!(evidence["catalog_sha256"], sha256(listing.as_bytes()));
+    }
+
+    #[test]
+    fn an_unlisted_latest_is_refused_naming_the_listed_candidates() {
+        let root = tempfile::tempdir().unwrap();
+        let family = models::registry().family(models::DEEPSEEK_FLASH).unwrap();
+        let newer = format!("{}/deepseek-v99-flash", family.provider());
+        let request = resolving(
+            root.path(),
+            &format!("{newer}\nopencode/other\n"),
+            &[("family", models::DEEPSEEK_FLASH)],
+        );
+        match resolve_route(&request) {
+            Err(OpenCodeError::ModelUnresolved(models::ModelError::Unresolved {
+                family: name,
+                candidates,
+                ..
+            })) => {
+                assert_eq!(name, models::DEEPSEEK_FLASH);
+                assert_eq!(candidates, vec![newer]);
+            }
+            other => panic!("an unlisted latest was not refused: {other:?}"),
+        }
+        let refusal = resolve_route(&request).unwrap_err();
+        assert_eq!(refusal.exit_code(), 1);
+        assert!(
+            refusal.to_string().contains("model_unresolved"),
+            "{refusal}"
+        );
+    }
+
+    #[test]
+    fn an_exact_pin_stays_exact_unless_retired_and_never_combines_with_a_family() {
+        let root = tempfile::tempdir().unwrap();
+        let exact = resolving(root.path(), "", &[("model", "opencode-go/glm-9.9-flash")]);
+        let (route, evidence) = resolve_route(&exact).unwrap();
+        assert_eq!(route, exact.route);
+        assert_eq!(evidence, Value::Null);
+        // No catalog is read for an exact pin.
+        assert!(!root.path().join("calls.log").exists());
+        for refused in [
+            vec![("model", "opencode-go/deepseek-v4-flash")],
+            vec![("model", "stealth/ox-alpha")],
+            vec![("model", "openrouter/ox-alpha-2")],
+            vec![("model", "x/y"), ("family", models::GLM_FLASH)],
+            vec![("family", models::LUNA)],
+            vec![("family", "sonnet")],
+        ] {
+            let request = resolving(root.path(), "", &refused);
+            assert!(resolve_route(&request).is_err(), "{refused:?}");
+        }
     }
 
     #[test]

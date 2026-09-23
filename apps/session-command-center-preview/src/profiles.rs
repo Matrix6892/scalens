@@ -1,10 +1,15 @@
 //! Structural validation for the active Harness route manifest.
 //!
 //! There is exactly one validator.  It accepts only a catalog that can be
-//! dispatched today: every active route resolves to a live identity, no route
-//! targets a retired family, every capability profile forbids primary checkout
-//! writes, the dedicated Opus profile requires only its applicable skills, and
-//! every independent reviewer the selector can name is bound read-only.
+//! dispatched today: the `modelFamilies` registry is well formed and declares
+//! every family the code names, every active route resolves to a live identity
+//! whose model target binds a registry family, no target names a retired or
+//! foreign exact ID, every capability profile forbids primary checkout writes,
+//! the dedicated Opus profile requires only its applicable skills, and every
+//! independent reviewer the selector can name is bound read-only.
+//!
+//! A target's `model` is the exact ID it was qualified on, which may be older
+//! than the family `latest`; runners dispatch the family.
 //!
 //! Retired evidence is preserved under `retiredRouteEvidence`, which keeps
 //! historical receipts, session identifiers and hash-domain digests readable
@@ -16,7 +21,11 @@ use std::path::Path;
 use serde_json::{Map, Value};
 use thiserror::Error;
 
-use crate::routing::{self, OPUS_CONSEQUENTIAL_REASONING, OPUS_MODEL, OPUS_SUBSTANTIVE_REASONING};
+use crate::models::{self, Registry};
+use crate::routing::{
+    self, OPUS_CONSEQUENTIAL_REASONING, OPUS_FAMILY, OPUS_SUBSTANTIVE_REASONING, ROOT_FAMILY,
+    TERTIARY_FAMILY, TERTIARY_REASONING,
+};
 use crate::worker::read_file;
 
 #[derive(Debug, Error)]
@@ -45,6 +54,15 @@ pub fn validate_document(document: &Value) -> Result<(), ProfileError> {
     if integer(root, "schemaVersion")? != 2 {
         return Err(error("profile registry schemaVersion must be 2"));
     }
+    let registry = Registry::from_manifest(document).map_err(|cause| error(cause.to_string()))?;
+    if let Some(missing) = models::CODE_FAMILIES
+        .iter()
+        .find(|family| registry.family(family).is_none())
+    {
+        return Err(error(format!(
+            "modelFamilies must declare the code family {missing}"
+        )));
+    }
     let harnesses = object(field(root, "harnesses")?, "harnesses")?;
     let modes = object(field(root, "agentModes")?, "agentModes")?;
     let targets = object(field(root, "modelTargets")?, "modelTargets")?;
@@ -62,14 +80,47 @@ pub fn validate_document(document: &Value) -> Result<(), ProfileError> {
     }
 
     // Route identity first: a retired target is the most useful diagnostic.
-    validate_routes(routes, harnesses, modes, targets, profiles)?;
+    validate_routes(routes, harnesses, modes, targets, profiles, &registry)?;
     validate_reviewer_routes(routes, targets, profiles)?;
     let catalog = string_list(field(root, "skillCatalog")?, "skillCatalog")?;
     validate_profiles(profiles, &catalog)?;
     validate_policy(policy, routes, targets, profiles)?;
     validate_harness_connectors(harnesses)?;
-    validate_retired_evidence(root, routes)?;
-    validate_fallback_groups(root, routes, targets)?;
+    validate_retired_evidence(root, routes, &registry)?;
+    validate_fallback_groups(root, routes, targets, &registry)?;
+    // Last, so a policy diagnostic about a route names the route first.
+    validate_targets(targets, &registry)?;
+    Ok(())
+}
+
+/// Every model target binds one registry family of its own provider, and its
+/// exact `model` has that family's shape and is not retired.
+fn validate_targets(targets: &Map<String, Value>, registry: &Registry) -> Result<(), ProfileError> {
+    for (target_id, value) in targets {
+        let target = object(value, target_id)?;
+        let family_name = string(target, "family")?;
+        let family = registry.family(family_name).ok_or_else(|| {
+            error(format!(
+                "model target {target_id} names unknown family {family_name}"
+            ))
+        })?;
+        if string(target, "provider")? != family.provider() {
+            return Err(error(format!(
+                "model target {target_id} provider differs from family {family_name}"
+            )));
+        }
+        let model = string(target, "model")?;
+        if let Some(reason) = registry.retirement(model) {
+            return Err(error(format!(
+                "model target {target_id} targets a retired model identity: {reason}"
+            )));
+        }
+        if !family.matches(model) {
+            return Err(error(format!(
+                "model target {target_id} model {model} does not match family {family_name}"
+            )));
+        }
+    }
     Ok(())
 }
 
@@ -117,13 +168,14 @@ fn validate_profiles(
 }
 
 /// Every active route resolves to one live identity and never to a retired
-/// model family.
+/// model.  [`validate_targets`] then binds every target to its family.
 fn validate_routes(
     routes: &Map<String, Value>,
     harnesses: &Map<String, Value>,
     modes: &Map<String, Value>,
     targets: &Map<String, Value>,
     profiles: &Map<String, Value>,
+    registry: &Registry,
 ) -> Result<(), ProfileError> {
     for (route_name, route_value) in routes {
         let route = object(route_value, route_name)?;
@@ -171,7 +223,7 @@ fn validate_routes(
         }
         let target = object(field(targets, target_id)?, target_id)?;
         let model = string(target, "model")?;
-        if let Some(reason) = routing::retired_model_identity(model) {
+        if let Some(reason) = registry.retirement(model) {
             return Err(error(format!(
                 "route {route_name} targets a retired model identity: {reason}"
             )));
@@ -208,20 +260,20 @@ fn observed_reviewer(
     Ok(read_only(profile) && observed)
 }
 
-/// Every reviewer identity the selector can name is bound here, exactly and
-/// read-only.  A reviewer route never borrows a write profile.
+/// Every reviewer identity the selector can name is bound here, to its family
+/// and effort, and read-only.  A reviewer route never borrows a write profile.
 fn validate_reviewer_routes(
     routes: &Map<String, Value>,
     targets: &Map<String, Value>,
     profiles: &Map<String, Value>,
 ) -> Result<(), ProfileError> {
-    for (route_id, model, reasoning) in routing::REVIEWER_ROUTE_IDENTITIES {
+    for (route_id, family, reasoning) in routing::REVIEWER_ROUTE_IDENTITIES {
         let route = routes
             .get(route_id)
             .ok_or_else(|| error(format!("reviewer route {route_id} is missing")))?;
         let route = object(route, route_id)?;
         let target = object(field(targets, string(route, "modelTargetId")?)?, route_id)?;
-        if string(target, "model")? != model || string(target, "reasoning")? != reasoning {
+        if string(target, "family")? != family || string(target, "reasoning")? != reasoning {
             return Err(error(format!(
                 "reviewer route {route_id} does not bind its exact identity"
             )));
@@ -249,27 +301,27 @@ fn validate_policy(
     profiles: &Map<String, Value>,
 ) -> Result<(), ProfileError> {
     let expected = [
-        ("primaryRoute", OPUS_MODEL, OPUS_SUBSTANTIVE_REASONING),
+        ("primaryRoute", OPUS_FAMILY, OPUS_SUBSTANTIVE_REASONING),
         (
             "opusSubstantiveRoute",
-            OPUS_MODEL,
+            OPUS_FAMILY,
             OPUS_SUBSTANTIVE_REASONING,
         ),
         (
             "opusConsequentialRoute",
-            OPUS_MODEL,
+            OPUS_FAMILY,
             OPUS_CONSEQUENTIAL_REASONING,
         ),
-        ("tertiaryRoute", "muse-spark-1.2-contributor-free", "xhigh"),
+        ("tertiaryRoute", TERTIARY_FAMILY, TERTIARY_REASONING),
     ];
-    for (policy_field, model, reasoning) in expected {
+    for (policy_field, family, reasoning) in expected {
         let route_id = string(policy, policy_field)?;
         let route = object(field(routes, route_id)?, route_id)?;
         let target_id = string(route, "modelTargetId")?;
         let target = object(field(targets, target_id)?, target_id)?;
-        if string(target, "model")? != model || string(target, "reasoning")? != reasoning {
+        if string(target, "family")? != family || string(target, "reasoning")? != reasoning {
             return Err(error(format!(
-                "{policy_field} does not bind the expected model and reasoning"
+                "{policy_field} does not bind the expected model family and reasoning"
             )));
         }
     }
@@ -278,9 +330,9 @@ fn validate_policy(
             "primaryRoute must be the substantive Opus Worker route",
         ));
     }
-    if string(policy, "rootModel")? != routing::ROOT_MODEL {
+    if string(policy, "rootModel")? != ROOT_FAMILY {
         return Err(error(
-            "workerRoutePolicy.rootModel must be the exact Root model",
+            "workerRoutePolicy.rootModel must name the Root model family",
         ));
     }
     validate_cheap_branch(policy, routes, targets)?;
@@ -312,7 +364,7 @@ fn validate_policy(
 /// primary slot.
 ///
 /// `cheapPrimaryRoute` is the only cheap branch field and must be present.  It
-/// must resolve to a route that carries one of the exact
+/// must resolve to a route whose target binds a family of
 /// [`routing::CHEAP_ROUTE_IDENTITIES`] at `max`.  The only other value it may
 /// hold is the substantive Opus primary itself, because raising the cheap slot
 /// to the approved primary costs money but never lowers quality, while pointing
@@ -346,10 +398,10 @@ fn validate_cheap_branch(
         .ok_or_else(|| error("cheapPrimaryRoute must name a route"))?;
     let route = object(field(routes, route_id)?, route_id)?;
     let target = object(field(targets, string(route, "modelTargetId")?)?, route_id)?;
-    let model = string(target, "model")?;
+    let family = string(target, "family")?;
     let cheap = routing::CHEAP_ROUTE_IDENTITIES
         .iter()
-        .any(|(_, cheap_model)| *cheap_model == model)
+        .any(|(_, cheap_family)| *cheap_family == family)
         && string(target, "reasoning")? == routing::CHEAP_REASONING;
     let substantive = string(policy, "opusSubstantiveRoute")?;
     if !cheap && route_id != substantive {
@@ -360,8 +412,8 @@ fn validate_cheap_branch(
     Ok(())
 }
 
-/// The Opus routes share one profile, and no other model may borrow it.  That
-/// is what lets the profile require only its applicable skills.
+/// The Opus routes share one profile, and no other model family may borrow
+/// it.  That is what lets the profile require only its applicable skills.
 fn validate_dedicated_opus_profile(
     policy: &Map<String, Value>,
     routes: &Map<String, Value>,
@@ -390,7 +442,7 @@ fn validate_dedicated_opus_profile(
             field(targets, string(route, "modelTargetId")?)?,
             "opus target",
         )?;
-        if string(target, "model")? != OPUS_MODEL {
+        if string(target, "family")? != OPUS_FAMILY {
             return Err(error(format!(
                 "route {route_name} borrows the dedicated Opus profile"
             )));
@@ -436,6 +488,7 @@ fn validate_harness_connectors(harnesses: &Map<String, Value>) -> Result<(), Pro
 fn validate_retired_evidence(
     root: &Map<String, Value>,
     routes: &Map<String, Value>,
+    registry: &Registry,
 ) -> Result<(), ProfileError> {
     let Some(retired) = root.get("retiredRouteEvidence") else {
         return Ok(());
@@ -451,7 +504,7 @@ fn validate_retired_evidence(
         string(record, "retiredOn")?;
         string(record, "retiredReason")?;
         let model = string(record, "model")?;
-        if routing::retired_model_identity(model).is_none() {
+        if registry.retirement(model).is_none() {
             return Err(error(format!(
                 "retired evidence {route_id} does not name a retired identity"
             )));
@@ -491,6 +544,7 @@ fn validate_fallback_groups(
     root: &Map<String, Value>,
     routes: &Map<String, Value>,
     targets: &Map<String, Value>,
+    registry: &Registry,
 ) -> Result<(), ProfileError> {
     let Some(groups) = root.get("fallbackGroups") else {
         return Ok(());
@@ -512,7 +566,7 @@ fn validate_fallback_groups(
                 field(targets, string(route, "modelTargetId")?)?,
                 "fallback target",
             )?;
-            if let Some(reason) = routing::retired_model_identity(string(target, "model")?) {
+            if let Some(reason) = registry.retirement(string(target, "model")?) {
                 return Err(error(format!(
                     "fallback group {group_id} contains a retired route: {reason}"
                 )));

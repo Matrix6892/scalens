@@ -2149,7 +2149,7 @@ mod tests {
                 requested_effort: Some("auto".into()),
                 effective_effort: Some("high".into()),
                 workflow: Some("code-review".into()),
-                actual_models: vec!["claude-opus-5-5".into()],
+                actual_models: vec![crate::models::latest(crate::models::OPUS).into()],
                 duration_ms: Some(100.0),
                 ..DelegationInput::default()
             })
@@ -2234,7 +2234,7 @@ mod tests {
                 "cwd": "/tmp",
                 "filesystemAccess": "none",
                 "effort": "high",
-                "actualModels": ["claude-opus-5-5"],
+                "actualModels": [crate::models::latest(crate::models::OPUS)],
                 "durationMs": 100
             })
         )

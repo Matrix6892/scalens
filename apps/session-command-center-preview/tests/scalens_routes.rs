@@ -9,6 +9,7 @@ use std::path::Path;
 
 use chrono::{DateTime, Utc};
 use serde_json::{Value, json};
+use session_command_center_preview::models::latest;
 use session_command_center_preview::worker::deepseek::{
     AdmissionRequest, DIRECT_ENDPOINT, DispatchRequest, GATEWAY_ENDPOINT, GATEWAY_EVIDENCE_SHA256,
     HARNESS_COMMIT, HARNESS_RELEASE, HarnessRecord, PriceProvenance, PriceWindow, Route,
@@ -19,7 +20,9 @@ use session_command_center_preview::worker::deepseek::{
 use session_command_center_preview::{brief, profiles, routing};
 
 /// The proposed active catalog, which Root promotes into
-/// `plugins/scalens/assets/capability-profiles.json`.  It contains no Ox Alpha,
+/// `plugins/scalens/assets/capability-profiles.json`, without its
+/// `modelFamilies`: [`manifest`] takes the one shipped registry, so a model
+/// release edits no fixture.  It contains no Ox Alpha,
 /// V4 or expired exact beta route target, keeps every retired receipt in a
 /// separate archive and
 /// gives the Opus bridge a dedicated profile that requires only its applicable
@@ -30,7 +33,7 @@ const PROPOSED_MANIFEST: &str = r##"{
   "defaultRoute": "claude-code-opus-high",
   "skillCatalog": ["ponytail", "rtk-evidence", "orch-worker"],
   "workerRoutePolicy": {
-    "rootModel": "gpt-6-astra",
+    "rootModel": "astra",
     "primaryRoute": "claude-code-opus-high",
     "opusSubstantiveRoute": "claude-code-opus-high",
     "opusConsequentialRoute": "claude-code-opus-xhigh",
@@ -160,6 +163,7 @@ const PROPOSED_MANIFEST: &str = r##"{
   },
   "modelTargets": {
     "openai-luna-max": {
+      "family": "luna",
       "provider": "openai",
       "model": "gpt-5.6-luna",
       "reasoning": "max",
@@ -169,6 +173,7 @@ const PROPOSED_MANIFEST: &str = r##"{
       "billingClass": "chatgpt-auth-no-usage-credits"
     },
     "openai-luna-6-high": {
+      "family": "luna",
       "provider": "openai",
       "model": "gpt-6-luna",
       "reasoning": "high",
@@ -177,6 +182,7 @@ const PROPOSED_MANIFEST: &str = r##"{
       "billingClass": "chatgpt-auth-no-usage-credits"
     },
     "opencode-go-deepseek-flash-max": {
+      "family": "deepseek-flash",
       "provider": "opencode-go",
       "model": "deepseek-v4.1-flash",
       "reasoning": "max",
@@ -185,6 +191,7 @@ const PROPOSED_MANIFEST: &str = r##"{
       "billingClass": "opencode-go-subscription"
     },
     "opencode-go-glm-flash-max": {
+      "family": "glm-flash",
       "provider": "opencode-go",
       "model": "glm-5.3-flash",
       "reasoning": "max",
@@ -193,6 +200,7 @@ const PROPOSED_MANIFEST: &str = r##"{
       "billingClass": "opencode-go-subscription"
     },
     "opencode-zen-muse-spark-contributor-free-xhigh": {
+      "family": "muse",
       "provider": "opencode",
       "model": "muse-spark-1.2-contributor-free",
       "reasoning": "xhigh",
@@ -204,6 +212,7 @@ const PROPOSED_MANIFEST: &str = r##"{
       "trainingPolicy": "provider_may_use_prompts_and_completions_to_train_future_meta_models"
     },
     "anthropic-opus-5-high": {
+      "family": "opus",
       "provider": "anthropic",
       "model": "claude-opus-5-5",
       "reasoning": "high",
@@ -213,6 +222,7 @@ const PROPOSED_MANIFEST: &str = r##"{
       "billingClass": "claude-max-subscription-extra-usage-disabled"
     },
     "anthropic-opus-5-xhigh": {
+      "family": "opus",
       "provider": "anthropic",
       "model": "claude-opus-5-5",
       "reasoning": "xhigh",
@@ -501,7 +511,10 @@ fn shipped_manifest() -> Value {
 }
 
 fn manifest() -> Value {
-    serde_json::from_str(PROPOSED_MANIFEST).expect("proposed manifest fixture is JSON")
+    let mut manifest: Value =
+        serde_json::from_str(PROPOSED_MANIFEST).expect("proposed manifest fixture is JSON");
+    manifest["modelFamilies"] = shipped_manifest()["modelFamilies"].clone();
+    manifest
 }
 
 fn time(value: &str) -> DateTime<Utc> {
@@ -620,32 +633,32 @@ fn the_approved_substantive_primary_is_opus_high_and_the_cheap_branch_is_named()
         let route = &manifest["routes"][route_id.as_str().expect("route id")];
         let target = &targets[route["modelTargetId"].as_str().expect("target id")];
         (
-            target["model"].as_str().expect("model").to_owned(),
+            target["family"].as_str().expect("family").to_owned(),
             target["reasoning"].as_str().expect("reasoning").to_owned(),
         )
     };
 
     assert_eq!(manifest["defaultRoute"], policy["primaryRoute"]);
     assert_eq!(policy["primaryRoute"], policy["opusSubstantiveRoute"]);
-    assert_eq!(policy["rootModel"], routing::ROOT_MODEL);
+    assert_eq!(policy["rootModel"], routing::ROOT_FAMILY);
     assert_eq!(
         identity(&policy["primaryRoute"]),
         (
-            routing::OPUS_MODEL.to_owned(),
+            routing::OPUS_FAMILY.to_owned(),
             routing::OPUS_SUBSTANTIVE_REASONING.to_owned()
         )
     );
     assert_eq!(
         identity(&policy["opusConsequentialRoute"]),
         (
-            routing::OPUS_MODEL.to_owned(),
+            routing::OPUS_FAMILY.to_owned(),
             routing::OPUS_CONSEQUENTIAL_REASONING.to_owned()
         )
     );
     assert_eq!(
         identity(&policy["cheapPrimaryRoute"]),
         (
-            routing::LUNA_MODEL.to_owned(),
+            routing::LUNA_FAMILY.to_owned(),
             routing::CHEAP_REASONING.to_owned()
         )
     );
@@ -681,9 +694,9 @@ fn the_approved_substantive_primary_is_opus_high_and_the_cheap_branch_is_named()
     let error = profiles::validate_document(&unnamed).expect_err("unnamed cheap branch");
     assert!(error.to_string().contains("name the cheap branch"));
 
-    // The Opus routes name Opus 5.5; an Opus route still bound to the retired
-    // Opus 5 is refused.
-    assert_eq!(routing::OPUS_MODEL, "claude-opus-5-5");
+    // The Opus routes bind the Opus family; an Opus route still bound to the
+    // retired Opus 5 is refused.
+    assert_eq!(routing::OPUS_FAMILY, "opus");
     let mut opus_5_primary = manifest.clone();
     opus_5_primary["modelTargets"]["anthropic-opus-5-high"]["model"] =
         Value::String("claude-opus-5".to_owned());
@@ -717,7 +730,7 @@ fn promoting_a_legacy_luna_primary_to_opus_high_validates() {
             manifest["workerRoutePolicy"]["primaryRoute"].clone();
         manifest["workerRoutePolicy"]["primaryRoute"] = opus.clone();
         manifest["defaultRoute"] = opus;
-        manifest["workerRoutePolicy"]["rootModel"] = json!(routing::ROOT_MODEL);
+        manifest["workerRoutePolicy"]["rootModel"] = json!(routing::ROOT_FAMILY);
         profiles::validate_document(&manifest).expect("Opus/high is an admissible primary");
     }
 }
@@ -829,7 +842,7 @@ fn retired_evidence_is_preserved_but_never_dispatchable() {
 fn the_catalog_and_the_brief_agree_on_every_route_identity() {
     let manifest = manifest();
     let opus = brief::route_identity(&manifest, "claude-code-opus-xhigh").expect("opus identity");
-    assert_eq!(opus.model, routing::OPUS_MODEL);
+    assert_eq!(opus.model, latest(routing::OPUS_FAMILY));
     assert_eq!(opus.reasoning, routing::OPUS_CONSEQUENTIAL_REASONING);
     assert_eq!(opus.provider, "anthropic");
     assert_eq!(opus.harness, "claude-code");
@@ -840,7 +853,7 @@ fn the_catalog_and_the_brief_agree_on_every_route_identity() {
     assert_eq!(substantive.reasoning, routing::OPUS_SUBSTANTIVE_REASONING);
 
     let luna = brief::route_identity(&manifest, routing::LUNA_ROUTE_ID).expect("luna identity");
-    assert_eq!(luna.model, routing::LUNA_MODEL);
+    assert_eq!(luna.model, latest(routing::LUNA_FAMILY));
     assert_eq!(luna.reasoning, routing::CHEAP_REASONING);
 
     // The retired beta and the unqualified write route stay unusable for a
@@ -888,31 +901,31 @@ fn every_work_class_binds_one_exact_identity_and_effort() {
         (
             routing::WorkClass::Orchestration,
             routing::Executor::Root,
-            Some(routing::ROOT_MODEL),
+            Some(latest(routing::ROOT_FAMILY)),
             Some("high"),
         ),
         (
             routing::WorkClass::Substantive,
             routing::Executor::Opus,
-            Some(routing::OPUS_MODEL),
+            Some(latest(routing::OPUS_FAMILY)),
             Some("high"),
         ),
         (
             routing::WorkClass::Financial,
             routing::Executor::Opus,
-            Some(routing::OPUS_MODEL),
+            Some(latest(routing::OPUS_FAMILY)),
             Some("xhigh"),
         ),
         (
             routing::WorkClass::Recovery,
             routing::Executor::Opus,
-            Some(routing::OPUS_MODEL),
+            Some(latest(routing::OPUS_FAMILY)),
             Some("xhigh"),
         ),
         (
             routing::WorkClass::ComplexCode,
             routing::Executor::Opus,
-            Some(routing::OPUS_MODEL),
+            Some(latest(routing::OPUS_FAMILY)),
             Some("xhigh"),
         ),
         (
@@ -924,7 +937,7 @@ fn every_work_class_binds_one_exact_identity_and_effort() {
         (
             routing::WorkClass::SimpleChecked,
             routing::Executor::Luna,
-            Some(routing::LUNA_MODEL),
+            Some(latest(routing::LUNA_FAMILY)),
             Some("max"),
         ),
     ];
@@ -1016,13 +1029,13 @@ fn a_cheap_offer_that_is_not_the_exact_identity_falls_back_to_luna() {
         ),
         (
             routing::LUNA_ROUTE_ID,
-            routing::LUNA_MODEL,
+            latest(routing::LUNA_FAMILY),
             "high",
             "cheap_route_identity_is_not_exact",
         ),
         (
             "codex-luna-isolated-write",
-            routing::LUNA_MODEL,
+            latest(routing::LUNA_FAMILY),
             "max",
             "cheap_route_identity_is_not_exact",
         ),
@@ -1065,11 +1078,23 @@ fn unknown_work_classes_and_retired_models_fail_closed() {
     assert!(routing::WorkClass::parse("simple_checked").is_ok());
     assert!(routing::assert_dispatchable_model("deepseek-v4-pro").is_err());
     assert!(routing::assert_dispatchable_model("stealth/ox-alpha").is_err());
+    // The whole Ox Alpha family stays retired, whatever the provider prefix.
+    for ox in [
+        "openrouter/ox-alpha-2",
+        "opencode-go/ox-alpha-free",
+        "ox-alpha",
+    ] {
+        assert_eq!(
+            routing::retired_model_identity(ox),
+            Some("ox_alpha_family_is_retired"),
+            "{ox}"
+        );
+    }
     // The exact beta expired on 2026-09-10; the reviewer Flash identity is a
     // different, current model.
     assert!(routing::assert_dispatchable_model(routing::EXACT_BETA_MODEL).is_err());
-    assert!(routing::assert_dispatchable_model(routing::REVIEW_DEEPSEEK_MODEL).is_ok());
-    assert!(routing::assert_dispatchable_model(routing::OPUS_MODEL).is_ok());
+    assert!(routing::assert_dispatchable_model(latest(routing::REVIEW_DEEPSEEK_FAMILY)).is_ok());
+    assert!(routing::assert_dispatchable_model(latest(routing::OPUS_FAMILY)).is_ok());
     // Opus 5 is fully replaced by Opus 5.5: any new dispatch naming it is
     // refused, and the exact match never catches its successor.
     assert_eq!(
@@ -1348,7 +1373,10 @@ fn simple_work_never_uses_the_retired_beta_even_with_price_and_harness() {
         let selection = selection(routing::WorkClass::SimpleChecked, Some(offer));
         assert_eq!(selection.executor, routing::Executor::Luna);
         assert_eq!(selection.route_id.as_deref(), Some(routing::LUNA_ROUTE_ID));
-        assert_eq!(selection.model.as_deref(), Some(routing::LUNA_MODEL));
+        assert_eq!(
+            selection.model.as_deref(),
+            Some(latest(routing::LUNA_FAMILY))
+        );
         assert_eq!(
             selection.reasoning.as_deref(),
             Some(routing::CHEAP_REASONING)
@@ -1446,7 +1474,7 @@ fn no_admission_however_current_reaches_the_provider_for_the_retired_beta() {
     // An admission for another identity never authorizes this dispatch.
     let mut foreign = pinned();
     let mut other = gateway_request("2026-09-09T12:00:00Z");
-    other.requested_model = routing::LUNA_MODEL.to_owned();
+    other.requested_model = latest(routing::LUNA_FAMILY).to_owned();
     foreign.beta_admission = Some(other);
     retired("foreign admission", &foreign, cheap_hour);
 

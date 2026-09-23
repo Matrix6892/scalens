@@ -330,6 +330,39 @@ fn understanding_exposes_future_write_scope_without_authorizing_current_writes()
     );
 }
 
+/// A prepared turn runs on the exact ID bound at prepare time.  Naming its
+/// family, or nothing, binds that ID; a newer family member or another family
+/// is refused, so a prepared delegation never follows a new latest.
+#[test]
+fn a_prepared_delegation_stays_on_its_exact_model() {
+    use session_command_center_preview::models::{self, latest};
+    let root = temporary();
+    let request = phase_request(
+        "understanding",
+        prepared_value(root.path(), valid_binding(), None),
+    );
+    // The fixture route was prepared on this exact Opus.
+    let prepared = "claude-opus-5-5";
+    assert_eq!(request.bind_model(None).expect("no model"), prepared);
+    assert_eq!(
+        request.bind_model(Some(models::OPUS)).expect("family"),
+        prepared
+    );
+    assert_eq!(request.bind_model(Some(prepared)).expect("exact"), prepared);
+    for other in [
+        "claude-opus-99-9",
+        models::FABLE,
+        latest(models::FABLE),
+        "claude-opus-5",
+    ] {
+        assert_eq!(
+            request.bind_model(Some(other)).expect_err(other).code,
+            "phase_model_mismatch",
+            "{other}"
+        );
+    }
+}
+
 /// A single-entry binding used only for path and digest shape checks.
 fn binding(sha256: &str, relative_path: &str) -> Value {
     binding_with(

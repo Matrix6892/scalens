@@ -11,11 +11,14 @@
 //!   exists, and it still verifies afterwards that every changed path is one
 //!   of the declared surfaces.
 //!
-//! Both modes take their model, reasoning and Harness from one manifest route
-//! ([`LunaRoute`]).  Before any process starts, the native executable behind
-//! the configured `codex` launcher must hash to the route's Harness `commit`;
-//! the npm launcher script itself proves nothing, because it is byte-identical
-//! across releases.
+//! Both modes take their model family, reasoning and Harness from one manifest
+//! route ([`LunaRoute`]).  Before any process starts, the native executable
+//! behind the configured `codex` launcher must hash to the route's Harness
+//! `commit`; the npm launcher script itself proves nothing, because it is
+//! byte-identical across releases.  The exact model is then resolved from the
+//! attested CLI's own catalog (`codex debug models`, which spends no token),
+//! so a new Luna release needs no code change; an unresolvable latest refuses
+//! before the Worker is spawned.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::OsString;
@@ -35,6 +38,7 @@ use walkdir::WalkDir;
 
 use super::process;
 use super::{read_file, sha256, sha256_file, write_json_new};
+use crate::models::{self, Registry};
 use crate::storage::{CacheBudget, cells};
 
 /// CLI release the read-only runner is written for.  A route whose Harness
@@ -170,8 +174,8 @@ pub struct DispatchRequest {
     pub output_schema: PathBuf,
     pub parent_packet_digest: String,
     pub receipt: PathBuf,
-    /// The selected manifest route.  Model, reasoning and the pinned Harness
-    /// all come from it.
+    /// The selected manifest route.  Model family, reasoning and the pinned
+    /// Harness all come from it.
     pub route: LunaRoute,
     pub timeout: Duration,
     pub sessions_root: PathBuf,
@@ -190,6 +194,13 @@ pub struct LunaRoute {
     /// native executable, never of the launcher script.
     pub executable_sha256: String,
     pub native_preset: String,
+    /// The registry family the route binds.
+    pub family: models::Family,
+    /// The exact ID the route was qualified on (the target `model`), kept as
+    /// evidence; it never selects what runs.
+    pub qualified_model: String,
+    /// The exact model this dispatch runs: the registry latest until
+    /// [`LunaRoute::resolved`] names the host catalog's latest.
     pub model: String,
     pub reasoning: String,
 }
@@ -199,7 +210,8 @@ impl LunaRoute {
     ///
     /// Error modes: an unknown or incomplete route, a Harness that is not the
     /// Codex CLI behind this runner, a commit that is not a SHA-256 digest, an
-    /// agent mode bound to another Harness, a non-OpenAI target or an
+    /// agent mode bound to another Harness, a non-OpenAI target, a target that
+    /// binds no Codex-catalog family of the manifest registry, or an
     /// unsupported reasoning effort.
     pub fn from_manifest(manifest: &Value, route_id: &str) -> Result<Self, LunaError> {
         let entry = |section: &str, id: &str| {
@@ -253,6 +265,18 @@ impl LunaRoute {
         }
         let reasoning = text(target, "reasoning", &target_id)?;
         validate_reasoning(&reasoning)?;
+        let registry =
+            Registry::for_manifest(manifest).map_err(|cause| error(cause.to_string()))?;
+        let family_name = text(target, "family", &target_id)?;
+        let family = registry
+            .family(&family_name)
+            .filter(|family| *family.resolver() == models::Resolver::CodexCatalog)
+            .ok_or_else(|| {
+                error(format!(
+                    "route {route_id} binds no Codex catalog family: {family_name}"
+                ))
+            })?
+            .clone();
         Ok(Self {
             route_id: route_id.to_owned(),
             status: text(route, "status", &owner)?,
@@ -260,8 +284,37 @@ impl LunaRoute {
             harness_id,
             executable_sha256,
             native_preset: text(mode, "nativePreset", &mode_id)?,
-            model: text(target, "model", &target_id)?,
+            model: family.latest().to_owned(),
+            qualified_model: text(target, "model", &target_id)?,
+            family,
             reasoning,
+        })
+    }
+
+    /// This route with the exact model the attested CLI's catalog names as
+    /// the family latest.  Resolution failure refuses the dispatch.
+    pub fn resolved(&self, catalog: &Value) -> Result<Self, LunaError> {
+        let model = self
+            .family
+            .resolve_codex_catalog(catalog)
+            .map_err(|cause| error(cause.to_string()))?;
+        Ok(Self {
+            model,
+            ..self.clone()
+        })
+    }
+
+    /// The model identity a receipt records next to the observed model.
+    fn model_json(&self) -> Value {
+        json!({
+            "family": self.family.name(),
+            "registry_latest": self.family.latest(),
+            "qualified_model": self.qualified_model,
+            "model_drift": (self.model != self.family.latest()).then(|| models::Drift {
+                family: self.family.name().to_owned(),
+                registry_latest: self.family.latest().to_owned(),
+                observed: self.model.clone(),
+            }.to_json()),
         })
     }
 
@@ -540,6 +593,7 @@ pub fn dispatch(request: &DispatchRequest) -> Result<Value, LunaError> {
 
     verify_codex_executable(&request.codex_binary, &route.executable_sha256)?;
     attest_cli(&request.codex_binary, &route.cli_version, request.timeout)?;
+    let route = &route.resolved(&codex_catalog(&request.codex_binary, request.timeout)?)?;
 
     let workspace =
         tempdir().map_err(|cause| error(format!("cannot create Worker cell: {cause}")))?;
@@ -610,6 +664,7 @@ pub fn dispatch(request: &DispatchRequest) -> Result<Value, LunaError> {
             "thread_id": exec.thread_id,
             "requested_model": route.model,
             "model": rollout.observed_model,
+            "model_identity": route.model_json(),
             "requested_reasoning_effort": route.reasoning,
             "reasoning_effort": rollout.observed_effort,
             "requested_cli_version": route.cli_version,
@@ -1251,6 +1306,7 @@ pub fn dispatch_isolated_write_with_budget(
                 "error": failure.to_string(),
                 "route": request.dispatch.route.to_json(),
                 "dispatch": {
+                    "model_family": request.dispatch.route.family.name(),
                     "model": request.dispatch.route.model,
                     "reasoning_effort": request.dispatch.route.reasoning,
                     "requested_cli_version": request.dispatch.route.cli_version,
@@ -1382,15 +1438,29 @@ fn run_isolated_write(request: &IsolatedWriteRequest) -> Result<Value, LunaError
     if request.dispatch.timeout.is_zero() {
         return Err(error("timeout must be positive"));
     }
-    let plan = plan_isolated_write(request)?;
-    let route = &request.dispatch.route;
+    // Every boundary is refused before any process starts; the plan that
+    // runs is rebuilt below with the model the attested catalog names.
+    plan_isolated_write(request)?;
     let inputs = load_inputs(&request.dispatch)?;
-    verify_codex_executable(&request.dispatch.codex_binary, &route.executable_sha256)?;
+    verify_codex_executable(
+        &request.dispatch.codex_binary,
+        &request.dispatch.route.executable_sha256,
+    )?;
     attest_cli(
         &request.dispatch.codex_binary,
-        &route.cli_version,
+        &request.dispatch.route.cli_version,
         request.dispatch.timeout,
     )?;
+    let catalog = codex_catalog(&request.dispatch.codex_binary, request.dispatch.timeout)?;
+    let request = &IsolatedWriteRequest {
+        dispatch: DispatchRequest {
+            route: request.dispatch.route.resolved(&catalog)?,
+            ..request.dispatch.clone()
+        },
+        ..request.clone()
+    };
+    let plan = plan_isolated_write(request)?;
+    let route = &request.dispatch.route;
     let control =
         tempdir().map_err(|cause| error(format!("cannot create control directory: {cause}")))?;
     let result_path = control.path().join("result.json");
@@ -1459,6 +1529,7 @@ fn run_isolated_write(request: &IsolatedWriteRequest) -> Result<Value, LunaError
             "thread_id": exec.thread_id,
             "requested_model": route.model,
             "model": rollout.observed_model,
+            "model_identity": route.model_json(),
             "requested_reasoning_effort": route.reasoning,
             "reasoning_effort": rollout.observed_effort,
             "requested_cli_version": route.cli_version,
@@ -1925,6 +1996,35 @@ fn parse_exec_events(stdout: &str) -> Result<ExecEvidence, LunaError> {
     })
 }
 
+/// The attested CLI's model catalog.  `codex debug models --bundled` spends no
+/// token and makes no network call: it reads only the catalog shipped inside
+/// the pinned executable, so dispatch and `scalens models status` resolve the
+/// same latest model, and a newer model arrives with the next pinned release.  Output that is not
+/// JSON refuses the dispatch as unresolvable.
+fn codex_catalog(binary: &Path, timeout: Duration) -> Result<Value, LunaError> {
+    let args = [
+        OsString::from("debug"),
+        OsString::from("models"),
+        OsString::from("--bundled"),
+    ];
+    let listed = checked_run(binary, &args, &[], timeout)
+        .map_err(|cause| error(format!("model_unresolved: codex debug models: {cause}")))?;
+    serde_json::from_slice(&listed.stdout).map_err(|cause| {
+        error(format!(
+            "model_unresolved: codex debug models is not JSON: {cause}"
+        ))
+    })
+}
+
+/// The bundled model catalog of the pinned Codex CLI behind `launcher`, for a
+/// read-only status report that makes no provider call.  The launcher's
+/// executable must match the Harness the proven Luna routes pin before it is
+/// run; `Err` names why no catalog was read.
+pub fn pinned_codex_catalog(manifest: &Value, launcher: &Path) -> Result<Value, String> {
+    inspect_codex_pin(manifest, launcher)?;
+    codex_catalog(launcher, Duration::from_secs(60)).map_err(|cause| cause.to_string())
+}
+
 /// Prove the CLI on disk is the exact release the route declares and that it
 /// authenticates through the subscription, before any packet reaches it.
 fn attest_cli(binary: &Path, expected: &str, timeout: Duration) -> Result<(), LunaError> {
@@ -2269,10 +2369,15 @@ fn text<'a>(bytes: &'a [u8], label: &str) -> Result<&'a str, LunaError> {
 mod tests {
     use super::*;
 
-    const MODEL: &str = "gpt-5.6-luna";
+    const MODEL: &str = "gpt-9.9-luna";
 
-    /// A route identity on `release`, as the manifest would resolve it.
+    /// A route identity on `release`, as the manifest would resolve it and
+    /// the catalog would name `MODEL` as the latest Luna.
     fn route(release: &str, effort: &str) -> LunaRoute {
+        let family = models::registry()
+            .family(models::LUNA)
+            .expect("shipped Luna family")
+            .clone();
         LunaRoute {
             route_id: "codex-luna-max".to_owned(),
             status: "proven".to_owned(),
@@ -2280,6 +2385,8 @@ mod tests {
             cli_version: release.to_owned(),
             executable_sha256: "c".repeat(64),
             native_preset: READ_ONLY_PRESET.to_owned(),
+            qualified_model: family.latest().to_owned(),
+            family,
             model: MODEL.to_owned(),
             reasoning: effort.to_owned(),
         }

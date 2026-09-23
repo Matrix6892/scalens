@@ -124,6 +124,80 @@ pub fn record_provider_failure(
     BridgeError::new(error.code, error.message, error.next_action).with_details(details)
 }
 
+/// The model one turn runs on.
+///
+/// A revision keeps its original exact model and a prepared turn runs only on
+/// the exact model it was prepared for, so neither follows a newer family
+/// latest. Any other family request launches the family alias. The result is
+/// checked again, so a retired original is refused rather than resumed.
+fn turn_model(
+    requested: &str,
+    named: bool,
+    prior: &[String],
+    phase: Option<&PhaseRequest>,
+) -> Result<String, BridgeError> {
+    let session_mismatch = || {
+        BridgeError::new(
+            "session_model_mismatch",
+            "A revision must use its original exact model.",
+            "Select the original model or start a fresh session.",
+        )
+    };
+    let mut model = requested.to_owned();
+    if let Some(first) = prior.first() {
+        if claude::requested_family(requested).is_some() {
+            if prior.iter().any(|actual| actual != first)
+                || !claude::observed_model_accepted(first, requested)
+            {
+                return Err(session_mismatch());
+            }
+            model = first.clone();
+        } else if prior.iter().any(|actual| actual != requested) {
+            return Err(session_mismatch());
+        }
+    }
+    if let Some(phase) = phase {
+        let bound = phase.bind_model(named.then_some(requested))?;
+        if !prior.is_empty() && model != bound {
+            return Err(session_mismatch());
+        }
+        model = bound;
+    }
+    claude::selected_model(Some(&model))?;
+    Ok(model)
+}
+
+/// The append-only drift journal beside the bridge profile events.
+pub const MODEL_DRIFT_EVENTS: &str = "model-drift.jsonl";
+
+/// Append one drift observation. A failed append is reported by the caller
+/// and never fails the delivered call.
+fn record_model_drift(
+    state_dir: &Path,
+    drift: &crate::models::Drift,
+    delegation_id: &str,
+    session_id: &str,
+) -> std::io::Result<()> {
+    use std::io::Write;
+    use std::os::unix::fs::OpenOptionsExt;
+    let mut line = serde_json::to_vec(&json!({
+        "schema_version": 1,
+        "event": "model_drift",
+        "observed_at": chrono::Utc::now().to_rfc3339(),
+        "delegation_id": delegation_id,
+        "session_id": session_id,
+        "drift": drift.to_json(),
+    }))?;
+    line.push(b'\n');
+    std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .mode(0o600)
+        .custom_flags(libc::O_NOFOLLOW)
+        .open(state_dir.join(MODEL_DRIFT_EVENTS))?
+        .write_all(&line)
+}
+
 /// Refuse while the shared provider pause after a 429 is active. Unknown
 /// pause state fails closed, as unknown quota state does.
 fn assert_no_provider_cooldown(state_dir: &Path) -> Result<(), BridgeError> {
@@ -195,7 +269,7 @@ mod rejected_cost_tests {
                 session_id: "retained-session".into(),
                 cwd: "/retained-worktree".into(),
                 filesystem_access: "isolated-worktree".into(),
-                actual_models: vec!["claude-opus-5-5".into()],
+                actual_models: vec![crate::models::latest(crate::models::OPUS).into()],
                 duration_ms: Some(1200.0),
                 token_usage: Some(usage.as_object().unwrap().clone()),
                 list_price_estimate_usd: Some(0.12),
@@ -424,7 +498,10 @@ impl ExecutionService {
             .map(|value| value.parse::<EffortInput>())
             .transpose()?
             .unwrap_or(EffortInput::Auto);
-        let model = claude::selected_model(optional_string(args, "model", 1, 80)?.as_deref())?;
+        // A named model is checked first: a retired or foreign ID is refused
+        // before any preflight, worktree or provider work.
+        let named_model = optional_string(args, "model", 1, 80)?;
+        let model = claude::selected_model(named_model.as_deref())?;
         let timeout_seconds = optional_u64(args, "timeout_seconds", 30, 43_200)?.unwrap_or(14_400);
 
         let mut retained_worktree: Option<RetainedWorktree> = None;
@@ -433,7 +510,8 @@ impl ExecutionService {
         // Keep the stable lease alive until all provider/worktree work returns.
         let _execution_lease = crate::storage::execution_lease(&self.profile_store.state_dir)?;
         let result = self.delegate_inner(
-            model,
+            &model,
+            named_model.is_some(),
             &task,
             context.as_deref(),
             &acceptance_criteria,
@@ -488,7 +566,8 @@ impl ExecutionService {
     #[allow(clippy::too_many_arguments)]
     fn delegate_inner(
         &mut self,
-        model: &str,
+        requested_model: &str,
+        named_model: bool,
         task: &str,
         context: Option<&str>,
         acceptance_criteria: &[String],
@@ -528,15 +607,12 @@ impl ExecutionService {
             Default::default()
         };
 
-        if let Some(prior) = &previous.delegation
-            && prior.actual_models.iter().any(|actual| actual != model)
-        {
-            return Err(BridgeError::new(
-                "session_model_mismatch",
-                "A revision must use its original exact model.",
-                "Select the original model or start a fresh session.",
-            ));
-        }
+        let prior_models = previous
+            .delegation
+            .as_ref()
+            .map(|value| value.actual_models.as_slice())
+            .unwrap_or_default();
+        let model = &turn_model(requested_model, named_model, prior_models, phase_request)?;
 
         // Phase binding is checked against the recorded history before any
         // profile, worktree, credential or provider work happens.
@@ -545,7 +621,6 @@ impl ExecutionService {
             .as_ref()
             .and_then(|value| value.prepared.clone());
         if let Some(request) = phase_request {
-            request.assert_model(model)?;
             request.assert_task_binding(task, acceptance_criteria)?;
             if session_id.is_some() {
                 let Some(recorded) = recorded_binding.as_ref() else {
@@ -1370,6 +1445,18 @@ impl ExecutionService {
             }
         }
         let delegation = self.profile_store.append_delegation(attempt_record(None))?;
+        // A family request may be answered by a newer exact model than the
+        // registry names. That is reported and journaled, never refused.
+        let model_drift = claude::model_drift(&request.model, &response.actual_models);
+        let model_drift_recorded = model_drift.as_ref().map(|drift| {
+            record_model_drift(
+                &self.profile_store.state_dir,
+                drift,
+                &delegation.delegation_id,
+                &response.session_id,
+            )
+            .is_ok()
+        });
         let cost_accounting =
             cost_accounting(&response, phase_request.map(|request| request.phase));
         // The bound recipe runs only after every post-output check passed and
@@ -1436,6 +1523,9 @@ impl ExecutionService {
             // stdout/stderr and published outcome. Delivery is not acceptance.
             "invocation_evidence": evidence.handle(),
             "actual_models": response.actual_models,
+            "requested_model": request.model,
+            "model_drift": model_drift.as_ref().map(crate::models::Drift::to_json),
+            "model_drift_recorded": model_drift_recorded,
             "billing_mode": "claude.ai_subscription",
             "requested_effort": requested_effort,
             "effective_effort": effective_effort,
@@ -1787,7 +1877,10 @@ fn workflow_features(
         "safe-mode".to_owned(),
         "strict-empty-mcp".to_owned(),
         "no-chrome".to_owned(),
-        format!("exact-{}-pin", request.model),
+        match claude::requested_family(&request.model) {
+            Some(family) => format!("{family}-family-latest"),
+            None => format!("exact-{}-pin", request.model),
+        },
         "cli-effort".to_owned(),
         "bounded-context-input".to_owned(),
         "subscription-usage-guard".to_owned(),

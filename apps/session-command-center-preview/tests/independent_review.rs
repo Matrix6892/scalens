@@ -12,6 +12,7 @@ use std::process::Command;
 use serde_json::{Value, json};
 use session_command_center_preview::brief::{self, BriefError};
 use session_command_center_preview::learning::{LearningCycle, LearningError};
+use session_command_center_preview::models::{self, latest};
 use session_command_center_preview::opus::harness_pin::pinned_claude_binary;
 use session_command_center_preview::profiles;
 use session_command_center_preview::routing::{
@@ -20,13 +21,19 @@ use session_command_center_preview::routing::{
 use tempfile::TempDir;
 
 const SCALENS: &str = env!("CARGO_BIN_EXE_scalens");
-const FLASH_REVIEWERS: [(&str, &str); 2] = [
-    (
-        routing::REVIEW_DEEPSEEK_ROUTE_ID,
-        routing::REVIEW_DEEPSEEK_MODEL,
-    ),
-    (routing::REVIEW_GLM_ROUTE_ID, routing::REVIEW_GLM_MODEL),
-];
+/// The Flash reviewers as (route id, current exact model of its family).
+fn flash_reviewers() -> [(&'static str, &'static str); 2] {
+    [
+        (
+            routing::REVIEW_DEEPSEEK_ROUTE_ID,
+            latest(routing::REVIEW_DEEPSEEK_FAMILY),
+        ),
+        (
+            routing::REVIEW_GLM_ROUTE_ID,
+            latest(routing::REVIEW_GLM_FAMILY),
+        ),
+    ]
+}
 
 fn shipped_manifest() -> Value {
     serde_json::from_slice(include_bytes!(
@@ -65,17 +72,22 @@ fn wrong_offers() -> Vec<CheapRouteOffer> {
     vec![
         offer(
             routing::REVIEW_DEEPSEEK_ROUTE_ID,
-            routing::REVIEW_DEEPSEEK_MODEL,
+            latest(routing::REVIEW_DEEPSEEK_FAMILY),
             "high",
         ),
         offer(
             routing::REVIEW_GLM_ROUTE_ID,
-            routing::REVIEW_GLM_MODEL,
+            latest(routing::REVIEW_GLM_FAMILY),
             "xhigh",
         ),
         offer(
             routing::REVIEW_GLM_ROUTE_ID,
-            routing::REVIEW_DEEPSEEK_MODEL,
+            latest(routing::REVIEW_DEEPSEEK_FAMILY),
+            "max",
+        ),
+        offer(
+            routing::REVIEW_GLM_ROUTE_ID,
+            routing::REVIEW_DEEPSEEK_FAMILY,
             "max",
         ),
         offer(
@@ -91,12 +103,24 @@ fn wrong_offers() -> Vec<CheapRouteOffer> {
         ),
         offer(
             routing::LUNA_ROUTE_ID,
-            routing::LUNA_MODEL,
+            latest(routing::LUNA_FAMILY),
             routing::CHEAP_REASONING,
         ),
-        offer("codex-luna-isolated-write", routing::LUNA_MODEL, "max"),
-        offer("claude-code-opus-high", routing::OPUS_MODEL, "high"),
-        offer("claude-code-opus-xhigh", routing::OPUS_MODEL, "xhigh"),
+        offer(
+            "codex-luna-isolated-write",
+            latest(routing::LUNA_FAMILY),
+            "max",
+        ),
+        offer(
+            "claude-code-opus-high",
+            latest(routing::OPUS_FAMILY),
+            "high",
+        ),
+        offer(
+            "claude-code-opus-xhigh",
+            latest(routing::OPUS_FAMILY),
+            "xhigh",
+        ),
     ]
 }
 
@@ -189,7 +213,10 @@ fn independent_review_parses_and_defaults_to_read_only_luna_at_high() {
         selection.route_id.as_deref(),
         Some(routing::REVIEW_LUNA_ROUTE_ID)
     );
-    assert_eq!(selection.model.as_deref(), Some("gpt-6-luna"));
+    assert_eq!(
+        selection.model.as_deref(),
+        Some(latest(routing::REVIEW_LUNA_FAMILY))
+    );
     assert_eq!(selection.reasoning.as_deref(), Some("high"));
     assert_eq!(selection.quality_floor, QualityFloor::ReadOnlyReview);
     assert_eq!(selection.reason, "read_only_luna_is_the_default_reviewer");
@@ -205,7 +232,7 @@ fn independent_review_parses_and_defaults_to_read_only_luna_at_high() {
 
 #[test]
 fn an_explicit_exact_flash_offer_selects_that_reviewer_at_max() {
-    for (route_id, model) in FLASH_REVIEWERS {
+    for (route_id, model) in flash_reviewers() {
         let selection = review(Some(offer(route_id, model, "max")));
         assert_eq!(selection.executor, Executor::OpencodeFlash, "{route_id}");
         assert_eq!(selection.route_id.as_deref(), Some(route_id));
@@ -219,7 +246,7 @@ fn an_explicit_exact_flash_offer_selects_that_reviewer_at_max() {
     // Asking explicitly for the default reviewer is the default reviewer.
     let luna = review(Some(offer(
         routing::REVIEW_LUNA_ROUTE_ID,
-        routing::REVIEW_LUNA_MODEL,
+        latest(routing::REVIEW_LUNA_FAMILY),
         routing::REVIEW_LUNA_REASONING,
     )));
     assert_eq!(luna.executor, Executor::Luna);
@@ -236,7 +263,10 @@ fn a_wrong_or_unknown_reviewer_offer_is_rejected_and_falls_back_to_luna() {
             selection.route_id.as_deref(),
             Some(routing::REVIEW_LUNA_ROUTE_ID)
         );
-        assert_eq!(selection.model.as_deref(), Some(routing::REVIEW_LUNA_MODEL));
+        assert_eq!(
+            selection.model.as_deref(),
+            Some(latest(routing::REVIEW_LUNA_FAMILY))
+        );
         assert_eq!(selection.rejected.len(), 1, "{wrong:?}");
         assert_eq!(selection.rejected[0].route_id, wrong.route_id);
         assert_eq!(selection.rejected[0].model, wrong.model);
@@ -249,7 +279,7 @@ fn a_wrong_or_unknown_reviewer_offer_is_rejected_and_falls_back_to_luna() {
     // An offer its own producer did not prefer is recorded with its reason.
     let mut declined = offer(
         routing::REVIEW_DEEPSEEK_ROUTE_ID,
-        routing::REVIEW_DEEPSEEK_MODEL,
+        latest(routing::REVIEW_DEEPSEEK_FAMILY),
         "max",
     );
     declined.preferred = false;
@@ -263,7 +293,7 @@ fn a_wrong_or_unknown_reviewer_offer_is_rejected_and_falls_back_to_luna() {
 fn a_reviewer_offer_never_reaches_another_work_class() {
     let deepseek = offer(
         routing::REVIEW_DEEPSEEK_ROUTE_ID,
-        routing::REVIEW_DEEPSEEK_MODEL,
+        latest(routing::REVIEW_DEEPSEEK_FAMILY),
         "max",
     );
     let cheap = routing::select(&SelectionRequest {
@@ -272,7 +302,7 @@ fn a_reviewer_offer_never_reaches_another_work_class() {
         stated_untested_threat: false,
     });
     assert_eq!(cheap.executor, Executor::Luna);
-    assert_eq!(cheap.model.as_deref(), Some(routing::LUNA_MODEL));
+    assert_eq!(cheap.model.as_deref(), Some(latest(routing::LUNA_FAMILY)));
     assert_eq!(
         cheap.rejected[0].reason,
         "cheap_route_identity_is_not_exact"
@@ -297,7 +327,7 @@ fn independent_review_never_resolves_to_a_writer_or_opus() {
     offers.extend(
         routing::REVIEWER_ROUTE_IDENTITIES
             .iter()
-            .map(|(route_id, model, reasoning)| Some(offer(route_id, model, reasoning))),
+            .map(|(route_id, family, reasoning)| Some(offer(route_id, family, reasoning))),
     );
     offers.extend(wrong_offers().into_iter().map(Some));
     for candidate in offers {
@@ -308,11 +338,11 @@ fn independent_review_never_resolves_to_a_writer_or_opus() {
             selection.executor
         );
         let model = selection.model.as_deref().expect("reviewer model");
-        assert_ne!(model, routing::OPUS_MODEL);
+        assert_ne!(models::family_of(model), Some(routing::OPUS_FAMILY));
         assert!(!model.starts_with("claude-"), "{candidate:?}");
 
         // The named route is read-only in the shipped manifest and binds the
-        // exact identity the selector reported.
+        // family of the model the selector reported.
         let route_id = selection.route_id.as_deref().expect("reviewer route");
         let route = &manifest["routes"][route_id];
         let profile = &manifest["capabilityProfiles"]
@@ -322,7 +352,7 @@ fn independent_review_never_resolves_to_a_writer_or_opus() {
         assert!(profile.get("writableSurfaces").is_none());
         assert_eq!(profile["primaryCheckoutWrites"], false);
         let target = &manifest["modelTargets"][route["modelTargetId"].as_str().expect("target id")];
-        assert_eq!(target["model"], model);
+        assert_eq!(target["family"].as_str(), models::family_of(model));
         assert_eq!(target["reasoning"], selection.reasoning.as_deref().unwrap());
     }
 }
@@ -488,7 +518,8 @@ fn a_write_packet_on_each_reviewer_route_is_refused_by_learning_prepare() {
     let cycle = LearningCycle::new(temporary.path().join("state"));
     let manifest = shipped_manifest();
     let writes = packet(Some(json!(["src/lib.rs"])));
-    for (route_id, model, reasoning) in routing::REVIEWER_ROUTE_IDENTITIES {
+    for (route_id, family, reasoning) in routing::REVIEWER_ROUTE_IDENTITIES {
+        let model = latest(family);
         let request = json!({
             "schema_version": 1,
             "deployment_namespace": "fixture-deployment",
@@ -558,11 +589,11 @@ fn the_cli_selects_independent_review_and_checks_the_reviewer_exactly() {
     ));
     assert_eq!(default["executor"], "luna");
     assert_eq!(default["route_id"], routing::REVIEW_LUNA_ROUTE_ID);
-    assert_eq!(default["model"], "gpt-6-luna");
+    assert_eq!(default["model"], latest(routing::REVIEW_LUNA_FAMILY));
     assert_eq!(default["reasoning"], "high");
     assert_eq!(default["reason"], "read_only_luna_is_the_default_reviewer");
 
-    for (route_id, model) in FLASH_REVIEWERS {
+    for (route_id, model) in flash_reviewers() {
         let chosen = selection_of(&route_select(
             dir,
             "flash.json",
@@ -585,7 +616,7 @@ fn the_cli_selects_independent_review_and_checks_the_reviewer_exactly() {
             "work_class": "independent_review",
             "reviewer": {
                 "route_id": routing::REVIEW_GLM_ROUTE_ID,
-                "model": routing::REVIEW_GLM_MODEL,
+                "model": latest(routing::REVIEW_GLM_FAMILY),
                 "reasoning": "xhigh",
             },
         }),
@@ -605,7 +636,7 @@ fn the_cli_selects_independent_review_and_checks_the_reviewer_exactly() {
             "pricing_assumption": "v4-parity",
             "reviewer": {
                 "route_id": routing::REVIEW_GLM_ROUTE_ID,
-                "model": routing::REVIEW_GLM_MODEL,
+                "model": latest(routing::REVIEW_GLM_FAMILY),
                 "reasoning": "max",
             },
         }),
@@ -619,7 +650,7 @@ fn the_cli_selects_independent_review_and_checks_the_reviewer_exactly() {
             "work_class": "independent_review",
             "reviewer": {
                 "route_id": routing::REVIEW_GLM_ROUTE_ID,
-                "model": routing::REVIEW_GLM_MODEL,
+                "model": latest(routing::REVIEW_GLM_FAMILY),
                 "reasoning": "max",
                 "writable_paths": ["src"],
             },
@@ -636,16 +667,21 @@ fn the_cli_selects_independent_review_and_checks_the_reviewer_exactly() {
 fn historical_luna_and_claude_code_records_stay_readable() {
     let manifest = shipped_manifest();
 
-    // gpt-5.6-luna is not retired and stays the qualified cheap route.
+    // gpt-5.6-luna is not retired and stays the qualified model of the cheap
+    // route, which binds the Luna family and prepares on its latest.
     assert!(routing::retired_model_identity("gpt-5.6-luna").is_none());
     assert!(routing::assert_dispatchable_model("gpt-5.6-luna").is_ok());
-    assert_eq!(routing::LUNA_MODEL, "gpt-5.6-luna");
-    assert!(routing::CHEAP_ROUTE_IDENTITIES.contains(&(routing::LUNA_ROUTE_ID, "gpt-5.6-luna")));
+    assert_eq!(models::family_of("gpt-5.6-luna"), Some(models::LUNA));
+    assert!(routing::CHEAP_ROUTE_IDENTITIES.contains(&(routing::LUNA_ROUTE_ID, models::LUNA)));
     let luna = brief::route_identity(&manifest, routing::LUNA_ROUTE_ID).expect("Luna route");
-    assert_eq!(luna.model, "gpt-5.6-luna");
+    assert_eq!(luna.model, latest(models::LUNA));
     assert_eq!(
         manifest["modelTargets"]["openai-luna-max"]["model"],
         "gpt-5.6-luna"
+    );
+    assert_eq!(
+        manifest["modelTargets"]["openai-luna-max"]["family"],
+        models::LUNA
     );
 
     // Claude Code 2.1.266 keeps its entry for historical packets, while new
@@ -669,7 +705,7 @@ fn historical_luna_and_claude_code_records_stay_readable() {
     for route_id in ["claude-code-opus-high", "claude-code-opus-xhigh"] {
         let identity = brief::route_identity(&manifest, route_id).expect("Opus route");
         assert_eq!(identity.harness_release, "2.1.280");
-        assert_eq!(identity.model, routing::OPUS_MODEL);
+        assert_eq!(identity.model, latest(routing::OPUS_FAMILY));
     }
 
     // The sealed pin (F3b) accepts both recorded commits; an absent release

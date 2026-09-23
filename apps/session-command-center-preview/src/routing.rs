@@ -3,14 +3,16 @@
 //! Two policies live here and neither one launches a model, consumes
 //! credentials, or authorizes automatic replay:
 //!
-//! * [`select`] chooses the exact quality-appropriate identity for a fresh unit
-//!   of work.  It is the only place that decides which model and reasoning
-//!   effort a work class deserves, and it never trades quality for price.
+//! * [`select`] chooses the quality-appropriate identity for a fresh unit of
+//!   work.  It is the only place that decides which model family and
+//!   reasoning effort a work class deserves, and it never trades quality for
+//!   price.  The model it names is the latest of that family in the
+//!   [`crate::models`] registry.
 //! * [`decide`] evaluates an already-recorded failure and may propose one
 //!   single-axis fallback inside a declared group.
 //!
 //! Both policies refuse a retired identity for a new attempt.  Historical
-//! records keep parsing, but no retired family is dispatchable again.
+//! records keep parsing, but no retired identity is dispatchable again.
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -18,6 +20,8 @@ use chrono::{DateTime, Utc};
 use serde::Serialize;
 use serde_json::{Map, Value, json};
 use thiserror::Error;
+
+use crate::models;
 
 #[derive(Debug, Error)]
 #[error("{0}")]
@@ -30,20 +34,22 @@ fn error(message: impl Into<String>) -> RoutingError {
 }
 
 // ---------------------------------------------------------------------------
-// Exact selection policy
+// Selection policy
 // ---------------------------------------------------------------------------
+//
+// Every identity below names a model family, never a version.  The exact ID a
+// selection reports is the family latest in the [`crate::models`] registry,
+// and a runner resolves the host's latest again at dispatch.
 
-/// Root orchestrates and accepts on this exact identity.
-pub const ROOT_MODEL: &str = "gpt-6-astra";
+/// Root orchestrates and accepts on the latest of this family.
+pub const ROOT_FAMILY: &str = models::ASTRA;
 pub const ROOT_REASONING: &str = "high";
 /// Substantive delegated work.
-pub const OPUS_MODEL: &str = "claude-opus-5-5";
-/// Opus 5, fully replaced by Opus 5.5.  Historical records that name it stay
-/// readable; any new dispatch naming it is refused.
-pub const RETIRED_OPUS_5_MODEL: &str = "claude-opus-5";
+pub const OPUS_FAMILY: &str = models::OPUS;
 /// The exact DeepSeek beta Flash, which expired on 2026-09-10 and never
 /// qualified for production.  Historical receipts, ledger records and route
-/// ids that name it stay readable; any new dispatch naming it is refused.
+/// ids that name it stay readable and the DeepSeek history parser still names
+/// it; the registry retires it, so any new dispatch naming it is refused.
 pub const EXACT_BETA_ROUTE_ID: &str = "dsh-flash-beta-native";
 pub const EXACT_BETA_MODEL: &str = "deepseek-v4.1-flash-expires-on-0910";
 pub const OPUS_SUBSTANTIVE_REASONING: &str = "high";
@@ -52,71 +58,76 @@ pub const OPUS_CONSEQUENTIAL_REASONING: &str = "xhigh";
 /// The one cheap identity.  `max` is explicit and applies only to it and to
 /// the explicitly requested Flash reviewers below.
 pub const LUNA_ROUTE_ID: &str = "codex-luna-max";
-pub const LUNA_MODEL: &str = "gpt-5.6-luna";
+pub const LUNA_FAMILY: &str = models::LUNA;
 pub const CHEAP_REASONING: &str = "max";
 
-/// Exactly the cheap identities a simple objectively checked packet may use.
-/// A cheap offer that does not match one of these pairs is not dispatchable.
-pub const CHEAP_ROUTE_IDENTITIES: [(&str, &str); 1] = [(LUNA_ROUTE_ID, LUNA_MODEL)];
+/// Exactly the cheap identities a simple objectively checked packet may use,
+/// as (route id, model family).  A cheap offer that does not match one of
+/// these pairs is not dispatchable.
+pub const CHEAP_ROUTE_IDENTITIES: [(&str, &str); 1] = [(LUNA_ROUTE_ID, LUNA_FAMILY)];
 
 /// The default independent reviewer: Codex Luna, read-only, at `high`.
 pub const REVIEW_LUNA_ROUTE_ID: &str = "codex-luna-6-review-high";
-pub const REVIEW_LUNA_MODEL: &str = "gpt-6-luna";
+pub const REVIEW_LUNA_FAMILY: &str = models::LUNA;
 pub const REVIEW_LUNA_REASONING: &str = "high";
 /// The two opencode-go Flash reviewers a caller may request explicitly.
 pub const REVIEW_DEEPSEEK_ROUTE_ID: &str = "opencode-go-deepseek-flash-review-max";
-pub const REVIEW_DEEPSEEK_MODEL: &str = "deepseek-v4.1-flash";
+pub const REVIEW_DEEPSEEK_FAMILY: &str = models::DEEPSEEK_FLASH;
 pub const REVIEW_GLM_ROUTE_ID: &str = "opencode-go-glm-flash-review-max";
-pub const REVIEW_GLM_MODEL: &str = "glm-5.3-flash";
+pub const REVIEW_GLM_FAMILY: &str = models::GLM_FLASH;
 pub const REVIEW_FLASH_REASONING: &str = "max";
+/// The public-input-only tertiary route.
+pub const TERTIARY_FAMILY: &str = models::MUSE;
+pub const TERTIARY_REASONING: &str = "xhigh";
 
-/// Exactly the read-only reviewer identities as (route id, model, effort).
-/// Each one is bound to a read-only capability profile in the manifest, and
-/// none of them may receive a write grant.
+/// Exactly the read-only reviewer identities as (route id, model family,
+/// effort).  Each one is bound to a read-only capability profile in the
+/// manifest, and none of them may receive a write grant.
 pub const REVIEWER_ROUTE_IDENTITIES: [(&str, &str, &str); 3] = [
     (
         REVIEW_LUNA_ROUTE_ID,
-        REVIEW_LUNA_MODEL,
+        REVIEW_LUNA_FAMILY,
         REVIEW_LUNA_REASONING,
     ),
     (
         REVIEW_DEEPSEEK_ROUTE_ID,
-        REVIEW_DEEPSEEK_MODEL,
+        REVIEW_DEEPSEEK_FAMILY,
         REVIEW_FLASH_REASONING,
     ),
     (
         REVIEW_GLM_ROUTE_ID,
-        REVIEW_GLM_MODEL,
+        REVIEW_GLM_FAMILY,
         REVIEW_FLASH_REASONING,
     ),
 ];
 
-/// The exact (model, effort) a reviewer route id is bound to, if it is one.
+/// The (model family, effort) a reviewer route id is bound to, if it is one.
 pub fn reviewer_identity(route_id: &str) -> Option<(&'static str, &'static str)> {
     REVIEWER_ROUTE_IDENTITIES
         .iter()
         .find(|(id, _, _)| *id == route_id)
-        .map(|(_, model, reasoning)| (*model, *reasoning))
+        .map(|(_, family, reasoning)| (*family, *reasoning))
 }
 
-/// Model families that stay readable in historical records but are refused for
-/// any new dispatch.
+/// Identities that stay readable in historical records but are refused for
+/// any new dispatch.  The rules are registry data, plus one historical guard:
+/// the registry lists the exact Ox Alpha IDs, and any other identity naming
+/// Ox Alpha stays refused as it was before the registry existed.
 pub fn retired_model_identity(model: &str) -> Option<&'static str> {
-    if model.contains("ox-alpha") {
-        Some("ox_alpha_family_is_retired")
-    } else if model.starts_with("deepseek-v4-") {
-        // `deepseek-v4.1-...` identities are deliberately not matched here.
-        Some("deepseek_v4_generation_is_retired")
-    } else if model == EXACT_BETA_MODEL {
-        // Exact match: the reviewer identity `deepseek-v4.1-flash` is a
-        // different, current model and is never retired here.
-        Some("exact_beta_flash_expired_2026_09_10")
-    } else if model == RETIRED_OPUS_5_MODEL {
-        // Exact match: `claude-opus-5-5` is the successor, never retired here.
-        Some("opus_5_is_replaced_by_opus_5_5")
-    } else {
-        None
-    }
+    models::retirement(model).or_else(|| {
+        model
+            .contains(OX_ALPHA)
+            .then_some("ox_alpha_family_is_retired")
+    })
+}
+
+/// Historical: every identity containing this is retired Ox Alpha.
+const OX_ALPHA: &str = "ox-alpha";
+
+/// Whether an offered model names `family`: the family name itself or a
+/// non-retired exact ID of that family.
+fn offers_family(model: &str, family: &str) -> bool {
+    model == family || models::registry().accepts(family, model)
 }
 
 /// Fail closed for a new dispatch that names a retired identity.
@@ -268,14 +279,16 @@ pub struct Selection {
     pub rejected: Vec<RejectedCandidate>,
 }
 
-/// Choose the exact identity for one fresh unit of work.
+/// Choose the identity for one fresh unit of work.
 ///
 /// Inputs: a work class, an optional already-explained cheap offer and whether
-/// the packet states an untested threat.  Output: one exact identity with a
-/// machine-readable reason.  Invariant: a consequential class always resolves
-/// to Opus at `xhigh`, whatever the cheap offer says, and an independent
-/// review always resolves to one of the read-only
-/// [`REVIEWER_ROUTE_IDENTITIES`].  Error mode: an offer that is not one of
+/// the packet states an untested threat.  Output: one identity whose model is
+/// the registry latest of its family, with a machine-readable reason.
+/// Invariant: a consequential class always resolves to Opus at `xhigh`,
+/// whatever the cheap offer says, and an independent review always resolves
+/// to one of the read-only [`REVIEWER_ROUTE_IDENTITIES`].  An offer matches an
+/// identity when it names the route, the effort and either the family or a
+/// non-retired exact ID of it.  Error mode: an offer that is not one of
 /// [`CHEAP_ROUTE_IDENTITIES`] at `max` (or, for a review, one of the reviewer
 /// identities) is recorded as rejected and the class default is used instead;
 /// an offer naming the retired exact beta is rejected as
@@ -303,7 +316,7 @@ pub fn select(request: &SelectionRequest) -> Selection {
         WorkClass::Orchestration => (
             Executor::Root,
             None,
-            Some(ROOT_MODEL),
+            Some(models::latest(ROOT_FAMILY)),
             Some(ROOT_REASONING),
             QualityFloor::Orchestration,
             "root_owns_orchestration_and_acceptance",
@@ -311,7 +324,7 @@ pub fn select(request: &SelectionRequest) -> Selection {
         WorkClass::Substantive => (
             Executor::Opus,
             None,
-            Some(OPUS_MODEL),
+            Some(models::latest(OPUS_FAMILY)),
             Some(OPUS_SUBSTANTIVE_REASONING),
             QualityFloor::Substantive,
             "substantive_work_uses_opus_high",
@@ -319,7 +332,7 @@ pub fn select(request: &SelectionRequest) -> Selection {
         WorkClass::Financial | WorkClass::Recovery | WorkClass::ComplexCode => (
             Executor::Opus,
             None,
-            Some(OPUS_MODEL),
+            Some(models::latest(OPUS_FAMILY)),
             Some(OPUS_CONSEQUENTIAL_REASONING),
             QualityFloor::Consequential,
             "money_recovery_and_complex_code_use_opus_xhigh",
@@ -337,7 +350,7 @@ pub fn select(request: &SelectionRequest) -> Selection {
             (
                 Executor::Luna,
                 Some(LUNA_ROUTE_ID),
-                Some(LUNA_MODEL),
+                Some(models::latest(LUNA_FAMILY)),
                 Some(CHEAP_REASONING),
                 QualityFloor::SimpleChecked,
                 "qualified_luna_is_the_cheap_default",
@@ -369,8 +382,9 @@ pub fn select(request: &SelectionRequest) -> Selection {
 }
 
 /// Record a cheap offer against the cheap branch, which always resolves to
-/// qualified Luna.  Only a preferred offer of exactly Luna at `max` is used
-/// silently; the retired exact beta is rejected by name, whatever it claims.
+/// the latest Luna.  Only a preferred offer of the Luna route and family at
+/// `max` is used silently; the retired exact beta is rejected by name,
+/// whatever it claims.
 fn record_cheap_offer(offer: Option<&CheapRouteOffer>, rejected: &mut Vec<RejectedCandidate>) {
     let Some(offer) = offer else {
         return;
@@ -379,10 +393,9 @@ fn record_cheap_offer(offer: Option<&CheapRouteOffer>, rejected: &mut Vec<Reject
         "exact_beta_flash_is_retired".to_owned()
     } else if !offer.preferred {
         offer.reason.clone()
-    } else if CHEAP_ROUTE_IDENTITIES
-        .iter()
-        .any(|(route_id, model)| *route_id == offer.route_id && *model == offer.model)
-        && offer.reasoning == CHEAP_REASONING
+    } else if CHEAP_ROUTE_IDENTITIES.iter().any(|(route_id, family)| {
+        *route_id == offer.route_id && offers_family(&offer.model, family)
+    }) && offer.reasoning == CHEAP_REASONING
         && retired_model_identity(&offer.model).is_none()
     {
         return;
@@ -397,8 +410,8 @@ fn record_cheap_offer(offer: Option<&CheapRouteOffer>, rejected: &mut Vec<Reject
 }
 
 /// Resolve the review branch: an explicitly requested Flash reviewer only when
-/// the offer matches its exact identity, the read-only Luna reviewer in every
-/// other case.  No branch here can name Opus or a writer.
+/// the offer matches its route, family and effort, the read-only Luna reviewer
+/// in every other case.  No branch here can name Opus or a writer.
 fn review_selection(
     offer: Option<&CheapRouteOffer>,
     rejected: &mut Vec<RejectedCandidate>,
@@ -412,7 +425,7 @@ fn review_selection(
     let luna = (
         Executor::Luna,
         REVIEW_LUNA_ROUTE_ID,
-        REVIEW_LUNA_MODEL,
+        models::latest(REVIEW_LUNA_FAMILY),
         REVIEW_LUNA_REASONING,
         "read_only_luna_is_the_default_reviewer",
     );
@@ -427,12 +440,12 @@ fn review_selection(
         });
         return luna;
     }
-    let Some(&(route_id, model, reasoning)) =
+    let Some(&(route_id, family, reasoning)) =
         REVIEWER_ROUTE_IDENTITIES
             .iter()
-            .find(|(route_id, model, reasoning)| {
+            .find(|(route_id, family, reasoning)| {
                 *route_id == offer.route_id
-                    && *model == offer.model
+                    && offers_family(&offer.model, family)
                     && *reasoning == offer.reasoning
             })
     else {
@@ -449,7 +462,7 @@ fn review_selection(
     (
         Executor::OpencodeFlash,
         route_id,
-        model,
+        models::latest(family),
         reasoning,
         "requested_exact_read_only_flash_reviewer",
     )

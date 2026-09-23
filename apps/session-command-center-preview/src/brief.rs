@@ -447,6 +447,7 @@ fn load_route(manifest: &Value, route_id: &str) -> Result<LoadedRoute> {
             "route {route_id} targets a retired model identity: {reason}"
         )));
     }
+    let bound_model = prepared_model(manifest, route_id, model)?;
     if mode.get("status").and_then(Value::as_str) != Some("proven") {
         return Err(contract(format!("agent mode {mode_id} is not proven")));
     }
@@ -461,7 +462,7 @@ fn load_route(manifest: &Value, route_id: &str) -> Result<LoadedRoute> {
         identity: RouteIdentity {
             route_id: route_id.to_owned(),
             provider: entry_text(model, "provider", "modelTarget")?,
-            model: entry_text(model, "model", "modelTarget")?,
+            model: bound_model,
             harness: entry_text(harness, "harness", "harness")?,
             harness_release: entry_text(harness, "release", "harness")?,
             reasoning: entry_text(model, "reasoning", "modelTarget")?,
@@ -480,6 +481,24 @@ fn load_route(manifest: &Value, route_id: &str) -> Result<LoadedRoute> {
             .get("trainingPolicy")
             .and_then(Value::as_str)
             .map(str::to_owned),
+    })
+}
+
+/// The exact model a new preparation binds for one model target.
+///
+/// A target that names a registry family binds that family's latest at this
+/// moment, so a prepared delegation is strict from here on.  A target without
+/// a family binds its own exact `model`.
+fn prepared_model(manifest: &Value, route_id: &str, target: &Value) -> Result<String> {
+    let Some(family) = target.get("family").and_then(Value::as_str) else {
+        return entry_text(target, "model", "modelTarget");
+    };
+    let registry = crate::models::Registry::for_manifest(manifest)
+        .map_err(|cause| contract(format!("route {route_id}: {cause}")))?;
+    registry.latest(family).map(str::to_owned).ok_or_else(|| {
+        contract(format!(
+            "route {route_id} names unknown model family {family}"
+        ))
     })
 }
 

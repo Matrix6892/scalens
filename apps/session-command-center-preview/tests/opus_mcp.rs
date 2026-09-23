@@ -4,6 +4,7 @@
 //! the credential-free E3 fixture and durable workers rejected before preflight.
 
 use serde_json::{Value, json};
+use session_command_center_preview::models::{self, latest};
 use session_command_center_preview::opus::mcp::{
     MCP_PROTOCOL_VERSION, McpServer, SERVER_NAME, SERVER_VERSION, handle_request,
 };
@@ -125,8 +126,16 @@ fn lists_only_production_tools_when_fixture_is_disabled() {
         .unwrap();
     let description = delegate["description"].as_str().unwrap();
     assert!(!description.contains("gpt-5.6-sol"));
-    assert!(description.contains("gpt-6-astra"));
-    assert!(description.contains("Claude Opus 5.5, claude-opus-5-5, in Claude Code"));
+    assert!(
+        description.contains(
+            "Root (the host-selected latest Astra in Codex or latest Opus in Claude Code)"
+        )
+    );
+    assert!(description.contains("to the latest Claude Opus by default"));
+    // No current model version is written into the tool surface.
+    for family in [models::OPUS, models::FABLE, models::ASTRA] {
+        assert!(!description.contains(latest(family)), "{family}");
+    }
     assert!(description.contains("Root remains the sole reviewer"));
     // Root identity is a host assignment, not a new required wire argument.
     assert_eq!(delegate["inputSchema"]["required"], json!(["task"]));
@@ -138,13 +147,25 @@ fn lists_only_production_tools_when_fixture_is_disabled() {
         delegate["inputSchema"]["properties"]["timeout_seconds"]["maximum"],
         43_200
     );
+    // The families first, then today's exact IDs, all from the registry.
     assert_eq!(
         delegate["inputSchema"]["properties"]["model"]["enum"],
-        json!(["claude-opus-5-5", "claude-fable-5-1"])
+        json!([
+            models::OPUS,
+            models::FABLE,
+            latest(models::OPUS),
+            latest(models::FABLE)
+        ])
     );
     assert_eq!(
         delegate["inputSchema"]["properties"]["model"]["default"],
-        json!("claude-opus-5-5")
+        json!(models::OPUS)
+    );
+    assert!(
+        delegate["inputSchema"]["properties"]["model"]["description"]
+            .as_str()
+            .unwrap()
+            .contains("latest Opus by default")
     );
     assert!(
         delegate["inputSchema"]["properties"]

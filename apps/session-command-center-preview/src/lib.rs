@@ -21,6 +21,7 @@ mod history;
 mod job_seam;
 pub mod learning;
 mod lifecycle;
+pub mod models;
 pub mod opus;
 pub mod p00;
 pub mod profiles;

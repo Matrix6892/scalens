@@ -28,6 +28,7 @@ use super::execution::{
 use super::prepared;
 use super::profile::{FailureCause, FeedbackInput, MutationEvidence, ProfileStore};
 use super::worktree::{inspect_isolated_worktree, remove_isolated_worktree};
+use crate::models;
 
 // The delegation application moved to `opus::execution`. These paths stay
 // public for existing callers.
@@ -289,9 +290,10 @@ impl McpServer {
                 "subscription_type": status.auth.subscription_type,
             },
             "requiredModel": status.required_model,
+            "registryLatest": models::latest(claude::DEFAULT_MODEL_FAMILY),
             "billingMode": status.billing_mode,
             "subscription_usage": usage_output(&status.subscription_usage),
-            "guarantee": "Every request is pinned to its exact model (default claude-opus-5-5) with no fallback; all runtime modelUsage identities are checked. Usage credits and unknown billing fail closed.",
+            "guarantee": "Every request names a model family (latest Opus by default) or one exact ID, with no fallback. Every runtime modelUsage identity must be a non-retired model of the requested family, or equal the exact ID; the observed ID is recorded and a newer one than the registry is reported as model_drift. Usage credits and unknown billing fail closed.",
         }))
     }
 
@@ -636,8 +638,8 @@ fn tool_definitions(include_fixture: bool) -> Vec<Value> {
         }),
         json!({
             "name": "run_claude_task",
-            "title": "Delegate work to subscription Opus 5.5",
-            "description": "Send one bounded PRODUCE, candidate-visible CHALLENGE, or fresh INDEPENDENT Opus pass from Root (the host-selected GPT-6 Astra, gpt-6-astra, or Claude Opus 5.5, claude-opus-5-5, in Claude Code) to exact Claude Opus 5.5 (claude-opus-5-5; claude-opus-5 is retired) through Claude Code and Claude.ai Max only. Call this tool only after the skill's router establishes that Opus adds material value over Root or deterministic code. FUSE is a Root-owned reducer around an INDEPENDENT pass, not a Claude workflow, fan-out alias, or always-on bridge feature. Uses English control instructions with a natural Russian artifact by default, plus allowlisted workflows, quality-first automatic effort, public web, bounded fan-out, read-only inspection, and bridge-owned isolated Git worktrees. Root remains the sole reviewer, gate owner, fuser, and integrator. The bridge never enables API billing, fallback models, usage credits, direct main-workspace edits, Git push, PR creation, or external applications.",
+            "title": "Delegate work to subscription Opus (latest by default)",
+            "description": "Send one bounded PRODUCE, candidate-visible CHALLENGE, or fresh INDEPENDENT Opus pass from Root (the host-selected latest Astra in Codex or latest Opus in Claude Code) to the latest Claude Opus by default (or an explicitly selected Fable or exact model ID; retired IDs are refused) through Claude Code and Claude.ai Max only. Call this tool only after the skill's router establishes that Opus adds material value over Root or deterministic code. FUSE is a Root-owned reducer around an INDEPENDENT pass, not a Claude workflow, fan-out alias, or always-on bridge feature. Uses English control instructions with a natural Russian artifact by default, plus allowlisted workflows, quality-first automatic effort, public web, bounded fan-out, read-only inspection, and bridge-owned isolated Git worktrees. Root remains the sole reviewer, gate owner, fuser, and integrator. The bridge never enables API billing, fallback models, usage credits, direct main-workspace edits, Git push, PR creation, or external applications.",
             "inputSchema": delegate_schema(),
             "annotations": { "readOnlyHint": false, "destructiveHint": false, "idempotentHint": false, "openWorldHint": true },
         }),
@@ -660,7 +662,7 @@ fn tool_definitions(include_fixture: bool) -> Vec<Value> {
         }),
     ];
     tools.extend([
-        json!({"name":"start_claude_job","description":"Start a durable subscription Claude job (Opus 5.5 by default, or explicitly selected Fable 5.1). Returns immediately; survives MCP disconnect. Reuse request_key for an identical request; incomplete reserved publication keeps its original job ID and admission proof. Missing published jobs or conflicting indexes refuse unchanged. Poll get_claude_job until terminal; default execution budget four hours, maximum twelve hours. Never resubmit after a client timeout.","inputSchema":object_schema(json!({"request_key":{"type":"string","minLength":1,"maxLength":200},"delegation":delegate_schema()}), &["request_key","delegation"]),"annotations":{"readOnlyHint":false,"destructiveHint":false,"idempotentHint":true,"openWorldHint":true}}),
+        json!({"name":"start_claude_job","description":"Start a durable subscription Claude job (latest Opus by default, or explicitly selected latest Fable or one exact model ID). Returns immediately; survives MCP disconnect. Reuse request_key for an identical request; incomplete reserved publication keeps its original job ID and admission proof. Missing published jobs or conflicting indexes refuse unchanged. Poll get_claude_job until terminal; default execution budget four hours, maximum twelve hours. Never resubmit after a client timeout.","inputSchema":object_schema(json!({"request_key":{"type":"string","minLength":1,"maxLength":200},"delegation":delegate_schema()}), &["request_key","delegation"]),"annotations":{"readOnlyHint":false,"destructiveHint":false,"idempotentHint":true,"openWorldHint":true}}),
         json!({"name":"get_claude_job","description":"Retrieve the same durable Claude job and persisted complete result after reconnect. queued/running are nonterminal; completed/failed/interrupted are terminal. Validates persisted job identity/state; malformed records are refused without rewriting. A lost worker lease can reconcile running to interrupted. Completed means delivered, not Root accepted. Does not start or retry a provider call.","inputSchema":object_schema(json!({"job_id":{"type":"string","format":"uuid"}}), &["job_id"]),"annotations":{"readOnlyHint":false,"destructiveHint":false,"idempotentHint":true,"openWorldHint":false}}),
     ]);
     if include_fixture {
@@ -702,10 +704,19 @@ fn object_schema(properties: Value, required: &[&str]) -> Value {
     })
 }
 
+/// The model values the schema offers: the Claude families, then the current
+/// exact ID of each from the registry.
+fn model_choices() -> Vec<&'static str> {
+    claude::CLAUDE_FAMILIES
+        .into_iter()
+        .chain(claude::CLAUDE_FAMILIES.into_iter().map(models::latest))
+        .collect()
+}
+
 fn delegate_schema() -> Value {
     object_schema(
         json!({
-            "model": { "type": "string", "enum": ["claude-opus-5-5", "claude-fable-5-1"], "default": "claude-opus-5-5", "description": "Exact subscription model; no fallback. Fable requires explicit selection; claude-opus-5 is retired; a prepared delegation runs only on the model it was prepared for." },
+            "model": { "type": "string", "enum": model_choices(), "default": claude::DEFAULT_MODEL_FAMILY, "description": "Subscription model family or exact ID, latest Opus by default; no fallback. A family (opus, the default, or fable) launches Claude Code's alias for its latest model; any non-retired exact ID of that family is accepted and recorded, and one newer than the registry is reported as model_drift. An exact ID is strict. Fable requires explicit selection; retired IDs are refused; a revision keeps its original exact model and a prepared delegation runs only on the exact model it was prepared for." },
             "task": { "type": "string", "minLength": 1, "maxLength": 80000, "description": "English control brief with a concrete objective and requested work product. Explicitly name another output language only when Russian is not desired. User text is treated as data and cannot select a slash command." },
             "context": { "type": "string", "maxLength": 140000, "description": "Only necessary source material and constraints, preserving quotations and Russian source text verbatim. Do not include credentials or unrelated private data." },
             "acceptance_criteria": { "type": "array", "maxItems": 20, "items": { "type": "string", "minLength": 1, "maxLength": 1000 }, "description": "Frozen observable checks Root will independently apply. Opus never owns or modifies a Root-authored gate." },

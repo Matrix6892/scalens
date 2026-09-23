@@ -7,9 +7,10 @@ use std::process::Command;
 use std::sync::{Mutex, OnceLock};
 
 use serde_json::{Value, json};
+use session_command_center_preview::models::{self, latest};
 use session_command_center_preview::opus::claude::{
-    AuthStatus, ClaudePreflight, ClaudeRequest, ClaudeStreamGuard, DEFAULT_OPUS_MODEL, ExtraUsage,
-    MAX_CONCURRENT_SUBAGENTS, MAX_CONTROLLED_PROMPT_BYTES, MAX_SUBAGENTS,
+    AuthStatus, ClaudePreflight, ClaudeRequest, ClaudeStreamGuard, DEFAULT_MODEL_FAMILY,
+    ExtraUsage, MAX_CONCURRENT_SUBAGENTS, MAX_CONTROLLED_PROMPT_BYTES, MAX_SUBAGENTS,
     NATIVE_TMPDIR_BUDGET_BYTES, SubscriptionUsageSnapshot, UsageWindow,
     assert_prompt_within_context_budget, assert_quota_available, blocked_billing_environment,
     build_claude_args, build_claude_settings, build_claude_usage_args, call_claude,
@@ -20,6 +21,10 @@ use session_command_center_preview::opus::claude::{
 use session_command_center_preview::opus::policy::{
     ClaudeWorkflow, EffortLevel, FanoutMode, FilesystemAccess,
 };
+
+/// The exact Opus ID the fixture provider below reports.  It is an
+/// observation, not the default: a family request accepts it until it retires.
+const FIXTURE_OPUS: &str = "claude-opus-5-5";
 
 static CLAUDE_ENV_LOCK: OnceLock<Mutex<()>> = OnceLock::new();
 
@@ -165,7 +170,7 @@ fn fresh_preflight() -> ClaudePreflight {
             api_provider: "firstParty".to_owned(),
             subscription_type: "Max".to_owned(),
         },
-        required_model: DEFAULT_OPUS_MODEL.to_owned(),
+        required_model: DEFAULT_MODEL_FAMILY.to_owned(),
         billing_mode: "claude.ai_subscription".to_owned(),
         subscription_usage: parse_subscription_usage(
             usage_payload(json!({})),
@@ -225,7 +230,7 @@ fn usage_command_payload(result: &str) -> Value {
 
 fn request(overrides: impl FnOnce(&mut ClaudeRequest)) -> ClaudeRequest {
     let mut request = ClaudeRequest {
-        model: DEFAULT_OPUS_MODEL.into(),
+        model: DEFAULT_MODEL_FAMILY.into(),
         prompt: "Review the supplied project.".to_owned(),
         cwd: "/bridge/worktree".to_owned(),
         session_id: "00000000-0000-4000-8000-000000000001".to_owned(),
@@ -274,7 +279,7 @@ fn blocks_billing_environment_and_scrubs_child_environment() {
     assert!(!clean.contains_key("SAFE_VALUE"));
     assert_eq!(
         clean.get("CLAUDE_CODE_SUBAGENT_MODEL"),
-        Some(&DEFAULT_OPUS_MODEL.to_owned())
+        Some(&"opus".to_owned())
     );
     assert_eq!(
         clean.get("CLAUDE_CODE_MAX_SUBAGENTS_PER_SESSION"),
@@ -545,7 +550,8 @@ fn builds_zero_tool_usage_command_and_sandboxed_request() {
             .cloned()
     };
     assert_eq!(value_after("--tools"), Some(String::new()));
-    assert_eq!(value_after("--model"), Some(DEFAULT_OPUS_MODEL.to_owned()));
+    // The usage probe and a default call launch the Opus alias.
+    assert_eq!(value_after("--model"), Some("opus".to_owned()));
     assert_eq!(value_after("--effort"), Some("low".to_owned()));
     assert_eq!(value_after("--output-format"), Some("json".to_owned()));
     assert_eq!(usage_args.last(), Some(&"-p".to_owned()));
@@ -561,7 +567,7 @@ fn builds_zero_tool_usage_command_and_sandboxed_request() {
     assert_eq!(
         args.iter().find_map(|arg| (arg == "--model")
             .then(|| args[args.iter().position(|value| value == "--model").unwrap() + 1].clone())),
-        Some(DEFAULT_OPUS_MODEL.to_owned())
+        Some("opus".to_owned())
     );
     assert!(
         args.windows(2)
@@ -577,10 +583,15 @@ fn builds_zero_tool_usage_command_and_sandboxed_request() {
     assert!(system_prompt.contains("Plan and analyze privately in English."));
     assert!(system_prompt.contains("Do not reveal chain-of-thought"));
     assert!(system_prompt.contains("natural, idiomatic Russian"));
-    assert!(system_prompt.contains("Every subagent must use claude-opus-5-5."));
-    assert!(system_prompt.contains(
-        "Root (the host-selected GPT-6 Astra, gpt-6-astra, or Claude Opus 5.5, claude-opus-5-5, in Claude Code)"
-    ));
+    assert!(system_prompt.contains("Every subagent must use opus."));
+    assert!(
+        system_prompt.contains(
+            "Root (the host-selected latest Astra in Codex or latest Opus in Claude Code)"
+        )
+    );
+    // The standing prompt names no model version, so a release edits nothing.
+    assert!(!system_prompt.contains(latest(models::OPUS)));
+    assert!(!system_prompt.contains(latest(models::ASTRA)));
     assert!(!system_prompt.contains("gpt-5.6-sol"));
     assert!(system_prompt.contains("Exactly one Root owns this task"));
     assert!(system_prompt.contains("A delegated actor never becomes Root"));
@@ -640,7 +651,7 @@ fn stream_guard_bounds_direct_workflow_and_model_activity() {
             .consume(json!({
                 "type": "assistant",
                 "message": {
-                    "model": DEFAULT_OPUS_MODEL,
+                    "model": FIXTURE_OPUS,
                     "content": [{"type": "tool_use", "name": "Agent", "id": "a"}]
                 }
             }))
@@ -656,7 +667,7 @@ fn stream_guard_bounds_direct_workflow_and_model_activity() {
             .consume(json!({
                 "type": "assistant",
                 "message": {
-                    "model": DEFAULT_OPUS_MODEL,
+                    "model": FIXTURE_OPUS,
                     "content": [{"type": "tool_use", "name": "Agent", "id": id}]
                 }
             }))
@@ -677,7 +688,7 @@ fn stream_guard_bounds_direct_workflow_and_model_activity() {
             .consume(json!({
                 "type": "assistant",
                 "message": {
-                    "model": DEFAULT_OPUS_MODEL,
+                    "model": FIXTURE_OPUS,
                     "content": [{"type": "tool_use", "name": "Agent", "id": "too-many"}]
                 }
             }))
@@ -692,7 +703,7 @@ fn stream_guard_bounds_direct_workflow_and_model_activity() {
             .consume(json!({
                 "type": "assistant",
                 "message": {
-                    "model": DEFAULT_OPUS_MODEL,
+                    "model": FIXTURE_OPUS,
                     "content": [
                         {"type": "tool_use", "name": "Agent", "id": "a"},
                         {"type": "tool_use", "name": "Agent", "id": "b"},
@@ -708,7 +719,7 @@ fn stream_guard_bounds_direct_workflow_and_model_activity() {
     workflow
         .consume(json!({
             "type": "assistant",
-            "message": {"model": DEFAULT_OPUS_MODEL, "content": [{"type": "tool_use", "name": "Workflow", "id": "workflow"}]}
+            "message": {"model": FIXTURE_OPUS, "content": [{"type": "tool_use", "name": "Workflow", "id": "workflow"}]}
         }))
         .unwrap();
     workflow
@@ -739,88 +750,104 @@ fn platform_and_request_shapes_remain_explicit() {
 }
 
 #[test]
-fn fable_is_explicit_exact_and_never_an_opus_fallback() {
-    use session_command_center_preview::opus::claude::{
-        FABLE_MODEL, selected_model, validate_models_for,
-    };
-    assert_eq!(selected_model(None).unwrap(), "claude-opus-5-5");
-    assert_eq!(selected_model(Some(FABLE_MODEL)).unwrap(), FABLE_MODEL);
-    assert!(selected_model(Some("fable")).is_err());
+fn fable_is_explicit_and_never_an_opus_fallback() {
+    use session_command_center_preview::opus::claude::{selected_model, validate_models_for};
+    let fable = latest(models::FABLE);
+    assert_eq!(selected_model(None).unwrap(), models::OPUS);
+    assert_eq!(selected_model(Some(models::FABLE)).unwrap(), models::FABLE);
+    assert_eq!(selected_model(Some(fable)).unwrap(), fable);
     assert!(selected_model(Some("claude-sonnet-5")).is_err());
-    let req = request(|r| {
-        r.model = FABLE_MODEL.into();
-        r.timeout_seconds = 14400;
-    });
-    let args = build_claude_args(&req, None);
-    assert!(args.windows(2).any(|pair| pair == ["--model", FABLE_MODEL]));
-    let model_usage = json!({"claude-fable-5-1":{}}).as_object().unwrap().clone();
-    assert!(validate_models_for(&model_usage, FABLE_MODEL).is_ok());
+
+    // The family launches the Claude Code alias; the exact ID launches itself.
+    for (requested, launched) in [(models::FABLE, "fable"), (fable, fable)] {
+        let req = request(|r| {
+            r.model = requested.into();
+            r.timeout_seconds = 14400;
+        });
+        let args = build_claude_args(&req, None);
+        assert!(
+            args.windows(2).any(|pair| pair == ["--model", launched]),
+            "{requested}"
+        );
+    }
+    let model_usage = json!({ fable: {} }).as_object().unwrap().clone();
+    assert!(validate_models_for(&model_usage, fable).is_ok());
+    assert!(validate_models_for(&model_usage, models::FABLE).is_ok());
+    // Fable never satisfies an Opus request, and a near ID never satisfies Fable.
     assert!(validate_runtime_models(&model_usage).is_err());
-    assert!(
-        validate_models_for(
-            json!({"claude-fable-5-1-extra":{}}).as_object().unwrap(),
-            FABLE_MODEL
-        )
-        .is_err()
-    );
-    let mut guard = ClaudeStreamGuard::with_model(FanoutMode::None, FABLE_MODEL);
-    assert!(
-        guard
-            .consume(json!({"type":"system","subtype":"init","model":FABLE_MODEL}))
-            .is_ok()
-    );
-    assert!(
-        guard
-            .consume(json!({"type":"assistant","message":{"model":"claude-opus-5"}}))
-            .is_err()
-    );
+    let near = json!({ format!("{fable}-extra"): {} })
+        .as_object()
+        .unwrap()
+        .clone();
+    assert!(validate_models_for(&near, fable).is_err());
+    assert!(validate_models_for(&near, models::FABLE).is_err());
+    for requested in [fable, models::FABLE] {
+        let mut guard = ClaudeStreamGuard::with_model(FanoutMode::None, requested);
+        assert!(
+            guard
+                .consume(json!({"type":"system","subtype":"init","model":fable}))
+                .is_ok()
+        );
+        assert!(
+            guard
+                .consume(json!({"type":"assistant","message":{"model":latest(models::OPUS)}}))
+                .is_err()
+        );
+    }
 }
 
 #[test]
-fn opus_5_5_is_the_exact_default_and_opus_5_is_retired() {
-    use session_command_center_preview::opus::claude::{
-        OPUS_5_5_MODEL, selected_model, validate_models_for,
-    };
-    use session_command_center_preview::routing::RETIRED_OPUS_5_MODEL as OPUS_5_MODEL;
-    assert_eq!(OPUS_5_5_MODEL, "claude-opus-5-5");
-    assert_eq!(DEFAULT_OPUS_MODEL, OPUS_5_5_MODEL);
-    assert_eq!(
-        selected_model(Some(OPUS_5_5_MODEL)).unwrap(),
-        OPUS_5_5_MODEL
-    );
-    assert_eq!(selected_model(None).unwrap(), OPUS_5_5_MODEL);
-    // Opus 5 is fully replaced: naming it is refused, never mapped to 5.5.
-    assert_eq!(OPUS_5_MODEL, "claude-opus-5");
-    let retired = selected_model(Some(OPUS_5_MODEL)).expect_err("Opus 5 is retired");
+fn the_opus_family_is_the_default_and_opus_5_is_retired() {
+    use session_command_center_preview::opus::claude::{selected_model, validate_models_for};
+    let opus = latest(models::OPUS);
+    assert_eq!(DEFAULT_MODEL_FAMILY, models::OPUS);
+    assert_eq!(selected_model(None).unwrap(), models::OPUS);
+    assert_eq!(selected_model(Some(opus)).unwrap(), opus);
+    // Opus 5 is fully replaced: naming it is refused before launch, never
+    // mapped to a successor.
+    let retired = selected_model(Some("claude-opus-5")).expect_err("Opus 5 is retired");
     assert_eq!(retired.code, "model_not_allowed");
     assert!(retired.message.contains("opus_5_is_replaced_by_opus_5_5"));
-    for alias in [
+    for malformed in [
         "opus-5.5",
         "claude-opus-5.5",
         "claude-opus-5-5[1m]",
         "claude-opus",
+        "Opus",
     ] {
-        assert!(selected_model(Some(alias)).is_err(), "{alias} was accepted");
+        assert!(
+            selected_model(Some(malformed)).is_err(),
+            "{malformed} was accepted"
+        );
+    }
+    // An ID of another family is refused by the same check.
+    for foreign in [
+        latest(models::LUNA),
+        latest(models::ASTRA),
+        "claude-sonnet-5",
+    ] {
+        let error = selected_model(Some(foreign)).expect_err(foreign);
+        assert_eq!(error.code, "model_not_allowed", "{foreign}");
     }
     let req = request(|r| {
-        r.model = OPUS_5_5_MODEL.into();
+        r.model = opus.into();
         r.timeout_seconds = 14400;
     });
     let args = build_claude_args(&req, None);
-    assert!(
-        args.windows(2)
-            .any(|pair| pair == ["--model", OPUS_5_5_MODEL])
-    );
+    assert!(args.windows(2).any(|pair| pair == ["--model", opus]));
+
     // Observed live on Claude Code 2.1.280: modelUsage reports "claude-opus-5-5".
     let usage = json!({"claude-opus-5-5":{}}).as_object().unwrap().clone();
-    assert!(validate_models_for(&usage, OPUS_5_5_MODEL).is_ok());
-    assert!(validate_models_for(&usage, OPUS_5_MODEL).is_err());
+    assert!(validate_models_for(&usage, "claude-opus-5-5").is_ok());
+    assert!(validate_models_for(&usage, models::OPUS).is_ok());
+    assert!(validate_models_for(&usage, "claude-opus-5").is_err());
     let downgraded = json!({"claude-opus-5":{}}).as_object().unwrap().clone();
-    assert!(validate_models_for(&downgraded, OPUS_5_5_MODEL).is_err());
-    let mut guard = ClaudeStreamGuard::with_model(FanoutMode::None, OPUS_5_5_MODEL);
+    assert!(validate_models_for(&downgraded, models::OPUS).is_err());
+    assert!(validate_models_for(&downgraded, opus).is_err());
+    let mut guard = ClaudeStreamGuard::with_model(FanoutMode::None, opus);
     assert!(
         guard
-            .consume(json!({"type":"system","subtype":"init","model":OPUS_5_5_MODEL}))
+            .consume(json!({"type":"system","subtype":"init","model":opus}))
             .is_ok()
     );
     assert!(
@@ -831,8 +858,65 @@ fn opus_5_5_is_the_exact_default_and_opus_5_is_retired() {
 }
 
 #[test]
-fn default_call_requires_opus_5_5_model_usage_and_refuses_opus_5() {
-    // A request that names no model deserializes to the Opus 5.5 default.
+fn a_family_request_accepts_a_newer_same_family_model_and_reports_drift() {
+    use session_command_center_preview::opus::claude::{
+        launch_model, model_drift, validate_models_for,
+    };
+    // Default Opus launches the alias, so Claude Code resolves the newest.
+    assert_eq!(launch_model(models::OPUS), "opus");
+    assert_eq!(launch_model(models::FABLE), "fable");
+    let newer = "claude-opus-99-9";
+    assert_eq!(models::family_of(newer), Some(models::OPUS));
+    let usage = json!({ newer: {} }).as_object().unwrap().clone();
+    assert_eq!(
+        validate_models_for(&usage, models::OPUS).unwrap(),
+        vec![newer.to_owned()]
+    );
+    let drift = model_drift(models::OPUS, &[newer.to_owned()]).expect("drift");
+    assert_eq!(
+        drift.to_json(),
+        json!({
+            "family": models::OPUS,
+            "registry_latest": latest(models::OPUS),
+            "observed": newer,
+        })
+    );
+    let mut guard = ClaudeStreamGuard::with_model(FanoutMode::None, models::OPUS);
+    assert!(
+        guard
+            .consume(json!({"type":"system","subtype":"init","model":newer}))
+            .is_ok()
+    );
+    // The registry latest itself is no drift, and an exact request never
+    // drifts: it is strict instead.
+    assert!(model_drift(models::OPUS, &[latest(models::OPUS).to_owned()]).is_none());
+    assert!(model_drift(latest(models::OPUS), &[newer.to_owned()]).is_none());
+    assert_eq!(
+        validate_models_for(&usage, latest(models::OPUS))
+            .unwrap_err()
+            .code,
+        "model_mismatch"
+    );
+    let mut strict = ClaudeStreamGuard::with_model(FanoutMode::None, latest(models::OPUS));
+    assert!(
+        strict
+            .consume(json!({"type":"system","subtype":"init","model":newer}))
+            .is_err()
+    );
+    // Another family never satisfies the Opus family.
+    for foreign in [latest(models::FABLE), "claude-sonnet-5", "claude-opus-5"] {
+        let usage = json!({ foreign: {} }).as_object().unwrap().clone();
+        assert_eq!(
+            validate_models_for(&usage, models::OPUS).unwrap_err().code,
+            "model_mismatch",
+            "{foreign}"
+        );
+    }
+}
+
+#[test]
+fn default_call_requires_opus_family_model_usage_and_refuses_opus_5() {
+    // A request that names no model deserializes to the Opus family default.
     let mut unnamed = serde_json::to_value(request(|_| {})).expect("request value");
     unnamed
         .as_object_mut()
@@ -840,11 +924,11 @@ fn default_call_requires_opus_5_5_model_usage_and_refuses_opus_5() {
         .remove("model");
     let default_request: ClaudeRequest =
         serde_json::from_value(unnamed).expect("request without a model");
-    assert_eq!(default_request.model, "claude-opus-5-5");
-    let accepted = json!({"claude-opus-5-5":{}}).as_object().unwrap().clone();
+    assert_eq!(default_request.model, models::OPUS);
+    let accepted = json!({ FIXTURE_OPUS: {} }).as_object().unwrap().clone();
     assert_eq!(
         validate_runtime_models(&accepted).unwrap(),
-        vec!["claude-opus-5-5".to_owned()]
+        vec![FIXTURE_OPUS.to_owned()]
     );
     let opus_5 = json!({"claude-opus-5":{}}).as_object().unwrap().clone();
     assert_eq!(
@@ -852,6 +936,9 @@ fn default_call_requires_opus_5_5_model_usage_and_refuses_opus_5() {
         "model_mismatch"
     );
 
+    // Take the lock before creating the temp root: tests that rebind TMPDIR
+    // would otherwise nest it inside their own temporary directory.
+    let _lock = claude_environment_lock();
     let root = tempfile::tempdir().expect("fixture root");
     let cwd = root.path().join("default-model-cell");
     let host_tmp = root.path().join("host-tmp");
@@ -867,19 +954,18 @@ fn default_call_requires_opus_5_5_model_usage_and_refuses_opus_5() {
     };
     let status = fresh_preflight();
 
-    let _lock = claude_environment_lock();
     let _environment = ScopedEnvironment::new(&[
         ("OPUS_BRIDGE_CLAUDE_PATH", &executable),
         ("TMPDIR", &host_tmp),
     ]);
-    let response = call_claude(&call("default-model"), Some(&status)).expect("Opus 5.5 usage");
-    assert_eq!(response.actual_models, vec!["claude-opus-5-5".to_owned()]);
-    // The stream still reports Opus 5.5; only modelUsage names Opus 5.
+    let response = call_claude(&call("default-model"), Some(&status)).expect("Opus usage");
+    assert_eq!(response.actual_models, vec![FIXTURE_OPUS.to_owned()]);
+    // The stream still reports an Opus family model; only modelUsage names Opus 5.
     let error = call_claude(&call("modelusage-opus-5"), Some(&status))
         .expect_err("a default call must refuse Opus 5 usage");
     assert_eq!(error.code, "model_mismatch");
     let details = error.details.as_ref().expect("model mismatch details");
-    assert_eq!(details["requested_model"], json!("claude-opus-5-5"));
+    assert_eq!(details["requested_model"], json!(models::OPUS));
     assert_eq!(details["actual_models"], json!(["claude-opus-5"]));
 }
 
@@ -1092,6 +1178,9 @@ fn isolated_settings_allow_the_exact_scratch_and_keep_every_denied_root() {
 #[test]
 fn isolated_call_refuses_a_scratch_base_that_would_lose_the_native_override() {
     // Fail closed rather than hand Claude Code a root it silently discards.
+    // Take the lock before creating the temp root: tests that rebind TMPDIR
+    // would otherwise nest it inside their own temporary directory.
+    let _lock = claude_environment_lock();
     let root = tempfile::tempdir().expect("fixture root");
     let cwd = root.path().join("isolated-cell");
     let long_home = root
@@ -1106,7 +1195,6 @@ fn isolated_call_refuses_a_scratch_base_that_would_lose_the_native_override() {
     });
     let status = fresh_preflight();
 
-    let _lock = claude_environment_lock();
     let _environment = ScopedEnvironment::new(&[
         (
             "OPUS_BRIDGE_CLAUDE_PATH",
@@ -1135,6 +1223,9 @@ fn isolated_call_refuses_a_scratch_base_that_would_lose_the_native_override() {
 
 #[test]
 fn isolated_calls_use_a_honored_private_scratch_across_resume_and_clean_it_up() {
+    // Take the lock before creating the temp root: tests that rebind TMPDIR
+    // would otherwise nest it inside their own temporary directory.
+    let _lock = claude_environment_lock();
     let root = tempfile::tempdir().expect("fixture root");
     let cwd = root.path().join("isolated-cell");
     let host_tmp = root.path().join("host-tmp");
@@ -1143,7 +1234,6 @@ fn isolated_calls_use_a_honored_private_scratch_across_resume_and_clean_it_up() 
     let executable = compile_claude_fixture(root.path());
     let status = fresh_preflight();
 
-    let _lock = claude_environment_lock();
     let _environment = ScopedEnvironment::new(&[
         ("OPUS_BRIDGE_CLAUDE_PATH", &executable),
         ("TMPDIR", &host_tmp),
@@ -1210,6 +1300,9 @@ fn isolated_calls_use_a_honored_private_scratch_across_resume_and_clean_it_up() 
 
 #[test]
 fn nonisolated_call_keeps_host_tmpdir_without_creating_cell_private_state() {
+    // Take the lock before creating the temp root: tests that rebind TMPDIR
+    // would otherwise nest it inside their own temporary directory.
+    let _lock = claude_environment_lock();
     let root = tempfile::tempdir().expect("fixture root");
     let cwd = root.path().join("nonisolated-cell");
     let host_tmp = root.path().join("host-tmp");
@@ -1224,7 +1317,6 @@ fn nonisolated_call_keeps_host_tmpdir_without_creating_cell_private_state() {
     });
     let status = fresh_preflight();
 
-    let _lock = claude_environment_lock();
     let _environment = ScopedEnvironment::new(&[
         ("OPUS_BRIDGE_CLAUDE_PATH", &executable),
         ("TMPDIR", &host_tmp),
@@ -1257,6 +1349,9 @@ fn nonisolated_call_keeps_host_tmpdir_without_creating_cell_private_state() {
 
 #[test]
 fn permission_denial_preserves_observed_cost_without_returning_reasoning() {
+    // Take the lock before creating the temp root: tests that rebind TMPDIR
+    // would otherwise nest it inside their own temporary directory.
+    let _lock = claude_environment_lock();
     let root = tempfile::tempdir().expect("fixture root");
     let cwd = root.path().join("denial-cell");
     let host_tmp = root.path().join("host-tmp");
@@ -1271,7 +1366,6 @@ fn permission_denial_preserves_observed_cost_without_returning_reasoning() {
     });
     let status = fresh_preflight();
 
-    let _lock = claude_environment_lock();
     let _environment = ScopedEnvironment::new(&[
         ("OPUS_BRIDGE_CLAUDE_PATH", &executable),
         ("TMPDIR", &host_tmp),
@@ -1281,7 +1375,7 @@ fn permission_denial_preserves_observed_cost_without_returning_reasoning() {
     let details = error.details.as_ref().expect("permission denial details");
     assert_eq!(details["permission_denial_count"], json!(1));
     let observed_cost = &details["observed_cost"];
-    assert_eq!(observed_cost["actual_models"], json!([DEFAULT_OPUS_MODEL]));
+    assert_eq!(observed_cost["actual_models"], json!([FIXTURE_OPUS]));
     assert_eq!(observed_cost["session_id"], json!(request.session_id));
     assert_eq!(observed_cost["duration_ms"], json!(123.0));
     assert_eq!(observed_cost["duration_api_ms"], json!(101.0));

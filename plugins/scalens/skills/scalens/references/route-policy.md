@@ -7,22 +7,83 @@ Worker route. The exact source of truth remains
 
 ## Selection by work class
 
-`routing::select` maps one work class to one exact identity and records a
-machine-readable reason:
+`routing::select` maps one work class to one model family and effort, reports
+that family's latest exact ID from the registry and records a machine-readable
+reason:
 
-| Work class | Executor | Model | Effort |
+| Work class | Executor | Model family | Effort |
 |---|---|---|---|
-| `orchestration` | Root | `gpt-6-astra` | `high` |
-| `substantive` | Opus Worker | `claude-opus-5-5` | `high` |
-| `financial`, `recovery`, `complex_code` | Opus Worker | `claude-opus-5-5` | `xhigh` |
+| `orchestration` | Root | `astra` | `high` |
+| `substantive` | Opus Worker | `opus` | `high` |
+| `financial`, `recovery`, `complex_code` | Opus Worker | `opus` | `xhigh` |
 | `mechanical` | deterministic Rust | none | none |
-| `simple_checked` | qualified Luna | `gpt-5.6-luna` | `max` |
-| `independent_review` | read-only reviewer: Luna, or Flash on explicit request | `gpt-6-luna`; `deepseek-v4.1-flash` or `glm-5.3-flash` via opencode-go | `high`; `max` |
+| `simple_checked` | qualified Luna route `codex-luna-max` | `luna` | `max` |
+| `independent_review` | read-only reviewer: Luna, or Flash on explicit request | `luna`; `deepseek-flash` or `glm-flash` via opencode-go | `high`; `max` |
 
-The `orchestration` row is the manifest's `rootModel`. The host may run Root as
-GPT-6 Astra or, in Claude Code, Claude Opus 5.5
-(`claude-opus-5-5`, user decision 2026-09-22); legacy field names stay
-unchanged.
+The `orchestration` row is the manifest's `rootModel`, the family `astra`. The
+host may run Root as the latest Astra or, in Claude Code, the latest Opus (user
+decision 2026-09-22); legacy field names stay unchanged.
+
+## Model families: latest by default
+
+The manifest's `modelFamilies` is the one place an exact model ID lives, so a
+model release changes no code, test or document. `src/models.rs` embeds the
+shipped registry and is the only code that reads it. Each family declares:
+
+- `provider`, which every model target of the family must share;
+- `latest`, the newest exact ID Root has recorded;
+- `idPattern`, an anchored pattern that decides family membership;
+- `resolver`: `claude_alias` (with `alias`), `codex_catalog`,
+  `opencode_catalog` or `registry`;
+- `retired` (exact ID to snake_case reason) and optional `retiredPrefixes`.
+
+Every model target names its `family`. Its `model` is the exact ID the route
+was qualified on: it must match the family pattern and not be retired, and it
+stays evidence, never the dispatched model. The validator refuses a registry
+that is not well formed or omits a family the code names, and a target whose
+family is unknown, belongs to another provider, or whose model does not match
+the pattern or is retired.
+
+Each runner resolves the family at dispatch and fails closed before spawn:
+
+- **Claude bridge.** An omitted model means `opus`. A family request launches
+  `--model <alias>` and accepts any non-retired exact ID of that family; the
+  observed ID is recorded. One that differs from the registry latest adds
+  `model_drift: {family, registry_latest, observed}` to the result and a line
+  to `model-drift.jsonl` in the bridge state, and never fails the call. An
+  exact-ID request stays strict. A revision keeps its original exact ID, and a
+  prepared (R2) delegation runs only on the exact ID resolved at prepare time.
+  A retired ID, or one outside every Claude family, is refused before launch
+  with `model_not_allowed`.
+- **Codex (Luna, Astra).** After the pinned executable is attested, the runner
+  reads the pinned executable's bundled catalog, `codex debug models
+  --bundled` (no tokens, no network), and takes the listed slug
+  of the family with the highest priority (the smallest `priority`) whose
+  `upgrade` is null and that is not retired. None, or a tie, refuses with
+  `model_unresolved`. The Harness pin stays exact.
+- **OpenCode (Flash, Muse).** The runner reads `opencode models` and launches
+  the registry latest only while the listing offers it; otherwise it refuses
+  with `model_unresolved`, naming the listed family candidates. An exact
+  `provider/model` pin is launched as given unless the registry retired it.
+
+A model outside the requested family, a retired ID or an unresolvable latest
+fails closed.
+
+`scalens models status [--json]` is read-only, makes no provider call and
+spends no tokens: for every family it shows the registry latest, the latest
+the pinned host CLI's own catalog names (it runs only an executable that
+matches a Harness pin, and reads Codex's bundled catalog with
+`codex debug models --bundled`, the same catalog the runner dispatches from,
+so status and dispatch always agree; a new Luna arrives with the next pinned
+Codex release), the
+newest ID the bridge observed from a family alias, and any drift. Exact,
+revision and prepared turns never count as alias observations. `scalens
+doctor` prints one `models` line from the registry and the bridge job records
+only; it turns amber on drift. `scalens models sync --manifest FILE` prints
+the JSON Patch that would move each `latest`; `--apply` writes it and is
+Root-only: it refuses a manifest that is not a regular file inside a Git
+checkout, or that lies inside the bridge state or a Worker cell, and it
+changes nothing but `latest` values.
 
 The approved product primary is the substantive Opus Worker at `high`, so the
 manifest binds `defaultRoute` and `workerRoutePolicy.primaryRoute` to it. The
@@ -47,13 +108,14 @@ Rules the policy enforces rather than documents:
 5. There is no third-party routing dependency and no catch-all route.
 6. `independent_review` resolves only to a read-only reviewer, never to a
    writer and never to Opus. The default is `codex-luna-6-review-high`
-   (`gpt-6-luna` at `high` on Codex CLI `0.148.0`). A caller may ask for
+   (the `luna` family at `high` on Codex CLI `0.148.0`). A caller may ask for
    `opencode-go-deepseek-flash-review-max` or `opencode-go-glm-flash-review-max`
    (OpenCode CLI `2.0.14`, `--agent plan`, variant `max`) by adding
    `"reviewer": {"route_id", "model", "reasoning"}` to the `route select`
-   request. Only an exact match of `REVIEWER_ROUTE_IDENTITIES` is used; anything
-   else is recorded as `reviewer_identity_is_not_exact` and the default
-   reviewer runs.
+   request, where `model` is the family name or one of its non-retired exact
+   IDs. Only an offer whose route, family and effort match
+   `REVIEWER_ROUTE_IDENTITIES` is used; anything else is recorded as
+   `reviewer_identity_is_not_exact` and the default reviewer runs.
 
 The read-only limit is enforced, not documented. Every reviewer route uses the
 `read-only-worker` profile, and the manifest validator refuses a reviewer route
@@ -75,9 +137,10 @@ promoted to production write.
 ## Retired identities
 
 Ox Alpha, the whole `deepseek-v4-` generation and the exact beta Flash are
-retired. `routing::retired_model_identity` is the single decision point, and it
-is applied by the manifest validator, the fallback policy and the DeepSeek
-adapter. Historical receipts, ledger records and session identifiers stay
+retired as registry data (`modelFamilies.*.retired` and `retiredPrefixes`).
+`routing::retired_model_identity` is the single decision point, and it is
+applied by the manifest validator, the fallback policy, the DeepSeek adapter
+and every family resolver. Historical receipts, ledger records and session identifiers stay
 readable: `Route::parse_historical` still resolves a retired route id such as
 `dsh-flash-beta-native` or `dsh-pro-code`, and the manifest keeps
 `retiredRouteEvidence`. Neither path allows a new dispatch, and V4 is never a
@@ -86,18 +149,19 @@ successor of the exact beta.
 The exact beta `deepseek-v4.1-flash-expires-on-0910` expired on 2026-09-10
 (`exact_beta_flash_expired_2026_09_10`, exact match). Its route
 `dsh-flash-beta-native` moved to `retiredRouteEvidence` on 2026-09-23 without
-ever qualifying for production. The reviewer identity `deepseek-v4.1-flash` is
-a different, current model; the match never catches it, and it stays read-only.
+ever qualifying for production. The reviewer family `deepseek-flash` is
+different and current; the exact match never catches its members, and it stays
+read-only.
 With every DSH route retired, `scalens worker deepseek` has no default route
 and no `--code` mode: without `--route` it refuses with `no DSH route is
 selectable` before any process starts.
 
 `claude-opus-5` is retired (`opus_5_is_replaced_by_opus_5_5`, exact match, so
-`claude-opus-5-5` is never caught). Receipts, experience rows and prepared
-packets that name it stay readable, but the bridge refuses the model
+no later Opus is ever caught). Receipts, experience rows and prepared packets
+that name it stay readable, but the bridge refuses the model
 (`model_not_allowed`), the manifest validator refuses a route targeting it and
 `learning prepare` refuses to bind it. A packet prepared for it must be prepared
-again on Opus 5.5.
+again on the latest Opus.
 
 ## Cheap route admission (historical)
 
@@ -182,8 +246,10 @@ A proven route needs durable evidence for:
 - the declared sandbox and write boundary;
 - observed billing class without hidden provider fallback.
 
-A provider, model or reasoning change is a new route that needs its own
-qualification. A harness release change of the same harness needs a new pinned
+A provider, model family or reasoning change is a new route that needs its own
+qualification. A newer exact model of the route's own family is not: the runner
+resolves it at dispatch and records it, and the target `model` keeps the ID the
+route was qualified on. A harness release change of the same harness needs a new pinned
 harness entry (release plus SHA-256 of the installed native executable, never
 of a launcher script, which the sealed pin checks) and one accepted observed
 run on it, recorded in the route's `qualificationEvidence`. The Opus route IDs were kept when their targets moved
@@ -262,17 +328,21 @@ such as "at least" a release: pin the installed release and digest as a new
 Harness, point the routes at it and record one accepted live run, or reinstall
 the pinned release.
 
-The runner takes the model and reasoning from the selected route's model
-target (`scalens worker luna --route ID`; the default is `codex-luna-max`, or
-`codex-luna-isolated-write` with `--write-cell`). A `--reasoning` that differs
+The runner takes the model family and reasoning from the selected route's
+model target (`scalens worker luna --route ID`; the default is
+`codex-luna-max`, or `codex-luna-isolated-write` with `--write-cell`) and the
+exact model from the attested CLI's catalog, as described under model
+families. The receipt's `dispatch.model_identity` records the family, the
+registry latest, the qualified model and any `model_drift`. A `--reasoning` that differs
 from the route is refused. The runner also refuses a route whose agent preset
 does not match the containment mode or whose Harness release is not the
 runner's pinned release, so `codex-luna-6-review-high` on `0.148.0` stays
 unrunnable until Root re-pins it.
 
-`codex-luna-6-max` (`gpt-6-luna` at `max`, the same read-only agent mode as
-`codex-luna-max`, Harness `0.156.1`) is `declared_unproven` with
-`selectionEnabled: false`. It is pending one live read-only run through the
+`codex-luna-6-max` (target qualified on `gpt-6-luna` at `max`, the same
+read-only agent mode as `codex-luna-max`, Harness `0.156.1`) is
+`declared_unproven` with `selectionEnabled: false`. Both routes bind the `luna`
+family, so both dispatch the same latest Luna. It is pending one live read-only run through the
 Scalens runner that Root accepts. `simple_checked` stays on `codex-luna-max`
 until then; `LUNA_ROUTE_ID` and `CHEAP_ROUTE_IDENTITIES` move only after that
 run.

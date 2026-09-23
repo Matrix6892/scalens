@@ -11,6 +11,7 @@ use std::process::Command;
 use std::time::Duration;
 
 use serde_json::Value;
+use session_command_center_preview::models::{self, latest};
 use session_command_center_preview::worker::luna::{
     CELL_PROVENANCE_MARKER, CELL_WRITABLE_DIRS, CellProvenance, DEFAULT_WRITE_ROUTE,
     DispatchRequest, INSTALLED_CODEX_BIN, INSTALLED_CODEX_VERSION, IsolatedWriteRequest, LunaRoute,
@@ -533,7 +534,8 @@ fn a_qualified_plan_carries_the_profile_environment_and_no_legacy_sandbox() {
     assert_eq!(rendered[1], "-c");
     assert_eq!(rendered[2], format!("default_permissions=\"{PROFILE}\""));
     assert!(rendered.contains(&plan.permission_table));
-    assert!(rendered.contains(&"gpt-5.6-luna".to_owned()));
+    // Before the catalog resolves it, the plan carries the registry latest.
+    assert!(rendered.contains(&latest(models::LUNA).to_owned()));
     assert!(rendered.contains(&"model_reasoning_effort=\"max\"".to_owned()));
     assert!(rendered.contains(&"--ignore-user-config".to_owned()));
     assert!(rendered.contains(&"--ignore-rules".to_owned()));

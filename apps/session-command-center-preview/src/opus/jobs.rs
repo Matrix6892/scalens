@@ -179,6 +179,81 @@ pub(crate) fn records(state: &Path) -> Result<Vec<JobRecord>> {
     }
     Ok(jobs)
 }
+/// The exact models one durable job observed, with when it finished.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct ObservedModels {
+    pub job_id: String,
+    /// `finished_at`, or `created_at` for a record that never finished.
+    pub at: String,
+    pub models: Vec<String>,
+    /// Whether Claude Code chose the model from a family alias: a fresh
+    /// family request, not an exact, revision or prepared turn, which all
+    /// run on an exact ID fixed beforehand.
+    pub alias_resolved: bool,
+}
+
+/// Every job record's observed models, read without any side effect.
+///
+/// A delivered job reports `result.actual_models`; a refused one that still
+/// observed a model reports `error.details.observed_cost.actual_models`.  A
+/// missing job directory is no observation.  A record this contract cannot
+/// read stops the report instead of being skipped.
+pub fn observed_models(state: &Path) -> Result<Vec<ObservedModels>> {
+    let entries = match fs::read_dir(state.join("jobs")) {
+        Ok(entries) => entries,
+        Err(cause) if cause.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
+        Err(cause) => return Err(io(cause)),
+    };
+    let mut observed = Vec::new();
+    for entry in entries {
+        let path = entry.map_err(io)?.path();
+        if path.extension().and_then(|value| value.to_str()) != Some("json") {
+            continue;
+        }
+        let Some(id) = path
+            .file_stem()
+            .and_then(|value| value.to_str())
+            .filter(|stem| Uuid::parse_str(stem).is_ok())
+        else {
+            continue;
+        };
+        let record = Record::read(&path, id)?;
+        let job = record.value();
+        let models = [
+            &job["result"]["actual_models"],
+            &job["error"]["details"]["observed_cost"]["actual_models"],
+        ]
+        .into_iter()
+        .filter_map(Value::as_array)
+        .flatten()
+        .filter_map(Value::as_str)
+        .map(str::to_owned)
+        .collect::<Vec<_>>();
+        if models.is_empty() {
+            continue;
+        }
+        let at = job["finished_at"]
+            .as_str()
+            .or_else(|| job["created_at"].as_str())
+            .unwrap_or_default()
+            .to_owned();
+        let arguments = &job["arguments"];
+        let alias_resolved = arguments["model"]
+            .as_str()
+            .is_none_or(|model| super::claude::requested_family(model).is_some())
+            && arguments["session_id"].is_null()
+            && arguments["prepared_delegation"].is_null();
+        observed.push(ObservedModels {
+            job_id: id.to_owned(),
+            at,
+            models,
+            alias_resolved,
+        });
+    }
+    observed.sort_by(|left, right| (&left.at, &left.job_id).cmp(&(&right.at, &right.job_id)));
+    Ok(observed)
+}
+
 fn job_path(state: &Path, id: &str) -> Result<PathBuf> {
     Uuid::parse_str(id).map_err(io)?;
     Ok(directory(state)?.join(format!("{id}.json")))
