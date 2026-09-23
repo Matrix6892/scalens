@@ -129,10 +129,31 @@ on R1 Root runs the checks. When unsure between two levels, take the higher one.
 narrow, objectively checkable task to a model or harness outside the manifest
 (for example the latest Luna through Codex or a Flash model through OpenCode) in a
 disposable clone outside the primary checkout. Root verifies the result with a
-hidden oracle the Worker never saw, integrates it itself and records the row in
-`docs/worker-trust-ledger.md` plus `learning experience-record`. This is an
-observation, not a route: it never qualifies the model, grants a production
-write route or changes selection.
+hidden oracle the Worker never saw, integrates it itself and records the row with
+`learning capture` (below). This is an observation, not a route: it never
+qualifies the model, grants a production write route or changes selection.
+
+**Learn after every Worker result, without carrying history.** Prefer a check
+over a card, and a card over brief text:
+
+- **When decomposing,** read `scalens learning card --task-family F` (at most
+  1500 bytes, per Worker family: counts, failure causes, strongest lessons, task
+  shapes it was accepted on). Never paste the ledger; query single rows on
+  demand. The card reports evidence counts and never changes a route by itself.
+- **Before every dispatch,** run `scalens brief lint --kind
+  bridge-job|codex-cell|opencode-cell|docs-only FILE` on the exact brief. Exit 1
+  means fix the brief; exit 2 is an input error, not clean.
+- **After every accepted or rejected Worker result,** run `scalens learning
+  capture --job ID` (or `--luna-receipt`/`--opencode-receipt FILE`) with
+  `--verdict`, `--cause` and `--task-family`, plus `--hidden-oracle`,
+  `--root-minutes` and `--lesson` when known. Model, effort, harness, time and
+  self-check come from the machine record, and missing facts stay `unknown`. A
+  second capture of one job needs `--prior`. When a lesson is mechanically
+  checkable, add `--rule-candidate` and turn the skeleton into a rule in
+  `plugins/scalens/assets/brief-lint-rules.json`. That file is Root-owned and
+  never Worker-writable.
+
+See [learning after every result](references/learning-and-recovery.md#learning-after-every-worker-result).
 
 1. **Freeze the packet.** One host-neutral Work Packet: intended use,
    deliverables, non-goals, constraints, acceptance oracles, bounded context,
@@ -374,6 +395,9 @@ learning owner. These observations never settle a prepared attempt, activate a
 lesson or qualify a route. Preserve setter/editor order, actual versus requested
 identity, unknown costs and failed attempts; see
 [experience records](references/learning-and-recovery.md#directional-experience).
+For a delegated Worker result prefer `learning capture`, which builds the row
+from the job record or receipt. `learning card` and `learning ledger --format md`
+are read-only views over the same store.
 
 `learning experience-capsule --history FILE --request FILE --format json|text`
 compiles caller-reviewed advice into a bounded card payload and explains every
@@ -390,7 +414,9 @@ Consume its instructions with their evidence IDs and retain preparation digests
 in the attempt evidence. It does not modify sealed PreparedDelegation or activate
 policy. Missing sources remain visible omissions; a catalog is curated input,
 not a claim that all relevant history was searched. Keep raw history out of a
-worker brief when a short sourced instruction suffices.
+worker brief when a short sourced instruction suffices. A card that a brief lint
+rule covers (`covers_cards`) is left out and reported as `lint_excluded`; lint
+that brief before dispatch.
 
 `active` in the registry means only "eligible for a bounded Candidate Lesson
 trial": not validated, mandatory, routing-changing or H1 Active Policy, and

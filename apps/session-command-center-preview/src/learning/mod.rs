@@ -25,7 +25,10 @@ use store::{LEDGER_NAME, REGISTRY_NAME};
 
 pub use confidence::{score_event_log, score_records};
 pub use cycle::{PrepareOutcome, PreparedDelegation};
-pub use experience::{compile_experience_capsule, render_capsule_text};
+pub use experience::{
+    CARD_DEFAULT_BYTES, CaptureSource, CardRequest, Judgment, compile_experience_capsule,
+    render_capsule_text,
+};
 
 pub const MAX_SELECTED_LESSONS: usize = 3;
 /// Finite prompt budget for injected lesson text, in canonical JSON bytes.

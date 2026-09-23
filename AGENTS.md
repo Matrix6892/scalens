@@ -208,6 +208,17 @@ apps/session-command-center-preview/target/release/scalens activate --check
 The full gate must finish green before claiming completion. Quote your own
 fresh output (test and eval counts) instead of an older number.
 
+The machine-wide rule is to build Rust on the Virginia VPS. It does not
+apply to this gate:
+
+- The tests exercise macOS-only surfaces: `sandbox-exec`, the Keychain,
+  darwin vendor binaries of Claude Code and Codex, and `.app` paths.
+- The release binary must be the Mac one.
+
+`./scripts/check.sh` therefore stays local. It keeps the heat down with dev/test
+`debug=0` and `incremental=false`. Do not copy this repository to the VPS
+without the user's confirmation.
+
 ## Explicit bridge extension — 2026-09-07
 
 The user authorized Fable support and long-response recovery. The compatibility adapter now offers detached local jobs with explicit exact model selection; this scoped bridge work does not authorize future H1 orchestration. Use the updated runtime skill for waiting and retrieval.

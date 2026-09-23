@@ -14,6 +14,12 @@
 //! effectiveness, so `policy_effect` stays `"none"` and `advisory` stays true
 //! for schema 2 as well.
 //!
+//! A card that a Root-owned brief lint rule already checks is left out of the
+//! brief text and reported in `lint_excluded`: a checked rule costs no Worker
+//! context, and the caller lints the brief before dispatch instead.
+//!
+use std::collections::BTreeMap;
+
 use super::*;
 
 /// The capsule contract accepts at most 100 history records, so a catalog that
@@ -75,13 +81,34 @@ impl LearningCycle {
     /// success the capsule, including its own omission report, is returned
     /// exactly as the compiler produced it.
     pub fn prepare_experience(&self, request: &Value, catalog: &Value) -> Result<Value> {
+        self.prepare_experience_with_lint(request, catalog, &BTreeMap::new())
+    }
+
+    /// Prepares advisory experience, leaving out every card a brief lint rule
+    /// already checks.
+    ///
+    /// `lint_coverage` maps a card identifier to the rule that checks it (the
+    /// `covers_cards` of the Root-owned rule file). A covered card is validated
+    /// like every other candidate, then left out of compilation and of the
+    /// brief text: a checked rule costs no Worker context. A covered declared
+    /// card counts as delivered by its check. Every exclusion is reported in
+    /// `lint_excluded`, which is absent when nothing was excluded, so an
+    /// uncovered catalog produces exactly the result of
+    /// [`Self::prepare_experience`]. When every card is covered there is
+    /// nothing to compile: `capsule` is null and `brief_text` is empty.
+    pub fn prepare_experience_with_lint(
+        &self,
+        request: &Value,
+        catalog: &Value,
+        lint_coverage: &BTreeMap<String, String>,
+    ) -> Result<Value> {
         let (target, byte_budget) = read_request(request)?;
         let Catalog {
             candidates,
             required,
             required_value,
         } = read_catalog(catalog)?;
-        let capsule_request = json!({
+        let full_request = json!({
             "schema_version": SCHEMA_VERSION,
             "target": &target,
             "byte_budget": &byte_budget,
@@ -91,7 +118,7 @@ impl LearningCycle {
         // Target, budget and the structure of every card are decided by the
         // existing compiler against a valid empty history, before the store is
         // touched. An irrelevant but malformed card fails here, not silently.
-        compile_experience_capsule(&query_result(Vec::new(), false), &capsule_request)?;
+        compile_experience_capsule(&query_result(Vec::new(), false), &full_request)?;
 
         // The declared cards are matched against the candidates the compiler
         // has just accepted, still before the store is opened: an unknown
@@ -99,6 +126,41 @@ impl LearningCycle {
         if let Some(required) = &required {
             check_required_in_candidates(&candidates, required)?;
         }
+
+        // A card that a lint rule checks leaves the brief here, before any
+        // source is read, and is reported with the rule that replaced it.
+        let (candidates, excluded) = exclude_covered(candidates, lint_coverage);
+        let required = required.map(|required| {
+            required
+                .into_iter()
+                .filter(|card| !lint_coverage.contains_key(&card.card_id))
+                .collect::<Vec<_>>()
+        });
+        if candidates.is_empty() {
+            let history = query_result(Vec::new(), false);
+            let mut result = json!({
+                "schema_version": SCHEMA_VERSION,
+                "preparation_kind": preparation_kind(required.is_some()),
+                "advisory": true,
+                "policy_effect": "none",
+                "request_digest": digest(request)?,
+                "catalog_digest": digest(catalog)?,
+                "history_digest": digest(&history)?,
+                "capsule": null,
+                "brief_text": "",
+                "lint_excluded": excluded,
+            });
+            if let (Some(map), Some(required_value)) = (result.as_object_mut(), required_value) {
+                map.insert("required_cards".to_owned(), required_value);
+            }
+            return Ok(result);
+        }
+        let capsule_request = json!({
+            "schema_version": SCHEMA_VERSION,
+            "target": &target,
+            "byte_budget": &byte_budget,
+            "candidates": &candidates,
+        });
 
         let project = text(&target["project"], "request.target.project", MAX_SHORT)?;
         let ids = source_ids(&candidates)?;
@@ -118,6 +180,7 @@ impl LearningCycle {
         if let Some(required) = &required {
             check_required_selected(&capsule, required)?;
         }
+        let excluded = Value::Array(excluded);
 
         let brief_text = render_capsule_text(&capsule)?;
 
@@ -137,8 +200,48 @@ impl LearningCycle {
         if let (Some(map), Some(required_value)) = (result.as_object_mut(), required_value) {
             map.insert("required_cards".to_owned(), required_value);
         }
+        if excluded.as_array().is_some_and(|items| !items.is_empty())
+            && let Some(map) = result.as_object_mut()
+        {
+            map.insert("lint_excluded".to_owned(), excluded);
+        }
         Ok(result)
     }
+}
+
+/// Splits validated candidates into the kept ones and the report of those a
+/// lint rule covers, sorted by card and version.
+fn exclude_covered(
+    candidates: Vec<Value>,
+    coverage: &BTreeMap<String, String>,
+) -> (Vec<Value>, Vec<Value>) {
+    let mut kept = Vec::with_capacity(candidates.len());
+    let mut excluded = Vec::new();
+    for candidate in candidates {
+        let rule = candidate[CARD_ID]
+            .as_str()
+            .and_then(|card_id| coverage.get(card_id));
+        match rule {
+            Some(rule) => excluded.push(json!({
+                "card_id": candidate[CARD_ID],
+                "card_version": candidate[CARD_VERSION],
+                "rule_id": rule,
+                "reason": "covered_by_brief_lint_rule",
+            })),
+            None => kept.push(candidate),
+        }
+    }
+    excluded.sort_by(|left, right| {
+        left[CARD_ID]
+            .as_str()
+            .cmp(&right[CARD_ID].as_str())
+            .then_with(|| {
+                left[CARD_VERSION]
+                    .as_u64()
+                    .cmp(&right[CARD_VERSION].as_u64())
+            })
+    });
+    (kept, excluded)
 }
 
 /// The advisory kind is kept for schema 1 so existing consumers keep matching

@@ -173,6 +173,78 @@ card IDs with the next attempt. This is catalog-driven retrieval, not discovery
 of unseen lessons or modification of sealed prepared envelopes; see the
 [implemented contract](../../../../../docs/architecture-experience-prepare-cli.md).
 
+### Learning after every Worker result
+
+Root gets better at decomposition and Worker choice without carrying history in
+its context. Each result becomes, in this order of preference, a deterministic
+brief check, a line of a small routing card, and only as a last resort budgeted
+brief text.
+
+**Capture.** After every accepted or rejected Worker result run `scalens
+learning capture (--job ID | --luna-receipt FILE | --opencode-receipt FILE)
+--verdict accepted|revised|failed|abandoned --cause
+worker|brief|source|validator|environment|unknown --task-family F [--lesson
+TEXT]... [--hidden-oracle passed|failed|none] [--root-minutes N] [--commit SHA]
+[--prior EXPERIENCE_ID] [--work-class C] [--rule-candidate]`. Root types only
+the judgment. The command reads requested and observed model and effort, harness
+release, wall time, list-price estimate, self-check and delivery from the
+machine record (`<bridge-state>/jobs/<id>.json` with its invocation intent, or
+the runner receipt; `--bridge-state` defaults to the bridge state directory) and
+records a schema-1 row through the same append-only store as
+`experience-record`. What the record does not carry stays `unknown`, and an
+unobserved cost stays `null`: a missing intent leaves the harness release
+unknown, and two exact IDs of the requested family leave the observed model
+unknown. Root's own identity is not in the record, so the setter stays unknown.
+The row cites its source as `source:<kind>:<id>`. Capturing the same source
+again is refused unless `--prior` names one of its rows; that correction is
+tagged `corrects-prior`, and the card and ledger count only the latest judgment.
+Captured facts live in tags (`capture:`, `hidden-oracle:`, `self-check:`,
+`work-class:`) and evidence references, and lessons are `lesson:` lines of the
+summary. There is no schema migration: older rows stay readable and simply lack
+these tags.
+
+**Lint before dispatch.** `scalens brief lint --kind
+bridge-job|codex-cell|opencode-cell|docs-only|any [--kind ...] [--rules FILE]
+[--format text|json] FILE` checks the exact brief against
+`plugins/scalens/assets/brief-lint-rules.json`. Exit 0 is clean; exit 1 lists
+each finding with its line, the rule message and the cited evidence; exit 2 is
+an input error (unknown kind, unreadable brief or rule file) and is never clean.
+Fix the brief, not the rule. Rules are closed JSON: `id`, `applies_to`, 1..8
+`checks` (`require`; `forbid` with optional `unless_same_line`; `value` with
+`must_match`; `capture` with `conflict_line`), `message`, `evidence` (experience
+IDs), `origin` and `covers_cards`. The file declares `owner: root`: a Worker
+never edits it, and a change is reviewed like code. `capture --lesson ...
+--rule-candidate` prints a skeleton whose empty `checks` fail validation until
+Root writes the predicate. `scalens brief lint-rules [--state-root DIR]`
+validates the file and reports, read-only, every rule that cites no stored row
+or a missing one (exit 1).
+
+**Card when decomposing.** `scalens learning card [--task-family F]
+[--work-class C] [--project P] [--max-bytes N]` (default 1500, range
+512..65536) prints one section per Worker family, never per exact version. Each
+section gives observations and how many fall in the current release epoch;
+accepted, revised, failed and abandoned counts; the weighted accept rate; median
+wall time; hidden-oracle passes; the top two failure causes; the two strongest
+lessons with their counts; and the task families and tags the family was
+accepted on. A row older than the first observation of its family's current
+registry release weighs half and is never dropped. Output is deterministic and
+never exceeds the budget; families that do not fit are counted and left to
+`experience-query`. The card is evidence, not a route: one anecdote never
+changes routing, and the card never recommends a switch. Read it instead of the
+ledger and query single rows on demand.
+
+**Generated ledger.** `scalens learning ledger --format md [--project P]`
+renders every stored row, marks superseded rows, and gives the current
+per-family counts. It is a view for people; `docs/worker-trust-ledger.md`
+remains the hand-kept historical ledger.
+
+**Preparation skips checked cards.** A rule's `covers_cards` names the catalog
+cards it now enforces. `experience-prepare` (`--lint-rules` defaults to the
+shipped file) leaves those cards out of the brief text. It lists them under
+`lint_excluded` in JSON or on stderr in text, and treats a covered required card
+as delivered by its check. When no card is covered, the result is byte-identical
+to before. An exclusion holds only if Root lints that brief before dispatch.
+
 ### Existing prepared observations
 
 Every Root-adjudicated material attempt is settled before the next Brief.

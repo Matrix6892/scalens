@@ -8,6 +8,21 @@ helper paths remain compatible. The accepted reliable-cycle plan
 [current finish line](architecture/scalens-finish-line-20260922.md), the one
 active plan.
 
+**2026-09-23 learning-after-delegation slice.** `learning capture` builds an
+experience row from a bridge job record (with its invocation intent), a Luna
+receipt or an OpenCode receipt (`learning/experience/capture.rs`). Root types
+only the verdict, cause, family and lessons, and unknown facts stay `unknown`.
+The row goes through the existing append-only store with no schema migration:
+captured facts are tags and evidence references, and `source:<kind>:<id>`
+refuses a second capture without `--prior`. `learning card` and `learning ledger
+--format md` (`learning/experience/card.rs`) are deterministic read-only views
+grouped by model family through `models::registry()`. `brief lint` and `brief
+lint-rules` (`brief/lint.rs`) check a brief against the Root-owned
+`plugins/scalens/assets/brief-lint-rules.json`, and `experience-prepare` leaves
+out and reports cards a rule covers. Fixtures are in `tests/fixtures/briefs/`
+with `index.json`. Tests: `cargo test --test learning_capture`. See
+[learning after every result](../plugins/scalens/skills/scalens/references/learning-and-recovery.md#learning-after-every-worker-result).
+
 **2026-09-20 directional experience slice.** New exploratory records live in
 SQLite owned by `learning/experience.rs`; see the
 [contract and next steps](architecture-experience.md). CLI commands are
@@ -286,6 +301,7 @@ or self-review is not an enforcement mechanism.
 | Boundary contract schema, terminology or receipt mapping | Boundary and terminology reference, canonical internal Worker skill, `brief.rs` packet validation, evals |
 | Cheap route price, admission window or write qualification | Route policy reference only, plus the capability manifest and the routing/admission Rust modules |
 | Storage budget, cache class or cell lifecycle | `storage.rs` and `storage/cells.rs`, their tests, the storage admission reference and this guide's build cache section |
+| Brief lint rule (Root-owned) | `plugins/scalens/assets/brief-lint-rules.json` with a bad and a fixed fixture in `tests/fixtures/briefs/` plus `index.json`, and `brief lint-rules` against the real store |
 | Future Worker Orchestration decision only | Product Alignment or Intent Amendment, ADR with motivation/outcome, technical/product spec and executable plan as affected; no current runtime edit |
 
 For current collaboration work, read the orchestration router. For Claude Code

@@ -1,0 +1,101 @@
+{
+  "schema_version": 1,
+  "rules_version": 1,
+  "owner": "root",
+  "description": "Brief-writing lessons that became deterministic checks. Root-owned: only Root adds or changes a rule, citing the experience rows it was distilled from; a Worker diff that touches this file is rejected. Read by `scalens brief lint` and by `scalens learning experience-prepare` (covered cards are left out of the brief text).",
+  "rules": [
+    {
+      "id": "bridge-job-write-scope",
+      "applies_to": "bridge-job",
+      "checks": [
+        {
+          "require": "(?i)(?:only|только)[^\\n]{0,80}worktree[^\\n]{0,120}\\$\\{?TMPDIR",
+          "why": "the brief must grant the worktree and the per-call $TMPDIR in one sentence"
+        },
+        {
+          "forbid": "(?i)(?:\\bdo not\\b|\\bdon't\\b|\\bnever\\b|\\bmust not\\b|\\bmustn't\\b|\\bavoid\\b|\\bforbid|не\\s+(?:пиши|писать|используй|использовать|трогай|трогать|записывай)|нельзя|запрещ)[^\\n]{0,60}\\$\\{?TMPDIR",
+          "unless_same_line": "(?i)\\boutside\\b|\\bexcept\\b|\\bother than\\b|\\bbeyond\\b|\\bbesides\\b|\\bcop(?:y|ies|ying)\\b|\\bвне\\b|кроме|за пределами|копи|(?:\\bdo not\\b|\\bdon't\\b|\\bnever\\b|\\bmust not\\b|\\bmustn't\\b)\\s+(?:forbid|prohibit|deny)|не\\s+(?:должен|должна|должно)\\s+запрещ",
+          "why": "$TMPDIR is the bridge's per-call scratch; forbidding it pushes the Worker into policy-denied writes"
+        }
+      ],
+      "message": "A bridge job brief must grant exactly the worktree and the per-call `$TMPDIR`, and must never forbid `$TMPDIR`: it is the bridge's scratch, and a Worker pushed elsewhere hits a policy denial that fails the whole job.",
+      "evidence": [],
+      "origin": "docs/worker-trust-ledger.md lessons C2 (2026-09-23: the brief forbade $TMPDIR) and F5 (2026-09-22: a write outside the worktree failed the job)",
+      "covers_cards": []
+    },
+    {
+      "id": "codex-cell-no-git-write",
+      "applies_to": "codex-cell",
+      "checks": [
+        {
+          "forbid": "(?i)\\bgit\\s+(?:-C\\s+\\S+\\s+)?(?:add|mv|rm|commit|restore|checkout|switch|reset|stash|merge|rebase|cherry-pick|revert|apply|am|tag|push|pull|fetch|clean|init|clone|worktree)\\b",
+          "unless_same_line": "(?i)\\bdo not\\b|\\bdon't\\b|\\bnever\\b|\\bmust not\\b|\\bno\\b|\\bwithout\\b|\\bavoid\\b|\\bforbid|не\\s|\\bбез\\b|нельзя|запрещ",
+          "why": "the Codex workspace-write sandbox denies writes to .git, so a required git write cannot succeed"
+        }
+      ],
+      "message": "A Codex workspace-write cell cannot write `.git`: do not require git write commands; use plain file operations and let Root stage and commit.",
+      "evidence": [],
+      "origin": "docs/worker-trust-ledger.md lesson W2 (2026-09-22: gpt-6-luna, codex workspace-write, the brief required git mv)",
+      "covers_cards": []
+    },
+    {
+      "id": "docs-only-no-full-gate",
+      "applies_to": "docs-only",
+      "checks": [
+        {
+          "require": "(?i)(?:do not|don't|never|must not|не)\\s+(?:run|запускай|запускать|выполняй)\\b[^\\n]{0,80}(?:check\\.sh|gate|cargo\\s+test|tests?\\b|тест)",
+          "why": "a documentation-only brief must say explicitly that the Worker runs no gate and no tests"
+        },
+        {
+          "forbid": "(?i)check\\.sh|cargo\\s+(?:test|clippy|build)\\b|full gate|полный gate",
+          "unless_same_line": "(?i)\\bdo not\\b|\\bdon't\\b|\\bnever\\b|\\bmust not\\b|\\bno\\b|\\bwithout\\b|\\bavoid\\b|\\bforbid|не\\s|\\bбез\\b|нельзя|запрещ|\\broot\\s+(?:runs|will run|запускает|запустит)",
+          "why": "a docs-only Worker that runs the gate burns time and may touch build state"
+        }
+      ],
+      "message": "A docs-only brief must explicitly forbid running the full gate and the tests; Root runs the gate after integration.",
+      "evidence": [],
+      "origin": "docs/worker-trust-ledger.md lesson W2 (2026-09-22: the Worker ran the full check.sh unasked)",
+      "covers_cards": []
+    },
+    {
+      "id": "cargo-target-dir-absolute",
+      "applies_to": "any",
+      "checks": [
+        {
+          "value": "CARGO_TARGET_DIR[`'\"]?=[`'\"]?(?P<value>[^\\s`'\",;)]+)",
+          "must_match": "^(?:/|~/|\\$\\{?(?:TMPDIR|HOME)\\b)",
+          "why": "an assigned CARGO_TARGET_DIR must be absolute"
+        },
+        {
+          "value": "CARGO_TARGET_DIR`?\\s+(?:to|в|на)\\s+`(?P<value>[^`]+)`",
+          "must_match": "^(?:/|~/|\\$\\{?(?:TMPDIR|HOME)\\b)",
+          "why": "a CARGO_TARGET_DIR set in prose must name an absolute path"
+        },
+        {
+          "forbid": "(?i)CARGO_TARGET_DIR[^\\n]{0,60}(?:relative|относительн)",
+          "unless_same_line": "(?i)absolute|абсолютн",
+          "why": "a path relative to the repository root lands the build inside the repository"
+        }
+      ],
+      "message": "`CARGO_TARGET_DIR` must be an absolute path (for example `$TMPDIR/target`); a relative value lands the build inside the repository.",
+      "evidence": [],
+      "origin": "docs/worker-trust-ledger.md lesson on an absolute CARGO_TARGET_DIR; the W1 GLM A/B row (2026-09-22) records a target inside the repository",
+      "covers_cards": []
+    },
+    {
+      "id": "rg-empty-vs-required-test",
+      "applies_to": "any",
+      "checks": [
+        {
+          "capture": "`rg\\s+(?:(?:-{1,2}[A-Za-z][\\w-]*|--)\\s+)*['\"]?(?P<token>[^'\"`\\s]+)['\"]?`[^\\n]{0,24}?(?i:prints?\\s+nothing|outputs?\\s+nothing|returns?\\s+nothing|finds?\\s+nothing|is\\s+empty|no\\s+(?:output|matches|hits)|ничего\\s+не\\s+(?:печатает|выводит|находит)|пуст)",
+          "conflict_line": "(?i)\\btests?\\b|\\btest_|тест",
+          "why": "an unscoped `rg` that must print nothing fails as soon as the required test names the token"
+        }
+      ],
+      "message": "An `rg ... prints nothing` acceptance check without a path scope contradicts a required test that names the same token; scope the `rg` to source and documentation paths.",
+      "evidence": [],
+      "origin": "docs/worker-trust-ledger.md lesson F6-T2 (2026-09-23: deepseek-v4.1-flash reported the contradiction)",
+      "covers_cards": []
+    }
+  ]
+}

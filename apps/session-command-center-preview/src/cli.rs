@@ -481,20 +481,145 @@ fn learning_cycle(state_root: Option<String>) -> Result<learning::LearningCycle>
         .unwrap_or_else(|| learning::LearningCycle::default_local().map_err(anyhow::Error::from))
 }
 
+/// The shipped brief lint rules, relative to the repository root.
+fn default_lint_rules() -> Result<PathBuf> {
+    Ok(validation::repository_root_from_manifest()?.join(brief::lint::RULES_PATH))
+}
+
+fn read_lint_rules(path: Option<String>) -> Result<brief::lint::Rules> {
+    let path = path.map_or_else(default_lint_rules, |path| Ok(PathBuf::from(path)))?;
+    let bytes = fs::read(&path)
+        .with_context(|| format!("cannot read brief lint rules {}", path.display()))?;
+    Ok(brief::lint::Rules::parse(&bytes)?)
+}
+
+const LEARNING_USAGE: &str = "learning <score|record|activate|deactivate|select|evaluate-lessons|prepare|accept-understanding|settle|experience-record|experience-query|experience-capsule|experience-prepare|capture|card|ledger>";
+
 fn command_learning(args: &[String]) -> Result<i32> {
     let Some(command) = args.first().map(String::as_str) else {
-        bail!(usage_line(
-            "learning <score|record|activate|deactivate|select|evaluate-lessons|prepare|accept-understanding|settle|experience-record|experience-query|experience-capsule|experience-prepare>"
-        ));
+        bail!(usage_line(LEARNING_USAGE));
     };
-    let mut flags = parse_multi_flags(&args[1..])?;
+    // `--rule-candidate` is the one valueless learning option.
+    let candidate_flags = args[1..]
+        .iter()
+        .filter(|arg| arg.as_str() == "--rule-candidate")
+        .count();
+    ensure!(
+        candidate_flags == 0 || command == "capture",
+        "--rule-candidate applies only to learning capture"
+    );
+    ensure!(candidate_flags <= 1, "duplicate option: --rule-candidate");
+    let rest = args[1..]
+        .iter()
+        .filter(|arg| arg.as_str() != "--rule-candidate")
+        .cloned()
+        .collect::<Vec<_>>();
+    let mut flags = parse_multi_flags(&rest)?;
     let state_root = take_one(&mut flags, "--state-root", false)?;
     let cycle = learning_cycle(state_root)?;
     let (result, blocked) = match command {
+        "capture" => {
+            let job = take_one(&mut flags, "--job", false)?;
+            let luna = take_one(&mut flags, "--luna-receipt", false)?;
+            let opencode = take_one(&mut flags, "--opencode-receipt", false)?;
+            let bridge_state = take_one(&mut flags, "--bridge-state", false)?;
+            ensure!(
+                bridge_state.is_none() || job.is_some(),
+                "--bridge-state applies only to --job"
+            );
+            let source = match (job, luna, opencode) {
+                (Some(job_id), None, None) => learning::CaptureSource::BridgeJob {
+                    state_dir: bridge_state.map_or_else(
+                        || opus::profile::ProfileStore::default_local().state_dir,
+                        PathBuf::from,
+                    ),
+                    job_id,
+                },
+                (None, Some(path), None) => learning::CaptureSource::LunaReceipt(path.into()),
+                (None, None, Some(path)) => learning::CaptureSource::OpenCodeReceipt(path.into()),
+                _ => bail!(
+                    "capture needs exactly one of --job, --luna-receipt or --opencode-receipt"
+                ),
+            };
+            let root_minutes = take_one(&mut flags, "--root-minutes", false)?
+                .map(|value| {
+                    value
+                        .parse::<u64>()
+                        .context("--root-minutes must be a non-negative integer")
+                })
+                .transpose()?;
+            let judgment = learning::Judgment {
+                verdict: take_one(&mut flags, "--verdict", true)?.expect("required"),
+                cause: take_one(&mut flags, "--cause", true)?.expect("required"),
+                task_family: take_one(&mut flags, "--task-family", true)?.expect("required"),
+                project: take_one(&mut flags, "--project", false)?
+                    .unwrap_or_else(|| "scalens".to_owned()),
+                lessons: take_many(&mut flags, "--lesson"),
+                hidden_oracle: take_one(&mut flags, "--hidden-oracle", false)?,
+                root_minutes,
+                commit: take_one(&mut flags, "--commit", false)?,
+                prior: take_one(&mut flags, "--prior", false)?,
+                work_class: take_one(&mut flags, "--work-class", false)?,
+                recorded_at: take_one(&mut flags, "--now", false)?,
+            };
+            reject_unknown_multi(&flags)?;
+            ensure!(
+                candidate_flags == 0 || !judgment.lessons.is_empty(),
+                "--rule-candidate needs at least one --lesson"
+            );
+            let mut receipt = cycle.capture_experience(&source, &judgment)?;
+            if candidate_flags == 1 {
+                let kind = receipt["lint_kind"].as_str().unwrap_or("any").to_owned();
+                let id = receipt["experience_id"]
+                    .as_str()
+                    .unwrap_or_default()
+                    .to_owned();
+                receipt["rule_candidates"] = serde_json::Value::Array(
+                    judgment
+                        .lessons
+                        .iter()
+                        .map(|lesson| brief::lint::rule_candidate(lesson, &kind, &id))
+                        .collect(),
+                );
+                receipt["rule_candidate_note"] = serde_json::json!(format!(
+                    "Proposals only. Root writes the checks and adds a rule to {}; a rule without checks fails validation.",
+                    brief::lint::RULES_PATH
+                ));
+            }
+            (receipt, false)
+        }
+        "card" => {
+            let max_bytes = take_one(&mut flags, "--max-bytes", false)?
+                .map(|value| {
+                    value
+                        .parse::<usize>()
+                        .context("--max-bytes must be a positive integer")
+                })
+                .transpose()?
+                .unwrap_or(learning::CARD_DEFAULT_BYTES);
+            let request = learning::CardRequest {
+                project: take_one(&mut flags, "--project", false)?,
+                task_family: take_one(&mut flags, "--task-family", false)?,
+                work_class: take_one(&mut flags, "--work-class", false)?,
+                max_bytes,
+            };
+            reject_unknown_multi(&flags)?;
+            print!("{}", cycle.routing_card(&request)?);
+            return Ok(0);
+        }
+        "ledger" => {
+            let format = take_one(&mut flags, "--format", false)?.unwrap_or_else(|| "md".into());
+            let project = take_one(&mut flags, "--project", false)?;
+            reject_unknown_multi(&flags)?;
+            ensure!(format == "md", "ledger --format must be md");
+            print!("{}", cycle.ledger_markdown(project.as_deref())?);
+            return Ok(0);
+        }
         "experience-prepare" => {
             let request_path = take_one(&mut flags, "--request", true)?.expect("required");
             let catalog_path = take_one(&mut flags, "--catalog", true)?.expect("required");
             let format = take_one(&mut flags, "--format", false)?.unwrap_or_else(|| "json".into());
+            let rules_path = take_one(&mut flags, "--lint-rules", false)?;
             reject_unknown_multi(&flags)?;
             if !matches!(format.as_str(), "json" | "text") {
                 bail!("experience-prepare --format must be json or text");
@@ -503,8 +628,18 @@ fn command_learning(args: &[String]) -> Result<i32> {
                 learning::read_json(Path::new(&request_path), "experience preparation request")?;
             let catalog =
                 learning::read_json(Path::new(&catalog_path), "reviewed experience catalog")?;
-            let prepared = cycle.prepare_experience(&request, &catalog)?;
+            let coverage = read_lint_rules(rules_path)?.card_coverage();
+            let prepared = cycle.prepare_experience_with_lint(&request, &catalog, &coverage)?;
             if format == "text" {
+                // The exclusion report is for Root; the brief text stays clean.
+                for excluded in prepared["lint_excluded"].as_array().into_iter().flatten() {
+                    eprintln!(
+                        "{PROGRAM}: left out {} v{}: covered by brief lint rule {}; lint the brief before dispatch",
+                        excluded["card_id"].as_str().unwrap_or_default(),
+                        excluded["card_version"],
+                        excluded["rule_id"].as_str().unwrap_or_default(),
+                    );
+                }
                 println!(
                     "{}",
                     prepared["brief_text"]
@@ -659,21 +794,134 @@ fn command_learning(args: &[String]) -> Result<i32> {
             let event = learning::read_json(Path::new(&event_path), "Root event")?;
             (cycle.settle(&prepared, &attempt, &event)?, false)
         }
-        _ => bail!(usage_line(
-            "learning <score|record|activate|deactivate|select|evaluate-lessons|prepare|accept-understanding|settle|experience-record|experience-query|experience-capsule|experience-prepare>"
-        )),
+        _ => bail!(usage_line(LEARNING_USAGE)),
     };
     reject_unknown_multi(&flags)?;
     print_json(&result)?;
     Ok(if blocked { 3 } else { 0 })
 }
 
+const BRIEF_USAGE: &str =
+    "brief <compile|skeleton|validate-understanding|validate-attempt|policy|lint|lint-rules>";
+
+/// `brief lint --kind KIND [--kind KIND] [--rules FILE] [--format text|json] FILE`:
+/// exit 0 when clean, 1 with findings, 2 on an error. Every option takes a
+/// value, so the one argument that is not an option or its value is FILE,
+/// wherever it stands.
+fn command_brief_lint(args: &[String]) -> Result<i32> {
+    let usage = || {
+        usage_line("brief lint --kind KIND [--kind KIND] [--rules FILE] [--format text|json] FILE")
+    };
+    let mut files = Vec::new();
+    let mut rest = Vec::new();
+    let mut index = 0;
+    while index < args.len() {
+        if args[index].starts_with("--") {
+            rest.extend(args[index..args.len().min(index + 2)].iter().cloned());
+            index += 2;
+        } else {
+            files.push(&args[index]);
+            index += 1;
+        }
+    }
+    let [file] = files.as_slice() else {
+        bail!(usage());
+    };
+    let mut flags = parse_multi_flags(&rest)?;
+    let kinds = take_many(&mut flags, "--kind");
+    let rules_path = take_one(&mut flags, "--rules", false)?;
+    let format = take_one(&mut flags, "--format", false)?.unwrap_or_else(|| "text".into());
+    reject_unknown_multi(&flags)?;
+    ensure!(
+        matches!(format.as_str(), "text" | "json"),
+        "brief lint --format must be text or json"
+    );
+    let rules = read_lint_rules(rules_path)?;
+    let brief_bytes = fs::read(file).with_context(|| format!("cannot read brief {file}"))?;
+    let report = rules.lint(&brief_bytes, &kinds)?;
+    if format == "json" {
+        print_json(&report.to_json())?;
+    } else {
+        print!("{}", report.to_text(file));
+    }
+    Ok(if report.clean() { 0 } else { 1 })
+}
+
+/// `brief lint-rules [--rules FILE] [--state-root DIR]`: validates the rule
+/// file and checks, read-only, that every cited experience row exists. Exit 1
+/// when a rule cites no row or a row the store does not hold.
+fn command_brief_lint_rules(args: &[String]) -> Result<i32> {
+    let mut flags = parse_multi_flags(args)?;
+    let rules_path = take_one(&mut flags, "--rules", false)?;
+    let state_root = take_one(&mut flags, "--state-root", false)?;
+    reject_unknown_multi(&flags)?;
+    let rules = read_lint_rules(rules_path)?;
+    let cycle = learning_cycle(state_root)?;
+    let cited = rules
+        .rules
+        .iter()
+        .flat_map(|rule| rule.evidence.iter().cloned())
+        .collect::<Vec<_>>();
+    let present = cited
+        .iter()
+        .cloned()
+        .zip(cycle.experience_ids_present(&cited)?)
+        .collect::<BTreeMap<_, _>>();
+    println!(
+        "brief lint rules v{} ({} rules, sha256 {}); evidence checked against {}",
+        rules.rules_version,
+        rules.rules.len(),
+        &rules.digest[..12],
+        cycle.root().display()
+    );
+    let mut incomplete = false;
+    for rule in &rules.rules {
+        let missing = rule
+            .evidence
+            .iter()
+            .filter(|id| !present.get(*id).copied().unwrap_or(false))
+            .cloned()
+            .collect::<Vec<_>>();
+        let covers = if rule.covers_cards.is_empty() {
+            String::new()
+        } else {
+            format!("; covers {}", rule.covers_cards.join(", "))
+        };
+        if rule.evidence.is_empty() {
+            incomplete = true;
+            println!(
+                "- {} ({}): cites no experience row yet; origin: {}{covers}",
+                rule.id, rule.applies_to, rule.origin
+            );
+        } else if missing.is_empty() {
+            println!(
+                "- {} ({}): {} experience row(s) present{covers}",
+                rule.id,
+                rule.applies_to,
+                rule.evidence.len()
+            );
+        } else {
+            incomplete = true;
+            println!(
+                "- {} ({}): missing from the store: {}{covers}",
+                rule.id,
+                rule.applies_to,
+                missing.join(", ")
+            );
+        }
+    }
+    Ok(if incomplete { 1 } else { 0 })
+}
+
 fn command_brief(args: &[String]) -> Result<i32> {
     let Some(command) = args.first().map(String::as_str) else {
-        bail!(usage_line(
-            "brief <compile|skeleton|validate-understanding|validate-attempt|policy>"
-        ));
+        bail!(usage_line(BRIEF_USAGE));
     };
+    match command {
+        "lint" => return command_brief_lint(&args[1..]),
+        "lint-rules" => return command_brief_lint_rules(&args[1..]),
+        _ => {}
+    }
     let mut flags = parse_multi_flags(&args[1..])?;
     let result = match command {
         "compile" => {
@@ -735,9 +983,7 @@ fn command_brief(args: &[String]) -> Result<i32> {
             let signals_path = take_one(&mut flags, "--signals", true)?.expect("required");
             brief::understanding_policy(&brief::read_json(Path::new(&signals_path))?)?
         }
-        _ => bail!(usage_line(
-            "brief <compile|skeleton|validate-understanding|validate-attempt|policy>"
-        )),
+        _ => bail!(usage_line(BRIEF_USAGE)),
     };
     reject_unknown_multi(&flags)?;
     print_json(&result)?;

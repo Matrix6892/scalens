@@ -19,8 +19,12 @@ use crate::brief::{canonical_json, digest};
 use super::{LearningCycle, LearningError, Result, store};
 
 mod capsule;
+mod capture;
+mod card;
 mod preparation;
 pub use capsule::{compile_experience_capsule, render_capsule_text};
+pub use capture::{CaptureSource, Judgment};
+pub use card::{CARD_DEFAULT_BYTES, CardRequest};
 
 const DB_NAME: &str = "experience.sqlite3";
 /// `SCEX` in ASCII.
@@ -138,6 +142,142 @@ impl LearningCycle {
         }
         Ok(query_result(records, truncated))
     }
+
+    /// Records one observation built from a machine record.
+    ///
+    /// `source_ref` is the evidence reference that names that record. Under the
+    /// store lock and in one transaction, the rows that already cite it are
+    /// found and handed to `build`, which returns the event to record. A source
+    /// that already has a row is refused unless `prior` names one of those rows:
+    /// a second capture of the same record is a correction, never a silent
+    /// duplicate. Returns the receipt and the recorded event.
+    fn record_captured(
+        &self,
+        source_ref: &str,
+        prior: Option<&str>,
+        build: impl FnOnce(&[String]) -> Result<Value>,
+    ) -> Result<(Value, Value)> {
+        let locked = store::lock(&self.root, true)?;
+        let path = database_path(&self.root);
+        let mut connection = open(&path, true)?;
+        if let StoreState::Uninitialized = inspect(&connection)? {
+            initialize(&mut connection)?;
+        }
+        let transaction = connection.transaction()?;
+        let existing = citing(&transaction, source_ref)?;
+        match (existing.last(), prior) {
+            (None, _) => {}
+            (Some(latest), None) => {
+                return Err(contract(format!(
+                    "{source_ref} is already captured as {}; record a correction with \
+                     --prior {latest}",
+                    existing.join(", ")
+                )));
+            }
+            (Some(_), Some(prior)) if existing.iter().any(|id| id == prior) => {}
+            (Some(_), Some(prior)) => {
+                return Err(contract(format!(
+                    "{source_ref} is already captured as {}; a correction's --prior must be \
+                     one of those rows, not {prior}",
+                    existing.join(", ")
+                )));
+            }
+        }
+        let event = build(&existing)?;
+        let record = validate_record(&event)?;
+        if !insert(&transaction, &record)? {
+            return Err(contract(format!(
+                "experience {} already exists",
+                record.experience_id
+            )));
+        }
+        transaction.commit()?;
+        drop(connection);
+        drop(locked);
+
+        let receipt = json!({
+            "schema_version": SCHEMA_VERSION,
+            "experience_id": record.experience_id,
+            "record_digest": record.record_digest,
+            "direction_digest": record.direction_digest,
+            "inserted": true,
+            "policy_effect": "none",
+        });
+        Ok((receipt, event))
+    }
+}
+
+/// Every stored observation, validated, in experience-ID order. A missing
+/// state root, a missing file or an empty store is no observation; nothing is
+/// created and nothing is written.
+fn load_all(root: &Path) -> Result<Vec<Value>> {
+    let checked_root = match store::validate_root(root, false) {
+        Ok(root) => root,
+        Err(LearningError::MissingState(_)) => return Ok(Vec::new()),
+        Err(error) => return Err(error),
+    };
+    let path = database_path(&checked_root);
+    match fs::symlink_metadata(&path) {
+        Ok(_) => {}
+        Err(error) if error.kind() == ErrorKind::NotFound => return Ok(Vec::new()),
+        Err(source) => {
+            return Err(LearningError::Io {
+                action: "inspect experience store",
+                path,
+                source,
+            });
+        }
+    }
+    let locked = store::lock(&checked_root, false)?;
+    let connection = open(&path, false)?;
+    if let StoreState::Uninitialized = inspect(&connection)? {
+        return Ok(Vec::new());
+    }
+    let payloads = select(
+        &connection,
+        "SELECT payload FROM experiences ORDER BY experience_id ASC",
+        [],
+    )?;
+    drop(connection);
+    drop(locked);
+    let mut records = Vec::with_capacity(payloads.len());
+    for payload in payloads {
+        let record: Value = serde_json::from_str(&payload).map_err(|error| {
+            contract(format!(
+                "stored experience payload is not valid JSON: {error}"
+            ))
+        })?;
+        validate_record(&record)?;
+        records.push(record);
+    }
+    Ok(records)
+}
+
+/// Identifiers of the rows whose `evidence_refs` hold `reference` exactly.
+fn citing(transaction: &Transaction<'_>, reference: &str) -> Result<Vec<String>> {
+    let mut statement = transaction.prepare(
+        "SELECT experience_id, payload FROM experiences \
+         WHERE instr(payload, ?1) > 0 ORDER BY recorded_at ASC, experience_id ASC",
+    )?;
+    let rows = statement.query_map(params![reference], |row| {
+        Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
+    })?;
+    let mut ids = Vec::new();
+    for row in rows {
+        let (id, payload) = row?;
+        let value: Value = serde_json::from_str(&payload).map_err(|error| {
+            contract(format!(
+                "stored experience payload is not valid JSON: {error}"
+            ))
+        })?;
+        let cites = value["evidence_refs"]
+            .as_array()
+            .is_some_and(|refs| refs.iter().any(|item| item.as_str() == Some(reference)));
+        if cites {
+            ids.push(id);
+        }
+    }
+    Ok(ids)
 }
 
 fn query_result(records: Vec<Value>, truncated: bool) -> Value {

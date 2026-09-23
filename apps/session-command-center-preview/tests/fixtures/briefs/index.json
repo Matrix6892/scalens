@@ -1,0 +1,15 @@
+{
+  "description": "Real brief shapes from docs/worker-trust-ledger.md lessons. Each bad brief must fire exactly the listed rules; each fixed brief must stay clean. Lint each with `scalens brief lint --kind KIND FILE`.",
+  "briefs": [
+    {"file": "bridge-job-tmpdir-forbidden.md", "kinds": ["bridge-job"], "fires": ["bridge-job-write-scope"]},
+    {"file": "bridge-job-tmpdir-granted.md", "kinds": ["bridge-job"], "fires": []},
+    {"file": "codex-cell-git-write.md", "kinds": ["codex-cell"], "fires": ["codex-cell-no-git-write"]},
+    {"file": "codex-cell-plain-mv.md", "kinds": ["codex-cell"], "fires": []},
+    {"file": "docs-only-runs-gate.md", "kinds": ["docs-only"], "fires": ["docs-only-no-full-gate"]},
+    {"file": "docs-only-forbids-gate.md", "kinds": ["docs-only"], "fires": []},
+    {"file": "cargo-target-dir-relative.md", "kinds": ["any"], "fires": ["cargo-target-dir-absolute"]},
+    {"file": "cargo-target-dir-absolute.md", "kinds": ["any"], "fires": []},
+    {"file": "rg-empty-contradicts-test.md", "kinds": ["any"], "fires": ["rg-empty-vs-required-test"]},
+    {"file": "rg-empty-scoped.md", "kinds": ["any"], "fires": []}
+  ]
+}

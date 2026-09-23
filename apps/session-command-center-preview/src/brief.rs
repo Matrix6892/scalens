@@ -14,6 +14,8 @@ use serde_json::{Map, Value, json};
 use sha2::{Digest, Sha256};
 use thiserror::Error;
 
+pub mod lint;
+
 pub const BRIEF_VERSION: &str = "orch-brief-v2";
 pub const MAX_SKILL_BYTES: usize = 256 * 1024;
 
