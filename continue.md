@@ -1,4 +1,4 @@
-# Current: finish line F1–F6 and cleanup, 2026-09-23
+# Current: finish line F1–F6, latest-by-default models, 2026-09-23
 
 Root in this session: Claude Opus 5.5 in Claude Code, by the user's choice.
 Active plan: [finish line](docs/architecture/scalens-finish-line-20260922.md).
@@ -39,23 +39,70 @@ Done and committed (each with a green `./scripts/check.sh`):
 - `56f6c4c` C2 the expired exact beta Flash route is retired;
   `simple_checked` is Luna only; `worker deepseek` has no default route and
   no `--code`.
-- Documentation rename (Luna, chosen over GLM in an A/B) and top-level
-  `scalens --help`: the last commit of this series.
+- `3e375eb` documentation rename (Luna, chosen over GLM in an A/B) and
+  top-level `scalens --help`.
+- F6, three real tasks end to end:
+  - `160bd7e` T3 (Opus 5.5/high): Codex auto-updated to 0.156.1 and the old
+    pin hashed the version-invariant JS launcher. Harness `codex-cli-0.156.1`
+    now pins the native vendor executable digest, the runner checks it before
+    any spawn, `scalens doctor` has `codex_luna_pin`, and Luna routes carry
+    their model (`codex-luna-6-max`, gpt-6-luna/max, is declared_unproven).
+  - `ca5cc81` T1 (Opus 5.5/xhigh, full prepared R2 loop): every weekly model
+    window from `/usage` and the endpoint reaches the reserve guard (the Fable
+    window used to be dropped); a malformed weekly line fails closed. Checked
+    live against the real `/usage`.
+  - `bf13e31` T2 (DeepSeek Flash/max, ledger experiment): Luna cells refuse
+    the bridge state, the validator refuses `cheapSecondaryRoute`, and the dead
+    `worker deepseek --beta-config` option is gone.
+  - Gate after F6: 657 tests, 109 evals.
+- `3912a2b` T4 latest by default (user request 2026-09-23; Opus 5.5/xhigh):
+  model versions live only in `modelFamilies` in the manifest. Code, tests
+  and current prose name a family; the bridge launches the Claude Code alias
+  (`opus` by default) and records the observed exact ID with `model_drift`;
+  Luna resolves from the pinned Codex bundled catalog, OpenCode from
+  `opencode models`; exact-ID and prepared calls stay strict.
+  `scalens models status|sync [--apply]`, doctor `models`. Live: `opus`
+  resolved to `claude-opus-5-5`, no drift. Gate: 681 tests, 111 evals.
 
 Frozen on purpose, with the reason in SKILL.md: hash domains,
 `orch-brief-v2`, `orch-adaptive-briefing`, the `orch-worker` skill ID, runner
 versions and `.orch-cell*` markers (hashed or persisted), plus dated history,
 ADR file names and research documents.
 
-Next: F6 (three real tasks end to end).
+Blocked on the user:
+- Live Luna runs through `scalens worker luna` fail closed with
+  `rollout usage credits are enabled, nonzero, or unknown`: the ChatGPT
+  account holds usage credits (`has_credits: true`, balance 193.26, unchanged
+  across runs, so nothing was spent) since at least 2026-09-18. Turning
+  credits off (or an explicit policy decision) unblocks the qualification of
+  `codex-luna-6-max` and the `pendingHarnessObservation` of the 0.156.1 Luna
+  routes. The guard stays as it is.
 
-Open Root decisions: unreachable historical beta admission code in
-`worker::deepseek` (pricing windows, `--beta-config`) could be deleted;
-migrate the cheap `simple_checked` Luna runner from `gpt-5.6-luna` to `gpt-6-luna` only after a live run through the Scalens Luna runner; the `/usage` regex still expects the text "Opus 5 only".
+Known defects for the next front:
+- The controller self-check sets `HOME` to a long per-step scratch path, so
+  bridge tests that create provider scratch under `HOME` (44-byte native temp
+  budget) fail inside the recipe. Not a product regression; recipes for this
+  repository should avoid `--test opus_claude` until fixed.
+- `opus_status` shows no per-family weekly windows (the snapshot has no field
+  for them; the guard already counts them).
+- `codex-luna-6-review-high` still pins Codex 0.148.0, which the runner now
+  refuses; re-pin it with one observation.
+- OpenCode auto-updated to 2.0.15, which no `opencode-cli` Harness pins, so
+  `scalens models status` cannot resolve the Flash/Muse families and the
+  Flash reviewer routes are unresolvable until re-pinned (same lesson as
+  Codex: pin the real binary digest, one live observation).
+- With latest by default, `codex-luna-max` (qualified on gpt-5.6-luna) and
+  `codex-luna-6-max` both dispatch the latest Luna (gpt-6-luna). Root
+  decision: qualification is per family; the first live run after the
+  credits question is resolved is its evidence, and `codex-luna-6-max` can
+  then be folded into `codex-luna-max`.
+- Current prose outside the T4 scope still names versions: `README.md`,
+  `LLM-INDEX.md`, `src/deepseek-worker-skills/orch-worker/SKILL.md`,
+  `docs/architecture|product|research`. A cheap docs task.
 
 Worker data: experience store rows `w1-*` … `w4-*`,
 `opus55-route-migration-20260922`, `f4-*`, `f5-*`, `c2-*`, `c3-*`,
-`docs-rename-*`; summary in the ledger.
+`docs-rename-*`, `f6-t1-*`, `f6-t2-*`, `f6-t3-*`, `t4-*`; summary in the ledger.
 
 Earlier handoffs: [reliable cycle, 2026-09-22](docs/archive/2026-09-waves/continue-reliable-cycle-20260922.md)
 and the [wave handoff history](docs/audits/scalens-wave-handoff-history-20260909.md).
