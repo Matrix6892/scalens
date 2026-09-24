@@ -1084,7 +1084,8 @@ pub fn get(state: &Path, id: &str) -> Result<Value> {
 ///
 /// The last step is clipped to the timeout, and a zero timeout reads once. A
 /// timeout cancels nothing and changes no job; `get` keeps its own recovery of
-/// a running job whose lease is free. An error from `get` returns at once.
+/// a running job whose lease is free. A nonzero timeout requires an interval
+/// of at least one second. An error from `get` returns at once.
 pub fn wait(
     state: &Path,
     id: &str,
@@ -1092,6 +1093,13 @@ pub fn wait(
     interval: Duration,
     pause: &mut dyn FnMut(Duration),
 ) -> Result<(Value, bool, Duration)> {
+    if !timeout.is_zero() && interval < Duration::from_secs(1) {
+        return Err(BridgeError::new(
+            "job_wait_interval_invalid",
+            "Wait interval must be at least one second when timeout is nonzero.",
+            "Pass an interval of at least one second, or use a zero timeout for one read.",
+        ));
+    }
     let mut waited = Duration::ZERO;
     loop {
         let job = get(state, id)?;

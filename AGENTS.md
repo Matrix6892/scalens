@@ -156,13 +156,20 @@ executable decision. In short:
 
 `scalens` is the command:
 `learning`, `cycle start|status|wait|accept|reject|resume|continue|redispatch|reroute|finish`, `brief`,
-`route select`, `models status|sync`, `harness status`,
-`storage plan|enforce`, `storage cells plan|enforce`,
+`route select`, `models status|sync`, `harness status`, `quota status`,
+`cost root|codex`, `storage plan|enforce`, `storage cells plan|enforce`,
 `worker luna|opencode|deepseek`, `p00`, `opus mcp`. `scalens models status`
 and `scalens harness status` are read-only, make no provider call and spend no
 tokens; `scalens doctor` prints one `models` line that turns amber on drift
 and one `harnesses` line per family (green; amber for a first observation; red
-for a missing required option or an unresolvable executable). `scalens learning prepare`
+for a missing required option or an unresolvable executable). `scalens quota
+status` shows every subscription's limit windows (Claude through the bridge's
+existing zero-token usage reading, Codex from its rollout files; OpenCode Go and
+OpenRouter stay `unknown`); `doctor` adds a `quota` line from the Codex files
+only and stays offline. `scalens cost root|codex` measure what an interval
+cost: Root's tokens from a Claude Code transcript, and the Codex weekly-limit
+delta and tokens from the rollouts. Both are read-only views; routing does not
+consume them yet. `scalens learning prepare`
 calls the selector before every Brief; invalid output, missing skills and
 validator rejection stay durable rejected attempts. `scalens cycle` is the default
 path for one prepared Opus delegation. It composes route select, `learning

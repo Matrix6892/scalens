@@ -14,13 +14,14 @@ use serde_json::Value;
 use session_command_center_preview::models::{self, latest};
 use session_command_center_preview::worker::luna::{
     CELL_PROVENANCE_MARKER, CELL_WRITABLE_DIRS, CellProvenance, DEFAULT_WRITE_ROUTE,
-    DispatchRequest, INSTALLED_CODEX_BIN, IsolatedWriteRequest, LunaRoute,
-    PROBE_EXIT_SENTINEL_WRITABLE, PROTECTED_ROOTS, RUST_TOOLCHAIN_BIN, TargetProject, WritableCell,
-    WriteQualification, compile_probe, dispatch_isolated_write, exec_permission_selector,
-    plan_isolated_write, probe_command, probe_program, write_probe_source,
+    DispatchRequest, IsolatedWriteRequest, LunaRoute, PROBE_EXIT_SENTINEL_WRITABLE,
+    PROTECTED_ROOTS, RUST_TOOLCHAIN_BIN, TargetProject, WritableCell, WriteQualification,
+    compile_probe, dispatch_isolated_write, exec_permission_selector, plan_isolated_write,
+    probe_command, probe_program, write_probe_source,
 };
 
 const PROFILE: &str = "scalens-luna-cell";
+const TEST_CODEX_BIN: &str = "codex";
 /// The Codex release a fixture qualification was recorded on.  Planning
 /// checks every other boundary; the release is compared with the one
 /// observed at dispatch.
@@ -125,7 +126,7 @@ fn dispatch_request(root: &Path, cell: &WritableCell) -> DispatchRequest {
         route: write_route(),
         timeout: Duration::from_secs(120),
         sessions_root: root.join("sessions"),
-        codex_binary: PathBuf::from(INSTALLED_CODEX_BIN),
+        codex_binary: PathBuf::from(TEST_CODEX_BIN),
         harness_state: root.join("harness-state"),
     }
 }
@@ -383,10 +384,10 @@ fn the_permission_table_maps_exactly_the_declared_surfaces() {
 fn the_probe_command_is_the_documented_named_profile_invocation() {
     let (root, cell) = open_cell("probe-command");
     let sentinel = root.parent().expect("parent").join("probe-sentinel.txt");
-    let (program, args) = probe_command(&cell, PROFILE, &sentinel, Path::new(INSTALLED_CODEX_BIN))
-        .expect("probe command");
+    let (program, args) =
+        probe_command(&cell, PROFILE, &sentinel, Path::new(TEST_CODEX_BIN)).expect("probe command");
     let rendered = rendered(&args);
-    assert_eq!(program, PathBuf::from(INSTALLED_CODEX_BIN));
+    assert_eq!(program, PathBuf::from(TEST_CODEX_BIN));
     assert_eq!(rendered[0], "sandbox");
     assert_eq!(rendered[1], "-c");
     assert_eq!(rendered[2], format!("default_permissions=\"{PROFILE}\""));
@@ -417,7 +418,7 @@ fn the_probe_command_is_the_documented_named_profile_invocation() {
             &cell,
             PROFILE,
             &cell.scratch().join("s"),
-            Path::new(INSTALLED_CODEX_BIN)
+            Path::new(TEST_CODEX_BIN)
         )
         .is_err()
     );
@@ -679,8 +680,8 @@ fn the_real_codex_sandbox_holds_the_declared_write_boundary() {
     compile_probe(&cell, Duration::from_secs(300)).expect("probe compiles");
     let sentinel = root.parent().expect("parent").join("real-sentinel.txt");
     let _ = fs::remove_file(&sentinel);
-    let (program, args) = probe_command(&cell, PROFILE, &sentinel, Path::new(INSTALLED_CODEX_BIN))
-        .expect("probe command");
+    let (program, args) =
+        probe_command(&cell, PROFILE, &sentinel, Path::new(TEST_CODEX_BIN)).expect("probe command");
     let output = Command::new(&program)
         .args(&args)
         .output()

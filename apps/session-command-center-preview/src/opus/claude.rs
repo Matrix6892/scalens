@@ -2896,23 +2896,7 @@ pub fn preflight_observed(
     let executable = observation.executable.as_path();
     let claude_version = observation.version_output.clone();
     let environment = sanitized_environment(current_environment());
-    let auth_result = run_process(
-        executable,
-        &["auth".to_owned(), "status".to_owned(), "--json".to_owned()],
-        None,
-        Duration::from_secs(20),
-        None,
-        &environment,
-        None,
-    )?;
-    let auth: AuthStatus = serde_json::from_str(&auth_result.stdout).map_err(|_| {
-        bridge_error(
-            "auth_status_unreadable",
-            "Claude auth status was not valid JSON.",
-            "Run `claude auth login --claudeai`, then retry.",
-        )
-    })?;
-    let normalized_auth = validate_subscription_auth(&auth, auth_result.exit_code.unwrap_or(1))?;
+    let normalized_auth = read_validated_auth(executable, &environment)?;
     let usage_command_proof = run_claude_usage_command(executable, &environment)?;
     let endpoint_usage = fetch_subscription_usage(&normalized_auth)?;
     let subscription_usage = combine_subscription_usage(&usage_command_proof, &endpoint_usage);
@@ -2926,6 +2910,50 @@ pub fn preflight_observed(
         subscription_usage,
         harness: Some(observation),
     })
+}
+
+fn read_validated_auth(
+    executable: &Path,
+    environment: &BTreeMap<String, String>,
+) -> Result<AuthStatus, BridgeError> {
+    let auth_result = run_process(
+        executable,
+        &["auth".to_owned(), "status".to_owned(), "--json".to_owned()],
+        None,
+        Duration::from_secs(20),
+        None,
+        environment,
+        None,
+    )?;
+    let auth: AuthStatus = serde_json::from_str(&auth_result.stdout).map_err(|_| {
+        bridge_error(
+            "auth_status_unreadable",
+            "Claude auth status was not valid JSON.",
+            "Run `claude auth login --claudeai`, then retry.",
+        )
+    })?;
+    validate_subscription_auth(&auth, auth_result.exit_code.unwrap_or(1))
+}
+
+/// Read the same subscription endpoint as preflight, without running a task
+/// or recording a harness observation.
+pub fn quota_subscription_usage(state: &Path) -> Result<SubscriptionUsageSnapshot, BridgeError> {
+    assert_no_billing_overrides()?;
+    let launcher = claude_path();
+    if !launcher.exists() {
+        return Err(bridge_error(
+            "claude_not_installed",
+            "Claude Code was not found.",
+            "Install the official native Claude Code CLI.",
+        ));
+    }
+    let observation = harness::shipped()
+        .require(harness::CLAUDE_CODE)
+        .and_then(|family| family.observe(&launcher, state, Recording::ReadOnly))
+        .map_err(harness_error)?;
+    let environment = sanitized_environment(current_environment());
+    let auth = read_validated_auth(&observation.executable, &environment)?;
+    fetch_subscription_usage(&auth)
 }
 
 pub fn call_claude(

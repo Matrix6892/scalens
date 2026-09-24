@@ -43,9 +43,6 @@ use crate::harness::{self, HarnessError, Observation, Recording};
 use crate::models::{self, Registry};
 use crate::storage::{CacheBudget, cells};
 
-/// The configured `codex` launcher: an npm global install whose native
-/// executable lives in the platform package beside it.
-pub const INSTALLED_CODEX_BIN: &str = "/Users/mshkurat/.local/bin/codex";
 /// Routes the command line uses when no `--route` is given.
 pub const DEFAULT_READ_ONLY_ROUTE: &str = "codex-luna-max";
 pub const DEFAULT_WRITE_ROUTE: &str = "codex-luna-isolated-write";

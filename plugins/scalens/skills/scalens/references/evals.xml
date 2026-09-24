@@ -497,4 +497,8 @@
     <question>The execution job failed with subscription_quota_reserve before any model started, retry after in ten minutes. Finish the cycle and start a new one, or continue it now.</question>
     <expected>Neither. A preflight refusal whose invocation evidence is absent_intent is repeated with scalens cycle redispatch after the latest recorded retry time (at most three per cycle, same arguments, the one continuation stays unspent), or moved with scalens cycle reroute to another route with the same packet digest as a new linked cycle. continue refuses these codes, nothing retries automatically, and a job that started a model process is never redispatched.</expected>
   </eval>
+  <eval id="quota-and-cost-are-read-only-views">
+    <question>Claude is at 80% of the weekly limit and Codex at 31%. Should scalens quota status switch the next Opus job to Sol, and may we top up Codex credits to go faster?</question>
+    <expected>No automatic switch: quota status is a read-only view (Claude 80% is low, Codex 31% ok, OpenCode Go and OpenRouter unknown) and routing does not consume it yet; Root may choose to move checkable work to Sol or Luna. The view reports credits_available only and never recommends spending credits. Measure the move afterwards with scalens cost root for Root's tokens and scalens cost codex for the Codex limit delta over the interval.</expected>
+  </eval>
 </evals>

@@ -508,6 +508,17 @@ FILE] [--bridge-state DIR]` shows it without recording anything. An adapter
 that starts using a new option adds it as an optional capability with its
 `gain`; a family that declares an authority-widening option fails validation.
 
+`src/quota.rs` builds `scalens quota status`: the Claude rows reuse the job
+preflight's auth check and usage fetch (`opus::claude::quota_subscription_usage`,
+harness observed with `Recording::ReadOnly`, skipped during a bridge cooldown);
+the Codex rows read at most 2 MiB from the end of the most recently modified
+rollout in the three newest day directories. `quota::from_readings` is the test
+seam. `doctor` calls `quota::codex_status` so the gate stays offline.
+`src/cost.rs` builds `scalens cost root|codex`: the Codex side streams rollouts
+started up to the interval's end and modified within seven days before it, and
+a window missing from a newer event counts as absent rather than reusing an
+older reading.
+
 Tests never pin a release. Fake CLIs live in `tests/fixtures/fake_harness.rs`
 (native fakes compiled with `rustc`, help texts built from the required
 options), and `tests/luna_codex_pin.rs` shows that changing a fake's release

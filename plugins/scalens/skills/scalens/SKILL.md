@@ -458,6 +458,18 @@ learning owner. These observations never settle a prepared attempt, activate a
 lesson or qualify a route. Preserve setter/editor order, actual versus requested
 identity, unknown costs and failed attempts; see
 [experience records](references/learning-and-recovery.md#directional-experience).
+**Limits and cost.** `scalens quota status [--json]` lists every
+subscription's limit windows with ok (<75%), low, exhausted (>=90%) or unknown
+and a reason. It makes no model call: Claude comes from the bridge's zero-token
+usage reading (skipped during a bridge cooldown), Codex from the newest rollout
+file (stale after six hours), and OpenCode Go and OpenRouter stay unknown until
+a zero-token source exists. `scalens cost root --session FILE --from --to`
+sums Root's own tokens from one Claude Code transcript (each message ID once),
+and `scalens cost codex --from --to` reports the Codex limit delta (`null` with
+`window_reset` across a reset) and the tokens of that interval. Use them to
+record what a delegation cost in limits; they never pick a route or spend
+credits.
+
 For a delegated Worker result prefer `learning capture`, which builds the row
 from the job record or receipt. `learning card` and `learning ledger --format md`
 are read-only views over the same store.
