@@ -127,6 +127,11 @@ pub(crate) struct JobRecord {
     /// The delegation this record itself registered, which the profile journal
     /// resolves to a worktree path and its source root.
     pub delegation: Option<String>,
+    /// A continuation can name its retained worktree by session before it has
+    /// written a result or error receipt.
+    pub session: Option<String>,
+    /// Readable arguments without a session: the job creates a new worktree.
+    pub fresh: bool,
     /// Every checkout this record itself names, from the worktree it reported
     /// and from the arguments it was submitted with.
     ///
@@ -175,6 +180,8 @@ pub(crate) fn records(state: &Path) -> Result<Vec<JobRecord>> {
                 .or_else(|| string(&job["error"]["details"]["retained_worktree"])),
             delegation: string(&job["result"]["delegation_id"])
                 .or_else(|| string(&job["error"]["details"]["delegation_id"])),
+            session: string(&job["arguments"]["session_id"]),
+            fresh: job["arguments"].is_object() && job["arguments"]["session_id"].is_null(),
             sources,
         });
     }

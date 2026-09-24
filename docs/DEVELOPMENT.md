@@ -514,6 +514,16 @@ harness observed with `Recording::ReadOnly`, skipped during a bridge cooldown);
 the Codex rows read at most 2 MiB from the end of the most recently modified
 rollout in the three newest day directories. `quota::from_readings` is the test
 seam. `doctor` calls `quota::codex_status` so the gate stays offline.
+`src/storage.rs` collects worktree caches under two leases: the controller
+lease `execution.lease` (executions shared, collector exclusive) and one lease
+per worktree, `<state>/leases/<sha256 of the canonical worktree path>.lease`,
+which `execution.rs` (new, resumed and continued delegations), worktree
+creation and finalization hold shared. When the controller lease is busy the
+collector takes each candidate's worktree lease exclusively. Open job records
+protect only their worktrees (record path, delegation or session mapping); a
+job with readable arguments and no session is fresh and claims no existing
+worktree. `tests/storage_open_jobs.rs` covers the rules; the race between plan
+and removal is guarded by the candidate lease and covered by review only.
 `src/cost.rs` builds `scalens cost root|codex`: the Codex side streams rollouts
 started up to the interval's end and modified within seven days before it, and
 a window missing from a newer event counts as absent rather than reusing an

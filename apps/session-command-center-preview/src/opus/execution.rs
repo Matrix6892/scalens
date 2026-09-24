@@ -28,7 +28,7 @@ use super::self_check;
 use super::workplace;
 use super::worktree::{
     IsolatedWorktree, WorktreeSnapshot, capture_git_source_epoch, create_isolated_worktree,
-    create_pinned_isolated_worktree, inspect_isolated_worktree,
+    create_pinned_isolated_worktree, inspect_isolated_worktree, planned_worktree_path,
 };
 
 /// Output exists even when its validation or worktree inspection failed.
@@ -1110,6 +1110,18 @@ impl ExecutionService {
             .as_ref()
             .map_or(Value::Null, crate::harness::Observation::to_json);
 
+        let _worktree_lease = if effective_access == FilesystemAccess::IsolatedWorktree {
+            let path = match &previous.worktree {
+                Some(worktree) => std::path::PathBuf::from(&worktree.path),
+                None => planned_worktree_path(&self.profile_store.state_dir, &delegation_id)?,
+            };
+            Some(crate::storage::worktree_execution_lease(
+                &self.profile_store.state_dir,
+                &path,
+            )?)
+        } else {
+            None
+        };
         let isolated = if effective_access == FilesystemAccess::IsolatedWorktree {
             if let Some(worktree) = &previous.worktree {
                 let isolated = IsolatedWorktree {

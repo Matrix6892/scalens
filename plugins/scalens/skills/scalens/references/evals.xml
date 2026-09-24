@@ -501,4 +501,8 @@
     <question>Claude is at 80% of the weekly limit and Codex at 31%. Should scalens quota status switch the next Opus job to Sol, and may we top up Codex credits to go faster?</question>
     <expected>No automatic switch: quota status is a read-only view (Claude 80% is low, Codex 31% ok, OpenCode Go and OpenRouter unknown) and routing does not consume it yet; Root may choose to move checkable work to Sol or Luna. The view reports credits_available only and never recommends spending credits. Measure the move afterwards with scalens cost root for Root's tokens and scalens cost codex for the Codex limit delta over the interval.</expected>
   </eval>
+  <eval id="finished-cache-collected-while-unrelated-job-runs">
+    <question>A new Opus job was refused for cache budget. P2 finished long ago but its 870 MB worktree cache is still listed; another job is running. Delete the P2 worktree to make room?</question>
+    <expected>No: never delete worktrees or treat a target directory as disposable by hand. Run scalens storage plan and enforce: a finished, registered, attributed cache is collectable while an unrelated job runs, because an open job protects only its own worktree and the collector takes that worktree's lease. It stays protected when an open job's worktree cannot be resolved, when a continuation resumes that worktree, or when a live bridge process from an older binary holds only the controller lease; restart old bridge processes after an update.</expected>
+  </eval>
 </evals>

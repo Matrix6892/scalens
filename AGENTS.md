@@ -189,8 +189,15 @@ touches the primary checkout or remote state and satisfies none of H00/S00–S10
 Caches have their own lifecycle, separate from source, worktrees and receipts.
 Opus admission allows 8 GiB of project caches while keeping 12 GiB free disk
 plus 1 GiB next-job headroom (admission thresholds, not a hard quota). Every
-bridge execution holds the stable controller lease; never replace it with a
-lock inside `target`.
+bridge execution holds the stable controller lease (shared) and, for each
+worktree it uses, that worktree's lease under `<state>/leases/`; never replace
+either with a lock inside `target`. While executions run, the collector removes
+only a finished worktree's cache whose own lease it can take exclusively. An
+open job protects only its worktree (a continuation resolves it through its
+session); an open job whose worktree cannot be resolved, or a live execution
+holding only the controller lease (an older binary), still protects every
+cache. After a binary update restart every bridge process before relying on
+scoped collection.
 
 - `scalens storage plan|enforce --state-dir DIR --source-root DIR` accounts and
   collects bridge caches; `storage cells plan|enforce --store-root DIR
