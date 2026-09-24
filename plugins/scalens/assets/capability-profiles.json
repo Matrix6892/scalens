@@ -151,6 +151,17 @@
     "wayfinder": "no_change"
   },
   "defaultRoute": "claude-code-opus-high",
+  "effortTiers": {
+    "strong": {
+      "allowed": ["medium", "high", "xhigh", "max"],
+      "default": "high",
+      "maxRequiresExplicitUserRequest": true
+    },
+    "cheap": {
+      "allowed": ["high", "xhigh", "max"],
+      "default": "max"
+    }
+  },
   "harnessFamilies": {
     "claude-code": {
       "connector": "scalens opus",
@@ -621,12 +632,14 @@
   "manifestRelease": "2026-09-09",
   "modelFamilies": {
     "astra": {
+      "effortTier": "strong",
       "idPattern": "^gpt-[0-9]+(\\.[0-9]+)*-astra$",
       "latest": "gpt-6-astra",
       "provider": "openai",
       "resolver": "codex_catalog"
     },
     "deepseek-flash": {
+      "effortTier": "cheap",
       "idPattern": "^deepseek-v[0-9]+(\\.[0-9]+)*-flash$",
       "latest": "deepseek-v4.1-flash",
       "provider": "opencode-go",
@@ -642,24 +655,28 @@
     },
     "fable": {
       "alias": "fable",
+      "effortTier": "strong",
       "idPattern": "^claude-fable-[0-9]+(-[0-9]+)*$",
       "latest": "claude-fable-5-1",
       "provider": "anthropic",
       "resolver": "claude_alias"
     },
     "glm-flash": {
+      "effortTier": "cheap",
       "idPattern": "^glm-[0-9]+(\\.[0-9]+)*-flash$",
       "latest": "glm-5.3-flash",
       "provider": "opencode-go",
       "resolver": "opencode_catalog"
     },
     "luna": {
+      "effortTier": "cheap",
       "idPattern": "^gpt-[0-9]+(\\.[0-9]+)*-luna$",
       "latest": "gpt-6-luna",
       "provider": "openai",
       "resolver": "codex_catalog"
     },
     "muse": {
+      "effortTier": "cheap",
       "idPattern": "^muse-spark-[0-9]+(\\.[0-9]+)*-contributor-free$",
       "latest": "muse-spark-1.2-contributor-free",
       "provider": "opencode",
@@ -667,6 +684,7 @@
     },
     "opus": {
       "alias": "opus",
+      "effortTier": "strong",
       "idPattern": "^claude-opus-[0-9]+(-[0-9]+)*$",
       "latest": "claude-opus-5-5",
       "provider": "anthropic",
@@ -1021,6 +1039,27 @@
       },
       "selectionEnabled": true,
       "status": "proven"
+    },
+    "codex-luna-review-max": {
+      "agentModeId": "codex-cli-readonly",
+      "capabilityProfileId": "read-only-worker",
+      "harnessFamily": "codex-cli",
+      "modelTargetId": "openai-luna-max",
+      "observationEvidence": {
+        "ledger": "docs/worker-trust-ledger.md",
+        "ledgerDate": "2026-09-22",
+        "ledgerIdentity": "gpt-6-luna / high / codex exec",
+        "ledgerResult": "принято",
+        "ledgerTask": "Ревью D1 на чтение (R0)",
+        "result": "read-only-review-understanding-4-of-4",
+        "scope": "one Root-verified read-only review outside the Scalens runner; findings are hypotheses Root verifies; an observation, not a qualification"
+      },
+      "pendingQualification": {
+        "requires": "a live read-only run through the Scalens Luna runner with durable rollout evidence at exactly gpt-6-luna and max on the Codex CLI release observed at that dispatch",
+        "harnessNote": "the route binds the codex-cli family since the observed-harness change; the ledger observation above ran on Codex CLI 0.148.0 outside the runner"
+      },
+      "selectionEnabled": true,
+      "status": "declared_unproven"
     },
     "opencode-go-deepseek-flash-review-max": {
       "agentModeId": "opencode-cli-plan-readonly",

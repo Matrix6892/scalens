@@ -33,6 +33,7 @@ const CARD_MAX_BYTES: usize = 65536;
 const CURRENT_WEIGHT: u64 = 2;
 const OLDER_WEIGHT: u64 = 1;
 const CARD_LESSON_CHARS: usize = 90;
+const EFFORT_ORDER: [&str; 5] = ["low", "medium", "high", "xhigh", "max"];
 const LEDGER_NOTE_CHARS: usize = 200;
 const CARD_FOOTER: &str =
     "Details on demand: scalens learning experience-query --query FILE (project, task_family).\n";
@@ -216,6 +217,13 @@ struct Lesson {
 }
 
 #[derive(Default)]
+struct EffortStats {
+    n: usize,
+    accepted: usize,
+    walls: Vec<u64>,
+}
+
+#[derive(Default)]
 struct Stats {
     n: usize,
     current: usize,
@@ -226,6 +234,7 @@ struct Stats {
     weight_total: u64,
     weight_accepted: u64,
     walls: Vec<u64>,
+    efforts: BTreeMap<String, EffortStats>,
     oracle_passed: usize,
     oracle_total: usize,
     causes: BTreeMap<String, usize>,
@@ -263,6 +272,21 @@ impl Stats {
         if let Some(wall) = row.wall_ms {
             self.walls.push(wall);
         }
+        let effort = if EFFORT_ORDER.contains(&row.effort_observed.as_str()) {
+            Some(row.effort_observed.clone())
+        } else if EFFORT_ORDER.contains(&row.effort_requested.as_str()) {
+            Some(format!("{}?", row.effort_requested))
+        } else {
+            None
+        };
+        if let Some(effort) = effort {
+            let stats = self.efforts.entry(effort).or_default();
+            stats.n += 1;
+            stats.accepted += usize::from(row.status == "accepted");
+            if let Some(wall) = row.wall_ms {
+                stats.walls.push(wall);
+            }
+        }
         match row.oracle.as_deref() {
             Some("passed") => {
                 self.oracle_passed += 1;
@@ -288,14 +312,7 @@ impl Stats {
     }
 
     fn median_wall(&self) -> Option<u64> {
-        let mut walls = self.walls.clone();
-        walls.sort_unstable();
-        let middle = walls.len() / 2;
-        match walls.len() {
-            0 => None,
-            length if length % 2 == 1 => Some(walls[middle]),
-            _ => Some((walls[middle - 1] + walls[middle]) / 2),
-        }
+        median_wall(&self.walls)
     }
 
     fn weighted_accept_percent(&self) -> u64 {
@@ -316,6 +333,17 @@ impl Stats {
         });
         lessons.truncate(limit);
         lessons
+    }
+}
+
+fn median_wall(values: &[u64]) -> Option<u64> {
+    let mut walls = values.to_vec();
+    walls.sort_unstable();
+    let middle = walls.len() / 2;
+    match walls.len() {
+        0 => None,
+        length if length % 2 == 1 => Some(walls[middle]),
+        _ => Some((walls[middle - 1] + walls[middle]) / 2),
     }
 }
 
@@ -406,6 +434,18 @@ fn card_section(family: &str, stats: &Stats) -> String {
         stats.abandoned,
         stats.weighted_accept_percent(),
     );
+    let efforts = EFFORT_ORDER
+        .into_iter()
+        .flat_map(|level| [level.to_owned(), format!("{level}?")])
+        .filter_map(|level| {
+            let stats = stats.efforts.get(&level)?;
+            let median = median_wall(&stats.walls).map_or_else(|| "n/a".to_owned(), card_duration);
+            Some(format!("{level} {}/{} {median}", stats.accepted, stats.n))
+        })
+        .collect::<Vec<_>>();
+    if !efforts.is_empty() {
+        out.push_str(&format!("  effort: {}\n", efforts.join(", ")));
+    }
     let causes = top(&stats.causes, 2);
     if !causes.is_empty() {
         out.push_str(&format!("  causes: {}\n", joined(&causes)));

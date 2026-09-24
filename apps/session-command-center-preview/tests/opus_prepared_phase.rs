@@ -1312,18 +1312,20 @@ fn only_explicit_max_resolves_to_max() {
                 context.profile_sample_size = if advice.is_some() { 12 } else { 0 };
                 for requested in [
                     EffortInput::Auto,
-                    EffortInput::Low,
                     EffortInput::Medium,
                     EffortInput::High,
                     EffortInput::Xhigh,
                 ] {
                     assert_ne!(
-                        resolve_effort(requested, &context),
+                        resolve_effort(requested, &context).unwrap(),
                         EffortLevel::Max,
                         "implicit escalation reached max"
                     );
                 }
-                assert_eq!(resolve_effort(EffortInput::Max, &context), EffortLevel::Max);
+                assert_eq!(
+                    resolve_effort(EffortInput::Max, &context).unwrap(),
+                    EffortLevel::Max
+                );
             }
         }
     }

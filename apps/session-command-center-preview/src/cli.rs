@@ -946,7 +946,22 @@ cycle start --packet FILE --selection-request FILE --skills-root DIR --work-clas
        scalens cycle reject CYCLE --reason TEXT [--bridge-state DIR]
        scalens cycle resume CYCLE [--bridge-state DIR]
        scalens cycle continue CYCLE [--json] [--bridge-state DIR]
+       scalens cycle redispatch CYCLE [--json] [--bridge-state DIR]
+       scalens cycle reroute CYCLE --packet FILE --selection-request FILE --skills-root DIR --work-class CLASS [--skill NAME]... [--manifest FILE] [--signals FILE] [--lint-rules FILE] [--cwd DIR] [--cycle-dir DIR] [--bridge-state DIR] [--state-root DIR] [--harness-bin PATH] [--harness-state DIR]
        scalens cycle finish CYCLE --verdict accepted|revised|failed|abandoned --cause C --task-family F [--lesson TEXT]... [--hidden-oracle passed|failed|none] [--root-minutes N] [--commit SHA] [--bridge-state DIR]";
+
+/// The `scalens cycle` commands that name an existing cycle first, apart from
+/// `reroute`.
+const CYCLE_COMMANDS: [&str; 8] = [
+    "status",
+    "wait",
+    "accept",
+    "reject",
+    "resume",
+    "continue",
+    "redispatch",
+    "finish",
+];
 
 /// `scalens cycle`: one prepared Opus delegation as one durable command
 /// sequence over the manual contract (`route select`, `learning prepare`,
@@ -956,7 +971,10 @@ cycle start --packet FILE --selection-request FILE --skills-root DIR --work-clas
 /// route or the preparation blocks. `wait` exits 0 once the cycle is no longer
 /// running a job and 4 when its timeout expired while the job still runs; the
 /// job keeps running. `continue` is Root's one explicit continuation of an
-/// interrupted execution. A refused transition and every other error exit 2.
+/// interrupted execution. `redispatch` repeats a turn a subscription preflight
+/// refused, and `reroute` moves its packet to a new cycle on another route,
+/// with the exit codes of `start`. A refused transition and every other error
+/// exit 2.
 fn command_cycle(args: &[String]) -> Result<i32> {
     let Some(command) = args.first().map(String::as_str) else {
         bail!(usage_line(CYCLE_USAGE));
@@ -964,13 +982,10 @@ fn command_cycle(args: &[String]) -> Result<i32> {
     if command == "start" {
         return command_cycle_start(&args[1..]);
     }
-    ensure!(
-        matches!(
-            command,
-            "status" | "wait" | "accept" | "reject" | "resume" | "continue" | "finish"
-        ),
-        usage_line(CYCLE_USAGE)
-    );
+    if command == "reroute" {
+        return command_cycle_reroute(&args[1..]);
+    }
+    ensure!(CYCLE_COMMANDS.contains(&command), usage_line(CYCLE_USAGE));
     let Some(reference) = args.get(1).filter(|arg| !arg.starts_with("--")) else {
         bail!(
             "{command} needs the cycle ID or directory first\n{}",
@@ -982,8 +997,8 @@ fn command_cycle(args: &[String]) -> Result<i32> {
         .filter(|arg| arg.as_str() == "--json")
         .count();
     ensure!(
-        json_count == 0 || matches!(command, "status" | "wait" | "continue"),
-        "--json applies only to cycle status, cycle wait and cycle continue"
+        json_count == 0 || matches!(command, "status" | "wait" | "continue" | "redispatch"),
+        "--json applies only to cycle status, cycle wait, cycle continue and cycle redispatch"
     );
     ensure!(json_count <= 1, "duplicate option: --json");
     let rest = args[2..]
@@ -1031,6 +1046,10 @@ fn command_cycle(args: &[String]) -> Result<i32> {
         "continue" => {
             reject_unknown_multi(&flags)?;
             cycle::continue_execution(&dir)?
+        }
+        "redispatch" => {
+            reject_unknown_multi(&flags)?;
+            cycle::redispatch(&dir)?
         }
         _ => {
             let root_minutes = take_one(&mut flags, "--root-minutes", false)?
@@ -1099,6 +1118,30 @@ fn wait_report(timed_out: bool, waited: Duration) -> serde_json::Value {
 }
 
 fn command_cycle_start(args: &[String]) -> Result<i32> {
+    let (request, rules) = cycle_start_request(args)?;
+    let outcome = cycle::start(&request, &rules)?;
+    print_started(&outcome)
+}
+
+/// `cycle reroute CYCLE` takes the options of `cycle start` for the new cycle;
+/// its `--bridge-state` also locates CYCLE.
+fn command_cycle_reroute(args: &[String]) -> Result<i32> {
+    let Some(reference) = args.first().filter(|arg| !arg.starts_with("--")) else {
+        bail!(
+            "reroute needs the cycle ID or directory first\n{}",
+            usage_line(CYCLE_USAGE)
+        );
+    };
+    let (start, rules) = cycle_start_request(&args[1..])?;
+    let cycle = cycle::locate(reference, &start.bridge_state);
+    let outcome = cycle::reroute(&cycle::RerouteRequest { cycle, start }, &rules)?;
+    print_started(&outcome)
+}
+
+/// A new cycle as the `cycle start` options describe it, with the lint rules
+/// its compiled Brief is checked against. The prepared route's harness is
+/// observed here.
+fn cycle_start_request(args: &[String]) -> Result<(cycle::StartRequest, brief::lint::Rules)> {
     let mut flags = parse_multi_flags(args)?;
     let packet = take_one(&mut flags, "--packet", true)?.expect("required");
     let selection_request = take_one(&mut flags, "--selection-request", true)?.expect("required");
@@ -1131,24 +1174,28 @@ fn command_cycle_start(args: &[String]) -> Result<i32> {
     )?)?;
     let observed_harness =
         observe_route_harness(&route_manifest, &route, harness_bin, harness_state)?;
-    let outcome = cycle::start(
-        &cycle::StartRequest {
-            packet: packet.into(),
-            selection_request: selection_request.into(),
-            manifest,
-            skills_root: skills_root.into(),
-            skills,
-            signals,
-            work_class,
-            source_cwd,
-            cycle_dir,
-            bridge_state,
-            learning_state,
-            observed_harness,
-        },
-        &rules,
-    )?;
-    print!("{}", cycle::render(&outcome));
+    let request = cycle::StartRequest {
+        packet: packet.into(),
+        selection_request: selection_request.into(),
+        manifest,
+        skills_root: skills_root.into(),
+        skills,
+        signals,
+        work_class,
+        source_cwd,
+        cycle_dir,
+        bridge_state,
+        learning_state,
+        observed_harness,
+    };
+    Ok((request, rules))
+}
+
+/// Print a new cycle and return its exit code: 0 once the understanding turn
+/// is dispatched, 1 on brief lint findings and 3 when the route or the
+/// preparation blocks.
+fn print_started(outcome: &cycle::Outcome) -> Result<i32> {
+    print!("{}", cycle::render(outcome));
     Ok(
         match outcome.record.blocked.as_ref().map(|blocked| blocked.kind) {
             None => 0,

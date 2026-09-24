@@ -42,11 +42,21 @@ pub(crate) fn sha256_file(path: &Path) -> Result<String, String> {
     read_file(path, 1024 * 1024 * 1024, "file").map(|bytes| sha256(&bytes))
 }
 
+/// The directory a receipt lands in. A bare file name such as `receipt.json`
+/// has an empty parent, which cannot be canonicalized; it means the current
+/// directory.
+fn receipt_parent(path: &Path) -> &Path {
+    match path.parent() {
+        Some(parent) if !parent.as_os_str().is_empty() => parent,
+        _ => Path::new("."),
+    }
+}
+
 pub(crate) fn write_json_new(path: &Path, value: &impl Serialize) -> Result<(), String> {
     if fs::symlink_metadata(path).is_ok() {
         return Err("receipt path already exists; use a fresh dispatch path".into());
     }
-    let parent = path.parent().unwrap_or_else(|| Path::new("."));
+    let parent = receipt_parent(path);
     fs::create_dir_all(parent).map_err(|cause| format!("cannot create receipt parent: {cause}"))?;
     let parent = parent
         .canonicalize()
@@ -75,4 +85,21 @@ pub(crate) fn write_json_new(path: &Path, value: &impl Serialize) -> Result<(), 
         .persist_noclobber(destination)
         .map_err(|cause| format!("receipt path was claimed concurrently: {cause}"))?;
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_bare_receipt_file_name_lands_in_the_current_directory() {
+        // Regression: `--receipt receipt.json` lost a finished 9-minute Luna
+        // review because `Path::parent` is empty and cannot be canonicalized.
+        assert_eq!(receipt_parent(Path::new("receipt.json")), Path::new("."));
+        assert_eq!(
+            receipt_parent(Path::new("runs/receipt.json")),
+            Path::new("runs")
+        );
+        assert_eq!(receipt_parent(Path::new("/receipt.json")), Path::new("/"));
+    }
 }

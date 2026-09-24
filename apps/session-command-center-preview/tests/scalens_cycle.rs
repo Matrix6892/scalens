@@ -66,6 +66,9 @@ enum Reply {
     Fail,
     /// The call fails with this typed error after it began.
     Error(BridgeError),
+    /// The preflight refuses with this typed error, so no model process
+    /// starts, as a quota reserve or a provider pause does.
+    Refused(BridgeError),
 }
 
 /// A provider that answers one call with a fixed reply and counts its calls.
@@ -101,6 +104,9 @@ fn usage() -> SubscriptionUsageSnapshot {
 
 impl ExecutionProvider for Controlled {
     fn preflight(&mut self) -> Result<ClaudePreflight, BridgeError> {
+        if let Reply::Refused(error) = &self.reply {
+            return Err(error.clone());
+        }
         Ok(ClaudePreflight {
             ok: true,
             claude_path: "/controlled/claude".into(),
@@ -135,7 +141,7 @@ impl ExecutionProvider for Controlled {
                     "Inspect the fixture.",
                 ));
             }
-            Reply::Error(error) => return Err(error.clone()),
+            Reply::Error(error) | Reply::Refused(error) => return Err(error.clone()),
         };
         Ok(ClaudeResponse {
             result: text,
@@ -181,6 +187,17 @@ fn stopped(code: &str, retry_after: Option<&str>) -> Reply {
         code,
         "The controlled turn stopped before it finished.",
         "Inspect the retained worktree.",
+        retry_after.map(|until| ("retry_after", json!(until))),
+    ))
+}
+
+/// A turn a subscription preflight refuses with `code` before any model
+/// process starts, with `retry_after` in its details when given.
+fn preflight_refusal(code: &str, retry_after: Option<&str>) -> Reply {
+    Reply::Refused(BridgeError::with_detail_values(
+        code,
+        "The controlled preflight refused the turn.",
+        "Wait for the provider.",
         retry_after.map(|until| ("retry_after", json!(until))),
     ))
 }
@@ -1936,6 +1953,857 @@ fn records_without_continuations_keep_their_bytes_and_forged_ones_are_refused() 
         cycle::load(&dir).expect("load").state,
         State::ExecutionFailed
     );
+}
+
+// ------------------------------------------------------ preflight refusals --
+
+/// A second prepared route to the fixture's model target.
+const OTHER_ROUTE: &str = "claude-code-opus-5-xhigh-other";
+
+/// The fixture manifest with [`OTHER_ROUTE`] beside [`ROUTE`].
+fn manifest_with_other_route() -> Value {
+    let mut manifest = manifest();
+    let route = manifest["routes"][ROUTE].clone();
+    manifest["routes"][OTHER_ROUTE] = route;
+    manifest
+}
+
+/// A reroute of the cycle in `old` to [`OTHER_ROUTE`], with the fixture's
+/// packet file.
+fn reroute_request(fixture: &Fixture, old: &Path) -> cycle::RerouteRequest {
+    let manifest = fixture.root.join("manifest-other.json");
+    write_json(&manifest, &manifest_with_other_route());
+    let mut selection = selection_request();
+    selection["runtime_host_route_id"] = json!(OTHER_ROUTE);
+    let selection_path = fixture.root.join("selection-other.json");
+    write_json(&selection_path, &selection);
+    cycle::RerouteRequest {
+        cycle: old.to_path_buf(),
+        start: StartRequest {
+            selection_request: selection_path,
+            manifest,
+            ..fixture.request()
+        },
+    }
+}
+
+/// Every cycle directory in the default place of the bridge state.
+fn cycle_dirs(bridge: &Path) -> Vec<PathBuf> {
+    let Ok(entries) = fs::read_dir(bridge.join("cycles")) else {
+        return Vec::new();
+    };
+    let mut dirs = entries
+        .map(|entry| entry.expect("entry").path())
+        .collect::<Vec<_>>();
+    dirs.sort();
+    dirs
+}
+
+/// `redispatch` refuses with a message naming `unmet`, and changes no cycle
+/// file and no job.
+fn redispatch_refused(fixture: &Fixture, dir: &Path, unmet: &str) -> CycleError {
+    let record_path = dir.join(cycle::RECORD_FILE);
+    let record = read(&record_path);
+    let jobs = job_ids(&fixture.bridge);
+    let error = cycle::redispatch(dir).expect_err("a refused redispatch");
+    let text = error.to_string();
+    assert!(text.contains(unmet), "{text}");
+    assert_eq!(read(&record_path), record, "a refused redispatch wrote");
+    assert_eq!(job_ids(&fixture.bridge), jobs, "redispatch dispatched");
+    error
+}
+
+/// `reroute` refuses with a message naming `unmet`: it writes the old cycle
+/// not at all, creates no new one and dispatches nothing.
+fn reroute_refused(fixture: &Fixture, request: &cycle::RerouteRequest, unmet: &str) {
+    let record_path = request.cycle.join(cycle::RECORD_FILE);
+    let record = read(&record_path);
+    let cycles = cycle_dirs(&fixture.bridge);
+    let jobs = job_ids(&fixture.bridge);
+    let error = cycle::reroute(request, &rules()).expect_err("a refused reroute");
+    let text = error.to_string();
+    assert!(text.contains(unmet), "{text}");
+    assert_eq!(read(&record_path), record, "a refused reroute wrote");
+    assert_eq!(cycle_dirs(&fixture.bridge), cycles, "a cycle was created");
+    assert_eq!(job_ids(&fixture.bridge), jobs, "reroute dispatched");
+}
+
+/// An understanding turn a subscription preflight refused before any model
+/// process started is repeated with the same prepared arguments under its own
+/// key, never continued, and then runs as the first dispatch would have.
+#[test]
+fn a_preflight_refused_understanding_is_redispatched_with_the_same_arguments() {
+    let fixture = Fixture::clean();
+    let calls = Rc::new(Cell::new(0));
+    let refusal = preflight_refusal("subscription_quota_reserve", Some(EARLIER));
+    let failed = understood(&fixture, refusal, &calls);
+    let dir = failed.dir.clone();
+    let id = failed.record.cycle_id.clone();
+    assert_eq!(failed.record.state, State::UnderstandingFailed);
+    assert_eq!(calls.get(), 0, "the refused preflight reached the model");
+    let refused = failed.record.understanding.clone().expect("job");
+    assert_eq!(
+        refused.error_code.as_deref(),
+        Some("subscription_quota_reserve")
+    );
+    assert_eq!(refused.retry_after.as_deref(), Some(EARLIER));
+    assert_eq!(refused.model_invoked, Some(false));
+    let job = jobs::get(&fixture.bridge, &refused.job_id).expect("job");
+    let evidence = &job["invocation_evidence"];
+    assert_eq!(evidence["capture_state"], "absent_intent", "{evidence}");
+
+    let redispatch = format!("scalens cycle redispatch {id}");
+    let reroute = format!("scalens cycle reroute {id}");
+    let next = cycle::next_action(&failed);
+    assert!(next.starts_with(&redispatch), "{next}");
+    assert!(next.contains(&reroute), "{next}");
+    assert!(next.contains("--verdict failed"), "{next}");
+    assert!(!next.contains("cycle continue"), "{next}");
+    let output = cycle_cli("status", &dir, &["--json"]);
+    assert_eq!(output.status.code(), Some(0), "{output:?}");
+    let report: Value = serde_json::from_slice(&output.stdout).expect("status JSON");
+    let reported = &report["record"]["understanding"];
+    assert_eq!(reported["model_invoked"], json!(false), "{report}");
+    let reported_next = report["next_action"].as_str().expect("next action");
+    assert!(reported_next.starts_with(&redispatch), "{report}");
+
+    let before = read(&dir.join(cycle::RECORD_FILE));
+    let redispatched = cycle::redispatch(&dir).expect("redispatch");
+    let record = &redispatched.record;
+    assert_eq!(record.state, State::UnderstandingRunning);
+    assert_eq!(record.preflight_refusals, vec![refused.clone()]);
+    assert!(record.execution_attempts.is_empty());
+    assert_eq!(record.last_error, None);
+    let new = record.understanding.clone().expect("job");
+    assert_ne!(new.job_id, refused.job_id);
+    let key = format!("scalens-cycle:{id}:understanding-redispatch-1");
+    assert_eq!(new.request_key, key);
+    let last = record.history.last().expect("history");
+    assert_eq!(last.event, Event::UnderstandingRedispatched);
+    assert_eq!(last.from, Some(State::UnderstandingFailed));
+    assert_eq!(job_ids(&fixture.bridge).len(), 2);
+
+    // The same prepared object, checkout and flags as the refused dispatch:
+    // no session and no context.
+    let arguments = job_arguments(&fixture.bridge, &new.job_id);
+    assert_eq!(arguments, job_arguments(&fixture.bridge, &refused.job_id));
+    let prepared_bytes = read(&dir.join(cycle::PREPARED_FILE));
+    let prepared: Value = serde_json::from_slice(&prepared_bytes).expect("prepared JSON");
+    assert_eq!(arguments["phase"], "understanding");
+    assert_eq!(arguments["prepared_delegation"], prepared);
+    for absent in ["session_id", "context", "model", "effort"] {
+        assert!(arguments.get(absent).is_none(), "{absent} was sent");
+    }
+    assert_eq!(calls.get(), 0, "redispatch reached the model");
+
+    // A crash after the bridge accepted the redispatch and before the cycle
+    // recorded it leaves the failed record; redispatching it again returns
+    // the same job under the same key.
+    fs::write(dir.join(cycle::RECORD_FILE), &before).expect("simulate the crash");
+    let replayed = cycle::redispatch(&dir).expect("redispatch after the crash");
+    assert_eq!(understanding_job(&replayed), new.job_id);
+    assert_eq!(replayed.record.preflight_refusals, vec![refused.clone()]);
+    assert_eq!(job_ids(&fixture.bridge).len(), 2, "the replay dispatched");
+
+    drive(
+        &fixture.bridge,
+        &new.job_id,
+        Reply::Text(understanding_text()),
+        &calls,
+    );
+    let ready = cycle::status(&dir).expect("status");
+    assert_eq!(ready.record.state, State::UnderstandingReady);
+    assert_eq!(calls.get(), 1);
+    assert_eq!(ready.record.preflight_refusals, vec![refused.clone()]);
+    let delivered = ready.record.understanding.clone().expect("job");
+    assert_eq!(delivered.model_invoked, Some(true));
+    let text = cycle::render(&ready);
+    let refusal_line = format!("preflight refusal 1: job {}", refused.job_id);
+    assert!(text.contains(&refusal_line), "{text}");
+    assert!(text.contains("no model process started"), "{text}");
+
+    // The execution runs in the session of the redispatched turn.
+    let accepted = cycle::accept(&dir, 0).expect("accept");
+    assert_eq!(accepted.record.state, State::ExecutionRunning);
+    let session = delivered.session_id.clone().expect("session");
+    let arguments = job_arguments(&fixture.bridge, &execution_job(&accepted));
+    assert_eq!(arguments["session_id"], json!(session));
+    assert_eq!(calls.get(), 1, "accept reached the model");
+}
+
+/// An execution turn a subscription preflight refused is repeated with the
+/// sealed object in the understanding session and no context. The one
+/// continuation stays unspent: when the repeated turn then times out, it
+/// continues once.
+#[test]
+fn a_preflight_refused_execution_is_redispatched_and_can_still_continue_once() {
+    let fixture = Fixture::clean();
+    let calls = Rc::new(Cell::new(0));
+    let refusal = preflight_refusal("provider_cooldown_active", Some(EARLIER));
+    let failed = executed(&fixture, refusal, &calls);
+    let dir = failed.dir.clone();
+    let id = failed.record.cycle_id.clone();
+    assert_eq!(failed.record.state, State::ExecutionFailed);
+    assert_eq!(calls.get(), 1, "the refused preflight reached the model");
+    let refused = failed.record.execution.clone().expect("job");
+    assert_eq!(
+        refused.error_code.as_deref(),
+        Some("provider_cooldown_active")
+    );
+    assert_eq!(refused.model_invoked, Some(false));
+    let redispatch = format!("scalens cycle redispatch {id}");
+    let next = cycle::next_action(&failed);
+    assert!(next.starts_with(&redispatch), "{next}");
+    assert!(!next.contains("cycle continue"), "{next}");
+
+    let redispatched = cycle::redispatch(&dir).expect("redispatch");
+    let record = &redispatched.record;
+    assert_eq!(record.state, State::ExecutionRunning);
+    assert!(record.execution_attempts.is_empty());
+    assert_eq!(record.preflight_refusals, vec![refused.clone()]);
+    let new = record.execution.clone().expect("job");
+    let key = format!("scalens-cycle:{id}:execution-redispatch-1");
+    assert_eq!(new.request_key, key);
+    let last = record.history.last().expect("history");
+    assert_eq!(last.event, Event::ExecutionRedispatched);
+    assert_eq!(last.from, Some(State::ExecutionFailed));
+
+    // The sealed object in the understanding session, exactly as the refused
+    // dispatch sent it, with no context.
+    let arguments = job_arguments(&fixture.bridge, &new.job_id);
+    assert_eq!(arguments, job_arguments(&fixture.bridge, &refused.job_id));
+    let sealed: Value =
+        serde_json::from_slice(&read(&dir.join(cycle::SEALED_FILE))).expect("sealed JSON");
+    let session = failed
+        .record
+        .understanding
+        .as_ref()
+        .and_then(|job| job.session_id.clone())
+        .expect("understanding session");
+    assert_eq!(arguments["phase"], "execution");
+    assert_eq!(arguments["session_id"], json!(session));
+    assert_eq!(arguments["prepared_delegation"], sealed);
+    assert!(arguments.get("context").is_none(), "{arguments}");
+    assert_eq!(calls.get(), 1, "redispatch reached the model");
+
+    // The repeated turn times out; its one continuation is still there.
+    drive(
+        &fixture.bridge,
+        &new.job_id,
+        stopped("claude_timeout", None),
+        &calls,
+    );
+    let timed_out = cycle::status(&dir).expect("status");
+    assert_eq!(timed_out.record.state, State::ExecutionFailed);
+    let continue_command = format!("scalens cycle continue {id}");
+    let next = cycle::next_action(&timed_out);
+    assert!(next.contains(&continue_command), "{next}");
+    assert!(!next.contains("cycle redispatch"), "{next}");
+    let error = redispatch_refused(&fixture, &dir, "not claude_timeout");
+    assert_eq!(refused_state(error), State::ExecutionFailed);
+
+    let continued = cycle::continue_execution(&dir).expect("continue");
+    let record = &continued.record;
+    assert_eq!(record.state, State::ExecutionRunning);
+    let stopped_job = timed_out.record.execution.clone().expect("job");
+    assert_eq!(record.execution_attempts, vec![stopped_job]);
+    assert_eq!(record.preflight_refusals, vec![refused.clone()]);
+    let continuation = record.execution.clone().expect("job");
+    let key = format!("scalens-cycle:{id}:execution-continuation-1");
+    assert_eq!(continuation.request_key, key);
+    drive(
+        &fixture.bridge,
+        &continuation.job_id,
+        Reply::Text(EXECUTION_TEXT.to_owned()),
+        &calls,
+    );
+    let delivered = cycle::status(&dir).expect("status");
+    assert_eq!(delivered.record.state, State::ExecutionReady);
+    assert_eq!(calls.get(), 3);
+
+    let finished = cycle::finish(&dir, &finish_request("accepted", "worker")).expect("finish");
+    let capture = finished.record.capture.as_ref().expect("capture");
+    assert_eq!(capture.job_id, continuation.job_id);
+    let events = finished
+        .record
+        .history
+        .iter()
+        .map(|step| step.event)
+        .collect::<Vec<_>>();
+    assert_eq!(
+        events,
+        [
+            Event::Prepared,
+            Event::UnderstandingDispatched,
+            Event::UnderstandingDelivered,
+            Event::Accepted,
+            Event::ExecutionDispatched,
+            Event::ExecutionFailed,
+            Event::ExecutionRedispatched,
+            Event::ExecutionFailed,
+            Event::ExecutionContinued,
+            Event::ExecutionDelivered,
+            Event::Captured,
+        ]
+    );
+}
+
+#[test]
+fn a_refused_continuation_redispatches_with_its_original_context() {
+    let fixture = Fixture::clean();
+    let calls = Rc::new(Cell::new(0));
+    let failed = executed(&fixture, stopped("claude_timeout", None), &calls);
+    let continued = cycle::continue_execution(&failed.dir).expect("continue");
+    let continuation = continued.record.execution.as_ref().expect("continuation");
+    let original = job_arguments(&fixture.bridge, &continuation.job_id);
+    assert!(original["context"].as_str().is_some_and(|text| {
+        text.contains(
+            &failed
+                .record
+                .execution
+                .as_ref()
+                .expect("interrupted")
+                .job_id,
+        )
+    }));
+    drive(
+        &fixture.bridge,
+        &continuation.job_id,
+        preflight_refusal("subscription_quota_reserve", None),
+        &calls,
+    );
+    let refused = cycle::status(&failed.dir).expect("status");
+    assert_eq!(refused.record.state, State::ExecutionFailed);
+    let redispatched = cycle::redispatch(&failed.dir).expect("redispatch continuation");
+    assert_eq!(
+        job_arguments(&fixture.bridge, &execution_job(&redispatched)),
+        original
+    );
+}
+
+#[test]
+fn failed_commands_observe_the_later_dispatch_refusal_retry_time() {
+    let calls = Rc::new(Cell::new(0));
+    let fixture = Fixture::clean();
+    let failed = executed(&fixture, stopped("claude_timeout", Some(EARLIER)), &calls);
+    forge(&failed.dir, |record| {
+        record["last_error"] = json!({
+            "action": "dispatch execution", "code": "provider_cooldown_active",
+            "message": "The provider pause is active.", "at": "2026-09-24T10:00:00Z",
+            "retry_after": LATER,
+        });
+    });
+    let next = cycle::next_action(&cycle::status(&failed.dir).expect("status"));
+    assert!(next.starts_with(&format!("wait until {LATER}")), "{next}");
+    continue_refused(&fixture, &failed.dir, &format!("retry after {LATER}"));
+
+    let fixture = Fixture::clean();
+    let failed = understood(
+        &fixture,
+        preflight_refusal("subscription_quota_reserve", Some(EARLIER)),
+        &calls,
+    );
+    forge(&failed.dir, |record| {
+        record["last_error"] = json!({
+            "action": "dispatch understanding", "code": "provider_cooldown_active",
+            "message": "The provider pause is active.", "at": "2026-09-24T10:00:00Z",
+            "retry_after": LATER,
+        });
+    });
+    let next = cycle::next_action(&cycle::status(&failed.dir).expect("status"));
+    assert!(next.starts_with(&format!("wait until {LATER}")), "{next}");
+    redispatch_refused(&fixture, &failed.dir, &format!("retry after {LATER}"));
+}
+
+#[test]
+fn a_refused_dispatch_records_redacted_provider_text() {
+    let fixture = Fixture::clean();
+    let stray = fixture.source.join("stray.txt");
+    fs::write(&stray, b"changed source\n").expect("stray file");
+    let mut request = fixture.request();
+    let dir = fixture.root.join("prepared-for-redaction");
+    request.cycle_dir = Some(dir.clone());
+    assert!(matches!(
+        cycle::start(&request, &rules()),
+        Err(CycleError::Dispatch { .. })
+    ));
+    fs::remove_file(&stray).expect("restore source");
+    forge(&dir, |record| {
+        record["source_cwd"] = json!("/private/tmp/Bearer abc.def/missing");
+    });
+    assert!(matches!(
+        cycle::resume(&dir),
+        Err(CycleError::Dispatch { .. })
+    ));
+    let recorded = cycle::load(&dir).expect("load");
+    let message = &recorded.last_error.expect("refusal").message;
+    assert!(message.contains("[REDACTED]"), "{message}");
+    assert!(!message.contains("abc.def"), "{message}");
+}
+
+/// Only a failed turn a subscription preflight refused before any model
+/// process started, once its retry time has passed, is redispatched. Every
+/// other cycle is refused with the unmet condition, and nothing is written or
+/// dispatched.
+#[test]
+fn redispatch_refuses_every_other_cycle_without_writing() {
+    let output = scalens(&["cycle".into()]);
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(stderr.contains("redispatch CYCLE [--json]"), "{stderr}");
+    assert!(stderr.contains("reroute CYCLE --packet FILE"), "{stderr}");
+    let calls = Rc::new(Cell::new(0));
+
+    // A turn stopped after its model call began.
+    let fixture = Fixture::clean();
+    let failed = executed(&fixture, stopped("claude_timeout", None), &calls);
+    let next = cycle::next_action(&failed);
+    assert!(!next.contains("cycle redispatch"), "{next}");
+    let error = redispatch_refused(&fixture, &failed.dir, "not claude_timeout");
+    assert_eq!(refused_state(error), State::ExecutionFailed);
+    let record_path = failed.dir.join(cycle::RECORD_FILE);
+    let before = read(&record_path);
+    let output = cycle_cli("redispatch", &failed.dir, &["--json"]);
+    assert_eq!(output.status.code(), Some(2), "{output:?}");
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(stderr.contains("not claude_timeout"), "{stderr}");
+    assert_eq!(read(&record_path), before, "the CLI wrote");
+
+    // A preflight code on a job whose invocation evidence records an intent:
+    // the call began, so a model process may have run.
+    let fixture = Fixture::clean();
+    let refusal = stopped("subscription_quota_reserve", None);
+    let failed = executed(&fixture, refusal, &calls);
+    let job = failed.record.execution.clone().expect("job");
+    assert_eq!(job.model_invoked, Some(true));
+    let recorded = jobs::get(&fixture.bridge, &job.job_id).expect("job");
+    let evidence = &recorded["invocation_evidence"];
+    assert_ne!(evidence["capture_state"], "absent_intent", "{evidence}");
+    let next = cycle::next_action(&failed);
+    assert!(!next.contains("cycle redispatch"), "{next}");
+    assert!(!next.contains("cycle reroute"), "{next}");
+    redispatch_refused(&fixture, &failed.dir, "records an invocation intent");
+
+    // The same code on a job whose invocation evidence the record lacks.
+    let fixture = Fixture::clean();
+    let refusal = preflight_refusal("subscription_quota_reserve", None);
+    let failed = understood(&fixture, refusal, &calls);
+    assert_eq!(failed.record.state, State::UnderstandingFailed);
+    forge(&failed.dir, |record| {
+        let job = record["understanding"].as_object_mut().expect("job");
+        job.remove("model_invoked");
+    });
+    redispatch_refused(&fixture, &failed.dir, "records no invocation evidence");
+
+    // A provider retry time still ahead.
+    let fixture = Fixture::clean();
+    let refusal = preflight_refusal("subscription_usage_unavailable", Some(LATER));
+    let failed = understood(&fixture, refusal, &calls);
+    let waiting = format!("wait until {LATER}, then scalens cycle redispatch");
+    let next = cycle::next_action(&failed);
+    assert!(next.starts_with(&waiting), "{next}");
+    let retry = format!("retry after {LATER}");
+    let error = redispatch_refused(&fixture, &failed.dir, &retry);
+    assert_eq!(refused_state(error), State::UnderstandingFailed);
+
+    // A prepared cycle whose understanding dispatch the bridge refused.
+    let fixture = Fixture::clean();
+    let stray = fixture.source.join("stray.txt");
+    fs::write(&stray, b"moved the source\n").expect("stray file");
+    let mut request = fixture.request();
+    let dir = fixture.root.join("prepared-cycle");
+    request.cycle_dir = Some(dir.clone());
+    cycle::start(&request, &rules()).expect_err("stale source");
+    fs::remove_file(&stray).expect("restore the source");
+    let error = redispatch_refused(&fixture, &dir, "redispatch needs understanding_failed");
+    assert_eq!(refused_state(error), State::Prepared);
+
+    // A sealed cycle, then the same cycle delivered, then captured.
+    let fixture = Fixture::clean();
+    let ready = understood(&fixture, Reply::Text(understanding_text()), &calls);
+    let accepted = cycle::accept(&ready.dir, 0).expect("accept");
+    let dir = accepted.dir.clone();
+    refused_execution_dispatch(&dir, EARLIER);
+    let error = redispatch_refused(&fixture, &dir, "redispatch needs understanding_failed");
+    assert_eq!(refused_state(error), State::Sealed);
+    let resumed = cycle::resume(&dir).expect("resume");
+    drive(
+        &fixture.bridge,
+        &execution_job(&resumed),
+        Reply::Text(EXECUTION_TEXT.to_owned()),
+        &calls,
+    );
+    let delivered = cycle::status(&dir).expect("status");
+    assert_eq!(delivered.record.state, State::ExecutionReady);
+    let error = redispatch_refused(&fixture, &dir, "redispatch needs understanding_failed");
+    assert_eq!(refused_state(error), State::ExecutionReady);
+    cycle::finish(&dir, &finish_request("accepted", "worker")).expect("finish");
+    let error = redispatch_refused(&fixture, &dir, "redispatch needs understanding_failed");
+    assert_eq!(refused_state(error), State::Captured);
+}
+
+/// A cycle redispatches at most three times. Its fourth refused turn still
+/// offers `reroute` and `finish`, and no refused preflight reached the model.
+#[test]
+fn a_cycle_redispatches_at_most_three_times() {
+    let fixture = Fixture::clean();
+    let calls = Rc::new(Cell::new(0));
+    let refusal = || preflight_refusal("subscription_usage_unavailable", None);
+    let failed = understood(&fixture, refusal(), &calls);
+    let dir = failed.dir.clone();
+    let id = failed.record.cycle_id.clone();
+    for number in 1..=3 {
+        let redispatched = cycle::redispatch(&dir).expect("redispatch");
+        let job = redispatched.record.understanding.clone().expect("job");
+        let key = format!("scalens-cycle:{id}:understanding-redispatch-{number}");
+        assert_eq!(job.request_key, key);
+        drive(&fixture.bridge, &job.job_id, refusal(), &calls);
+        let again = cycle::status(&dir).expect("status");
+        assert_eq!(again.record.state, State::UnderstandingFailed);
+        assert_eq!(again.record.preflight_refusals.len(), number);
+    }
+    let failed = cycle::status(&dir).expect("status");
+    let reroute = format!("scalens cycle reroute {id}");
+    let next = cycle::next_action(&failed);
+    assert!(!next.contains("cycle redispatch"), "{next}");
+    assert!(next.starts_with(&reroute), "{next}");
+    assert!(next.contains("--verdict failed"), "{next}");
+    let error = redispatch_refused(&fixture, &dir, "at most 3 redispatches");
+    assert_eq!(refused_state(error), State::UnderstandingFailed);
+    assert_eq!(job_ids(&fixture.bridge).len(), 4);
+    assert_eq!(calls.get(), 0, "a refused preflight reached the model");
+}
+
+/// A cycle a subscription preflight refused moves its frozen packet to
+/// another route: a new cycle through `start`, with its own preparation and
+/// understanding turn, linked both ways; the old cycle is abandoned and can be
+/// finished. Every other reroute is refused without writing either cycle.
+#[test]
+fn a_preflight_refused_cycle_is_rerouted_through_a_new_cycle() {
+    let fixture = Fixture::clean();
+    let calls = Rc::new(Cell::new(0));
+    let refusal = preflight_refusal("subscription_quota_reserve", Some(LATER));
+    let failed = executed(&fixture, refusal, &calls);
+    assert_eq!(failed.record.state, State::ExecutionFailed);
+    let old_dir = failed.dir.clone();
+    let old_id = failed.record.cycle_id.clone();
+    let old_path = old_dir.join(cycle::RECORD_FILE);
+    let refused = failed.record.execution.clone().expect("job");
+    assert_eq!(refused.model_invoked, Some(false));
+    let reroute = format!("scalens cycle reroute {old_id}");
+    let next = cycle::next_action(&failed);
+    assert!(next.contains(&reroute), "{next}");
+    let request = reroute_request(&fixture, &old_dir);
+
+    // Another packet file and the same route are refused.
+    let packet = read(&fixture.root.join("packet.json"));
+    let mut changed: Value = serde_json::from_slice(&packet).expect("packet JSON");
+    changed["outcome"] = json!("Edit another bounded file.");
+    let changed_path = fixture.root.join("packet-changed.json");
+    write_json(&changed_path, &changed);
+    let mut other_packet = reroute_request(&fixture, &old_dir);
+    other_packet.start.packet = changed_path;
+    reroute_refused(&fixture, &other_packet, "the packet of the refused cycle");
+    let mut same_route = reroute_request(&fixture, &old_dir);
+    same_route.start.selection_request = fixture.root.join("selection.json");
+    reroute_refused(&fixture, &same_route, "another route than");
+    let cli_dir = fixture.root.join("cli-cycle");
+    let mut args: Vec<OsString> = vec!["cycle".into(), "reroute".into(), old_dir.clone().into()];
+    args.extend(fixture.start_args(&cli_dir).into_iter().skip(2));
+    let before = read(&old_path);
+    let output = scalens(&args);
+    assert_eq!(output.status.code(), Some(2), "{output:?}");
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(stderr.contains("another route than"), "{stderr}");
+    assert_eq!(read(&old_path), before, "the CLI wrote");
+    assert!(!cli_dir.exists(), "the CLI created a cycle");
+
+    // An old cycle stopped after its model call began, and one that delivered.
+    let other = Fixture::clean();
+    let timed_out = executed(&other, stopped("claude_timeout", None), &calls);
+    let timed_out_request = reroute_request(&other, &timed_out.dir);
+    reroute_refused(&other, &timed_out_request, "not claude_timeout");
+    let third = Fixture::clean();
+    let delivered = executed(&third, Reply::Text(EXECUTION_TEXT.to_owned()), &calls);
+    assert_eq!(delivered.record.state, State::ExecutionReady);
+    let delivered_request = reroute_request(&third, &delivered.dir);
+    reroute_refused(&third, &delivered_request, "needs understanding_failed");
+
+    // The reroute: a new cycle on the other route, through `start`, with its
+    // own preparation and understanding turn.
+    let calls_before = calls.get();
+    let old_prepared = read(&old_dir.join(cycle::PREPARED_FILE));
+    let rerouted = cycle::reroute(&request, &rules()).expect("reroute");
+    let new = &rerouted.record;
+    assert_ne!(rerouted.dir, old_dir);
+    assert_eq!(new.state, State::UnderstandingRunning);
+    assert_eq!(new.route.route_id, OTHER_ROUTE);
+    assert_eq!(new.packet, failed.record.packet);
+    assert!(new.receipt.is_none() && new.sealed.is_none());
+    let from = cycle::ReroutedFrom {
+        cycle_id: old_id.clone(),
+        job_id: refused.job_id.clone(),
+        error_code: "subscription_quota_reserve".to_owned(),
+    };
+    assert_eq!(new.rerouted_from, Some(from));
+    assert_eq!(new.rerouted_to, None);
+    let path: Vec<State> = new.history.iter().map(|step| step.to).collect();
+    assert_eq!(path, [State::Prepared, State::UnderstandingRunning]);
+    let arguments = job_arguments(&fixture.bridge, &understanding_job(&rerouted));
+    let new_prepared = read(&rerouted.dir.join(cycle::PREPARED_FILE));
+    let prepared: Value = serde_json::from_slice(&new_prepared).expect("prepared JSON");
+    assert_eq!(arguments["phase"], "understanding");
+    assert_eq!(arguments["prepared_delegation"], prepared);
+    assert!(arguments.get("session_id").is_none(), "{arguments}");
+    assert_eq!(prepared["route_identity"]["route_id"], OTHER_ROUTE);
+    assert_ne!(new_prepared, old_prepared);
+    let reloaded = cycle::load(&rerouted.dir).expect("load");
+    assert_eq!(reloaded.rerouted_from, new.rerouted_from);
+    let rerouted_from = format!("rerouted from: cycle {old_id}");
+    let new_text = cycle::render(&rerouted);
+    assert!(new_text.contains(&rerouted_from), "{new_text}");
+    assert_eq!(calls.get(), calls_before, "reroute reached the model");
+
+    // The old cycle is abandoned with its link, and finish captures the job
+    // the preflight refused.
+    let old = cycle::status(&old_dir).expect("status");
+    assert_eq!(old.record.state, State::Abandoned);
+    let to = cycle::ReroutedTo {
+        cycle_id: new.cycle_id.clone(),
+    };
+    assert_eq!(old.record.rerouted_to, Some(to));
+    let last = old.record.history.last().expect("history");
+    assert_eq!(last.event, Event::Rerouted);
+    assert_eq!(last.from, Some(State::ExecutionFailed));
+    let rerouted_to = format!("rerouted to: cycle {}", new.cycle_id);
+    let old_text = cycle::render(&old);
+    assert!(old_text.contains(&rerouted_to), "{old_text}");
+    let next = cycle::next_action(&old);
+    assert!(next.contains("scalens cycle finish"), "{next}");
+    reroute_refused(&fixture, &request, "needs understanding_failed");
+    let judgment = finish_request("abandoned", "environment");
+    let finished = cycle::finish(&old_dir, &judgment).expect("finish");
+    assert_eq!(finished.record.state, State::Captured);
+    let capture = finished.record.capture.as_ref().expect("capture");
+    assert_eq!(capture.job_id, refused.job_id);
+    assert_eq!(finished.record.rerouted_to, old.record.rerouted_to);
+}
+
+#[test]
+fn reroute_replays_a_started_cycle_from_its_durable_intent() {
+    let fixture = Fixture::clean();
+    let calls = Rc::new(Cell::new(0));
+    let failed = understood(
+        &fixture,
+        preflight_refusal("subscription_quota_reserve", None),
+        &calls,
+    );
+    let request = reroute_request(&fixture, &failed.dir);
+    let new_dir = fixture.root.join("reserved-reroute");
+    forge(&failed.dir, |record| {
+        record["reroute_intent"] = json!({
+            "cycle_dir": new_dir.display().to_string(), "route_id": OTHER_ROUTE,
+        });
+    });
+    let mut start_request = request.start.clone();
+    start_request.cycle_dir = Some(new_dir.clone());
+    let started = cycle::start(&start_request, &rules()).expect("start before process stop");
+    let initial_job = understanding_job(&started);
+    let jobs_before = job_ids(&fixture.bridge);
+    let mut replay = request;
+    replay.start.cycle_dir = Some(new_dir.clone());
+    let rerouted = cycle::reroute(&replay, &rules()).expect("replay reroute");
+    assert_eq!(rerouted.dir, new_dir);
+    assert_eq!(understanding_job(&rerouted), initial_job);
+    assert_eq!(job_ids(&fixture.bridge), jobs_before);
+    assert_eq!(
+        cycle_dirs(&fixture.bridge),
+        vec![failed.dir.clone()],
+        "created another cycle"
+    );
+    let old = cycle::load(&failed.dir).expect("old cycle");
+    assert_eq!(old.state, State::Abandoned);
+    assert_eq!(
+        old.rerouted_to.as_ref().expect("old link").cycle_id,
+        rerouted.record.cycle_id
+    );
+    assert_eq!(
+        rerouted
+            .record
+            .rerouted_from
+            .as_ref()
+            .expect("new link")
+            .cycle_id,
+        old.cycle_id
+    );
+}
+
+#[test]
+fn reroute_refuses_a_new_cycle_that_froze_another_packet_or_the_old_route() {
+    let fixture = Fixture::clean();
+    let calls = Rc::new(Cell::new(0));
+    let failed = understood(
+        &fixture,
+        preflight_refusal("subscription_quota_reserve", None),
+        &calls,
+    );
+    let mut request = reroute_request(&fixture, &failed.dir);
+    let new_dir = fixture.root.join("different-packet-cycle");
+    request.start.cycle_dir = Some(new_dir.clone());
+    forge(&failed.dir, |record| {
+        record["reroute_intent"] = json!({
+            "cycle_dir": new_dir.display().to_string(), "route_id": OTHER_ROUTE,
+        });
+    });
+    let mut changed: Value = serde_json::from_slice(&read(&request.start.packet)).expect("packet");
+    changed["outcome"] = json!("Another bounded result.");
+    let changed_path = fixture.root.join("different-packet.json");
+    write_json(&changed_path, &changed);
+    let mut changed_request = request.start.clone();
+    changed_request.packet = changed_path;
+    let different = cycle::start(&changed_request, &rules()).expect("freeze changed packet");
+    let old_before = read(&failed.dir.join(cycle::RECORD_FILE));
+    let error = cycle::reroute(&request, &rules()).expect_err("different frozen packet");
+    let text = error.to_string();
+    assert!(text.contains(&failed.record.packet.digest), "{text}");
+    assert!(text.contains(&different.record.packet.digest), "{text}");
+    assert_eq!(read(&failed.dir.join(cycle::RECORD_FILE)), old_before);
+    assert_eq!(
+        cycle::load(&failed.dir).expect("old").state,
+        State::UnderstandingFailed
+    );
+    assert!(cycle::load(&new_dir).expect("new").rerouted_from.is_none());
+
+    let old_route_dir = fixture.root.join("old-route-cycle");
+    request.start.cycle_dir = Some(old_route_dir.clone());
+    forge(&failed.dir, |record| {
+        record["reroute_intent"]["cycle_dir"] = json!(old_route_dir.display().to_string());
+    });
+    let mut same_route = fixture.request();
+    same_route.cycle_dir = Some(old_route_dir.clone());
+    cycle::start(&same_route, &rules()).expect("freeze old route");
+    let old_before = read(&failed.dir.join(cycle::RECORD_FILE));
+    let error = cycle::reroute(&request, &rules()).expect_err("same frozen route");
+    let text = error.to_string();
+    assert!(text.contains(ROUTE), "{text}");
+    assert!(text.contains(OTHER_ROUTE), "{text}");
+    assert_eq!(read(&failed.dir.join(cycle::RECORD_FILE)), old_before);
+    assert!(
+        cycle::load(&old_route_dir)
+            .expect("new")
+            .rerouted_from
+            .is_none()
+    );
+}
+
+#[test]
+fn rerouted_execution_cycle_still_requires_its_execution_job() {
+    let fixture = Fixture::clean();
+    let calls = Rc::new(Cell::new(0));
+    let failed = executed(
+        &fixture,
+        preflight_refusal("subscription_quota_reserve", None),
+        &calls,
+    );
+    cycle::reroute(&reroute_request(&fixture, &failed.dir), &rules()).expect("reroute");
+    forge(&failed.dir, |record| record["execution"] = Value::Null);
+    let error = cycle::load(&failed.dir).expect_err("missing execution job");
+    assert!(error.to_string().contains("lacks the evidence"), "{error}");
+}
+
+/// A record written before redispatches existed has neither `model_invoked`,
+/// `preflight_refusals` nor `rerouted_*`: it loads, encodes to the same bytes,
+/// and a `status` that changes nothing leaves it alone. A redispatch or a
+/// reroute in the history without its record is refused, and so is a record
+/// without its step.
+#[test]
+fn records_without_redispatches_keep_their_bytes_and_forged_ones_are_refused() {
+    let fixture = Fixture::clean();
+    let calls = Rc::new(Cell::new(0));
+    let refusal = preflight_refusal("provider_cooldown_active", None);
+    let failed = executed(&fixture, refusal, &calls);
+    let dir = failed.dir.clone();
+    let path = dir.join(cycle::RECORD_FILE);
+    forge(&dir, |record| {
+        for phase in ["understanding", "execution"] {
+            let job = record[phase].as_object_mut().expect("job");
+            job.remove("model_invoked");
+        }
+    });
+    let older = cycle::load(&dir).expect("an older record loads");
+    let execution = older.execution.as_ref().expect("job");
+    assert_eq!(execution.model_invoked, None);
+    let mut bytes = serde_json::to_vec_pretty(&older).expect("encode");
+    bytes.push(b'\n');
+    fs::write(&path, &bytes).expect("write the record as an older build did");
+    let text = String::from_utf8_lossy(&bytes);
+    for key in [
+        "model_invoked",
+        "preflight_refusals",
+        "rerouted_from",
+        "rerouted_to",
+        "reroute_intent",
+    ] {
+        assert!(!text.contains(key), "{key} was written: {text}");
+    }
+    for _ in 0..3 {
+        let outcome = cycle::status(&dir).expect("status");
+        assert_eq!(outcome.record, older);
+        assert_eq!(read(&path), bytes, "status wrote");
+    }
+
+    // A redispatch without the refused job it superseded.
+    forge(&dir, |record| {
+        let history = record["history"].as_array_mut().expect("history");
+        history.push(json!({
+            "from": "execution_failed",
+            "to": "execution_running",
+            "event": "execution_redispatched",
+            "at": "2026-09-24T10:00:00Z",
+        }));
+        record["state"] = json!("execution_running");
+    });
+    let error = cycle::load(&dir).expect_err("a redispatch without its refused job");
+    let text = error.to_string();
+    assert!(text.contains("preflight_refusals"), "{text}");
+    let error = cycle::status(&dir).expect_err("status of the forged record");
+    let text = error.to_string();
+    assert!(text.contains("preflight_refusals"), "{text}");
+
+    // A refused job without its redispatch.
+    fs::write(&path, &bytes).expect("restore");
+    forge(&dir, |record| {
+        let refused = record["execution"].clone();
+        record["preflight_refusals"] = json!([refused]);
+    });
+    let error = cycle::load(&dir).expect_err("a refused job without its redispatch");
+    let text = error.to_string();
+    assert!(text.contains("preflight_refusals"), "{text}");
+
+    // A reroute without its link, and a link without its reroute.
+    fs::write(&path, &bytes).expect("restore");
+    forge(&dir, |record| {
+        let history = record["history"].as_array_mut().expect("history");
+        history.push(json!({
+            "from": "execution_failed",
+            "to": "abandoned",
+            "event": "rerouted",
+            "at": "2026-09-24T10:00:00Z",
+        }));
+        record["state"] = json!("abandoned");
+    });
+    let error = cycle::load(&dir).expect_err("a reroute without its link");
+    let text = error.to_string();
+    assert!(text.contains("rerouted_to"), "{text}");
+    fs::write(&path, &bytes).expect("restore");
+    forge(&dir, |record| {
+        record["rerouted_to"] = json!({"cycle_id": Uuid::new_v4().to_string()});
+    });
+    let error = cycle::load(&dir).expect_err("a link without its reroute");
+    let text = error.to_string();
+    assert!(text.contains("rerouted_to"), "{text}");
+
+    fs::write(&path, &bytes).expect("restore");
+    assert_eq!(cycle::load(&dir).expect("load"), older);
 }
 
 // ------------------------------------------------------ Root hidden oracle --

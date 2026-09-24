@@ -195,6 +195,10 @@ fn create_worktree(
         )
     })?;
     secure_directory(&worktrees_root)?;
+    // Claude Code checks Edit/Write grants against canonical paths, so a state
+    // directory reached through a symlink must not leak its alias into the
+    // worktree path the grants are built from.
+    let worktrees_root = canonicalize_path(&worktrees_root, "worktree state directory")?;
     let worktree_path = worktrees_root.join(workspace_id);
     if fs::symlink_metadata(&worktree_path).is_ok() {
         return Err(worktree_error(
@@ -460,7 +464,13 @@ pub fn assert_finalization_removed(
     let state = canonicalize_path(state_dir, "state directory")?;
     let path = Path::new(&owner.path);
     let parent = state.join("worktrees");
-    if path.parent() != Some(parent.as_path())
+    // A worktree recorded through a symlinked state directory names the same
+    // parent by its alias.
+    let recorded_parent = path
+        .parent()
+        .map(|recorded| canonicalize_path(recorded, "recorded worktree parent"))
+        .transpose()?;
+    if recorded_parent.as_deref() != Some(parent.as_path())
         || canonicalize_path(&parent, "worktree parent")? != parent
         || path
             .file_name()

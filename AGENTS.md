@@ -48,7 +48,7 @@ executable decision. In short:
 | substantive implementation | latest Opus at `high` |
 | financial, recovery, complex code | latest Opus at `xhigh` |
 | simple, objectively checkable | latest Luna on the qualified route at `max` |
-| independent review (read-only) | latest Luna at `high`; Flash reviewers only on explicit request |
+| independent review (read-only) | latest Luna at `max` (`high` on request); Flash reviewers only on explicit request |
 | mechanical | deterministic Rust or Root |
 
 - **Latest by default.** `modelFamilies` in the manifest is the one place a
@@ -75,8 +75,12 @@ executable decision. In short:
 
 - Match the ritual to the risk (R0 review, R1 ordinary change, R2
   recovery/money/concurrency); see the table at the top of the SKILL task loop.
-- For Opus, `max` needs an explicit user request. At most two Workers run at
-  the same time; no nested fan-out.
+- For Opus, `max` needs an explicit user request. At most six Workers run at
+  the same time (user decisions 2026-09-24/25, was two): at most three of them
+  write (isolated worktrees with local builds) and at most two are Opus (they
+  share the subscription window with Root); read-only reviewers and research
+  fill the rest. A reviewer is never from the author's model family or vendor
+  (Luna may assist Sol but does not review Sol's work). No nested fan-out.
 - The exact beta Flash identity expired on 2026-09-10 and is not dispatchable.
   Ox Alpha, V4 and `claude-opus-5` are retired as registry data
   (`modelFamilies.*.retired`); their evidence stays readable
@@ -151,7 +155,7 @@ executable decision. In short:
 ## Runtime commands
 
 `scalens` is the command:
-`learning`, `cycle start|status|wait|accept|reject|resume|continue|finish`, `brief`,
+`learning`, `cycle start|status|wait|accept|reject|resume|continue|redispatch|reroute|finish`, `brief`,
 `route select`, `models status|sync`, `harness status`,
 `storage plan|enforce`, `storage cells plan|enforce`,
 `worker luna|opencode|deepseek`, `p00`, `opus mcp`. `scalens models status`

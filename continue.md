@@ -110,9 +110,6 @@ versions and `.orch-cell*` markers (hashed or persisted), plus dated history,
 ADR file names and research documents.
 
 Open Root decisions:
-- An explicit `effort` in `start_claude_job` is only a floor: a brief over
-  6000 characters raises Opus to `xhigh` (`opus/policy.rs`), which bypasses
-  the `substantive → high` route for long briefs.
 - `cycle::wait` / `jobs::wait` loop forever on a zero interval with a nonzero
   timeout; only the CLI bounds (1..=300) prevent it.
 - A adds `codex exec --disable` for host features, so the Codex argv differs
@@ -127,9 +124,41 @@ Open Root decisions:
   goes `execution_failed` with that code and `continue` refuses it: Root must
   finish and start a new cycle. Decide whether preflight refusals (no model
   call) may be re-dispatched without spending the one continuation.
-- An explicit `effort: low` on `run_claude_task` ran at `high` (observed
-  2026-09-24 while recording a transcript): the policy treats every explicit
-  effort as a floor and raises it.
+
+Backlog (user decision 2026-09-24): the effort tiers in the manifest
+(`effortTiers`: strong medium/high/xhigh, max only on request; cheap
+high/xhigh/max, default max) are a temporary hand-set policy. Replace them with
+benchmark-driven selection: download published benchmark results, match a task
+to similar benchmark examples and choose the reasoning level by the ratio of
+task-quality percentage to price, fed by `learning` rows that record the
+requested and observed effort per accepted result.
+
+Backlog idea (user, 2026-09-24): use Linear as the shared work queue for Root
+and Workers: issues as frozen packets, status as the cycle state, comments as
+understanding receipts and review findings, so a Root session, a Worker and
+the user see one queue across projects. Evaluate against the local cycle and
+job records first: Linear would mirror them, never replace the durable local
+state, and no packet with private data leaves the machine without a decision.
+
+- Storage protects every worktree cache while ANY durable job is queued or
+  running (`storage.rs` classify_worktree `active_jobs`), so a finished
+  packet's cache (KeyIntent P2, ~870 MB) stays `active_job` and admission can
+  refuse on budget. Protect only caches of worktrees an open job owns or names
+  (a continuation reuses its retained worktree); protect all only when an open
+  job's worktree cannot be determined.
+- A manifest with `effortTier`/`effortTiers` is refused by binaries built
+  before P3 (`unknown field effortTier`): rebuild the release binary together
+  with the manifest change, and keep new manifest fields optional for old
+  readers where possible.
+
+Review panel (user request 2026-09-24): Sol xhigh as the main independent
+reviewer plus cheap reviewers (Luna max, DS Flash max, GLM Flash max). The
+order is set by data, not by hand: during exploration every reviewer sees the
+same result in parallel; Root's verification plus hidden oracles and mutants
+is ground truth; per reviewer record confirmed, false and missed findings,
+minutes and cost. After enough comparable reviews, the cascade that keeps
+recall at the lowest cost and Root time becomes the default; a new model or
+version (seen by `models status`) re-enters exploration automatically.
 
 Known bridge behavior: any single permission denial fails the whole job even
 when the diff is complete (kept fail-closed; the worktree retains the work).

@@ -68,7 +68,7 @@ manifest `../../assets/capability-profiles.json` is the identity source of truth
 | `financial`, `recovery`, `complex_code` | Opus Worker | `opus` | `xhigh` |
 | `mechanical` | deterministic Rust or Root | none | none |
 | `simple_checked` | qualified Luna route | `luna` | `max` |
-| `independent_review` | read-only reviewer: Luna, or Flash on explicit request; never writes | `luna`; `deepseek-flash`, `glm-flash` (opencode-go) | `high`; `max` |
+| `independent_review` | read-only reviewer: Luna, or Flash on explicit request; never writes | `luna`; `deepseek-flash`, `glm-flash` (opencode-go) | `max` (Luna `high` only when requested) |
 
 - **Latest by default.** The manifest's `modelFamilies` registry is the one
   place an exact model ID lives: each family has its `latest`, an anchored ID
@@ -98,6 +98,15 @@ manifest `../../assets/capability-profiles.json` is the identity source of truth
 - For Opus, `max` requires an explicit user request; it is never automatic:
   continuing an accepted execution and running the one bounded correction both
   keep the prepared effort, and an unsuccessful `xhigh` turn does not raise it.
+- **Effort tiers** (manifest `effortTiers`, user decision 2026-09-24). Strong
+  families (`opus`, `fable`, `astra`) use `medium` for light work, `high` by
+  default and `xhigh` for consequential code; `max` only on an explicit user
+  request. Cheap families (`luna`, `deepseek-flash`, `glm-flash`, `muse`) use
+  `high`, `xhigh` or `max`, with `max` the default. `low` is refused with
+  `effort_not_allowed` before any provider call, an explicit effort is exact,
+  and `auto` picks `medium` for mechanical or routine work, `xhigh` for complex
+  work and `high` otherwise, never from brief length. The tiers are a
+  temporary hand-set policy; benchmark-driven selection is in the backlog.
 - Cheap routing is for objectively checkable work only and resolves only to
   qualified Luna. The exact beta Flash `deepseek-v4.1-flash-expires-on-0910`
   expired on 2026-09-10 without qualifying and is retired: `route select`
@@ -115,6 +124,9 @@ manifest `../../assets/capability-profiles.json` is the identity source of truth
 - V4, Ox Alpha and the expired exact beta are never dispatched. Their receipts,
   ledger records and route IDs stay readable through `Route::parse_historical`
   and `retiredRouteEvidence`.
+- A reviewer comes from another model family and vendor than the author: Sol's
+  work is reviewed by DeepSeek/GLM Flash or MiMo, not by Luna (Luna may assist
+  Sol); Opus's work may be reviewed by Sol and Luna (user decision 2026-09-25).
 - Peer review buys a named independent check or a concrete untested threat. It
   is not a toll on every small patch, and no model review is automatic.
 - The retired beta's historical prices, the user-authorized parity assumption,
@@ -272,9 +284,14 @@ After a crash or sleep, `cycle status` names the next command, `cycle wait`
 blocks until it changes, `cycle
 resume` repeats a pending dispatch under the same request key, and `cycle
 continue` continues an interrupted or timed-out execution once, only on Root's
-command, in the same session and worktree. `status` prints a provider
-`retry after <time>`; `resume` and `continue` refuse before it and nothing
-retries on its own
+command, in the same session and worktree. A turn a subscription preflight
+refused before any model process started (quota reserve, provider pause, usage
+unavailable or rate limited, invocation evidence `absent_intent`) is repeated
+with `cycle redispatch` (same arguments, at most three per cycle, the
+continuation stays unspent) or moved to another route with `cycle reroute`
+(same packet digest, a new linked cycle through `start`, replayable after a
+crash). `status` prints a provider `retry after <time>`; `resume`, `continue`
+and `redispatch` refuse before the latest one and nothing retries on its own
 ([cycle](references/learning-and-recovery.md#one-command-sequence-scalens-cycle)).
 Steps 6–7 describe prepared Opus. For selected Luna/Flash work use its qualified
 adapter with the same assigned packet, skills and Root checks ([routes](references/route-policy.md)).
@@ -471,7 +488,8 @@ it blocks preparation instead, and one successful use never promotes a lesson.
 Read [`references/learning-and-recovery.md`](references/learning-and-recovery.md)
 when promoting, expiring, repairing or reviewing a durable failure.
 Current wave limits: one understanding rebrief and one implementation correction
-per packet, at most two Workers running at the same time, no agent descendants,
+per packet, at most six Workers running at the same time (at most three writers
+and at most two Opus; user decisions 2026-09-24/25), no agent descendants,
 and the execution budget above (default four hours, maximum twelve).
 Ordinary compiler and tool subprocesses inside containment are not descendants.
 After the cap Root repairs a bounded integration defect or replans; there is no

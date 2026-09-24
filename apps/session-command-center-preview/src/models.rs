@@ -22,7 +22,7 @@
 //!   registry `latest` is used only while it is listed.
 //! * `registry`: no host resolution; the registry `latest` is the answer.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::OnceLock;
 
 use regex::Regex;
@@ -105,6 +105,7 @@ impl Resolver {
 #[derive(Clone, Debug)]
 pub struct Family {
     name: String,
+    effort_tier: String,
     provider: String,
     latest: String,
     id_pattern: Regex,
@@ -116,6 +117,7 @@ pub struct Family {
 impl PartialEq for Family {
     fn eq(&self, other: &Self) -> bool {
         self.name == other.name
+            && self.effort_tier == other.effort_tier
             && self.provider == other.provider
             && self.latest == other.latest
             && self.id_pattern.as_str() == other.id_pattern.as_str()
@@ -130,6 +132,11 @@ impl Eq for Family {}
 impl Family {
     pub fn name(&self) -> &str {
         &self.name
+    }
+
+    /// The manifest tier that limits this family's reasoning effort.
+    pub fn effort_tier_name(&self) -> &str {
+        &self.effort_tier
     }
 
     pub fn provider(&self) -> &str {
@@ -306,14 +313,41 @@ impl Drift {
     }
 }
 
-/// The parsed `modelFamilies` of one manifest.
+/// A manifest-defined set of efforts and its normal choice for a model tier.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct EffortTier {
+    allowed: Vec<String>,
+    default: String,
+    max_requires_explicit_user_request: bool,
+}
+
+impl EffortTier {
+    /// Effort levels this tier permits, in manifest order.
+    pub fn allowed(&self) -> &[String] {
+        &self.allowed
+    }
+
+    /// The tier's effort when no narrower choice is requested.
+    pub fn default(&self) -> &str {
+        &self.default
+    }
+
+    /// Whether a route may never select max implicitly for this tier.
+    pub fn max_requires_explicit_user_request(&self) -> bool {
+        self.max_requires_explicit_user_request
+    }
+}
+
+/// The parsed model families and effort tiers of one manifest.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct Registry {
     families: BTreeMap<String, Family>,
+    effort_tiers: BTreeMap<String, EffortTier>,
 }
 
-const FAMILY_FIELDS: [&str; 7] = [
+const FAMILY_FIELDS: [&str; 8] = [
     "provider",
+    "effortTier",
     "latest",
     "idPattern",
     "resolver",
@@ -367,15 +401,78 @@ fn rules(value: Option<&Value>, owner: &str) -> Result<BTreeMap<String, String>,
         .collect()
 }
 
+fn parse_effort_tiers(value: &Value) -> Result<BTreeMap<String, EffortTier>, ModelError> {
+    let tiers = value
+        .as_object()
+        .filter(|tiers| !tiers.is_empty())
+        .ok_or_else(|| invalid("effortTiers must be a non-empty object"))?;
+    let mut parsed = BTreeMap::new();
+    for (name, value) in tiers {
+        let owner = format!("effortTiers.{name}");
+        let tier = value
+            .as_object()
+            .ok_or_else(|| invalid(format!("{owner} must be an object")))?;
+        let allowed = tier
+            .get("allowed")
+            .and_then(Value::as_array)
+            .filter(|levels| !levels.is_empty())
+            .ok_or_else(|| invalid(format!("{owner}.allowed must be a non-empty list")))?;
+        let mut seen = BTreeSet::new();
+        let mut levels = Vec::with_capacity(allowed.len());
+        for level in allowed {
+            let level = level
+                .as_str()
+                .filter(|level| ["low", "medium", "high", "xhigh", "max"].contains(level))
+                .ok_or_else(|| invalid(format!("{owner}.allowed has an unknown effort")))?;
+            if !seen.insert(level) {
+                return Err(invalid(format!("{owner}.allowed repeats {level}")));
+            }
+            levels.push(level.to_owned());
+        }
+        let default = normalized(tier, "default", &owner)?;
+        if !seen.contains(default) {
+            return Err(invalid(format!(
+                "{owner}.default {default} is outside its allowed list"
+            )));
+        }
+        let max_requires_explicit_user_request = match tier.get("maxRequiresExplicitUserRequest") {
+            Some(value) => value.as_bool().ok_or_else(|| {
+                invalid(format!(
+                    "{owner}.maxRequiresExplicitUserRequest must be a boolean"
+                ))
+            })?,
+            None => false,
+        };
+        parsed.insert(
+            name.clone(),
+            EffortTier {
+                allowed: levels,
+                default: default.to_owned(),
+                max_requires_explicit_user_request,
+            },
+        );
+    }
+    Ok(parsed)
+}
+
 impl Registry {
-    /// Parse and check the `modelFamilies` of `manifest`.
+    /// Parse and check model families, effort tiers, and route effort bindings.
     ///
     /// Error modes: a missing or empty registry; an unknown or missing field;
     /// an unanchored or invalid `idPattern`; a `latest` its own pattern does
     /// not match, that is retired, or that another family's pattern also
     /// matches; a `claude_alias` family without an alias or another resolver
-    /// with one.
+    /// with one; a missing or unknown effort tier; a default outside its
+    /// allowed efforts; or a route with an effort its family tier forbids.
     pub fn from_manifest(manifest: &Value) -> Result<Self, ModelError> {
+        // Older full-catalog fixtures borrow the shipped family registry but
+        // omit its top-level policy. Their family tier names still resolve to
+        // the shipped tiers; a supplied policy is always checked as supplied.
+        let effort_tiers = if let Some(value) = manifest.get("effortTiers") {
+            parse_effort_tiers(value)?
+        } else {
+            registry().effort_tiers.clone()
+        };
         let object = manifest
             .get("modelFamilies")
             .and_then(Value::as_object)
@@ -401,6 +498,12 @@ impl Registry {
                 .find(|key| !FAMILY_FIELDS.contains(&key.as_str()))
             {
                 return Err(invalid(format!("{owner} has unknown field {unknown}")));
+            }
+            let effort_tier = normalized(entry, "effortTier", &owner)?;
+            if !effort_tiers.contains_key(effort_tier) {
+                return Err(invalid(format!(
+                    "{owner}.effortTier {effort_tier} is unknown"
+                )));
             }
             let source = normalized(entry, "idPattern", &owner)?;
             if !source.starts_with('^') || !source.ends_with('$') {
@@ -440,6 +543,7 @@ impl Registry {
             };
             let family = Family {
                 name: name.clone(),
+                effort_tier: effort_tier.to_owned(),
                 provider: normalized(entry, "provider", &owner)?.to_owned(),
                 latest: normalized(entry, "latest", &owner)?.to_owned(),
                 id_pattern,
@@ -458,7 +562,10 @@ impl Registry {
             }
             families.insert(name.clone(), family);
         }
-        let registry = Self { families };
+        let registry = Self {
+            families,
+            effort_tiers,
+        };
         for family in registry.families.values() {
             if let Some(reason) = registry.retirement(&family.latest) {
                 return Err(invalid(format!(
@@ -471,6 +578,40 @@ impl Registry {
                     "modelFamilies.{}.latest {} matches more than one family",
                     family.name, family.latest
                 )));
+            }
+        }
+        if let (Some(routes), Some(targets)) = (
+            manifest.get("routes").and_then(Value::as_object),
+            manifest.get("modelTargets").and_then(Value::as_object),
+        ) {
+            for (route_id, route) in routes {
+                let Some(target_id) = route.get("modelTargetId").and_then(Value::as_str) else {
+                    continue;
+                };
+                let Some(target) = targets.get(target_id) else {
+                    continue;
+                };
+                let (Some(family), Some(reasoning)) = (
+                    target.get("family").and_then(Value::as_str),
+                    target.get("reasoning").and_then(Value::as_str),
+                ) else {
+                    continue;
+                };
+                let Some(tier) = registry.effort_tier(family) else {
+                    continue;
+                };
+                if !tier.allowed.iter().any(|level| level == reasoning) {
+                    return Err(invalid(format!(
+                        "route {route_id} reasoning {reasoning} is outside family {family} tier {}",
+                        registry.families[family].effort_tier
+                    )));
+                }
+                if tier.max_requires_explicit_user_request && reasoning == "max" {
+                    return Err(invalid(format!(
+                        "route {route_id} cannot use max for family {family} tier {}",
+                        registry.families[family].effort_tier
+                    )));
+                }
             }
         }
         Ok(registry)
@@ -493,6 +634,12 @@ impl Registry {
 
     pub fn family(&self, name: &str) -> Option<&Family> {
         self.families.get(name)
+    }
+
+    /// The effort policy for a family, or `None` for an unknown family.
+    pub fn effort_tier(&self, family: &str) -> Option<&EffortTier> {
+        self.effort_tiers
+            .get(self.family(family)?.effort_tier_name())
     }
 
     fn require(&self, name: &str) -> Result<&Family, ModelError> {

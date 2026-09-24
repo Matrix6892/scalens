@@ -18,7 +18,7 @@ reason:
 | `financial`, `recovery`, `complex_code` | Opus Worker | `opus` | `xhigh` |
 | `mechanical` | deterministic Rust | none | none |
 | `simple_checked` | qualified Luna route `codex-luna-max` | `luna` | `max` |
-| `independent_review` | read-only reviewer: Luna, or Flash on explicit request | `luna`; `deepseek-flash` or `glm-flash` via opencode-go | `high`; `max` |
+| `independent_review` | read-only reviewer: Luna (`codex-luna-review-max`), or Flash on explicit request | `luna`; `deepseek-flash` or `glm-flash` via opencode-go | `max`; Luna `high` only when requested |
 
 The `orchestration` row is the manifest's `rootModel`, the family `astra`. The
 host may run Root as the latest Astra or, in Claude Code, the latest Opus (user
@@ -111,8 +111,9 @@ Rules the policy enforces rather than documents:
 4. Peer review is added only for a stated, untested threat.
 5. There is no third-party routing dependency and no catch-all route.
 6. `independent_review` resolves only to a read-only reviewer, never to a
-   writer and never to Opus. The default is `codex-luna-6-review-high`
-   (the `luna` family at `high` on the observed Codex CLI). A caller may ask for
+   writer and never to Opus. The default is `codex-luna-review-max`
+   (the `luna` family at `max`, the cheap tier's default, on the observed Codex
+   CLI). A caller may ask for `codex-luna-6-review-high`,
    `opencode-go-deepseek-flash-review-max` or `opencode-go-glm-flash-review-max`
    (the observed OpenCode CLI, `--agent plan`, variant `max`) by adding
    `"reviewer": {"route_id", "model", "reasoning"}` to the `route select`
@@ -360,8 +361,8 @@ Credits: the ChatGPT account's invite credits may be spent (user decision
 in the receipt; an unknown or unlimited credit state still fails closed.
 
 Every Luna route, `codex-luna-max` (read-only), `codex-luna-isolated-write`
-(named managed permission profile), `codex-luna-6-max` and
-`codex-luna-6-review-high`, binds the `codex-cli` family. The runner resolves
+(named managed permission profile), `codex-luna-6-max`,
+`codex-luna-6-review-high` and `codex-luna-review-max`, binds the `codex-cli` family. The runner resolves
 the native vendor executable
 `@openai/codex/node_modules/@openai/codex-darwin-arm64/vendor/aarch64-apple-darwin/bin/codex`
 behind the launcher `~/.local/bin/codex` without running it: it follows the

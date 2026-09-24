@@ -57,8 +57,10 @@ fn policy_preserves_quality_floor_and_workflow_overrides() {
         ..EffortContext::default()
     };
     assert_eq!(
-        policy::resolve_effort(EffortInput::Low, &context),
-        EffortLevel::Xhigh
+        policy::resolve_effort(EffortInput::Low, &context)
+            .unwrap_err()
+            .code,
+        "effort_not_allowed"
     );
     assert_eq!(
         policy::resolve_fanout(FanoutMode::None, ClaudeWorkflow::DeepResearch),
@@ -67,7 +69,7 @@ fn policy_preserves_quality_floor_and_workflow_overrides() {
     context.workflow = ClaudeWorkflow::None;
     context.task = "Исправь одну опечатку.".into();
     assert_eq!(
-        policy::resolve_effort(EffortInput::Auto, &context),
-        EffortLevel::Low
+        policy::resolve_effort(EffortInput::Auto, &context).unwrap(),
+        EffortLevel::Medium
     );
 }
