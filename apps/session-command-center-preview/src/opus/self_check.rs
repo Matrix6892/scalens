@@ -27,6 +27,7 @@ use uuid::Uuid;
 use super::claude;
 use super::error::BridgeError;
 use super::policy::literal_relative_path;
+use super::process;
 use super::workplace;
 
 pub const CONTRACT: &str = "scalens.self-check.v1";
@@ -843,7 +844,7 @@ fn probe_sandbox(
     environment: &BTreeMap<String, String>,
 ) -> Result<(), String> {
     let args = ["-p", profile, SANDBOX_PROBE_PROGRAM].map(str::to_owned);
-    let run = claude::run_bounded_process_retaining(
+    let run = process::run_bounded_process_retaining(
         launcher,
         &args,
         worktree,
@@ -902,7 +903,7 @@ fn run_step(
         .chain(step.argv().into_iter().skip(1))
         .collect::<Vec<_>>();
     let started = Instant::now();
-    let run = claude::run_bounded_process_retaining(
+    let run = process::run_bounded_process_retaining(
         launcher,
         &args,
         &directory,
