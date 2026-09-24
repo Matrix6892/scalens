@@ -70,7 +70,8 @@ The product commands live in the Rust release binary
 `storage cells`, `worker luna`, `worker opencode`, `worker deepseek`,
 `worker deepseek-probe`, `worker preflight-evaluate`, `worker pilot-prepare`,
 `credential`, `profiles`, `validate`, `receipt`, `activate`, `doctor`, `p00`,
-`opus mcp`, `opus execute`, `opus job-run`, `opus failures` and
+`opus mcp`, `opus execute`, `opus job-run`, `opus job-wait`, `opus open-jobs`,
+`opus failures` and
 `opus review-failure`. `scalens --help` prints the top-level usage.
 Rust owns the contracts, receipts and safety checks, while bounded adapters may
 launch third-party `git`, Claude Code, Codex, OpenCode and DSH Node CLI

@@ -268,7 +268,8 @@ See [learning after every result](references/learning-and-recovery.md#learning-a
    printed worktree.
 
 `scalens cycle` never changes the route, model or effort bound at `start`.
-After a crash or sleep, `cycle status` names the next command, and `cycle
+After a crash or sleep, `cycle status` names the next command, `cycle wait`
+blocks until it changes, and `cycle
 resume` repeats a pending dispatch under the same request key
 ([cycle](references/learning-and-recovery.md#one-command-sequence-scalens-cycle)).
 Steps 6–7 describe prepared Opus. For selected Luna/Flash work use its qualified
@@ -289,6 +290,12 @@ returns a persistent `job_id` immediately. Poll `get_claude_job` until
 `completed`, `failed` or `interrupted`; `queued` and `running` are not completion
 and a heartbeat is not progress. A client timeout or MCP disconnect does not
 cancel the detached worker: retrieve the same job, never resubmit under a new key.
+Instead of polling, Root may block locally with `scalens cycle wait CYCLE` or
+`scalens opus job-wait --job-id UUID`: they read the same records with no
+provider call and exit 0 when the work is ready for Root or 4 when their timeout
+expires; a timeout never cancels the job. After a crash that lost the job IDs,
+`scalens opus open-jobs --state-dir DIR` lists queued, running and unreadable
+job records read-only, without reconciling them.
 An interrupted publication can be finished with the identical key and request;
 the reserved ID and admission proof are preserved. A published index whose job
 is missing, unreadable or conflicting refuses; do not repair it by making a new

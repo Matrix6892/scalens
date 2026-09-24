@@ -585,6 +585,7 @@ scalens cycle start --packet FILE --selection-request FILE --skills-root DIR \
   --work-class CLASS [--skill NAME]... [--manifest FILE] [--signals FILE] \
   [--lint-rules FILE] [--cwd DIR] [--cycle-dir DIR]
 scalens cycle status CYCLE [--json]
+scalens cycle wait CYCLE [--timeout-seconds N] [--interval-seconds N] [--json]
 scalens cycle accept CYCLE [--prior-conflicts N]
 scalens cycle reject CYCLE --reason TEXT
 scalens cycle resume CYCLE
@@ -628,7 +629,8 @@ A file that no longer matches its digest is refused, never adopted.
 Any other transition is refused with exit 2 and the current state; nothing
 changes. `start` exits 0 once the understanding turn is dispatched, 1 on lint
 findings, and 3 on `PreparationBlocked` or a route mismatch. Neither blocked case
-dispatches anything. The other commands exit 0, or 2 on a refusal or an error.
+dispatches anything. `wait` exits 4 when its timeout expires with the job
+still running. The other commands exit 0, or 2 on a refusal or an error.
 
 - **No auto-accept.** `accept` is the only way into `sealed`. It is Root's
   judgment after comparing the receipt with the answers frozen before dispatch.
@@ -642,6 +644,17 @@ dispatches anything. The other commands exit 0, or 2 on a refusal or an error.
   stays `prepared` or `sealed` with `last_error`. `resume` repeats that dispatch
   under the same request key, `scalens-cycle:<id>:<phase>`, so the bridge returns
   the job it already has and never dispatches twice.
+- **Wait instead of polling.** `wait` repeats `status` every
+  `--interval-seconds` (default 15, 1–300) until the cycle leaves
+  `understanding_running` or `execution_running`, or until
+  `--timeout-seconds` (default 1800, 0–43200) have been spent pausing. It prints
+  what `status` prints; `--json` adds `wait.timed_out` and
+  `wait.waited_seconds`. A timeout exits 4 and changes nothing: the job keeps
+  running, and nothing is cancelled, retried or signalled. The cycle lock is
+  released between polls. In Claude Code, run it as a background command so
+  Root is notified once instead of spending tokens on every poll. `scalens
+  opus job-wait --job-id UUID [--state-dir DIR]` does the same for one job
+  started with `start_claude_job` outside a cycle.
 - **One judgment per job.** `finish` captures the execution job, or the
   understanding job when nothing executed. If a crash hit after the capture, the
   job already has exactly one row, and `finish` adopts that row instead of
@@ -658,6 +671,19 @@ cd apps/session-command-center-preview
 cargo test --offline --locked --test scalens_cycle
 cargo test --offline --locked --lib cycle::tests
 ```
+
+## Open jobs after a crash
+
+`scalens opus open-jobs --state-dir DIR` lists every durable job that is not
+terminal, plus every job record that cannot be read, so Root sees open work
+without knowing its UUID. It is read-only: it takes no lock, never calls `get`,
+repeats and cancels nothing, and publishes no submitted arguments. `open_kind`
+names the uncertainty instead of resolving it: `launch_unproven` for `queued`
+(nothing durable proves whether its worker started), `owner_unverified` for
+`running` (only `get_claude_job` or `scalens cycle status` can prove the owner
+gone and reconcile it to `interrupted`) and `unreadable_record` with the error
+code and path. Unlike `opus failures`, one unreadable record never hides the
+others.
 
 ## Durable failure backlog
 

@@ -534,6 +534,74 @@ pub fn failure_backlog(state: &Path) -> Result<Value> {
     }))
 }
 
+/// Unfinished durable jobs and records whose state cannot be read.
+///
+/// This only names uncertainty: it never probes a worker lease, reconciles a
+/// running job, repeats execution or changes a record. Retrieve a running job
+/// with [`get`] when Root needs to verify whether its owner is gone.
+pub fn open_jobs(state: &Path) -> Result<Value> {
+    let entries = match fs::read_dir(state.join("jobs")) {
+        Ok(entries) => Some(entries),
+        Err(cause) if cause.kind() == std::io::ErrorKind::NotFound => None,
+        Err(cause) => return Err(io(cause)),
+    };
+    let mut jobs = Vec::new();
+    if let Some(entries) = entries {
+        for entry in entries {
+            let path = entry.map_err(io)?.path();
+            if path.extension().and_then(|value| value.to_str()) != Some("json") {
+                continue;
+            }
+            let Some(id) = path
+                .file_stem()
+                .and_then(|value| value.to_str())
+                .filter(|stem| Uuid::parse_str(stem).is_ok())
+            else {
+                continue;
+            };
+            match Record::read(&path, id) {
+                Ok(record) => {
+                    let open_kind = match record.status() {
+                        Status::Queued => "launch_unproven",
+                        Status::Running => "owner_unverified",
+                        _ => continue,
+                    };
+                    let job = record.value();
+                    jobs.push(json!({
+                        "job_id": job.get("job_id"),
+                        "status": job.get("status"),
+                        "open_kind": open_kind,
+                        "created_at": job.get("created_at"),
+                        "started_at": job.get("started_at"),
+                        "request_identity": job.get("request_identity"),
+                    }));
+                }
+                Err(cause) => jobs.push(json!({
+                    "job_id": id,
+                    "status": null,
+                    "open_kind": "unreadable_record",
+                    "created_at": null,
+                    "started_at": null,
+                    "request_identity": null,
+                    "error_code": cause.code,
+                    "record": path.display().to_string(),
+                })),
+            }
+        }
+    }
+    jobs.sort_by(|left, right| {
+        (left["created_at"].as_str(), left["job_id"].as_str())
+            .cmp(&(right["created_at"].as_str(), right["job_id"].as_str()))
+    });
+    Ok(json!({
+        "schema": 1,
+        "generated_at": now(),
+        "count": jobs.len(),
+        "jobs": jobs,
+        "note": "This list names uncertainty; it repeats nothing and cancels nothing. get_claude_job reconciles a running job.",
+    }))
+}
+
 /// Record Root's review of one exact failure.
 ///
 /// The review binds the job identity and the recomputed failure digest, carries
@@ -1006,6 +1074,36 @@ pub fn get(state: &Path, id: &str) -> Result<Value> {
         }
     }
     public(state, id, record)
+}
+
+/// Repeat [`get`] until the job is completed, failed or interrupted, calling
+/// `pause` between two reads, or until the pauses add up to `timeout`.
+/// Returns the latest job, whether the timeout expired while it was still
+/// queued or running, and the sum of the requested pauses.
+///
+/// The last step is clipped to the timeout, and a zero timeout reads once. A
+/// timeout cancels nothing and changes no job; `get` keeps its own recovery of
+/// a running job whose lease is free. An error from `get` returns at once.
+pub fn wait(
+    state: &Path,
+    id: &str,
+    timeout: Duration,
+    interval: Duration,
+    pause: &mut dyn FnMut(Duration),
+) -> Result<(Value, bool, Duration)> {
+    let mut waited = Duration::ZERO;
+    loop {
+        let job = get(state, id)?;
+        if Status::parse(&job["status"]).is_some_and(Status::terminal) {
+            return Ok((job, false, waited));
+        }
+        if waited >= timeout {
+            return Ok((job, true, waited));
+        }
+        let step = interval.min(timeout - waited);
+        pause(step);
+        waited += step;
+    }
 }
 
 /// Run one queued job with the production execution application.

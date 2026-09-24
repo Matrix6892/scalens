@@ -25,6 +25,7 @@ use std::fs::{self, File, OpenOptions};
 use std::io::{ErrorKind, Write};
 use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
 use std::path::{Path, PathBuf};
+use std::time::Duration;
 
 use chrono::{DateTime, SecondsFormat, Utc};
 use fs2::FileExt;
@@ -606,6 +607,17 @@ pub struct Outcome {
     pub record: CycleRecord,
 }
 
+/// A cycle after [`wait`].
+#[derive(Clone, Debug)]
+pub struct Waited {
+    /// The latest [`status`] of the cycle.
+    pub outcome: Outcome,
+    /// The timeout expired while the cycle was still running a job.
+    pub timed_out: bool,
+    /// The sum of the pauses `wait` requested, not wall time.
+    pub waited: Duration,
+}
+
 // ---------------------------------------------------------------- commands --
 
 /// The route a selection request prepares: its `runtime_host_route_id`.
@@ -815,6 +827,46 @@ pub fn status(dir: &Path) -> Result<Outcome> {
         dir: dir.to_path_buf(),
         record,
     })
+}
+
+/// Repeat [`status`] until the cycle leaves `understanding_running` and
+/// `execution_running`, calling `pause` between two reads, or until the pauses
+/// add up to `timeout`. The last step is clipped to the timeout, and a zero
+/// timeout reads once.
+///
+/// The cycle lock is held only inside each `status`, never during `pause`. A
+/// timeout cancels nothing and changes no cycle or job: the job keeps running
+/// and the latest status is returned. An error from `status` returns at once.
+pub fn wait(
+    dir: &Path,
+    timeout: Duration,
+    interval: Duration,
+    pause: &mut dyn FnMut(Duration),
+) -> Result<Waited> {
+    let mut waited = Duration::ZERO;
+    loop {
+        let outcome = status(dir)?;
+        if !matches!(
+            outcome.record.state,
+            State::UnderstandingRunning | State::ExecutionRunning
+        ) {
+            return Ok(Waited {
+                outcome,
+                timed_out: false,
+                waited,
+            });
+        }
+        if waited >= timeout {
+            return Ok(Waited {
+                outcome,
+                timed_out: true,
+                waited,
+            });
+        }
+        let step = interval.min(timeout - waited);
+        pause(step);
+        waited += step;
+    }
 }
 
 /// Root's explicit acceptance of the understanding: seal the stored receipt

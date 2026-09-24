@@ -151,7 +151,7 @@ executable decision. In short:
 ## Runtime commands
 
 `scalens` is the command:
-`learning`, `cycle start|status|accept|reject|resume|finish`, `brief`,
+`learning`, `cycle start|status|wait|accept|reject|resume|finish`, `brief`,
 `route select`, `models status|sync`, `harness status`,
 `storage plan|enforce`, `storage cells plan|enforce`,
 `worker luna|opencode|deepseek`, `p00`, `opus mcp`. `scalens models status`

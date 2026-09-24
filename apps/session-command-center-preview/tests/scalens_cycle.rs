@@ -17,6 +17,7 @@ use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 use std::rc::Rc;
+use std::time::Duration;
 
 #[path = "fixtures/fake_harness.rs"]
 mod fake_harness;
@@ -659,6 +660,17 @@ fn refused_state(error: CycleError) -> State {
     }
 }
 
+fn seconds(value: u64) -> Duration {
+    Duration::from_secs(value)
+}
+
+/// `scalens cycle <command> <dir>` with `extra` options.
+fn cycle_cli(command: &str, dir: &Path, extra: &[&str]) -> Output {
+    let mut args: Vec<OsString> = vec!["cycle".into(), command.into(), dir.into()];
+    args.extend(extra.iter().map(OsString::from));
+    scalens(&args)
+}
+
 // ------------------------------------------------------------------- cases --
 
 /// The whole sequence through every state: start dispatches the
@@ -1261,4 +1273,361 @@ fn finish_adopts_a_capture_that_landed_before_a_crash() {
         1,
         "a second row was recorded"
     );
+}
+
+/// A cycle that runs no job is ready at the first read: `wait` never pauses,
+/// and the CLI prints exactly what `status` prints, plus the `wait` key in
+/// JSON, and exits 0.
+#[test]
+fn wait_on_a_ready_cycle_returns_at_once_as_status() {
+    let fixture = Fixture::clean();
+    let calls = Rc::new(Cell::new(0));
+    let ready = understood(&fixture, Reply::Text(understanding_text()), &calls);
+    assert_eq!(ready.record.state, State::UnderstandingReady);
+    let dir = ready.dir.clone();
+    let record = read(&dir.join(cycle::RECORD_FILE));
+
+    let mut pauses = Vec::new();
+    let waited = cycle::wait(&dir, seconds(30), seconds(15), &mut |step| {
+        pauses.push(step)
+    })
+    .expect("wait");
+    assert!(pauses.is_empty(), "a ready cycle paused: {pauses:?}");
+    assert!(!waited.timed_out);
+    assert_eq!(waited.waited, Duration::ZERO);
+    assert_eq!(waited.outcome.record, ready.record);
+    assert_eq!(read(&dir.join(cycle::RECORD_FILE)), record, "wait wrote");
+
+    let status = cycle_cli("status", &dir, &[]);
+    assert_eq!(status.status.code(), Some(0), "{status:?}");
+    let output = cycle_cli("wait", &dir, &["--timeout-seconds", "30"]);
+    assert_eq!(output.status.code(), Some(0), "{output:?}");
+    assert_eq!(
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&status.stdout),
+        "a ready wait printed something other than status"
+    );
+
+    let status: Value =
+        serde_json::from_slice(&cycle_cli("status", &dir, &["--json"]).stdout).expect("JSON");
+    let output = cycle_cli("wait", &dir, &["--json"]);
+    assert_eq!(output.status.code(), Some(0), "{output:?}");
+    let mut report: Value = serde_json::from_slice(&output.stdout).expect("wait JSON");
+    assert_eq!(
+        report["wait"],
+        json!({"timed_out": false, "waited_seconds": 0})
+    );
+    report.as_object_mut().expect("report").remove("wait");
+    assert_eq!(report, status, "the wait report differs from status");
+    assert_eq!(read(&dir.join(cycle::RECORD_FILE)), record, "the CLI wrote");
+    assert_eq!(calls.get(), 1);
+}
+
+/// A job that never finishes: every pause is one interval, the last one is
+/// clipped to the timeout, and a zero timeout reads once. The cycle lock is
+/// free during every pause, and a timeout changes neither the cycle nor the
+/// job. The CLI exits 4 and says the job keeps running.
+#[test]
+fn wait_times_out_on_a_running_job_and_changes_nothing() {
+    let fixture = Fixture::clean();
+    let calls = Rc::new(Cell::new(0));
+    let ready = understood(&fixture, Reply::Text(understanding_text()), &calls);
+    let accepted = cycle::accept(&ready.dir, 0).expect("accept");
+    assert_eq!(accepted.record.state, State::ExecutionRunning);
+    let dir = accepted.dir.clone();
+    let job_record = fixture
+        .bridge
+        .join("jobs")
+        .join(format!("{}.json", execution_job(&accepted)));
+    let record = read(&dir.join(cycle::RECORD_FILE));
+    let job = read(&job_record);
+
+    for (timeout, expected) in [(30, vec![15, 15]), (20, vec![15, 5]), (0, vec![])] {
+        let mut pauses = Vec::new();
+        let waited = cycle::wait(&dir, seconds(timeout), seconds(15), &mut |step| {
+            pauses.push(step.as_secs());
+            // Another cycle command takes the lock while `wait` pauses.
+            let during = cycle::status(&dir).expect("the cycle lock is free during a pause");
+            assert_eq!(during.record.state, State::ExecutionRunning);
+        })
+        .expect("wait");
+        assert_eq!(pauses, expected, "timeout {timeout}");
+        assert!(waited.timed_out, "timeout {timeout}");
+        assert_eq!(waited.waited, seconds(timeout));
+        assert_eq!(waited.outcome.record.state, State::ExecutionRunning);
+        assert_eq!(
+            read(&dir.join(cycle::RECORD_FILE)),
+            record,
+            "a timed-out wait wrote the cycle"
+        );
+        assert_eq!(read(&job_record), job, "a timed-out wait changed the job");
+    }
+
+    let id = accepted.record.cycle_id.clone();
+    let bridge = fixture.bridge.to_str().expect("UTF-8 path");
+    let status = cycle_cli("status", Path::new(&id), &["--bridge-state", bridge]);
+    let output = cycle_cli(
+        "wait",
+        Path::new(&id),
+        &["--bridge-state", bridge, "--timeout-seconds", "0"],
+    );
+    assert_eq!(output.status.code(), Some(4), "{output:?}");
+    assert_eq!(
+        String::from_utf8_lossy(&output.stdout),
+        format!(
+            "{}wait: timed out after 0 s; the job keeps running. Run `scalens cycle wait {id}` again.\n",
+            String::from_utf8_lossy(&status.stdout)
+        )
+    );
+
+    let output = cycle_cli(
+        "wait",
+        &dir,
+        &[
+            "--timeout-seconds",
+            "1",
+            "--interval-seconds",
+            "1",
+            "--json",
+        ],
+    );
+    assert_eq!(output.status.code(), Some(4), "{output:?}");
+    let report: Value = serde_json::from_slice(&output.stdout).expect("wait JSON");
+    assert_eq!(report["state"], "execution_running");
+    assert_eq!(
+        report["wait"],
+        json!({"timed_out": true, "waited_seconds": 1})
+    );
+    assert_eq!(read(&dir.join(cycle::RECORD_FILE)), record, "the CLI wrote");
+    assert_eq!(read(&job_record), job, "the CLI changed the job");
+    assert_eq!(calls.get(), 1, "wait reached the model");
+    assert_eq!(job_ids(&fixture.bridge).len(), 2, "wait dispatched a job");
+}
+
+/// A job that finishes during a pause ends the wait at the next read, which
+/// advances the cycle as `status` does.
+#[test]
+fn wait_advances_the_cycle_when_the_job_finishes_during_a_pause() {
+    let fixture = Fixture::clean();
+    let calls = Rc::new(Cell::new(0));
+    assert_default_reserve_free(&fixture.bridge);
+    let started = cycle::start(&fixture.request(), &rules()).expect("start");
+    let job = understanding_job(&started);
+    let mut reply = Some(Reply::Text(understanding_text()));
+    let mut pauses = Vec::new();
+    let waited = cycle::wait(&started.dir, seconds(1_800), seconds(15), &mut |step| {
+        pauses.push(step);
+        if let Some(reply) = reply.take() {
+            drive(&fixture.bridge, &job, reply, &calls);
+        }
+    })
+    .expect("wait");
+    assert_eq!(pauses, [seconds(15)]);
+    assert!(!waited.timed_out);
+    assert_eq!(waited.waited, seconds(15));
+    assert_eq!(waited.outcome.record.state, State::UnderstandingReady);
+    assert_eq!(
+        cycle::load(&started.dir).expect("record").state,
+        State::UnderstandingReady
+    );
+    assert!(started.dir.join(cycle::RECEIPT_FILE).is_file());
+    assert_eq!(calls.get(), 1);
+}
+
+/// Wait options outside their bounds, or not integers, are usage errors
+/// (exit 2) before the cycle is read; the bounds themselves are accepted.
+#[test]
+fn wait_options_outside_their_bounds_are_refused_before_any_read() {
+    let temporary = tempfile::tempdir().expect("tempdir");
+    let missing = fs::canonicalize(temporary.path())
+        .expect("canonical tempdir")
+        .join("no-cycle");
+    for (name, value) in [
+        ("--timeout-seconds", "43201"),
+        ("--timeout-seconds", "-1"),
+        ("--timeout-seconds", "1.5"),
+        ("--timeout-seconds", "soon"),
+        ("--interval-seconds", "0"),
+        ("--interval-seconds", "301"),
+    ] {
+        let output = cycle_cli("wait", &missing, &[name, value]);
+        assert_eq!(output.status.code(), Some(2), "{name} {value}: {output:?}");
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert!(stderr.contains(name), "{name} {value}: {stderr}");
+        assert!(
+            !stderr.contains("no cycle"),
+            "{name} {value} read: {stderr}"
+        );
+    }
+    for bounds in [
+        ["--timeout-seconds", "0", "--interval-seconds", "1"],
+        ["--timeout-seconds", "43200", "--interval-seconds", "300"],
+    ] {
+        let output = cycle_cli("wait", &missing, &bounds);
+        assert_eq!(output.status.code(), Some(2), "{bounds:?}: {output:?}");
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert!(stderr.contains("no cycle"), "{bounds:?}: {stderr}");
+    }
+    let output = cycle_cli("accept", &missing, &["--json"]);
+    assert_eq!(output.status.code(), Some(2), "{output:?}");
+    assert!(
+        String::from_utf8_lossy(&output.stderr).contains("--json applies only"),
+        "{output:?}"
+    );
+    assert!(!missing.exists());
+}
+
+// ------------------------------------------------------ Root hidden oracle --
+
+/// `cycle wait` never holds the cycle lock while pausing, clips its last step
+/// to the timeout, and a timeout changes neither the cycle nor the job.
+#[test]
+fn root_oracle_wait_pauses_unlocked_and_clips_the_last_step() {
+    use std::time::Duration;
+    let fixture = Fixture::clean();
+    let calls = Rc::new(Cell::new(0));
+    assert_default_reserve_free(&fixture.bridge);
+    let started = cycle::start(&fixture.request(), &rules()).expect("start");
+    let dir = started.dir.clone();
+    let job = understanding_job(&started);
+    let job_record = fixture.bridge.join("jobs").join(format!("{job}.json"));
+    let record = read(&dir.join(cycle::RECORD_FILE));
+    let queued = read(&job_record);
+
+    let mut steps = Vec::new();
+    let waited = cycle::wait(
+        &dir,
+        Duration::from_secs(20),
+        Duration::from_secs(15),
+        &mut |step| {
+            // Another reader must get the lock while wait pauses.
+            let inner = cycle::status(&dir).expect("status inside pause");
+            assert_eq!(inner.record.state, State::UnderstandingRunning);
+            steps.push(step);
+        },
+    )
+    .expect("wait");
+    assert_eq!(steps, vec![Duration::from_secs(15), Duration::from_secs(5)]);
+    assert!(waited.timed_out);
+    assert_eq!(waited.waited, Duration::from_secs(20));
+    assert_eq!(waited.outcome.record.state, State::UnderstandingRunning);
+    assert_eq!(read(&dir.join(cycle::RECORD_FILE)), record, "wait wrote");
+    assert_eq!(read(&job_record), queued, "wait changed the job");
+    assert_eq!(calls.get(), 0);
+
+    // Timeout zero: one poll, no pause.
+    let mut paused = 0;
+    let zero = cycle::wait(&dir, Duration::ZERO, Duration::from_secs(15), &mut |_| {
+        paused += 1;
+    })
+    .expect("wait");
+    assert!(zero.timed_out);
+    assert_eq!(paused, 0);
+
+    // jobs::wait over the same queued job times out without touching it.
+    let mut job_steps = Vec::new();
+    let (value, timed_out, job_waited) = jobs::wait(
+        &fixture.bridge,
+        &job,
+        Duration::from_secs(30),
+        Duration::from_secs(15),
+        &mut |step| job_steps.push(step),
+    )
+    .expect("job wait");
+    assert!(timed_out);
+    assert_eq!(job_waited, Duration::from_secs(30));
+    assert_eq!(job_steps, vec![Duration::from_secs(15); 2]);
+    assert_eq!(value["status"], "queued");
+    assert_eq!(read(&job_record), queued, "job wait changed the job");
+
+    // The CLI reports the timeout as exit 4 with the wait key.
+    let output = scalens(&[
+        "cycle".into(),
+        "wait".into(),
+        dir.clone().into_os_string(),
+        "--timeout-seconds".into(),
+        "0".into(),
+        "--json".into(),
+    ]);
+    assert_eq!(output.status.code(), Some(4), "{output:?}");
+    let report: Value = serde_json::from_slice(&output.stdout).expect("wait JSON");
+    assert_eq!(report["state"], "understanding_running");
+    assert_eq!(report["wait"]["timed_out"], true);
+    assert_eq!(report["wait"]["waited_seconds"], 0);
+
+    // Out-of-range interval is a usage error before any read.
+    let bad = scalens(&[
+        "cycle".into(),
+        "wait".into(),
+        dir.clone().into_os_string(),
+        "--interval-seconds".into(),
+        "0".into(),
+    ]);
+    assert_eq!(bad.status.code(), Some(2), "{bad:?}");
+    assert_eq!(read(&dir.join(cycle::RECORD_FILE)), record);
+}
+
+/// A job that delivers during the wait ends it at the next poll, and a
+/// terminal job returns at once.
+#[test]
+fn root_oracle_wait_returns_when_the_job_delivers() {
+    use std::time::Duration;
+    let fixture = Fixture::clean();
+    let calls = Rc::new(Cell::new(0));
+    assert_default_reserve_free(&fixture.bridge);
+    let started = cycle::start(&fixture.request(), &rules()).expect("start");
+    let dir = started.dir.clone();
+    let job = understanding_job(&started);
+
+    let mut steps = Vec::new();
+    let waited = cycle::wait(
+        &dir,
+        Duration::from_secs(600),
+        Duration::from_secs(10),
+        &mut |step| {
+            if steps.is_empty() {
+                drive(
+                    &fixture.bridge,
+                    &job,
+                    Reply::Text(understanding_text()),
+                    &calls,
+                );
+            }
+            steps.push(step);
+        },
+    )
+    .expect("wait");
+    assert_eq!(steps, vec![Duration::from_secs(10)]);
+    assert!(!waited.timed_out);
+    assert_eq!(waited.waited, Duration::from_secs(10));
+    assert_eq!(waited.outcome.record.state, State::UnderstandingReady);
+    assert_eq!(calls.get(), 1);
+
+    let mut paused = 0;
+    let (value, timed_out, _) = jobs::wait(
+        &fixture.bridge,
+        &job,
+        Duration::from_secs(60),
+        Duration::from_secs(5),
+        &mut |_| paused += 1,
+    )
+    .expect("job wait");
+    assert!(!timed_out);
+    assert_eq!(paused, 0);
+    assert_eq!(value["status"], "completed");
+
+    let output = scalens(&[
+        "opus".into(),
+        "job-wait".into(),
+        "--job-id".into(),
+        job.clone().into(),
+        "--state-dir".into(),
+        fixture.bridge.clone().into_os_string(),
+        "--timeout-seconds".into(),
+        "5".into(),
+    ]);
+    assert_eq!(output.status.code(), Some(0), "{output:?}");
+    let report: Value = serde_json::from_slice(&output.stdout).expect("job JSON");
+    assert_eq!(report["status"], "completed");
+    assert_eq!(report["wait"]["timed_out"], false);
 }

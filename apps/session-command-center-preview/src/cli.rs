@@ -941,6 +941,7 @@ fn command_learning(args: &[String]) -> Result<i32> {
 const CYCLE_USAGE: &str = "\
 cycle start --packet FILE --selection-request FILE --skills-root DIR --work-class CLASS [--skill NAME]... [--manifest FILE] [--signals FILE] [--lint-rules FILE] [--cwd DIR] [--cycle-dir DIR] [--bridge-state DIR] [--state-root DIR] [--harness-bin PATH] [--harness-state DIR]
        scalens cycle status CYCLE [--json] [--bridge-state DIR]
+       scalens cycle wait CYCLE [--timeout-seconds N] [--interval-seconds N] [--json] [--bridge-state DIR]
        scalens cycle accept CYCLE [--prior-conflicts N] [--bridge-state DIR]
        scalens cycle reject CYCLE --reason TEXT [--bridge-state DIR]
        scalens cycle resume CYCLE [--bridge-state DIR]
@@ -951,8 +952,9 @@ cycle start --packet FILE --selection-request FILE --skills-root DIR --work-clas
 /// `brief lint`, `start_claude_job`, `get_claude_job`, `learning
 /// accept-understanding`, `learning capture`). `start` exits 0 once the
 /// understanding turn is dispatched, 1 on brief lint findings and 3 when the
-/// route or the preparation blocks; a refused transition and every other
-/// error exit 2.
+/// route or the preparation blocks. `wait` exits 0 once the cycle is no longer
+/// running a job and 4 when its timeout expired while the job still runs; the
+/// job keeps running. A refused transition and every other error exit 2.
 fn command_cycle(args: &[String]) -> Result<i32> {
     let Some(command) = args.first().map(String::as_str) else {
         bail!(usage_line(CYCLE_USAGE));
@@ -963,7 +965,7 @@ fn command_cycle(args: &[String]) -> Result<i32> {
     ensure!(
         matches!(
             command,
-            "status" | "accept" | "reject" | "resume" | "finish"
+            "status" | "wait" | "accept" | "reject" | "resume" | "finish"
         ),
         usage_line(CYCLE_USAGE)
     );
@@ -978,8 +980,8 @@ fn command_cycle(args: &[String]) -> Result<i32> {
         .filter(|arg| arg.as_str() == "--json")
         .count();
     ensure!(
-        json_count == 0 || command == "status",
-        "--json applies only to cycle status"
+        json_count == 0 || matches!(command, "status" | "wait"),
+        "--json applies only to cycle status and cycle wait"
     );
     ensure!(json_count <= 1, "duplicate option: --json");
     let rest = args[2..]
@@ -993,10 +995,18 @@ fn command_cycle(args: &[String]) -> Result<i32> {
         PathBuf::from,
     );
     let dir = cycle::locate(reference, &bridge_state);
+    let mut waited = None;
     let outcome = match command {
         "status" => {
             reject_unknown_multi(&flags)?;
             cycle::status(&dir)?
+        }
+        "wait" => {
+            let (timeout, interval) = wait_options(&mut flags)?;
+            reject_unknown_multi(&flags)?;
+            let wait = cycle::wait(&dir, timeout, interval, &mut std::thread::sleep)?;
+            waited = Some((wait.timed_out, wait.waited));
+            wait.outcome
         }
         "accept" => {
             let prior_conflicts = take_one(&mut flags, "--prior-conflicts", false)?
@@ -1037,12 +1047,49 @@ fn command_cycle(args: &[String]) -> Result<i32> {
             cycle::finish(&dir, &request)?
         }
     };
+    let timed_out = waited.is_some_and(|(timed_out, _)| timed_out);
     if json_count == 1 {
-        print_json(&cycle::report(&outcome))?;
+        let mut report = cycle::report(&outcome);
+        if let Some((timed_out, waited)) = waited {
+            report["wait"] = wait_report(timed_out, waited);
+        }
+        print_json(&report)?;
     } else {
         print!("{}", cycle::render(&outcome));
+        if let Some((true, waited)) = waited {
+            println!(
+                "wait: timed out after {} s; the job keeps running. Run `{PROGRAM} cycle wait {}` again.",
+                waited.as_secs(),
+                cycle::handle(&outcome)
+            );
+        }
     }
-    Ok(0)
+    Ok(if timed_out { 4 } else { 0 })
+}
+
+/// `--timeout-seconds` (default 1800, 0..=43200) and `--interval-seconds`
+/// (default 15, 1..=300) of `cycle wait` and `opus job-wait`.
+fn wait_options(flags: &mut BTreeMap<String, Vec<String>>) -> Result<(Duration, Duration)> {
+    let mut seconds = |name: &str, default: u64, min: u64, max: u64| -> Result<Duration> {
+        let value = match take_one(flags, name, false)? {
+            Some(text) => text
+                .parse::<u64>()
+                .ok()
+                .filter(|value| (min..=max).contains(value))
+                .ok_or_else(|| anyhow!("{name} must be an integer from {min} to {max}"))?,
+            None => default,
+        };
+        Ok(Duration::from_secs(value))
+    };
+    Ok((
+        seconds("--timeout-seconds", 1_800, 0, 43_200)?,
+        seconds("--interval-seconds", 15, 1, 300)?,
+    ))
+}
+
+/// The `wait` key `cycle wait --json` and `opus job-wait` add to their report.
+fn wait_report(timed_out: bool, waited: Duration) -> serde_json::Value {
+    serde_json::json!({"timed_out": timed_out, "waited_seconds": waited.as_secs()})
 }
 
 fn command_cycle_start(args: &[String]) -> Result<i32> {
@@ -2207,6 +2254,13 @@ fn command_opus(args: &[String]) -> Result<i32> {
             print_json(&opus::jobs::failure_backlog(Path::new(&state))?)?;
             Ok(0)
         }
+        Some("open-jobs") => {
+            let mut flags = parse_multi_flags(&args[1..])?;
+            let state = take_one(&mut flags, "--state-dir", true)?.expect("required");
+            reject_unknown_multi(&flags)?;
+            print_json(&opus::jobs::open_jobs(Path::new(&state))?)?;
+            Ok(0)
+        }
         Some("review-failure") => {
             let mut flags = parse_multi_flags(&args[1..])?;
             let state = take_one(&mut flags, "--state-dir", true)?.expect("required");
@@ -2228,6 +2282,28 @@ fn command_opus(args: &[String]) -> Result<i32> {
             reject_unknown_multi(&flags)?;
             opus::jobs::run(std::path::Path::new(&state_dir), &job_id)?;
             Ok(0)
+        }
+        // Exit 0 once the job is terminal, 4 when the timeout expired while it
+        // is still queued or running; the job keeps running.
+        Some("job-wait") => {
+            let mut flags = parse_multi_flags(&args[1..])?;
+            let state_dir = take_one(&mut flags, "--state-dir", false)?.map_or_else(
+                || opus::profile::ProfileStore::default_local().state_dir,
+                PathBuf::from,
+            );
+            let job_id = take_one(&mut flags, "--job-id", true)?.expect("required");
+            let (timeout, interval) = wait_options(&mut flags)?;
+            reject_unknown_multi(&flags)?;
+            let (mut job, timed_out, waited) = opus::jobs::wait(
+                &state_dir,
+                &job_id,
+                timeout,
+                interval,
+                &mut std::thread::sleep,
+            )?;
+            job["wait"] = wait_report(timed_out, waited);
+            print_json(&job)?;
+            Ok(if timed_out { 4 } else { 0 })
         }
         Some("execute") => {
             let mut flags = parse_multi_flags(&args[1..])?;
@@ -2264,7 +2340,7 @@ fn command_opus(args: &[String]) -> Result<i32> {
             Ok(0)
         }
         _ => bail!(usage_line(
-            "opus <mcp|failures|review-failure|execute|job-run|e3-complete> [--state-dir DIR --job-id UUID --review FILE --request FILE --worker-id ID]"
+            "opus <mcp|failures|open-jobs|review-failure|execute|job-run|job-wait|e3-complete> [--state-dir DIR --job-id UUID --review FILE --request FILE --worker-id ID --timeout-seconds N --interval-seconds N]"
         )),
     }
 }

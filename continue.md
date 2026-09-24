@@ -85,6 +85,13 @@ Done and committed (each with a green `./scripts/check.sh`):
   capture`. `cycle accept` is Root's judgment; there is no auto-accept.
 - C documentation sweep (Luna ledger experiment): current prose names model
   families; dated history and qualification evidence keep exact IDs.
+- t3code orchestration v2 re-check (2026-09-24, user request): `scalens cycle
+  wait` / `scalens opus job-wait` (Opus worker, R1) and read-only `scalens opus
+  open-jobs` (ledger experiment: GPT-6 Sol/xhigh via codex exec). Hidden Root
+  oracles 4/4, mutants caught. Gate: 757 tests, 120 evals (+1 eval after).
+  Remaining t3code candidates are listed in
+  [architecture evidence](docs/architecture-evidence.md#повторная-проверка-2026-09-24).
+  Local builds run under `taskpolicy -b nice -n 19` (user asked for less heat).
 
 Frozen on purpose, with the reason in SKILL.md: hash domains,
 `orch-brief-v2`, `orch-adaptive-briefing`, the `orch-worker` skill ID, runner
@@ -92,6 +99,11 @@ versions and `.orch-cell*` markers (hashed or persisted), plus dated history,
 ADR file names and research documents.
 
 Open Root decisions:
+- An explicit `effort` in `start_claude_job` is only a floor: a brief over
+  6000 characters raises Opus to `xhigh` (`opus/policy.rs`), which bypasses
+  the `substantive → high` route for long briefs.
+- `cycle::wait` / `jobs::wait` loop forever on a zero interval with a nonzero
+  timeout; only the CLI bounds (1..=300) prevent it.
 - A adds `codex exec --disable` for host features, so the Codex argv differs
   from the qualified Luna runs; one live Luna re-qualification is advisable.
 - `scalens harness status` exits 0 even on red; `INSTALLED_CODEX_BIN` is still
