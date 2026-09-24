@@ -42,7 +42,7 @@ fn record_post_output_rejection(
     record.rejection = Some(StoredRejection {
         cause: FailureCause::Validator,
         code: error.code.clone(),
-        message: error.message.clone(),
+        message: super::redact::provider_text(&error.message),
         stage: stage.to_owned(),
     });
     let stored = store.append_delegation(record);
@@ -106,7 +106,7 @@ pub fn record_provider_failure(
         // Unattributed until Root reviews it. The stage stays observable.
         cause: FailureCause::Unknown,
         code: error.code.clone(),
-        message: error.message.clone(),
+        message: super::redact::provider_text(&error.message),
         stage: stage.to_owned(),
     });
     let stored = store.append_delegation(record);
@@ -212,6 +212,10 @@ fn assert_no_provider_cooldown(state_dir: &Path) -> Result<(), BridgeError> {
             "Wait until the pause ends; the next call is the single recovery probe. Retrieve existing jobs by ID meanwhile.",
             [
                 ("until", json!(pause.until.to_rfc3339())),
+                (
+                    "retry_after",
+                    json!(super::claude::retry_after_text(pause.until)),
+                ),
                 ("consecutive", json!(pause.consecutive)),
                 ("reason", json!(pause.reason)),
             ],
@@ -227,21 +231,31 @@ fn assert_no_provider_cooldown(state_dir: &Path) -> Result<(), BridgeError> {
 /// Start or extend the shared pause when `error` is a provider 429, and name
 /// the pause in the returned error. Other errors pass through unchanged.
 fn observe_rate_limit(state_dir: &Path, mut error: BridgeError) -> BridgeError {
-    let details = error.details.clone().unwrap_or_default();
+    let details = error.details.as_ref();
     let rate_limited = error.code == "subscription_usage_rate_limited"
         || (error.code == "claude_request_failed"
-            && details.get("rate_limited") == Some(&json!(true)));
+            && details.and_then(|details| details.get("rate_limited")) == Some(&json!(true)));
     if !rate_limited {
         return error;
     }
-    let retry_after = details.get("retry_after").and_then(Value::as_str);
-    let mut details = details.clone();
+    let mut details = error.details.take().unwrap_or_default();
+    if !details.contains_key("retry_after_header")
+        && let Some(raw_header) = details.get("retry_after").cloned()
+    {
+        details.insert("retry_after_header".into(), raw_header);
+    }
+    let retry_after = details.get("retry_after_header").and_then(Value::as_str);
     match cooldown::record_rate_limit(state_dir, chrono::Utc::now(), retry_after, &error.code) {
         Ok(pause) => {
+            details.insert(
+                "retry_after".into(),
+                json!(super::claude::retry_after_text(pause.until)),
+            );
             details.insert("cooldown_until".into(), json!(pause.until.to_rfc3339()));
             details.insert("cooldown_consecutive".into(), json!(pause.consecutive));
         }
         Err(record_error) => {
+            details.remove("retry_after");
             details.insert(
                 "cooldown_record_error".into(),
                 json!(format!("{record_error:?}")),
@@ -250,6 +264,80 @@ fn observe_rate_limit(state_dir: &Path, mut error: BridgeError) -> BridgeError {
     }
     error.details = Some(details);
     error
+}
+
+#[cfg(test)]
+mod retry_after_tests {
+    use super::*;
+    use chrono::DateTime;
+
+    #[test]
+    fn an_active_cooldown_reports_its_normalized_end() {
+        let state = tempfile::tempdir().unwrap();
+        let now = chrono::Utc::now();
+        let pause = cooldown::record_rate_limit(state.path(), now, Some("120"), "429").unwrap();
+        let error = assert_no_provider_cooldown(state.path()).unwrap_err();
+        assert_eq!(error.code, "provider_cooldown_active");
+        let details = error.details.unwrap();
+        let retry_after = details["retry_after"].as_str().unwrap();
+        assert_eq!(retry_after, super::claude::retry_after_text(pause.until));
+        let not_before = DateTime::parse_from_rfc3339(retry_after).unwrap();
+        let until = DateTime::parse_from_rfc3339(details["until"].as_str().unwrap()).unwrap();
+        assert!(until <= not_before && not_before < until + chrono::TimeDelta::seconds(1));
+        assert!(retry_after.ends_with('Z'));
+    }
+
+    #[test]
+    fn observed_429_uses_the_raw_header_for_pause_and_reports_utc_retry_after() {
+        let state = tempfile::tempdir().unwrap();
+        for (header, seconds) in [
+            (Some("120"), 120),
+            (Some("Wed, 21 Oct 2015 07:28:00 GMT"), 240),
+            (Some(""), 480),
+            (None, 900),
+        ] {
+            let error = BridgeError::with_detail_values(
+                "subscription_usage_rate_limited",
+                "HTTP 429",
+                "Wait.",
+                [("retry_after_header", json!(header))],
+            );
+            let error = observe_rate_limit(state.path(), error);
+            let details = error.details.unwrap();
+            assert_eq!(details["retry_after_header"], json!(header));
+            let pause = cooldown::active_cooldown(state.path(), chrono::Utc::now())
+                .unwrap()
+                .unwrap();
+            assert_eq!(pause.cooldown_seconds, seconds);
+            assert_eq!(
+                details["retry_after"],
+                json!(super::claude::retry_after_text(pause.until))
+            );
+        }
+    }
+
+    #[test]
+    fn legacy_header_is_preserved_and_record_failure_removes_raw_retry_after() {
+        let state = tempfile::tempdir().unwrap();
+        let legacy = || {
+            BridgeError::with_detail_values(
+                "subscription_usage_rate_limited",
+                "HTTP 429",
+                "Wait.",
+                [("retry_after", json!("60"))],
+            )
+        };
+        let recorded = observe_rate_limit(state.path(), legacy());
+        let details = recorded.details.unwrap();
+        assert_eq!(details["retry_after_header"], "60");
+        assert_ne!(details["retry_after"], "60");
+        std::fs::write(state.path().join(cooldown::COOLDOWN_FILE), b"invalid").unwrap();
+        let failed = observe_rate_limit(state.path(), legacy());
+        let details = failed.details.unwrap();
+        assert_eq!(details["retry_after_header"], "60");
+        assert!(!details.contains_key("retry_after"));
+        assert!(details.contains_key("cooldown_record_error"));
+    }
 }
 
 #[cfg(test)]

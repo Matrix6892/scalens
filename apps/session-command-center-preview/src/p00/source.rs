@@ -10,6 +10,8 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use thiserror::Error;
 
+use crate::opus::redact;
+
 const MAX_GIT_OUTPUT: usize = 64 * 1024 * 1024;
 const MAX_UNTRACKED_FILES: usize = 10_000;
 const MAX_UNTRACKED_BYTES: u64 = 256 * 1024 * 1024;
@@ -458,7 +460,10 @@ fn check_output(output: Output, args: &[&str]) -> Result<Vec<u8>> {
         return Err(error(format!(
             "Git command failed: git {}; stderr={}",
             args.join(" "),
-            stderr.trim().chars().take(2_000).collect::<String>()
+            redact::provider_text(stderr.trim())
+                .chars()
+                .take(2_000)
+                .collect::<String>()
         )));
     }
     Ok(output.stdout)

@@ -13,6 +13,7 @@ use super::{
     evidence,
     execution::ExecutionService,
     profile::{FailureCause, ProfileStore},
+    redact,
 };
 use crate::held_lock::HeldLock;
 use fs2::FileExt;
@@ -1163,17 +1164,22 @@ where
     let _ = stop.send(());
     let _ = beat.join();
     // Either outcome is durable: a returned result is stored as delivered, and a
-    // failure keeps the error exactly as the attempt reported it, including the
-    // usage that attempt already observed.
+    // failure keeps its structured usage while redacting human-readable text.
     record.apply(match result {
         Ok(Value::Object(delivered)) => Event::Completed(delivered),
         // The delegation seam returns an object. Anything else could not be read
         // back as a completed record, so it is recorded as a failure that keeps
         // what was returned instead of being written into an unreadable receipt.
         Ok(other) => {
-            Event::Failed(io(format!("Worker returned a non-object result: {other}")).as_json())
+            let mut error = io(format!("Worker returned a non-object result: {other}")).as_json();
+            redact::error_value(&mut error);
+            Event::Failed(error)
         }
-        Err(error) => Event::Failed(error.as_json()),
+        Err(error) => {
+            let mut error = error.as_json();
+            redact::error_value(&mut error);
+            Event::Failed(error)
+        }
     })?;
     atomic(&path, record.value())
 }

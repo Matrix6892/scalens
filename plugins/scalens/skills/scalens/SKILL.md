@@ -269,8 +269,12 @@ See [learning after every result](references/learning-and-recovery.md#learning-a
 
 `scalens cycle` never changes the route, model or effort bound at `start`.
 After a crash or sleep, `cycle status` names the next command, `cycle wait`
-blocks until it changes, and `cycle
-resume` repeats a pending dispatch under the same request key
+blocks until it changes, `cycle
+resume` repeats a pending dispatch under the same request key, and `cycle
+continue` continues an interrupted or timed-out execution once, only on Root's
+command, in the same session and worktree. `status` prints a provider
+`retry after <time>`; `resume` and `continue` refuse before it and nothing
+retries on its own
 ([cycle](references/learning-and-recovery.md#one-command-sequence-scalens-cycle)).
 Steps 6–7 describe prepared Opus. For selected Luna/Flash work use its qualified
 adapter with the same assigned packet, skills and Root checks ([routes](references/route-policy.md)).

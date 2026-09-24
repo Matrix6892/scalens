@@ -589,6 +589,7 @@ scalens cycle wait CYCLE [--timeout-seconds N] [--interval-seconds N] [--json]
 scalens cycle accept CYCLE [--prior-conflicts N]
 scalens cycle reject CYCLE --reason TEXT
 scalens cycle resume CYCLE
+scalens cycle continue CYCLE [--json]
 scalens cycle finish CYCLE --verdict accepted|revised|failed|abandoned --cause C \
   --task-family F [--lesson TEXT]... [--hidden-oracle passed|failed|none] \
   [--root-minutes N] [--commit SHA]
@@ -624,6 +625,7 @@ A file that no longer matches its digest is refused, never adopted.
 | Execution dispatched in the same session (`accept`, `resume`) | `sealed` | `execution_running` |
 | Job completed (`status`) | `execution_running` | `execution_ready` |
 | Job failed or interrupted (`status`) | `execution_running` | `execution_failed`, job error code |
+| Root continues once (`continue`) | `execution_failed` | `execution_running`, previous job kept in `execution_attempts` |
 | Root's judgment captured (`finish`) | `execution_ready`, `execution_failed`, `understanding_failed`, `abandoned` | `captured`, final |
 
 Any other transition is refused with exit 2 and the current state; nothing
@@ -655,6 +657,38 @@ still running. The other commands exit 0, or 2 on a refusal or an error.
   Root is notified once instead of spending tokens on every poll. `scalens
   opus job-wait --job-id UUID [--state-dir DIR]` does the same for one job
   started with `start_claude_job` outside a cycle.
+- **Continue an interrupted execution once, only on Root's command.**
+  `continue` dispatches the same sealed delegation again in the same Claude
+  session and retained worktree, with a fixed `CONTINUATION` context that names
+  the stopped job and its error code, under the request key
+  `scalens-cycle:<id>:execution-continuation-1`. It is allowed only from
+  `execution_failed` with error code `job_interrupted`, `claude_timeout`,
+  `claude_output_too_large` or `claude_output_incomplete`, a recorded
+  understanding `session_id`, a retained worktree and no earlier continuation;
+  every other case is refused with exit 2 and writes nothing. The stopped job
+  moves unchanged into `execution_attempts` for audit, and `finish` captures
+  the continuation. `status`, `wait` and `finish` never continue on their own
+  (pattern from t3code `RestartContinuation`: continue once, only with a strong
+  native session reference).
+- **Provider retry time.** A bridge error may carry `details.retry_after`, an
+  RFC3339 UTC time rounded up to the second, or no such key
+  (`subscription_quota_reserve`: the latest known reset of every window at or
+  over the threshold, absent when any of them is unknown;
+  `provider_cooldown_active` and a recorded 429: the shared pause end; the raw
+  `Retry-After` header stays in `retry_after_header`). The cycle copies it into
+  the job reference or `last_error`; `status` prints `retry after <time>`,
+  `next_action` starts with `wait until <time>, then`, and `resume` and
+  `continue` refuse before that time. A value that is not RFC3339 fails closed.
+  Nothing retries automatically.
+- **Redacted failure text.** Before a failed job is persisted, the bridge
+  redacts its error `message` and every string in `details`: URL credentials,
+  queries and fragments, `Bearer`/`Basic` values, values of keys naming a key,
+  token, secret, password, authorization, cookie or credential (a JSON value
+  under such a key entirely), and bare `sk-`/`gh*_` keys; control characters
+  are dropped and the text is bounded to 4096 characters. Claude Code, cargo and
+  git stderr are redacted where they enter an error, as is the rejection
+  message in the delegation journal. Error codes, token counts, submitted
+  arguments and the raw private invocation evidence are unchanged.
 - **One judgment per job.** `finish` captures the execution job, or the
   understanding job when nothing executed. If a crash hit after the capture, the
   job already has exactly one row, and `finish` adopts that row instead of

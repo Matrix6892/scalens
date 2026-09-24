@@ -22,6 +22,7 @@ use serde_json::{Value, json};
 use super::claude;
 use super::error::BridgeError;
 use super::policy::WorkplaceSpec;
+use super::redact;
 
 /// Chosen, revisable operation bounds for each declared manifest probe
 /// (contract C). They bound one controller command; they are not a product
@@ -366,7 +367,12 @@ fn probe_manifest(
         values.push(("exit_code", json!(result.exit_code)));
         values.push((
             "stderr",
-            json!(result.stderr.trim().chars().take(2_000).collect::<String>()),
+            json!(
+                redact::provider_text(result.stderr.trim())
+                    .chars()
+                    .take(2_000)
+                    .collect::<String>()
+            ),
         ));
         return Err(not_ready(
             "cargo_probe_failed",

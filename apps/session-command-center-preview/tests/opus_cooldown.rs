@@ -339,3 +339,156 @@ fn the_task_failure_classifier_separates_rate_limits_from_quota_and_auth() {
     // The recorded pause is the one cooldown module rule, not a second one.
     assert_eq!(cooldown::cooldown_seconds(Some("5"), 1), 30);
 }
+
+// ------------------------------------------------ Root hidden oracle (C) --
+
+fn root_rfc3339_z(value: &Value) -> chrono::DateTime<chrono::Utc> {
+    let text = value
+        .as_str()
+        .unwrap_or_else(|| panic!("retry_after is {value}"));
+    assert!(text.ends_with('Z'), "{text}");
+    chrono::DateTime::parse_from_rfc3339(text)
+        .unwrap_or_else(|_| panic!("{text} is not RFC3339"))
+        .with_timezone(&chrono::Utc)
+}
+
+fn root_window(utilization: f64, resets_at: Option<&str>) -> UsageWindow {
+    UsageWindow {
+        utilization,
+        resets_at: resets_at.map(str::to_owned),
+    }
+}
+
+fn root_usage(
+    five_hour: UsageWindow,
+    seven_day: UsageWindow,
+    opus: Option<UsageWindow>,
+    models: &[(&str, UsageWindow)],
+) -> SubscriptionUsageSnapshot {
+    let maximum = [
+        Some(five_hour.utilization),
+        Some(seven_day.utilization),
+        opus.as_ref().map(|w| w.utilization),
+    ]
+    .into_iter()
+    .flatten()
+    .chain(models.iter().map(|(_, w)| w.utilization))
+    .fold(0.0, f64::max);
+    SubscriptionUsageSnapshot {
+        checked_at: "2026-09-24T10:00:00Z".into(),
+        source: "root-oracle".into(),
+        billing_mode: "claude.ai_subscription".into(),
+        subscription_type: "max".into(),
+        subscription_confirmed: true,
+        five_hour,
+        seven_day,
+        seven_day_opus: opus,
+        seven_day_models: models
+            .iter()
+            .map(|(name, w)| ((*name).to_owned(), w.clone()))
+            .collect(),
+        extra_usage: ExtraUsage {
+            enabled: false,
+            utilization: None,
+            monthly_limit: None,
+            used_credits: None,
+        },
+        maximum_relevant_utilization: maximum,
+    }
+}
+
+#[test]
+fn root_oracle_quota_reserve_names_the_latest_known_reset_or_nothing() {
+    use session_command_center_preview::opus::claude::assert_quota_available;
+    let retry = |usage: &SubscriptionUsageSnapshot| {
+        let error = assert_quota_available(usage, false).expect_err("reserve");
+        assert_eq!(error.code, "subscription_quota_reserve");
+        error.details.expect("details").get("retry_after").cloned()
+    };
+    // Two windows over 90%: the later reset wins, offsets normalize to Z.
+    let usage = root_usage(
+        root_window(95.0, Some("2026-09-24T15:00:00.123456+03:00")),
+        root_window(91.0, Some("2026-09-28T14:00:00+00:00")),
+        None,
+        &[],
+    );
+    let at = root_rfc3339_z(&retry(&usage).expect("known"));
+    assert_eq!(at.to_rfc3339(), "2026-09-28T14:00:00+00:00");
+    // A fractional reset rounds up: the hint is never before the reset.
+    let usage = root_usage(
+        root_window(95.0, Some("2026-09-24T15:00:00.123456+03:00")),
+        root_window(10.0, None),
+        None,
+        &[],
+    );
+    assert_eq!(retry(&usage), Some(json!("2026-09-24T12:00:01Z")));
+    // A model window counts; an under-threshold later window does not.
+    let usage = root_usage(
+        root_window(20.0, Some("2030-01-01T00:00:00Z")),
+        root_window(10.0, Some("2030-01-01T00:00:00Z")),
+        None,
+        &[("fable", root_window(93.0, Some("2026-09-27T09:30:00Z")))],
+    );
+    assert_eq!(
+        root_rfc3339_z(&retry(&usage).expect("model window")).to_rfc3339(),
+        "2026-09-27T09:30:00+00:00"
+    );
+    // Any over-threshold window with an unknown reset: no hint at all.
+    for unknown in [None, Some("Sep 28 at 5pm (Europe/Moscow)")] {
+        let usage = root_usage(
+            root_window(95.0, Some("2026-09-24T15:00:00Z")),
+            root_window(10.0, None),
+            Some(root_window(92.0, unknown)),
+            &[],
+        );
+        assert_eq!(retry(&usage), None, "{unknown:?}");
+    }
+    // Under the threshold nothing is refused.
+    let usage = root_usage(root_window(10.0, None), root_window(10.0, None), None, &[]);
+    assert!(assert_quota_available(&usage, false).is_ok());
+}
+
+#[test]
+fn root_oracle_rate_limit_pause_is_the_retry_after_and_keeps_its_length() {
+    for (header, seconds) in [
+        (Some("120"), 120_u64),
+        (Some("Wed, 21 Oct 2026 07:28:00 GMT"), 0),
+        (Some("  "), 0),
+        (None, 0),
+    ] {
+        let state = temporary();
+        let calls = Calls::default();
+        let error = execute(
+            state.path(),
+            &calls,
+            Answer::Fail(BridgeError::with_detail_values(
+                "subscription_usage_rate_limited",
+                "HTTP 429",
+                "Wait.",
+                [("retry_after_header", json!(header))],
+            )),
+            Answer::Ok,
+        )
+        .expect_err("429");
+        let details = error.details.expect("details");
+        let pause = stored(state.path());
+        if seconds > 0 {
+            assert_eq!(pause.cooldown_seconds, seconds);
+        } else {
+            assert_eq!(pause.cooldown_seconds, cooldown::cooldown_seconds(None, 1));
+        }
+        assert_eq!(details["retry_after_header"], json!(header));
+        let at = root_rfc3339_z(&details["retry_after"]);
+        assert!(
+            pause.until <= at && at < pause.until + chrono::TimeDelta::seconds(1),
+            "{header:?}"
+        );
+
+        let refused = execute(state.path(), &calls, Answer::Ok, Answer::Ok).expect_err("paused");
+        assert_eq!(refused.code, "provider_cooldown_active");
+        let details = refused.details.expect("details");
+        let at = root_rfc3339_z(&details["retry_after"]);
+        assert!(pause.until <= at && at < pause.until + chrono::TimeDelta::seconds(1));
+        assert_eq!(details["until"], json!(pause.until.to_rfc3339()));
+    }
+}

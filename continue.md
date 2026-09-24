@@ -92,6 +92,17 @@ Done and committed (each with a green `./scripts/check.sh`):
   Remaining t3code candidates are listed in
   [architecture evidence](docs/architecture-evidence.md#повторная-проверка-2026-09-24).
   Local builds run under `taskpolicy -b nice -n 19` (user asked for less heat).
+- t3code transfer, second wave (2026-09-24, user request "дожмём"):
+  `scalens cycle continue` continues an interrupted or timed-out execution
+  once, only on Root's command, in the same session and worktree (Opus/xhigh,
+  first real `scalens cycle` run: understanding 7 min, execution 21 min);
+  provider failure text is redacted before it is persisted (Sol/xhigh plus
+  one correction turn); `details.retry_after` is an RFC3339 UTC time rounded
+  up (quota reserve, provider pause, 429) and gates `resume`/`continue`
+  (Sol/xhigh, Root fixed truncation); recorded Claude Code 2.1.281 and Codex
+  0.156.1 transcripts replay through the real parsers and `harness status`
+  names releases without one (Sol/xhigh). Hidden Root oracles 9/9, 5
+  mutants caught. Gate: 794 tests, 124 evals.
 
 Frozen on purpose, with the reason in SKILL.md: hash domains,
 `orch-brief-v2`, `orch-adaptive-briefing`, the `orch-worker` skill ID, runner
@@ -110,8 +121,15 @@ Open Root decisions:
   a hardcoded path.
 - The brief lint rules carry no evidence IDs yet, so `scalens brief
   lint-rules` exits 1; the routing card's `covers_cards` is empty.
-- `scalens cycle` treats `interrupted` as terminal; no test covers a dead job
-  owner (a known gap named by the worker).
+- `scalens cycle` still has no test with a dead job owner; `interrupted` is
+  now continuable once with `cycle continue`.
+- A quota or cooldown refusal happens in the job's preflight, so the cycle
+  goes `execution_failed` with that code and `continue` refuses it: Root must
+  finish and start a new cycle. Decide whether preflight refusals (no model
+  call) may be re-dispatched without spending the one continuation.
+- An explicit `effort: low` on `run_claude_task` ran at `high` (observed
+  2026-09-24 while recording a transcript): the policy treats every explicit
+  effort as a floor and raises it.
 
 Known bridge behavior: any single permission denial fails the whole job even
 when the diff is complete (kept fail-closed; the worktree retains the work).

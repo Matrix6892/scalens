@@ -145,6 +145,7 @@ impl State {
             (Some(S::Sealed), E::ExecutionDispatched) => S::ExecutionRunning,
             (Some(S::ExecutionRunning), E::ExecutionDelivered) => S::ExecutionReady,
             (Some(S::ExecutionRunning), E::ExecutionFailed) => S::ExecutionFailed,
+            (Some(S::ExecutionFailed), E::ExecutionContinued) => S::ExecutionRunning,
             (
                 Some(
                     S::ExecutionReady | S::ExecutionFailed | S::UnderstandingFailed | S::Abandoned,
@@ -176,11 +177,13 @@ pub enum Event {
     ExecutionDispatched,
     ExecutionDelivered,
     ExecutionFailed,
+    /// Root's one explicit continuation of an interrupted execution.
+    ExecutionContinued,
     Captured,
 }
 
 impl Event {
-    pub const ALL: [Event; 11] = [
+    pub const ALL: [Event; 12] = [
         Event::Prepared,
         Event::Blocked,
         Event::UnderstandingDispatched,
@@ -191,6 +194,7 @@ impl Event {
         Event::ExecutionDispatched,
         Event::ExecutionDelivered,
         Event::ExecutionFailed,
+        Event::ExecutionContinued,
         Event::Captured,
     ];
 }
@@ -235,7 +239,8 @@ pub enum BlockKind {
 
 #[derive(Debug, Error)]
 pub enum CycleError {
-    /// The cycle is not in a state that allows the action.
+    /// The cycle is not in a state, or lacks a condition, that allows the
+    /// action. `allowed` names what the action needs.
     #[error("cycle {cycle_id} is {state}; {action} needs {allowed}")]
     Refused {
         cycle_id: String,
@@ -243,15 +248,18 @@ pub enum CycleError {
         action: &'static str,
         allowed: String,
     },
-    /// The bridge refused a dispatch; the cycle stays where it was.
+    /// The bridge refused a dispatch; the cycle stays where it was, and
+    /// `command` repeats it.
     #[error(
-        "cycle {cycle_id} stays {state}: the bridge refused the {phase} dispatch with {code}: {message} Next: {next_action} Then run `scalens cycle resume {cycle_id}`.",
+        "cycle {cycle_id} stays {state}: the bridge refused the {phase} dispatch with {code}: {message} Next: {next_action} Then run `scalens cycle {command} {cycle_id}`.",
         code = .error.code, message = .error.message, next_action = .error.next_action
     )]
     Dispatch {
         cycle_id: String,
         state: State,
         phase: Phase,
+        /// `resume`, or `continue` for a continuation.
+        command: &'static str,
         error: Box<BridgeError>,
     },
     /// The bridge refused a read or an acceptance; the cycle is unchanged.
@@ -318,6 +326,10 @@ pub struct CycleRecord {
     pub receipt: Option<ReceiptRef>,
     pub sealed: Option<SealedRef>,
     pub execution: Option<JobRef>,
+    /// Every superseded execution job, oldest first: `continue` moves the
+    /// failed execution here when the bridge accepts its continuation.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub execution_attempts: Vec<JobRef>,
     pub abandoned: Option<AbandonRef>,
     pub capture: Option<CaptureRef>,
     /// The last dispatch the bridge refused. Cleared by the next dispatch.
@@ -402,6 +414,10 @@ pub struct JobRef {
     pub self_check: Option<String>,
     /// The harness-reported duration of the turn.
     pub duration_ms: Option<u64>,
+    /// The provider's `error.details.retry_after`: the RFC3339 time before
+    /// which `continue` refuses.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub retry_after: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -454,6 +470,10 @@ pub struct ErrorRef {
     pub code: String,
     pub message: String,
     pub at: String,
+    /// The refusal's `details.retry_after`: the RFC3339 time before which
+    /// `resume` refuses.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub retry_after: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -508,6 +528,23 @@ impl CycleRecord {
         })
     }
 
+    /// Refuse `action` while the provider's `retry_after` lies ahead. A
+    /// present value that is not an RFC3339 time fails closed.
+    fn require_retry_time(&self, action: &'static str, retry_after: Option<&str>) -> Result<()> {
+        let Some(text) = retry_after else {
+            return Ok(());
+        };
+        if Utc::now() < retry_time(text)? {
+            return Err(CycleError::Refused {
+                cycle_id: self.cycle_id.clone(),
+                state: self.state,
+                action,
+                allowed: format!("the provider's retry time to pass: retry after {text}"),
+            });
+        }
+        Ok(())
+    }
+
     /// A record is read only when its history replays through the transition
     /// table to its state and it holds what that state needs.
     fn check(&self) -> Result<()> {
@@ -533,6 +570,27 @@ impl CycleRecord {
             return Err(contract(format!(
                 "{RECORD_FILE} history does not end in its state {}",
                 self.state
+            )));
+        }
+        let continued = self
+            .history
+            .iter()
+            .filter(|step| step.event == Event::ExecutionContinued)
+            .count();
+        if continued != self.execution_attempts.len() || continued > 1 {
+            return Err(contract(format!(
+                "{RECORD_FILE} history holds {continued} execution_continued step(s) but execution_attempts holds {} job(s); a cycle continues at most once, and each continuation supersedes one attempt",
+                self.execution_attempts.len()
+            )));
+        }
+        if let Some(attempt) = self
+            .execution_attempts
+            .iter()
+            .find(|attempt| attempt.phase != Phase::Execution || attempt.error_code.is_none())
+        {
+            return Err(contract(format!(
+                "{RECORD_FILE} execution_attempts holds job {}, which is not a failed execution",
+                attempt.job_id
             )));
         }
         use State as S;
@@ -792,6 +850,7 @@ pub fn start(request: &StartRequest, rules: &lint::Rules) -> Result<Outcome> {
         receipt: None,
         sealed: None,
         execution: None,
+        execution_attempts: Vec::new(),
         abandoned: None,
         capture: None,
         last_error: None,
@@ -941,10 +1000,18 @@ pub fn reject(dir: &Path, reason: &str) -> Result<Outcome> {
 /// Repeat the one pending dispatch of a `prepared` or `sealed` cycle under the
 /// same request key and arguments. The bridge returns the job it already has
 /// for that key, so a dispatch interrupted by a crash never runs twice.
+///
+/// While the last refusal's `retry_after` lies ahead, `resume` refuses and
+/// writes nothing; it never waits or retries on its own.
 pub fn resume(dir: &Path) -> Result<Outcome> {
     let _lock = lock_cycle(dir)?;
     let mut record = load(dir)?;
     record.require("resume", &[State::Prepared, State::Sealed])?;
+    let retry_after = record
+        .last_error
+        .as_ref()
+        .and_then(|error| error.retry_after.as_deref());
+    record.require_retry_time("resume", retry_after)?;
     let phase = if record.state == State::Prepared {
         Phase::Understanding
     } else {
@@ -955,6 +1022,111 @@ pub fn resume(dir: &Path) -> Result<Outcome> {
         dir: dir.to_path_buf(),
         record,
     })
+}
+
+/// Root's one explicit continuation of an interrupted execution turn: the
+/// same sealed delegation, in the same session and retained worktree, with a
+/// fixed context naming the interrupted job. Nothing else ever continues a
+/// cycle, and a cycle continues at most once.
+///
+/// Every refusal returns before the dispatch and writes nothing. When the
+/// bridge accepts, the failed execution moves to `execution_attempts` and the
+/// new job becomes the execution. A dispatch the bridge refuses leaves the
+/// cycle `execution_failed` with its execution and attempts unchanged and
+/// returns [`CycleError::Dispatch`]. The request key and the arguments are
+/// deterministic, so repeating a continuation interrupted by a crash returns
+/// the job the bridge already has.
+pub fn continue_execution(dir: &Path) -> Result<Outcome> {
+    let _lock = lock_cycle(dir)?;
+    let mut record = load(dir)?;
+    record.require("continue", &[State::ExecutionFailed])?;
+    if let Some(unmet) = continuation_unmet(&record) {
+        return Err(CycleError::Refused {
+            cycle_id: record.cycle_id.clone(),
+            state: record.state,
+            action: "continue",
+            allowed: unmet,
+        });
+    }
+    let failed = record.execution.clone().expect("checked record");
+    record.require_retry_time("continue", failed.retry_after.as_deref())?;
+    let phase = Phase::Execution;
+    let digest = &record.sealed.as_ref().expect("checked record").sha256;
+    let sealed = read_bound(dir, SEALED_FILE, digest)?;
+    let session = record
+        .understanding
+        .as_ref()
+        .and_then(|job| job.session_id.clone())
+        .expect("a continuable cycle has the understanding session");
+    let mut arguments = delegation(&record, phase, sealed, Some(&session));
+    arguments["context"] = json!(continuation_context(&failed));
+    let key = request_key(&record.cycle_id, phase) + "-continuation-1";
+    let job_ref = start_job(dir, &mut record, phase, key, arguments, "continue")?;
+    record.execution_attempts.push(failed);
+    record.execution = Some(job_ref);
+    record.last_error = None;
+    record.apply(Event::ExecutionContinued, "continue")?;
+    save(dir, &mut record)?;
+    Ok(Outcome {
+        dir: dir.to_path_buf(),
+        record,
+    })
+}
+
+/// The execution error codes a turn stopped by: the session and the retained
+/// worktree still hold its partial work.
+const CONTINUABLE_CODES: [&str; 4] = [
+    "job_interrupted",
+    "claude_timeout",
+    "claude_output_too_large",
+    "claude_output_incomplete",
+];
+
+/// What an `execution_failed` cycle lacks for `continue`, or `None` when it
+/// may continue. The provider's retry time is checked when the command runs.
+fn continuation_unmet(record: &CycleRecord) -> Option<String> {
+    let code = record
+        .execution
+        .as_ref()
+        .and_then(|job| job.error_code.as_deref())
+        .unwrap_or("no error code");
+    if !CONTINUABLE_CODES.contains(&code) {
+        return Some(format!(
+            "an execution stopped by {}, not {code}",
+            CONTINUABLE_CODES.join(", ")
+        ));
+    }
+    if let Some(attempt) = record.execution_attempts.first() {
+        return Some(format!(
+            "a first continuation, but the cycle already continued job {} once",
+            attempt.job_id
+        ));
+    }
+    if record
+        .understanding
+        .as_ref()
+        .and_then(|job| job.session_id.as_ref())
+        .is_none()
+    {
+        return Some("the understanding job's session_id".to_owned());
+    }
+    if worktree(record).is_none() {
+        return Some("a retained worktree, which no job reported".to_owned());
+    }
+    None
+}
+
+/// The fixed instruction a continuation turn carries next to the sealed
+/// delegation. Only recorded facts: a replayed continuation sends the same.
+fn continuation_context(failed: &JobRef) -> String {
+    format!(
+        "CONTINUATION of execution job {} of the same accepted brief, which stopped with {}. \
+         The retained worktree keeps the partial work of that turn: inspect it first, then \
+         continue the same accepted brief from where it stopped. Do not restart the task and \
+         do not revert work that is already correct.",
+        failed.job_id,
+        failed.error_code.as_deref().unwrap_or("no error code")
+    )
 }
 
 /// Record Root's judgment through `learning capture` for the execution job,
@@ -1085,7 +1257,7 @@ pub fn next_action(outcome: &Outcome) -> String {
             .map_or("unknown", |job| job.job_status.as_str())
             .to_owned()
     };
-    match record.state {
+    let action = match record.state {
         State::Prepared => {
             format!("scalens cycle resume {id}   (dispatches the understanding turn)")
         }
@@ -1120,6 +1292,67 @@ pub fn next_action(outcome: &Outcome) -> String {
             "none: the cycle is closed; integrating, committing and finalizing the worktree stay with Root"
                 .to_owned()
         }
+    };
+    // A continuable failure offers `continue` before `finish`, and a provider
+    // retry time still ahead comes before the command it delays.
+    let action = if continuable(record) {
+        format!(
+            "scalens cycle continue {id}   (one continuation in the same session and worktree), or {action}"
+        )
+    } else {
+        action
+    };
+    match pending_retry(record) {
+        Some(until) => format!("wait until {until}, then {action}"),
+        None => action,
+    }
+}
+
+/// Whether `continue` may dispatch from the cycle as it stands, apart from
+/// the time. A recorded retry time that is no RFC3339 time fails closed.
+fn continuable(record: &CycleRecord) -> bool {
+    let retry_after = record
+        .execution
+        .as_ref()
+        .and_then(|job| job.retry_after.as_deref());
+    record.state == State::ExecutionFailed
+        && continuation_unmet(record).is_none()
+        && retry_after.is_none_or(|text| retry_time(text).is_ok())
+}
+
+/// The provider retry time still ahead that the next command waits for.
+fn pending_retry(record: &CycleRecord) -> Option<&str> {
+    let retry_after = match record.state {
+        State::Prepared | State::Sealed => record.last_error.as_ref()?.retry_after.as_deref(),
+        State::ExecutionFailed if continuable(record) => {
+            record.execution.as_ref()?.retry_after.as_deref()
+        }
+        _ => None,
+    };
+    retry_after.filter(|text| retry_ahead(text))
+}
+
+/// The provider retry time a record states. Anything but an RFC3339 time
+/// fails closed: the cycle never guesses when the provider takes work again.
+fn retry_time(text: &str) -> Result<DateTime<Utc>> {
+    DateTime::parse_from_rfc3339(text)
+        .map(|time| time.with_timezone(&Utc))
+        .map_err(|_| contract(format!("retry_after {text} is not an RFC3339 time")))
+}
+
+/// Whether `text` is an RFC3339 time still ahead.
+fn retry_ahead(text: &str) -> bool {
+    retry_time(text).is_ok_and(|until| Utc::now() < until)
+}
+
+/// A provider `retry_after` as the cycle records it: a string as it stands,
+/// absent or null as `None`, and any other value as its JSON text, so that
+/// `resume` and `continue` refuse it instead of reading it as absent.
+fn retry_after_text(value: Option<&Value>) -> Option<String> {
+    match value? {
+        Value::Null => None,
+        Value::String(text) => Some(text.clone()),
+        other => Some(other.to_string()),
     }
 }
 
@@ -1179,6 +1412,13 @@ pub fn render(outcome: &Outcome) -> String {
             sealed.accepted_understanding_receipt_digest
         ));
     }
+    for (index, job) in record.execution_attempts.iter().enumerate() {
+        lines.push(format!(
+            "  execution attempt {}: {}",
+            index + 1,
+            job_line(job)
+        ));
+    }
     if let Some(job) = &record.execution {
         lines.push(format!("  execution: {}", job_line(job)));
     }
@@ -1201,8 +1441,13 @@ pub fn render(outcome: &Outcome) -> String {
         ));
     }
     if let Some(error) = &record.last_error {
+        let retry = error
+            .retry_after
+            .as_ref()
+            .map(|until| format!(" (retry after {until})"))
+            .unwrap_or_default();
         lines.push(format!(
-            "  last error: {}: {}: {}",
+            "  last error: {}: {}: {}{retry}",
             error.action, error.code, error.message
         ));
     }
@@ -1220,6 +1465,9 @@ fn job_line(job: &JobRef) -> String {
     }
     if let Some(code) = &job.error_code {
         parts.push(format!("error {code}"));
+    }
+    if let Some(until) = &job.retry_after {
+        parts.push(format!("retry after {until}"));
     }
     if let Some(self_check) = &job.self_check {
         parts.push(format!("self-check {self_check}"));
@@ -1321,6 +1569,33 @@ fn dispatch(dir: &Path, record: &mut CycleRecord, phase: Phase) -> Result<()> {
         }
     };
     let key = request_key(&record.cycle_id, phase);
+    let job_ref = start_job(dir, record, phase, key, arguments, "resume")?;
+    let event = match phase {
+        Phase::Understanding => {
+            record.understanding = Some(job_ref);
+            Event::UnderstandingDispatched
+        }
+        Phase::Execution => {
+            record.execution = Some(job_ref);
+            Event::ExecutionDispatched
+        }
+    };
+    record.last_error = None;
+    record.apply(event, "dispatch")?;
+    save(dir, record)
+}
+
+/// Start the job of `key` and return its reference. A refusal is saved as the
+/// cycle's last error, with the cycle otherwise unchanged, and returned as
+/// [`CycleError::Dispatch`] naming `command` as the way to repeat it.
+fn start_job(
+    dir: &Path,
+    record: &mut CycleRecord,
+    phase: Phase,
+    key: String,
+    arguments: Value,
+    command: &'static str,
+) -> Result<JobRef> {
     match jobs::start(Path::new(&record.bridge_state), &key, arguments) {
         Ok(job) => {
             let job_id = job["job_id"]
@@ -1343,37 +1618,37 @@ fn dispatch(dir: &Path, record: &mut CycleRecord, phase: Phase) -> Result<()> {
                 changed_files: None,
                 self_check: None,
                 duration_ms: None,
+                retry_after: None,
             };
             observe(&mut job_ref, &job);
-            let event = match phase {
-                Phase::Understanding => {
-                    record.understanding = Some(job_ref);
-                    Event::UnderstandingDispatched
-                }
-                Phase::Execution => {
-                    record.execution = Some(job_ref);
-                    Event::ExecutionDispatched
-                }
-            };
-            record.last_error = None;
-            record.apply(event, "dispatch")?;
-            save(dir, record)
+            Ok(job_ref)
         }
         Err(error) => {
-            record.last_error = Some(ErrorRef {
-                action: format!("dispatch {phase}"),
-                code: error.code.clone(),
-                message: error.message.clone(),
-                at: now(),
-            });
+            record.last_error = Some(refusal(phase, &error));
             save(dir, record)?;
             Err(CycleError::Dispatch {
                 cycle_id: record.cycle_id.clone(),
                 state: record.state,
                 phase,
+                command,
                 error: Box::new(error),
             })
         }
+    }
+}
+
+/// The last error a dispatch the bridge refused leaves on the cycle.
+fn refusal(phase: Phase, error: &BridgeError) -> ErrorRef {
+    let retry_after = error
+        .details
+        .as_ref()
+        .and_then(|details| details.get("retry_after"));
+    ErrorRef {
+        action: format!("dispatch {phase}"),
+        code: error.code.clone(),
+        message: error.message.clone(),
+        at: now(),
+        retry_after: retry_after_text(retry_after),
     }
 }
 
@@ -1411,6 +1686,7 @@ fn refresh(dir: &Path, record: &mut CycleRecord, phase: Phase) -> Result<()> {
                         code: "understanding_receipt_unreadable".to_owned(),
                         message: problem,
                         at: now(),
+                        retry_after: None,
                     });
                     Some(Event::UnderstandingFailed)
                 }
@@ -1479,6 +1755,7 @@ fn observe(job_ref: &mut JobRef, job: &Value) {
         }),
         _ => None,
     };
+    job_ref.retry_after = retry_after_text(details.get("retry_after"));
     job_ref.job_status = status;
 }
 
@@ -1773,6 +2050,7 @@ mod tests {
             receipt: None,
             sealed: None,
             execution: None,
+            execution_attempts: Vec::new(),
             abandoned: None,
             capture: None,
             last_error: None,
@@ -1821,6 +2099,11 @@ mod tests {
                 Some(S::ExecutionRunning),
                 E::ExecutionFailed,
                 S::ExecutionFailed,
+            ),
+            (
+                Some(S::ExecutionFailed),
+                E::ExecutionContinued,
+                S::ExecutionRunning,
             ),
             (Some(S::ExecutionReady), E::Captured, S::Captured),
             (Some(S::ExecutionFailed), E::Captured, S::Captured),
@@ -1942,5 +2225,47 @@ mod tests {
         assert!(extract_receipt(&two).unwrap_err().contains("ambiguous"));
         assert!(extract_receipt("I understood the task.").is_err());
         assert!(extract_receipt("```rust\nfn main() {}\n```").is_err());
+    }
+
+    /// A refused dispatch keeps the bridge's `details.retry_after` as it
+    /// stands; a refusal without one records none.
+    #[test]
+    fn a_refused_dispatch_keeps_the_bridge_retry_time() {
+        let cooldown = BridgeError::with_detail_values(
+            "provider_cooldown_active",
+            "The provider pause is active.",
+            "Wait for the pause to end.",
+            [("retry_after", json!("2099-01-01T00:00:00Z"))],
+        );
+        let recorded = refusal(Phase::Execution, &cooldown);
+        assert_eq!(recorded.action, "dispatch execution");
+        assert_eq!(recorded.code, "provider_cooldown_active");
+        assert_eq!(
+            recorded.retry_after.as_deref(),
+            Some("2099-01-01T00:00:00Z")
+        );
+        let plain = BridgeError::new("phase_source_epoch_mismatch", "moved", "prepare again");
+        assert_eq!(refusal(Phase::Understanding, &plain).retry_after, None);
+    }
+
+    /// Absent and null are no retry time; a string is kept as it stands; any
+    /// other value stays present, so the gates refuse it instead of skipping.
+    #[test]
+    fn a_retry_time_that_is_not_rfc3339_stays_present_and_fails_closed() {
+        let text = |value: Value| retry_after_text(Some(&value));
+        assert_eq!(retry_after_text(None), None);
+        assert_eq!(text(Value::Null), None);
+        assert_eq!(text(json!("soon")).as_deref(), Some("soon"));
+        assert_eq!(text(json!(30)).as_deref(), Some("30"));
+        assert!(retry_time("2000-01-01T00:00:00Z").is_ok());
+        assert!(!retry_ahead("2000-01-01T00:00:00Z"));
+        assert!(retry_ahead("2099-01-01T00:00:00Z"));
+        for invalid in ["soon", "30", "Wed, 21 Oct 2099 07:28:00 GMT"] {
+            assert!(
+                matches!(retry_time(invalid), Err(CycleError::Contract(_))),
+                "{invalid}"
+            );
+            assert!(!retry_ahead(invalid), "{invalid}");
+        }
     }
 }

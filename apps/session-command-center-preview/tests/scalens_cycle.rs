@@ -26,7 +26,7 @@ use fake_harness::{ClaudeExtras, NativeCli, claude_responses, claude_version};
 use serde_json::{Map, Value, json};
 use session_command_center_preview::brief::{self, lint};
 use session_command_center_preview::cycle::{
-    self, BlockKind, CycleError, FinishRequest, Phase, StartRequest, State,
+    self, BlockKind, CycleError, Event, FinishRequest, Phase, StartRequest, State,
 };
 use session_command_center_preview::harness::Seal;
 use session_command_center_preview::learning::{CaptureSource, Judgment, LearningCycle};
@@ -64,6 +64,8 @@ const EXECUTION_TEXT: &str = "Edited src/edited.rs for Root's review.";
 enum Reply {
     Text(String),
     Fail,
+    /// The call fails with this typed error after it began.
+    Error(BridgeError),
 }
 
 /// A provider that answers one call with a fixed reply and counts its calls.
@@ -133,6 +135,7 @@ impl ExecutionProvider for Controlled {
                     "Inspect the fixture.",
                 ));
             }
+            Reply::Error(error) => return Err(error.clone()),
         };
         Ok(ClaudeResponse {
             result: text,
@@ -169,6 +172,17 @@ fn drive(bridge: &Path, job_id: &str, reply: Reply, calls: &Rc<Cell<u32>>) {
             .execute_with_invocation(arguments, invocation)
     })
     .expect("the job outcome is recorded");
+}
+
+/// A turn that stops with `code` after the call began, as a timeout or an
+/// interruption does, with `retry_after` in its details when given.
+fn stopped(code: &str, retry_after: Option<&str>) -> Reply {
+    Reply::Error(BridgeError::with_detail_values(
+        code,
+        "The controlled turn stopped before it finished.",
+        "Inspect the retained worktree.",
+        retry_after.map(|until| ("retry_after", json!(until))),
+    ))
 }
 
 // ---------------------------------------------------------------- fixtures --
@@ -669,6 +683,62 @@ fn cycle_cli(command: &str, dir: &Path, extra: &[&str]) -> Output {
     let mut args: Vec<OsString> = vec!["cycle".into(), command.into(), dir.into()];
     args.extend(extra.iter().map(OsString::from));
     scalens(&args)
+}
+
+/// The durable record of one job, as the bridge stored it.
+fn job_record(bridge: &Path, job_id: &str) -> Value {
+    let path = bridge.join("jobs").join(format!("{job_id}.json"));
+    serde_json::from_slice(&read(&path)).expect("job JSON")
+}
+
+/// A started cycle whose accepted execution turn ended with `reply`, as
+/// `status` then records it.
+fn executed(fixture: &Fixture, reply: Reply, calls: &Rc<Cell<u32>>) -> cycle::Outcome {
+    let ready = understood(fixture, Reply::Text(understanding_text()), calls);
+    let accepted = cycle::accept(&ready.dir, 0).expect("accept");
+    drive(&fixture.bridge, &execution_job(&accepted), reply, calls);
+    cycle::status(&ready.dir).expect("status")
+}
+
+/// Rewrite `cycle.json` through `edit`, as a hand edit or another writer
+/// would.
+fn forge(dir: &Path, edit: impl FnOnce(&mut Value)) {
+    let path = dir.join(cycle::RECORD_FILE);
+    let mut record: Value = serde_json::from_slice(&read(&path)).expect("record JSON");
+    edit(&mut record);
+    write_json(&path, &record);
+}
+
+/// Rewrite an `execution_running` record as the `sealed` cycle a refused
+/// execution dispatch leaves when the bridge names a retry time.
+fn refused_execution_dispatch(dir: &Path, retry_after: &str) {
+    forge(dir, |record| {
+        record["state"] = json!("sealed");
+        record["execution"] = Value::Null;
+        record["last_error"] = json!({
+            "action": "dispatch execution",
+            "code": "provider_cooldown_active",
+            "message": "The provider pause is active.",
+            "at": "2026-09-24T10:00:00Z",
+            "retry_after": retry_after,
+        });
+        let history = record["history"].as_array_mut().expect("history");
+        history.truncate(4);
+    });
+}
+
+/// `continue` refuses with a message naming `unmet`, and changes no cycle
+/// file and no job.
+fn continue_refused(fixture: &Fixture, dir: &Path, unmet: &str) -> CycleError {
+    let record_path = dir.join(cycle::RECORD_FILE);
+    let record = read(&record_path);
+    let jobs = job_ids(&fixture.bridge);
+    let error = cycle::continue_execution(dir).expect_err("a refused continue");
+    let text = error.to_string();
+    assert!(text.contains(unmet), "{text}");
+    assert_eq!(read(&record_path), record, "a refused continue wrote");
+    assert_eq!(job_ids(&fixture.bridge), jobs, "continue dispatched");
+    error
 }
 
 // ------------------------------------------------------------------- cases --
@@ -1477,6 +1547,397 @@ fn wait_options_outside_their_bounds_are_refused_before_any_read() {
     assert!(!missing.exists());
 }
 
+// ------------------------------------------------------------ continuation --
+
+/// A provider retry time still ahead.
+const LATER: &str = "2099-01-01T00:00:00Z";
+/// A provider retry time long past.
+const EARLIER: &str = "2000-01-01T00:00:00Z";
+
+/// An execution turn stopped by a timeout continues once, and only by Root's
+/// `continue`: the sealed delegation again, in the same session and retained
+/// worktree, under its own request key and with a fixed context. A crash
+/// before the cycle recorded the continuation replays the same job, and
+/// `finish` captures the continuation, never the superseded attempt.
+#[test]
+fn an_interrupted_execution_continues_once_in_the_same_session() {
+    let fixture = Fixture::clean();
+    let calls = Rc::new(Cell::new(0));
+    let failed = executed(&fixture, stopped("claude_timeout", None), &calls);
+    let dir = failed.dir.clone();
+    let id = failed.record.cycle_id.clone();
+    let record_path = dir.join(cycle::RECORD_FILE);
+    assert_eq!(failed.record.state, State::ExecutionFailed);
+    let old = failed.record.execution.clone().expect("execution");
+    assert_eq!(old.error_code.as_deref(), Some("claude_timeout"));
+    assert_eq!(old.retry_after, None);
+    let failure = job_record(&fixture.bridge, &old.job_id);
+    let details = &failure["error"]["details"];
+    assert!(details["session_id"].is_string(), "{details}");
+    assert!(details["retained_worktree"].is_string(), "{details}");
+    assert!(details.get("retry_after").is_none(), "{details}");
+    let continue_command = format!("scalens cycle continue {id}");
+    let next = cycle::next_action(&failed);
+    assert!(next.contains(&continue_command), "{next}");
+    assert!(next.contains("--verdict failed"), "{next}");
+    let output = cycle_cli("status", &dir, &[]);
+    assert_eq!(output.status.code(), Some(0), "{output:?}");
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    assert!(stdout.contains("execution_failed"), "{stdout}");
+    assert!(stdout.contains(&continue_command), "{stdout}");
+    assert_eq!(job_ids(&fixture.bridge).len(), 2, "status dispatched");
+    assert_eq!(calls.get(), 2);
+    let before = read(&record_path);
+
+    let continued = cycle::continue_execution(&dir).expect("continue");
+    assert_eq!(continued.record.state, State::ExecutionRunning);
+    let new = continued.record.execution.clone().expect("continuation");
+    assert_ne!(new.job_id, old.job_id);
+    let key = format!("scalens-cycle:{id}:execution-continuation-1");
+    assert_eq!(new.request_key, key);
+    assert_eq!(continued.record.execution_attempts, vec![old.clone()]);
+    let last = continued.record.history.last().expect("history");
+    assert_eq!(last.event, Event::ExecutionContinued);
+    assert_eq!(last.from, Some(State::ExecutionFailed));
+    assert_eq!(last.to, State::ExecutionRunning);
+    assert_eq!(continued.record.last_error, None);
+
+    // The same sealed object in the understanding session, and a context
+    // that names the stopped job.
+    let arguments = job_arguments(&fixture.bridge, &new.job_id);
+    let sealed: Value =
+        serde_json::from_slice(&read(&dir.join(cycle::SEALED_FILE))).expect("sealed JSON");
+    let session = failed
+        .record
+        .understanding
+        .as_ref()
+        .and_then(|job| job.session_id.clone())
+        .expect("understanding session");
+    assert_eq!(arguments["phase"], "execution");
+    assert_eq!(arguments["task"], PACKET_ID);
+    assert_eq!(arguments["session_id"], json!(session));
+    assert_eq!(arguments["prepared_delegation"], sealed);
+    let context = arguments["context"].as_str().expect("context");
+    assert!(context.starts_with("CONTINUATION"), "{context}");
+    assert!(context.contains(&old.job_id), "{context}");
+    assert!(context.contains("claude_timeout"), "{context}");
+    for absent in ["model", "effort"] {
+        assert!(arguments.get(absent).is_none(), "{absent} was sent");
+    }
+    assert_eq!(job_ids(&fixture.bridge).len(), 3);
+    assert_eq!(calls.get(), 2, "continue reached the model");
+    let text = cycle::render(&continued);
+    let attempt_line = format!("  execution attempt 1: job {} failed", old.job_id);
+    assert!(text.contains(&attempt_line), "{text}");
+
+    // A crash after the bridge accepted the continuation and before the cycle
+    // recorded it leaves the failed record; continuing it again returns the
+    // same job under the same key.
+    fs::write(&record_path, &before).expect("simulate the crash");
+    let replayed = cycle::continue_execution(&dir).expect("continue after the crash");
+    assert_eq!(execution_job(&replayed), new.job_id);
+    assert_eq!(replayed.record.execution_attempts, vec![old.clone()]);
+    assert_eq!(job_ids(&fixture.bridge).len(), 3, "the replay dispatched");
+
+    drive(
+        &fixture.bridge,
+        &new.job_id,
+        Reply::Text(EXECUTION_TEXT.to_owned()),
+        &calls,
+    );
+    let delivered = cycle::status(&dir).expect("status");
+    assert_eq!(delivered.record.state, State::ExecutionReady);
+    assert_eq!(calls.get(), 3);
+    let error = continue_refused(&fixture, &dir, "continue needs execution_failed");
+    assert_eq!(refused_state(error), State::ExecutionReady);
+
+    let finished = cycle::finish(&dir, &finish_request("accepted", "worker")).expect("finish");
+    let capture = finished.record.capture.as_ref().expect("capture");
+    let latest = finished.record.execution.as_ref().expect("execution");
+    let superseded = &finished.record.execution_attempts[0];
+    assert_eq!(capture.phase, Phase::Execution);
+    assert_eq!(capture.job_id, latest.job_id);
+    assert_eq!(capture.job_id, new.job_id);
+    assert_ne!(capture.job_id, superseded.job_id);
+    let learning = LearningCycle::new(&fixture.learning);
+    let rows = |job: &str| learning.bridge_job_rows(job).expect("rows");
+    assert_eq!(rows(&new.job_id), vec![capture.experience_id.clone()]);
+    assert!(rows(&old.job_id).is_empty(), "the attempt was captured");
+    let path = finished
+        .record
+        .history
+        .iter()
+        .map(|step| step.to)
+        .collect::<Vec<_>>();
+    assert_eq!(
+        path,
+        [
+            State::Prepared,
+            State::UnderstandingRunning,
+            State::UnderstandingReady,
+            State::Sealed,
+            State::ExecutionRunning,
+            State::ExecutionFailed,
+            State::ExecutionRunning,
+            State::ExecutionReady,
+            State::Captured,
+        ]
+    );
+}
+
+/// A continuation that stops again is never continued a second time: the
+/// refusal writes nothing and dispatches nothing, `status` no longer offers
+/// `continue`, and `finish` captures the latest attempt.
+#[test]
+fn a_continuation_that_stops_again_is_never_continued_twice() {
+    let fixture = Fixture::clean();
+    let calls = Rc::new(Cell::new(0));
+    let failed = executed(&fixture, stopped("claude_timeout", None), &calls);
+    let dir = failed.dir.clone();
+    let record_path = dir.join(cycle::RECORD_FILE);
+    let continued = cycle::continue_execution(&dir).expect("continue");
+    let continuation = execution_job(&continued);
+    drive(
+        &fixture.bridge,
+        &continuation,
+        stopped("claude_timeout", None),
+        &calls,
+    );
+    let again = cycle::status(&dir).expect("status");
+    assert_eq!(again.record.state, State::ExecutionFailed);
+    let latest = again.record.execution.as_ref().expect("execution");
+    assert_eq!(latest.job_id, continuation);
+    assert_eq!(latest.error_code.as_deref(), Some("claude_timeout"));
+    assert_eq!(again.record.execution_attempts.len(), 1);
+
+    let error = continue_refused(&fixture, &dir, "already continued");
+    assert_eq!(refused_state(error), State::ExecutionFailed);
+    let next = cycle::next_action(&again);
+    assert!(!next.contains("scalens cycle continue"), "{next}");
+    assert!(next.contains("--verdict failed"), "{next}");
+    let before = read(&record_path);
+    let output = cycle_cli("continue", &dir, &["--json"]);
+    assert_eq!(output.status.code(), Some(2), "{output:?}");
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(stderr.contains("already continued"), "{stderr}");
+    assert_eq!(read(&record_path), before, "the CLI wrote");
+    assert_eq!(job_ids(&fixture.bridge).len(), 3, "the CLI dispatched");
+    assert_eq!(calls.get(), 3);
+
+    let finished = cycle::finish(&dir, &finish_request("failed", "worker")).expect("finish");
+    let capture = finished.record.capture.as_ref().expect("capture");
+    assert_eq!(capture.job_id, continuation);
+}
+
+/// Only an execution stopped before it finished, with the understanding
+/// session and a retained worktree, continues. Every other cycle is refused
+/// with the unmet condition, and nothing is written or dispatched.
+#[test]
+fn continue_refuses_every_other_cycle_without_writing() {
+    let output = scalens(&["cycle".into()]);
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(stderr.contains("continue CYCLE [--json]"), "{stderr}");
+
+    // A failure that is not an interruption.
+    let fixture = Fixture::clean();
+    let calls = Rc::new(Cell::new(0));
+    let failed = executed(&fixture, stopped("claude_request_failed", None), &calls);
+    assert_eq!(failed.record.state, State::ExecutionFailed);
+    let next = cycle::next_action(&failed);
+    assert!(!next.contains("scalens cycle continue"), "{next}");
+    let error = continue_refused(&fixture, &failed.dir, "not claude_request_failed");
+    assert_eq!(refused_state(error), State::ExecutionFailed);
+
+    // An interrupted execution, forged one condition at a time.
+    let fixture = Fixture::clean();
+    let failed = executed(&fixture, stopped("claude_timeout", None), &calls);
+    let dir = failed.dir.clone();
+    let record_path = dir.join(cycle::RECORD_FILE);
+    let original = read(&record_path);
+    forge(&dir, |record| {
+        record["understanding"]["session_id"] = Value::Null;
+    });
+    let error = continue_refused(&fixture, &dir, "the understanding job's session_id");
+    assert_eq!(refused_state(error), State::ExecutionFailed);
+
+    fs::write(&record_path, &original).expect("restore");
+    forge(&dir, |record| {
+        record["execution"]["worktree"] = Value::Null;
+        record["understanding"]["worktree"] = Value::Null;
+    });
+    let error = continue_refused(&fixture, &dir, "a retained worktree");
+    assert_eq!(refused_state(error), State::ExecutionFailed);
+
+    fs::write(&record_path, &original).expect("restore");
+    forge(&dir, |record| {
+        record["state"] = json!("sealed");
+        record["execution"] = Value::Null;
+        let history = record["history"].as_array_mut().expect("history");
+        history.truncate(4);
+    });
+    let error = continue_refused(&fixture, &dir, "continue needs execution_failed");
+    assert_eq!(refused_state(error), State::Sealed);
+
+    // An understanding stopped by a timeout is no execution to continue.
+    let fixture = Fixture::clean();
+    let failed = understood(&fixture, stopped("claude_timeout", None), &calls);
+    assert_eq!(failed.record.state, State::UnderstandingFailed);
+    let error = continue_refused(&fixture, &failed.dir, "continue needs execution_failed");
+    assert_eq!(refused_state(error), State::UnderstandingFailed);
+}
+
+/// A provider retry time holds `resume` and `continue` until it passes, and
+/// `status` names it; neither command waits or retries on its own. A retry
+/// time that is not RFC3339 fails closed as a contract error.
+#[test]
+fn a_provider_retry_time_holds_resume_and_continue_until_it_passes() {
+    let fixture = Fixture::clean();
+    let calls = Rc::new(Cell::new(0));
+    let ready = understood(&fixture, Reply::Text(understanding_text()), &calls);
+    let accepted = cycle::accept(&ready.dir, 0).expect("accept");
+    let dir = accepted.dir.clone();
+    let record_path = dir.join(cycle::RECORD_FILE);
+    let execution = execution_job(&accepted);
+    let retry = format!("retry after {LATER}");
+
+    // A sealed cycle whose execution dispatch the bridge refused until later.
+    refused_execution_dispatch(&dir, LATER);
+    let sealed = cycle::status(&dir).expect("status");
+    assert_eq!(sealed.record.state, State::Sealed);
+    let waiting = format!("wait until {LATER}, then scalens cycle resume");
+    let next = cycle::next_action(&sealed);
+    assert!(next.starts_with(&waiting), "{next}");
+    let text = cycle::render(&sealed);
+    assert!(text.contains(&format!("({retry})")), "{text}");
+    let before = read(&record_path);
+    let error = cycle::resume(&dir).expect_err("resume before the retry time");
+    assert!(error.to_string().contains(&retry), "{error}");
+    assert_eq!(refused_state(error), State::Sealed);
+    assert_eq!(read(&record_path), before, "a refused resume wrote");
+    assert_eq!(job_ids(&fixture.bridge).len(), 2, "resume dispatched");
+
+    refused_execution_dispatch(&dir, "soon");
+    let before = read(&record_path);
+    let error = cycle::resume(&dir).expect_err("resume with a malformed retry time");
+    assert!(matches!(error, CycleError::Contract(_)), "{error}");
+    assert_eq!(read(&record_path), before, "a refused resume wrote");
+
+    // Once the retry time has passed, resume replays the pending dispatch.
+    refused_execution_dispatch(&dir, EARLIER);
+    let resumed = cycle::resume(&dir).expect("resume after the retry time");
+    assert_eq!(resumed.record.state, State::ExecutionRunning);
+    assert_eq!(resumed.record.last_error, None);
+    assert_eq!(execution_job(&resumed), execution);
+    assert_eq!(job_ids(&fixture.bridge).len(), 2);
+
+    // An execution stopped until later.
+    drive(
+        &fixture.bridge,
+        &execution,
+        stopped("claude_timeout", Some(LATER)),
+        &calls,
+    );
+    let failed = cycle::status(&dir).expect("status");
+    assert_eq!(failed.record.state, State::ExecutionFailed);
+    let job = failed.record.execution.as_ref().expect("execution");
+    assert_eq!(job.retry_after.as_deref(), Some(LATER));
+    let text = cycle::render(&failed);
+    assert!(text.contains(&retry), "{text}");
+    let waiting = format!("wait until {LATER}, then scalens cycle continue");
+    let next = cycle::next_action(&failed);
+    assert!(next.starts_with(&waiting), "{next}");
+    let error = continue_refused(&fixture, &dir, &retry);
+    assert_eq!(refused_state(error), State::ExecutionFailed);
+
+    forge(&dir, |record| {
+        record["execution"]["retry_after"] = json!("soon");
+    });
+    let error = continue_refused(&fixture, &dir, "not an RFC3339 time");
+    assert!(matches!(error, CycleError::Contract(_)), "{error}");
+    let next = cycle::next_action(&cycle::status(&dir).expect("status"));
+    assert!(!next.contains("scalens cycle continue"), "{next}");
+
+    forge(&dir, |record| {
+        record["execution"]["retry_after"] = json!(EARLIER);
+    });
+    let next = cycle::next_action(&cycle::status(&dir).expect("status"));
+    assert!(next.starts_with("scalens cycle continue"), "{next}");
+    let continued = cycle::continue_execution(&dir).expect("continue after the retry time");
+    assert_eq!(continued.record.state, State::ExecutionRunning);
+    assert_eq!(job_ids(&fixture.bridge).len(), 3);
+    assert_eq!(calls.get(), 2, "a command reached the model");
+}
+
+/// A record written before continuations existed has neither
+/// `execution_attempts` nor `retry_after`: it loads, encodes to the same
+/// bytes, and a `status` that changes nothing leaves it alone. A history that
+/// continued without a superseded attempt, or an attempt without its
+/// continuation, is refused.
+#[test]
+fn records_without_continuations_keep_their_bytes_and_forged_ones_are_refused() {
+    let fixture = Fixture::clean();
+    let calls = Rc::new(Cell::new(0));
+    let ready = understood(&fixture, Reply::Text(understanding_text()), &calls);
+    let accepted = cycle::accept(&ready.dir, 0).expect("accept");
+    let dir = accepted.dir.clone();
+    let record_path = dir.join(cycle::RECORD_FILE);
+    let bytes = read(&record_path);
+    let text = String::from_utf8_lossy(&bytes);
+    for key in ["execution_attempts", "retry_after"] {
+        assert!(!text.contains(key), "{key} was written: {text}");
+    }
+    let loaded = cycle::load(&dir).expect("load");
+    let mut encoded = serde_json::to_vec_pretty(&loaded).expect("encode");
+    encoded.push(b'\n');
+    assert_eq!(encoded, bytes, "re-encoding changed the record");
+    for _ in 0..3 {
+        let outcome = cycle::status(&dir).expect("status");
+        assert_eq!(outcome.record.state, State::ExecutionRunning);
+        assert_eq!(read(&record_path), bytes, "status wrote");
+    }
+
+    drive(
+        &fixture.bridge,
+        &execution_job(&accepted),
+        stopped("claude_timeout", None),
+        &calls,
+    );
+    let failed = cycle::status(&dir).expect("status");
+    assert_eq!(failed.record.state, State::ExecutionFailed);
+    let original = read(&record_path);
+    forge(&dir, |record| {
+        let history = record["history"].as_array_mut().expect("history");
+        history.push(json!({
+            "from": "execution_failed",
+            "to": "execution_running",
+            "event": "execution_continued",
+            "at": "2026-09-24T10:00:00Z",
+        }));
+        record["state"] = json!("execution_running");
+    });
+    let error = cycle::load(&dir).expect_err("a continuation without its attempt");
+    let text = error.to_string();
+    assert!(text.contains("execution_attempts"), "{text}");
+    let error = cycle::status(&dir).expect_err("status of the forged record");
+    let text = error.to_string();
+    assert!(text.contains("execution_attempts"), "{text}");
+
+    fs::write(&record_path, &original).expect("restore");
+    forge(&dir, |record| {
+        let attempt = record["execution"].clone();
+        record["execution_attempts"] = json!([attempt]);
+    });
+    let error = cycle::load(&dir).expect_err("an attempt without its continuation");
+    let text = error.to_string();
+    assert!(text.contains("execution_attempts"), "{text}");
+
+    fs::write(&record_path, &original).expect("restore");
+    assert_eq!(
+        cycle::load(&dir).expect("load").state,
+        State::ExecutionFailed
+    );
+}
+
 // ------------------------------------------------------ Root hidden oracle --
 
 /// `cycle wait` never holds the cycle lock while pausing, clips its last step
@@ -1630,4 +2091,310 @@ fn root_oracle_wait_returns_when_the_job_delivers() {
     let report: Value = serde_json::from_slice(&output.stdout).expect("job JSON");
     assert_eq!(report["status"], "completed");
     assert_eq!(report["wait"]["timed_out"], false);
+}
+
+// ------------------------------------------------ Root hidden oracle (A) --
+
+/// A provider whose model call fails with a chosen code, as a timed-out or
+/// cut-off Claude Code turn does, optionally naming a retry time.
+struct RootFailing {
+    calls: Rc<Cell<u32>>,
+    code: &'static str,
+    retry_after: Option<&'static str>,
+}
+
+impl ExecutionProvider for RootFailing {
+    fn preflight(&mut self) -> Result<ClaudePreflight, BridgeError> {
+        Controlled {
+            calls: self.calls.clone(),
+            reply: Reply::Fail,
+        }
+        .preflight()
+    }
+
+    fn call(
+        &mut self,
+        _request: &ClaudeRequest,
+        _preflight: &ClaudePreflight,
+    ) -> Result<ClaudeResponse, BridgeError> {
+        self.calls.set(self.calls.get() + 1);
+        let details = self.retry_after.map(|at| ("retry_after", json!(at)));
+        Err(BridgeError::with_detail_values(
+            self.code,
+            "The controlled turn stopped.",
+            "Inspect.",
+            details,
+        ))
+    }
+}
+
+fn root_drive_failing(
+    bridge: &Path,
+    job_id: &str,
+    code: &'static str,
+    retry_after: Option<&'static str>,
+    calls: &Rc<Cell<u32>>,
+) {
+    let invocation = Uuid::parse_str(job_id).expect("job UUID");
+    jobs::run_with_executor(bridge, job_id, |arguments: &Map<String, Value>| {
+        let store = ProfileStore::new(bridge);
+        store.initialize()?;
+        let provider = RootFailing {
+            calls: calls.clone(),
+            code,
+            retry_after,
+        };
+        ExecutionService::with_provider(store, provider)
+            .execute_with_invocation(arguments, invocation)
+    })
+    .expect("the job outcome is recorded");
+}
+
+/// A sealed cycle whose execution failed with `code`.
+fn root_failed_execution(
+    fixture: &Fixture,
+    code: &'static str,
+    retry_after: Option<&'static str>,
+    calls: &Rc<Cell<u32>>,
+) -> cycle::Outcome {
+    let ready = understood(fixture, Reply::Text(understanding_text()), calls);
+    let accepted = cycle::accept(&ready.dir, 0).expect("accept");
+    root_drive_failing(
+        &fixture.bridge,
+        &execution_job(&accepted),
+        code,
+        retry_after,
+        calls,
+    );
+    let failed = cycle::status(&ready.dir).expect("status");
+    assert_eq!(failed.record.state, State::ExecutionFailed);
+    failed
+}
+
+#[test]
+fn root_oracle_continue_runs_once_in_the_same_session_and_captures_the_last_attempt() {
+    let fixture = Fixture::clean();
+    let calls = Rc::new(Cell::new(0));
+    let failed = root_failed_execution(&fixture, "claude_timeout", None, &calls);
+    let dir = failed.dir.clone();
+    let old = failed.record.execution.clone().expect("execution");
+    assert_eq!(old.error_code.as_deref(), Some("claude_timeout"));
+    assert!(
+        cycle::next_action(&failed).contains("scalens cycle continue"),
+        "{}",
+        cycle::next_action(&failed)
+    );
+    let session = failed
+        .record
+        .understanding
+        .as_ref()
+        .unwrap()
+        .session_id
+        .clone()
+        .expect("session");
+
+    let continued = cycle::continue_execution(&dir).expect("continue");
+    assert_eq!(continued.record.state, State::ExecutionRunning);
+    assert_eq!(continued.record.execution_attempts, vec![old.clone()]);
+    let new = continued.record.execution.clone().expect("new execution");
+    assert_ne!(new.job_id, old.job_id);
+    assert!(
+        new.request_key.ends_with(":execution-continuation-1"),
+        "{}",
+        new.request_key
+    );
+    assert_eq!(
+        continued.record.history.last().unwrap().event,
+        cycle::Event::ExecutionContinued
+    );
+    let old_arguments = job_arguments(&fixture.bridge, &old.job_id);
+    let arguments = job_arguments(&fixture.bridge, &new.job_id);
+    assert_eq!(arguments["phase"], "execution");
+    assert_eq!(arguments["session_id"], json!(session));
+    assert_eq!(
+        arguments["prepared_delegation"],
+        old_arguments["prepared_delegation"]
+    );
+    let context = arguments["context"].as_str().expect("context");
+    assert!(context.starts_with("CONTINUATION"), "{context}");
+    assert!(
+        context.contains(&old.job_id) && context.contains("claude_timeout"),
+        "{context}"
+    );
+    assert_eq!(job_ids(&fixture.bridge).len(), 3);
+
+    // The real bridge accepts the second execution turn of the same session.
+    drive(
+        &fixture.bridge,
+        &new.job_id,
+        Reply::Text(EXECUTION_TEXT.into()),
+        &calls,
+    );
+    let ready = cycle::status(&dir).expect("status");
+    assert_eq!(
+        ready.record.state,
+        State::ExecutionReady,
+        "{:?}",
+        ready.record.execution
+    );
+    assert!(cycle::render(&ready).contains("execution attempt 1:"));
+    let finished = cycle::finish(&dir, &finish_request("accepted", "worker")).expect("finish");
+    let capture = finished.record.capture.as_ref().expect("capture");
+    assert_eq!(capture.job_id, new.job_id);
+    assert_ne!(capture.job_id, old.job_id);
+}
+
+#[test]
+fn root_oracle_a_second_continuation_and_other_failures_are_refused_without_writes() {
+    let fixture = Fixture::clean();
+    let calls = Rc::new(Cell::new(0));
+    let failed = root_failed_execution(&fixture, "claude_output_incomplete", None, &calls);
+    let dir = failed.dir.clone();
+    let continued = cycle::continue_execution(&dir).expect("continue");
+    root_drive_failing(
+        &fixture.bridge,
+        &execution_job(&continued),
+        "claude_timeout",
+        None,
+        &calls,
+    );
+    let again = cycle::status(&dir).expect("status");
+    assert_eq!(again.record.state, State::ExecutionFailed);
+    assert!(!cycle::next_action(&again).contains("cycle continue"));
+    let bytes = read(&dir.join(cycle::RECORD_FILE));
+    let jobs_before = job_ids(&fixture.bridge);
+    cycle::continue_execution(&dir).expect_err("a second continuation");
+    assert_eq!(read(&dir.join(cycle::RECORD_FILE)), bytes);
+    assert_eq!(job_ids(&fixture.bridge), jobs_before);
+    let cli = cycle_cli("continue", &dir, &[]);
+    assert_eq!(cli.status.code(), Some(2), "{cli:?}");
+    assert_eq!(read(&dir.join(cycle::RECORD_FILE)), bytes);
+
+    // A non-continuable code.
+    let other = Fixture::clean();
+    let failed = root_failed_execution(&other, "claude_request_failed", None, &calls);
+    let bytes = read(&failed.dir.join(cycle::RECORD_FILE));
+    let jobs_before = job_ids(&other.bridge);
+    cycle::continue_execution(&failed.dir).expect_err("not continuable");
+    assert!(!cycle::next_action(&failed).contains("cycle continue"));
+    assert_eq!(read(&failed.dir.join(cycle::RECORD_FILE)), bytes);
+    assert_eq!(job_ids(&other.bridge), jobs_before);
+
+    // A failed understanding is never continued.
+    let third = Fixture::clean();
+    let failed = understood(&third, Reply::Fail, &calls);
+    assert_eq!(failed.record.state, State::UnderstandingFailed);
+    let bytes = read(&failed.dir.join(cycle::RECORD_FILE));
+    cycle::continue_execution(&failed.dir).expect_err("understanding");
+    assert_eq!(read(&failed.dir.join(cycle::RECORD_FILE)), bytes);
+}
+
+#[test]
+fn root_oracle_retry_after_gates_continue_and_resume_and_is_shown() {
+    let calls = Rc::new(Cell::new(0));
+    let future = Fixture::clean();
+    let failed = root_failed_execution(
+        &future,
+        "claude_timeout",
+        Some("2099-01-01T00:00:00Z"),
+        &calls,
+    );
+    let job = failed.record.execution.as_ref().unwrap();
+    assert_eq!(job.retry_after.as_deref(), Some("2099-01-01T00:00:00Z"));
+    assert!(cycle::render(&failed).contains("retry after 2099-01-01T00:00:00Z"));
+    assert!(
+        cycle::next_action(&failed).starts_with("wait until"),
+        "{}",
+        cycle::next_action(&failed)
+    );
+    let bytes = read(&failed.dir.join(cycle::RECORD_FILE));
+    let error = cycle::continue_execution(&failed.dir).expect_err("before retry_after");
+    assert!(
+        error
+            .to_string()
+            .contains("retry after 2099-01-01T00:00:00Z"),
+        "{error}"
+    );
+    assert_eq!(read(&failed.dir.join(cycle::RECORD_FILE)), bytes);
+
+    let past = Fixture::clean();
+    let failed = root_failed_execution(
+        &past,
+        "claude_timeout",
+        Some("2000-01-01T00:00:00Z"),
+        &calls,
+    );
+    assert_eq!(
+        cycle::continue_execution(&failed.dir)
+            .expect("past")
+            .record
+            .state,
+        State::ExecutionRunning
+    );
+
+    let garbage = Fixture::clean();
+    let failed = root_failed_execution(&garbage, "claude_timeout", Some("tomorrow"), &calls);
+    let bytes = read(&failed.dir.join(cycle::RECORD_FILE));
+    cycle::continue_execution(&failed.dir).expect_err("unreadable retry_after");
+    assert_eq!(read(&failed.dir.join(cycle::RECORD_FILE)), bytes);
+
+    // resume honours last_error.retry_after on a refused dispatch.
+    let fixture = Fixture::clean();
+    assert_default_reserve_free(&fixture.bridge);
+    let stray = fixture.source.join("stray.txt");
+    fs::write(&stray, b"moved the source\n").expect("stray file");
+    let mut request = fixture.request();
+    let dir = fixture.root.join("retry-cycle");
+    request.cycle_dir = Some(dir.clone());
+    cycle::start(&request, &rules()).expect_err("stale source");
+    fs::remove_file(&stray).expect("restore");
+    let path = dir.join(cycle::RECORD_FILE);
+    let set_retry = |at: &str| {
+        let mut record: Value = serde_json::from_slice(&read(&path)).expect("record");
+        record["last_error"]["retry_after"] = json!(at);
+        write_json(&path, &record);
+    };
+    set_retry("2099-01-01T00:00:00Z");
+    let prepared = cycle::status(&dir).expect("status");
+    assert!(cycle::next_action(&prepared).starts_with("wait until"));
+    assert!(cycle::render(&prepared).contains("(retry after 2099-01-01T00:00:00Z)"));
+    let bytes = read(&path);
+    let error = cycle::resume(&dir).expect_err("before retry_after");
+    assert!(
+        error
+            .to_string()
+            .contains("retry after 2099-01-01T00:00:00Z"),
+        "{error}"
+    );
+    assert_eq!(read(&path), bytes);
+    assert!(job_ids(&fixture.bridge).is_empty());
+    set_retry("2000-01-01T00:00:00Z");
+    assert_eq!(
+        cycle::resume(&dir).expect("resume").record.state,
+        State::UnderstandingRunning
+    );
+}
+
+#[test]
+fn root_oracle_old_records_stay_byte_identical_and_a_forged_history_is_refused() {
+    let fixture = Fixture::clean();
+    let calls = Rc::new(Cell::new(0));
+    let failed = root_failed_execution(&fixture, "claude_timeout", None, &calls);
+    let path = failed.dir.join(cycle::RECORD_FILE);
+    let bytes = read(&path);
+    let text = String::from_utf8(bytes.clone()).unwrap();
+    assert!(
+        !text.contains("execution_attempts") && !text.contains("retry_after"),
+        "{text}"
+    );
+    cycle::status(&failed.dir).expect("status");
+    assert_eq!(read(&path), bytes, "status rewrote an unchanged record");
+
+    let mut forged: Value = serde_json::from_slice(&bytes).expect("record");
+    forged["state"] = json!("execution_running");
+    forged["history"].as_array_mut().unwrap().push(json!({
+        "from": "execution_failed", "to": "execution_running",
+        "event": "execution_continued", "at": "2026-09-24T10:00:00Z"}));
+    write_json(&path, &forged);
+    cycle::load(&failed.dir).expect_err("continued without an attempt");
 }

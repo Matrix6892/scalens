@@ -945,6 +945,7 @@ cycle start --packet FILE --selection-request FILE --skills-root DIR --work-clas
        scalens cycle accept CYCLE [--prior-conflicts N] [--bridge-state DIR]
        scalens cycle reject CYCLE --reason TEXT [--bridge-state DIR]
        scalens cycle resume CYCLE [--bridge-state DIR]
+       scalens cycle continue CYCLE [--json] [--bridge-state DIR]
        scalens cycle finish CYCLE --verdict accepted|revised|failed|abandoned --cause C --task-family F [--lesson TEXT]... [--hidden-oracle passed|failed|none] [--root-minutes N] [--commit SHA] [--bridge-state DIR]";
 
 /// `scalens cycle`: one prepared Opus delegation as one durable command
@@ -954,7 +955,8 @@ cycle start --packet FILE --selection-request FILE --skills-root DIR --work-clas
 /// understanding turn is dispatched, 1 on brief lint findings and 3 when the
 /// route or the preparation blocks. `wait` exits 0 once the cycle is no longer
 /// running a job and 4 when its timeout expired while the job still runs; the
-/// job keeps running. A refused transition and every other error exit 2.
+/// job keeps running. `continue` is Root's one explicit continuation of an
+/// interrupted execution. A refused transition and every other error exit 2.
 fn command_cycle(args: &[String]) -> Result<i32> {
     let Some(command) = args.first().map(String::as_str) else {
         bail!(usage_line(CYCLE_USAGE));
@@ -965,7 +967,7 @@ fn command_cycle(args: &[String]) -> Result<i32> {
     ensure!(
         matches!(
             command,
-            "status" | "wait" | "accept" | "reject" | "resume" | "finish"
+            "status" | "wait" | "accept" | "reject" | "resume" | "continue" | "finish"
         ),
         usage_line(CYCLE_USAGE)
     );
@@ -980,8 +982,8 @@ fn command_cycle(args: &[String]) -> Result<i32> {
         .filter(|arg| arg.as_str() == "--json")
         .count();
     ensure!(
-        json_count == 0 || matches!(command, "status" | "wait"),
-        "--json applies only to cycle status and cycle wait"
+        json_count == 0 || matches!(command, "status" | "wait" | "continue"),
+        "--json applies only to cycle status, cycle wait and cycle continue"
     );
     ensure!(json_count <= 1, "duplicate option: --json");
     let rest = args[2..]
@@ -1025,6 +1027,10 @@ fn command_cycle(args: &[String]) -> Result<i32> {
         "resume" => {
             reject_unknown_multi(&flags)?;
             cycle::resume(&dir)?
+        }
+        "continue" => {
+            reject_unknown_multi(&flags)?;
+            cycle::continue_execution(&dir)?
         }
         _ => {
             let root_minutes = take_one(&mut flags, "--root-minutes", false)?

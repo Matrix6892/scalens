@@ -80,7 +80,14 @@ PR #2829 всё ещё **OPEN**, head `692ad0a8fd0fa56fe95ba257ad08a078606a32ab`
 - `scalens cycle wait` и `scalens opus job-wait`: одна блокирующая проверка вместо многократного опроса Root; таймаут ничего не отменяет (Opus-воркер).
 - `scalens opus open-jobs`: список незавершённых и нечитаемых job только на чтение; неопределённость называется, а не разрешается (пункт ADOPT 1 разбора 2026-09-21; ledger-эксперимент GPT-6 Sol).
 
-Кандидаты, не начатые:
+Вторая волна 2026-09-24 (gate зелёный, 794 теста, 124 eval): пункты 1, 2, 3 и 5 ниже перенесены.
+
+- 1 → `scalens cycle continue`: один раз, только по команде Root, в той же сессии и worktree, с контекстом `CONTINUATION`; прежняя попытка остаётся в `execution_attempts` (Opus/xhigh через `scalens cycle`).
+- 2 → `opus::redact`: редакция при записи упавшего job, в stderr Claude Code, cargo и git и в журнале отказов (Sol/xhigh).
+- 3 → `details.retry_after` (RFC3339 UTC, округление вверх) у квоты, паузы и 429; `cycle status` его показывает, `resume`/`continue` до него отказывают, автоповтора нет (Sol/xhigh).
+- 5 → `tests/fixtures/transcripts/<family>/<release>/`, индекс `plugins/scalens/assets/recorded-transcripts.json`, replay через `ClaudeStreamGuard` и `replay_exec_events`; `harness status` пишет `no recorded transcript for this release` (Sol/xhigh).
+
+Кандидаты, не начатые (исходный список):
 
 1. Продолжение `interrupted`-исполнения в том же `session_id` и worktree по явной команде Root (аналог `RestartContinuation`: один раз, только при сильной ссылке на сессию, без автоповтора). Закрывает открытый пробел «`cycle` считает `interrupted` финальным». R2.
 2. Redaction URL/токенов/`Bearer` в тексте ошибок провайдера до записи в job и опыт (`ProviderFailure.redactProviderFailureText`). Сейчас в Scalens redaction нет. R1.

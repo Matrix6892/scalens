@@ -49,6 +49,38 @@ pub const OPENCODE_CLI: &str = "opencode-cli";
 /// Every family the code launches.  A route manifest must declare each.
 pub const FAMILIES: [&str; 3] = [CLAUDE_CODE, CODEX_CLI, OPENCODE_CLI];
 
+const RECORDED_TRANSCRIPTS: &str =
+    include_str!("../../../plugins/scalens/assets/recorded-transcripts.json");
+
+#[derive(Deserialize)]
+struct TranscriptIndex {
+    schema_version: u32,
+    transcripts: Vec<TranscriptIdentity>,
+}
+
+#[derive(Deserialize)]
+struct TranscriptIdentity {
+    family: String,
+    release: String,
+}
+
+/// Whether the shipped index has a recorded CLI transcript for this release.
+pub fn transcript_recorded(family: &str, release: &str) -> bool {
+    static RECORDED: OnceLock<BTreeSet<(String, String)>> = OnceLock::new();
+    RECORDED
+        .get_or_init(|| {
+            let index: TranscriptIndex = serde_json::from_str(RECORDED_TRANSCRIPTS)
+                .expect("the shipped transcript index is valid JSON");
+            assert_eq!(index.schema_version, 1, "shipped transcript index schema");
+            index
+                .transcripts
+                .into_iter()
+                .map(|entry| (entry.family, entry.release))
+                .collect()
+        })
+        .contains(&(family.to_owned(), release.to_owned()))
+}
+
 /// Directory under the bridge state that holds one observation per digest.
 pub const STATE_DIRECTORY: &str = "harness";
 
@@ -1465,6 +1497,7 @@ pub fn status_report(
                             &observation.sha256,
                         ))
                         .map(|cache| cache.first_observed_at);
+                        let has_transcript = transcript_recorded(family.name(), &observation.release);
                         json!({
                             "family": family.name(),
                             "connector": family.connector(),
@@ -1472,6 +1505,7 @@ pub fn status_report(
                             "launcher": observation.launcher,
                             "executable": observation.executable,
                             "release": observation.release,
+                            "transcript_recorded": has_transcript,
                             "sha256": observation.sha256,
                             "first_observation": observation.first_observation,
                             "first_observed_at": first_observed_at,
@@ -1557,6 +1591,9 @@ pub fn status_line(row: &Value) -> String {
             "; offered and refused: {}",
             list("refused_offered")
         ));
+    }
+    if row["transcript_recorded"] == false {
+        line.push_str("; no recorded transcript for this release");
     }
     line
 }

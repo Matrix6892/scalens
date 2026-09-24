@@ -19,6 +19,7 @@ use std::sync::{Arc, Mutex, OnceLock, mpsc};
 use std::thread;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
+use chrono::{DateTime, SecondsFormat, Timelike, Utc};
 use regex::{Captures, Regex, RegexBuilder};
 use reqwest::blocking::Client;
 use reqwest::redirect::Policy;
@@ -31,6 +32,7 @@ use super::policy::{
     ClaudeWorkflow, EffortLevel, ExecutionPolicy, FanoutMode, FilesystemAccess,
     workflow_needs_fanout,
 };
+use super::redact;
 use crate::harness::{self, HarnessError, Observation, Recording};
 use crate::models;
 
@@ -848,6 +850,18 @@ pub fn combine_subscription_usage(
     }
 }
 
+/// The `retry_after` contract value for a reset or pause end: RFC3339 UTC in
+/// whole seconds, rounded up so it is never before the moment it names.
+pub(crate) fn retry_after_text(at: DateTime<Utc>) -> String {
+    let whole = at.with_nanosecond(0).expect("zero nanoseconds are valid");
+    let ceiling = if whole < at {
+        whole + chrono::TimeDelta::seconds(1)
+    } else {
+        whole
+    };
+    ceiling.to_rfc3339_opts(SecondsFormat::Secs, true)
+}
+
 pub fn assert_quota_available(
     usage: &SubscriptionUsageSnapshot,
     heavy_execution: bool,
@@ -860,6 +874,33 @@ pub fn assert_quota_available(
     if usage.maximum_relevant_utilization < threshold {
         return Ok(());
     }
+    let retry_after = std::iter::once(&usage.five_hour)
+        .chain(std::iter::once(&usage.seven_day))
+        .chain(usage.seven_day_opus.iter())
+        .chain(usage.seven_day_models.values())
+        .filter(|window| window.utilization >= threshold)
+        .map(|window| {
+            window
+                .resets_at
+                .as_deref()
+                .and_then(|value| DateTime::parse_from_rfc3339(value).ok())
+        })
+        .collect::<Option<Vec<_>>>()
+        .and_then(|resets| resets.into_iter().max())
+        .map(|reset| retry_after_text(reset.with_timezone(&Utc)));
+    let mut details = json!({
+        "threshold_percent": threshold,
+        "maximum_utilization_percent": usage.maximum_relevant_utilization,
+        "five_hour_percent": usage.five_hour.utilization,
+        "seven_day_percent": usage.seven_day.utilization,
+        "seven_day_opus_percent": usage.seven_day_opus.as_ref().map(|window| window.utilization),
+    })
+    .as_object()
+    .cloned()
+    .unwrap_or_default();
+    if let Some(retry_after) = retry_after {
+        details.insert("retry_after".into(), json!(retry_after));
+    }
     Err(bridge_error_with_details(
         "subscription_quota_reserve",
         format!(
@@ -871,16 +912,7 @@ pub fn assert_quota_available(
         } else {
             "Wait for the five-hour or weekly window to reset. Ordinary delegations resume below 90%."
         },
-        json!({
-            "threshold_percent": threshold,
-            "maximum_utilization_percent": usage.maximum_relevant_utilization,
-            "five_hour_percent": usage.five_hour.utilization,
-            "seven_day_percent": usage.seven_day.utilization,
-            "seven_day_opus_percent": usage.seven_day_opus.as_ref().map(|window| window.utilization),
-        })
-        .as_object()
-        .cloned()
-        .unwrap_or_default(),
+        details,
     ))
 }
 
@@ -2763,12 +2795,7 @@ fn fetch_subscription_usage(auth: &AuthStatus) -> Result<SubscriptionUsageSnapsh
             .get(reqwest::header::RETRY_AFTER)
             .and_then(|value| value.to_str().ok())
             .map(str::to_owned);
-        return Err(BridgeError::with_detail_values(
-            "subscription_usage_rate_limited",
-            "Claude.ai rate limited the subscription usage check (HTTP 429).",
-            "Wait for the shared provider pause to end; retrieve existing jobs by ID meanwhile.",
-            [("retry_after", json!(retry_after))],
-        ));
+        return Err(subscription_usage_rate_limit_error(retry_after.as_deref()));
     }
     if !status.is_success() {
         return Err(bridge_error(
@@ -2785,6 +2812,31 @@ fn fetch_subscription_usage(auth: &AuthStatus) -> Result<SubscriptionUsageSnapsh
         )
     })?;
     parse_subscription_usage(payload, &auth.subscription_type, now_rfc3339())
+}
+
+fn subscription_usage_rate_limit_error(retry_after_header: Option<&str>) -> BridgeError {
+    BridgeError::with_detail_values(
+        "subscription_usage_rate_limited",
+        "Claude.ai rate limited the subscription usage check (HTTP 429).",
+        "Wait for the shared provider pause to end; retrieve existing jobs by ID meanwhile.",
+        [("retry_after_header", json!(retry_after_header))],
+    )
+}
+
+#[cfg(test)]
+mod retry_after_tests {
+    use super::*;
+
+    #[test]
+    fn usage_429_preserves_the_raw_header_without_a_raw_retry_after() {
+        for header in [Some("120"), Some(""), None] {
+            let details = subscription_usage_rate_limit_error(header)
+                .details
+                .expect("429 details");
+            assert_eq!(details["retry_after_header"], json!(header));
+            assert!(!details.contains_key("retry_after"));
+        }
+    }
 }
 
 /// Whether a failed Claude Code result reports an HTTP 429 rate limit. A
@@ -3037,7 +3089,7 @@ fn call_claude_captured(
                     .map_or_else(|| "unknown".to_owned(), |code| code.to_string())
             ),
             "Inspect Claude Code status, repair authentication if needed, and retry.",
-            json!({"stderr": process_result.stderr.trim().chars().take(2_000).collect::<String>()})
+            json!({"stderr": redact::provider_text(process_result.stderr.trim()).chars().take(2_000).collect::<String>()})
                 .as_object()
                 .cloned()
                 .unwrap_or_default(),
@@ -3064,7 +3116,10 @@ fn call_claude_captured(
             } else {
                 "claude_request_failed"
             },
-            raw_message.chars().take(2_000).collect::<String>(),
+            redact::provider_text(&raw_message)
+                .chars()
+                .take(2_000)
+                .collect::<String>(),
             if authentication_failure {
                 "Run `claude auth login --claudeai`, then retry the same delegation. Do not use an API key."
             } else {

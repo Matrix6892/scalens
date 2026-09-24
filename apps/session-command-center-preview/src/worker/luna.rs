@@ -419,11 +419,15 @@ fn capabilities_json(observation: &Observation) -> Value {
     json!({"optional_used": used, "refused_offered": observation.refused_offered})
 }
 
+/// Evidence returned when a recorded transcript replays through the real Codex parser.
 #[derive(Debug)]
-struct ExecEvidence {
-    thread_id: String,
-    usage: Value,
-    last_agent_message: String,
+pub struct ExecReplay {
+    /// Identity reported by the `thread.started` event.
+    pub thread_id: String,
+    /// Usage from the terminal `turn.completed` event.
+    pub usage: Value,
+    /// Text from the last completed agent message.
+    pub last_agent_message: String,
 }
 
 #[derive(Debug)]
@@ -1878,7 +1882,12 @@ fn checked_run(
     Ok(result)
 }
 
-fn parse_exec_events(stdout: &str) -> Result<ExecEvidence, LunaError> {
+/// Replay recorded Codex JSONL through the same parser used by live dispatch.
+pub fn replay_exec_events(stdout: &str) -> Result<ExecReplay, LunaError> {
+    parse_exec_events(stdout)
+}
+
+fn parse_exec_events(stdout: &str) -> Result<ExecReplay, LunaError> {
     let events = parse_jsonl(stdout.as_bytes(), "Codex JSONL")?;
     let thread_ids = events
         .iter()
@@ -1911,7 +1920,7 @@ fn parse_exec_events(stdout: &str) -> Result<ExecEvidence, LunaError> {
         .next_back()
         .ok_or_else(|| error("Codex JSONL has no final agent message"))?
         .to_owned();
-    Ok(ExecEvidence {
+    Ok(ExecReplay {
         thread_id: thread_ids.into_iter().next().expect("one id"),
         usage,
         last_agent_message,
