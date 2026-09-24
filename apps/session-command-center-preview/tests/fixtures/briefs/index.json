@@ -10,6 +10,8 @@
     {"file": "cargo-target-dir-relative.md", "kinds": ["any"], "fires": ["cargo-target-dir-absolute"]},
     {"file": "cargo-target-dir-absolute.md", "kinds": ["any"], "fires": []},
     {"file": "rg-empty-contradicts-test.md", "kinds": ["any"], "fires": ["rg-empty-vs-required-test"]},
-    {"file": "rg-empty-scoped.md", "kinds": ["any"], "fires": []}
+    {"file": "rg-empty-scoped.md", "kinds": ["any"], "fires": []},
+    {"file": "codex-cell-no-tests.md", "kinds": ["codex-cell"], "fires": ["codex-cell-one-test-target"]},
+    {"file": "codex-cell-one-test-target.md", "kinds": ["codex-cell"], "fires": []}
   ]
 }

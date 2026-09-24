@@ -866,7 +866,7 @@ fn the_generated_ledger_contains_every_captured_row() {
 #[test]
 fn the_seeded_rules_fire_on_every_bad_brief_and_stay_quiet_on_every_fixed_one() {
     let rules = shipped_rules();
-    assert_eq!(rules.rules.len(), 5);
+    assert_eq!(rules.rules.len(), 6);
     for rule in &rules.rules {
         assert!(!rule.origin.is_empty());
     }

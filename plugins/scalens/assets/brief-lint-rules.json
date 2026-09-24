@@ -96,6 +96,21 @@
       "evidence": [],
       "origin": "docs/worker-trust-ledger.md lesson F6-T2 (2026-09-23: deepseek-v4.1-flash reported the contradiction)",
       "covers_cards": []
+    },
+    {
+      "id": "codex-cell-one-test-target",
+      "applies_to": "codex-cell",
+      "checks": [
+        {
+          "forbid": "(?i)(?:\\bdo not\\b|\\bdon't\\b|\\bnever\\b|\\bmust not\\b|\\bno\\b)[^\\n]{0,24}`?cargo test\\b",
+          "unless_same_line": "(?i)\\bother\\b|\\bexcept\\b|\\bbesides\\b|\\bbeyond\\b|кроме|--test\\b",
+          "why": "a Worker that may not run any test cannot see a test that contradicts its own implementation; a no-build brief still allows exactly one new test target"
+        }
+      ],
+      "message": "A Codex cell that writes tests must be allowed to run exactly one new test target (for example `cargo test --offline -j 2 --test NAME`); forbid every other `cargo test`, the full suite and the gate.",
+      "evidence": [],
+      "origin": "docs/worker-trust-ledger.md lesson (2026-09-24 C: gpt-6-sol, codex workspace-write; its own unit test could never pass and went unseen because the brief forbade cargo test; D with one allowed target needed no Root edit)",
+      "covers_cards": []
     }
   ]
 }
