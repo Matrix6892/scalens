@@ -68,7 +68,7 @@ manifest `../../assets/capability-profiles.json` is the identity source of truth
 | `financial`, `recovery`, `complex_code` | Opus Worker | `opus` | `xhigh` |
 | `mechanical` | deterministic Rust or Root | none | none |
 | `simple_checked` | qualified Luna route | `luna` | `max` |
-| `independent_review` | read-only reviewer: Luna, or Flash on explicit request; never writes | `luna`; `deepseek-flash`, `glm-flash` (opencode-go) | `max` (Luna `high` only when requested) |
+| `independent_review` | read-only reviewer: Luna by default; Flash or MiMo on explicit request | `luna`; `deepseek-flash`, `glm-flash`, `mimo` (opencode-go) | `max` for default Luna and Flash; `high` for requested MiMo or Luna |
 
 - **Latest by default.** The manifest's `modelFamilies` registry is the one
   place an exact model ID lives: each family has its `latest`, an anchored ID
@@ -101,7 +101,8 @@ manifest `../../assets/capability-profiles.json` is the identity source of truth
 - **Effort tiers** (manifest `effortTiers`, user decision 2026-09-24). Strong
   families (`opus`, `fable`, `astra`) use `medium` for light work, `high` by
   default and `xhigh` for consequential code; `max` only on an explicit user
-  request. Cheap families (`luna`, `deepseek-flash`, `glm-flash`, `muse`) use
+  request. Cheap families (`luna`, `deepseek-flash`, `glm-flash`, `mimo`,
+  `mimo-openrouter`, `muse`) use
   `high`, `xhigh` or `max`, with `max` the default. `low` is refused with
   `effort_not_allowed` before any provider call, an explicit effort is exact,
   and `auto` picks `medium` for mechanical or routine work, `xhigh` for complex
@@ -127,6 +128,12 @@ manifest `../../assets/capability-profiles.json` is the identity source of truth
 - A reviewer comes from another model family and vendor than the author: Sol's
   work is reviewed by DeepSeek/GLM Flash or MiMo, not by Luna (Luna may assist
   Sol); Opus's work may be reviewed by Sol and Luna (user decision 2026-09-25).
+- MiMo on OpenCode Go is an explicitly requested read-only `high` reviewer.
+  Its effective OpenCode config must define `high` before dispatch. The
+  OpenRouter MiMo declaration remains disabled after four stalled live runs.
+  Any OpenRouter dispatch requires model-level
+  `settings.provider.data_collection: deny`; a variant-level setting alone
+  does not meet that privacy requirement.
 - Peer review buys a named independent check or a concrete untested threat. It
   is not a toll on every small patch, and no model review is automatic.
 - The retired beta's historical prices, the user-authorized parity assumption,

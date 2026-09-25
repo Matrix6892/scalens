@@ -393,6 +393,10 @@ fn independent_review_never_resolves_to_a_writer_or_opus() {
 fn the_shipped_manifest_binds_every_reviewer_read_only_without_claiming_qualification() {
     let manifest = shipped_manifest();
     profiles::validate_document(&manifest).expect("shipped manifest validates");
+    let ledger = std::fs::read_to_string(
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../docs/worker-trust-ledger.md"),
+    )
+    .expect("worker trust ledger");
     for (route_id, _, _) in routing::REVIEWER_ROUTE_IDENTITIES {
         let route = &manifest["routes"][route_id];
         assert_eq!(route["selectionEnabled"], true, "{route_id}");
@@ -402,9 +406,13 @@ fn the_shipped_manifest_binds_every_reviewer_read_only_without_claiming_qualific
             route["observationEvidence"]["ledger"],
             "docs/worker-trust-ledger.md"
         );
-        assert_eq!(
-            route["observationEvidence"]["ledgerTask"],
-            "Ревью D1 на чтение (R0)"
+        // Each reviewer cites a row that really exists in the ledger.
+        let task = route["observationEvidence"]["ledgerTask"]
+            .as_str()
+            .unwrap_or_else(|| panic!("{route_id} names no ledger task"));
+        assert!(
+            ledger.contains(&format!("| {task} |")),
+            "{route_id}: {task}"
         );
     }
     let opencode = &manifest["harnesses"]["opencode-cli-2.0.14"];

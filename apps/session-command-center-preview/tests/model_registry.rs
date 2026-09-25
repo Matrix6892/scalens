@@ -481,7 +481,17 @@ fn models_status_on_fixtures_prints_drift_without_any_provider_call() {
     assert_eq!(luna["registry_latest"], latest(models::LUNA));
     assert_eq!(luna["host"]["status"], "unavailable");
     assert_eq!(luna["status"], "current");
-    assert_eq!(report["families"].as_array().expect("families").len(), 7);
+    let shipped: Value = serde_json::from_str(
+        &std::fs::read_to_string(shipped_manifest_path()).expect("shipped manifest"),
+    )
+    .expect("manifest json");
+    assert_eq!(
+        report["families"].as_array().expect("families").len(),
+        shipped["modelFamilies"]
+            .as_object()
+            .expect("modelFamilies")
+            .len()
+    );
 
     // Read-only: the bridge state is byte-identical afterwards.
     assert_eq!(tree(state.path()), before);

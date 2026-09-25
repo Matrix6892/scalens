@@ -1,9 +1,10 @@
-# Current: finish line F1–F6, latest by default, observed harnesses, `scalens cycle`, 2026-09-24
+# Current: finish line F1–F6, latest by default, observed harnesses, `scalens cycle`, 2026-09-25
 
 Root in this session: Claude Opus 5.5 in Claude Code, by the user's choice.
 Active plan: [finish line](docs/architecture/scalens-finish-line-20260922.md).
-Every commit is pushed to the private remote `origin`
-(`github.com/Matrix6892/scalens`) right after its green gate.
+Commits up to `59f00b9` are on the private remote `origin`
+(`github.com/Matrix6892/scalens`); `d6f362e` and later are local and wait for
+the user's push.
 
 Done and committed (each with a green `./scripts/check.sh`):
 
@@ -103,6 +104,27 @@ Done and committed (each with a green `./scripts/check.sh`):
   0.156.1 transcripts replay through the real parsers and `harness status`
   names releases without one (Sol/xhigh). Hidden Root oracles 9/9, 5
   mutants caught. Gate: 794 tests, 124 evals.
+- 2026-09-24/25 (Sol/xhigh or high via `codex exec` for most code, Root
+  hidden oracles and mutants for each):
+  - `d6f362e` `cycle redispatch|reroute` after a preflight refusal (no model
+    call, the one continuation is not spent), manifest `effortTiers`, six
+    Workers (≤3 writers, ≤2 Opus), reviewer from another family and vendor.
+  - `d7bca87` `scalens quota status` (all subscription windows; `doctor`
+    reads only Codex files), `scalens cost root|codex`, reliability pack.
+  - `aea783b` storage: per-worktree leases and the open-job worktree set, so
+    a finished packet's cache is collected while unrelated work runs.
+  - `a716f35` `opus/process.rs` runner, AGENTS.md 261 → 81 lines.
+  - MiMo reviewer route (user request): `opencode-go-mimo-review-high`
+    (`declared_unproven`, only on explicit request), OpenRouter fallback
+    `openrouter-mimo-review-high` declared and disabled (0 of 4 live runs
+    finished). The runner reads `opencode debug config` before spawn and
+    refuses an undefined variant or an OpenRouter model without a model-level
+    `data_collection: "deny"`; Scalens never writes OpenCode config (the
+    variants live in the user's global config, backup
+    `opencode.json.bak-20260925-mimo-variants-deny`). Runner fixes found by
+    the live run: streaming hash of the 1.7 GB OpenCode DB and the OpenCode
+    2.0 `session_message` store. Live `scalens worker opencode` on MiMo
+    `#high`: `recovered`.
 
 Frozen on purpose, with the reason in SKILL.md: hash domains,
 `orch-brief-v2`, `orch-adaptive-briefing`, the `orch-worker` skill ID, runner
@@ -120,10 +142,12 @@ Open Root decisions:
   lint-rules` exits 1; the routing card's `covers_cards` is empty.
 - `scalens cycle` still has no test with a dead job owner; `interrupted` is
   now continuable once with `cycle continue`.
-- A quota or cooldown refusal happens in the job's preflight, so the cycle
-  goes `execution_failed` with that code and `continue` refuses it: Root must
-  finish and start a new cycle. Decide whether preflight refusals (no model
-  call) may be re-dispatched without spending the one continuation.
+- Bridge admission is blocked by about 29 MB over the cache budget: the
+  primary `target` holds 5.5 GB (a `cargo clean` needs a Root/user
+  decision) and worktree `254c09da` keeps a 2 GB `unknown_marker` target.
+- GLM Flash `#max` fails with provider 400 "reasoning_effort is not allowed".
+- Bridge processes started before `aea783b` still use the old lease model;
+  restart them before relying on scoped cache collection.
 
 Backlog (user decision 2026-09-24): the effort tiers in the manifest
 (`effortTiers`: strong medium/high/xhigh, max only on request; cheap
@@ -140,12 +164,6 @@ the user see one queue across projects. Evaluate against the local cycle and
 job records first: Linear would mirror them, never replace the durable local
 state, and no packet with private data leaves the machine without a decision.
 
-- Storage protects every worktree cache while ANY durable job is queued or
-  running (`storage.rs` classify_worktree `active_jobs`), so a finished
-  packet's cache (KeyIntent P2, ~870 MB) stays `active_job` and admission can
-  refuse on budget. Protect only caches of worktrees an open job owns or names
-  (a continuation reuses its retained worktree); protect all only when an open
-  job's worktree cannot be determined.
 - A manifest with `effortTier`/`effortTiers` is refused by binaries built
   before P3 (`unknown field effortTier`): rebuild the release binary together
   with the manifest change, and keep new manifest fields optional for old

@@ -46,12 +46,23 @@ pub const LUNA: &str = "luna";
 pub const DEEPSEEK_FLASH: &str = "deepseek-flash";
 /// The opencode-go GLM Flash reviewer.
 pub const GLM_FLASH: &str = "glm-flash";
+/// The Xiaomi reviewer on OpenCode Go.
+pub const MIMO: &str = "mimo";
 /// The public-input-only tertiary route.
 pub const MUSE: &str = "muse";
 
 /// Every family the code selects, dispatches or validates by name.  A
 /// manifest registry must declare each of them.
-pub const CODE_FAMILIES: [&str; 7] = [OPUS, FABLE, ASTRA, LUNA, DEEPSEEK_FLASH, GLM_FLASH, MUSE];
+pub const CODE_FAMILIES: [&str; 8] = [
+    OPUS,
+    FABLE,
+    ASTRA,
+    LUNA,
+    DEEPSEEK_FLASH,
+    GLM_FLASH,
+    MIMO,
+    MUSE,
+];
 
 #[derive(Clone, Debug, Error, Eq, PartialEq)]
 pub enum ModelError {

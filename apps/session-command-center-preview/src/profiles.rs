@@ -295,9 +295,12 @@ fn validate_reviewer_routes(
     profiles: &Map<String, Value>,
 ) -> Result<(), ProfileError> {
     for (route_id, family, reasoning) in routing::REVIEWER_ROUTE_IDENTITIES {
-        let route = routes
-            .get(route_id)
-            .ok_or_else(|| error(format!("reviewer route {route_id} is missing")))?;
+        let Some(route) = routes.get(route_id) else {
+            if routing::OPTIONAL_REVIEWER_ROUTE_IDS.contains(&route_id) {
+                continue;
+            }
+            return Err(error(format!("reviewer route {route_id} is missing")));
+        };
         let route = object(route, route_id)?;
         let target = object(field(targets, string(route, "modelTargetId")?)?, route_id)?;
         if string(target, "family")? != family || string(target, "reasoning")? != reasoning {

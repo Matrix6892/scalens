@@ -18,7 +18,7 @@ reason:
 | `financial`, `recovery`, `complex_code` | Opus Worker | `opus` | `xhigh` |
 | `mechanical` | deterministic Rust | none | none |
 | `simple_checked` | qualified Luna route `codex-luna-max` | `luna` | `max` |
-| `independent_review` | read-only reviewer: Luna (`codex-luna-review-max`), or Flash on explicit request | `luna`; `deepseek-flash` or `glm-flash` via opencode-go | `max`; Luna `high` only when requested |
+| `independent_review` | read-only reviewer: Luna (`codex-luna-review-max`) by default; Flash or MiMo on explicit request | `luna`; `deepseek-flash`, `glm-flash` or `mimo` via opencode-go | `max` for default Luna and Flash; `high` for requested MiMo or Luna |
 
 The `orchestration` row is the manifest's `rootModel`, the family `astra`. The
 host may run Root as the latest Astra or, in Claude Code, the latest Opus (user
@@ -61,7 +61,7 @@ Each runner resolves the family at dispatch and fails closed before spawn:
   of the family with the highest priority (the smallest `priority`) whose
   `upgrade` is null and that is not retired. None, or a tie, refuses with
   `model_unresolved`. The digest is checked again before the spawn.
-- **OpenCode (Flash, Muse).** The runner reads `opencode models` and launches
+- **OpenCode (Flash, MiMo, Muse).** The runner reads `opencode models` and launches
   the registry latest only while the listing offers it; otherwise it refuses
   with `model_unresolved`, naming the listed family candidates. An exact
   `provider/model` pin is launched as given unless the registry retired it.
@@ -114,8 +114,10 @@ Rules the policy enforces rather than documents:
    writer and never to Opus. The default is `codex-luna-review-max`
    (the `luna` family at `max`, the cheap tier's default, on the observed Codex
    CLI). A caller may ask for `codex-luna-6-review-high`,
-   `opencode-go-deepseek-flash-review-max` or `opencode-go-glm-flash-review-max`
-   (the observed OpenCode CLI, `--agent plan`, variant `max`) by adding
+   `opencode-go-deepseek-flash-review-max`,
+   `opencode-go-glm-flash-review-max` (variant `max`) or
+   `opencode-go-mimo-review-high` (variant `high`) on the observed OpenCode
+   CLI with `--agent plan` by adding
    `"reviewer": {"route_id", "model", "reasoning"}` to the `route select`
    request, where `model` is the family name or one of its non-retired exact
    IDs. Only an offer whose route, family and effort match
@@ -131,13 +133,35 @@ and `learning prepare` refuse a packet with nonempty
 model call. A review finding is a hypothesis; a fix goes out as a separate
 packet on a writer route.
 
-The reviewer routes are `declared_unproven` with `selectionEnabled: true`. The
+The selectable reviewer routes are `declared_unproven` with `selectionEnabled: true`. The
 validator allows that combination only for these exact read-only routes, and
 only while each cites `observationEvidence`: the three 2026-09-22 R0 rows of
-`docs/worker-trust-ledger.md`, observed at `high` outside the Scalens runner.
+`docs/worker-trust-ledger.md`, observed at `high` outside the Scalens runner,
+plus the MiMo 2026-09-25 P2 review row: OpenCode Go `#high` found 3/6 known
+defects in 28 minutes, without false findings, despite one dropped stream.
 That is an observation, not a qualification. `learning prepare` still refuses
 the routes as not proven, fallback never selects them, and they are never
 promoted to production write.
+
+`openrouter-mimo-review-high` is declared with `selectionEnabled: false` and
+`fallbackAxes: provider=openrouter,harness=opencode-cli`. All four live
+OpenRouter trials on 2026-09-25 stalled without a completed report, so route
+selection and fallback cannot choose it. It is not an automatic substitute
+when OpenCode Go is refused. Both MiMo families represent vendor Xiaomi for
+the author/reviewer separation rule.
+
+MiMo has no built-in OpenCode effort variants. Before launching MiMo, the
+runner reads `opencode debug config` with a 20-second timeout in the same
+directory and environment as the run. It layers document entries in load
+order, checks that the route variant exists, and refuses with
+`opencode_variant_undefined` if absent. A failed or unavailable config command
+refuses with `opencode_config_unreadable`. Every OpenRouter target additionally
+requires model-level `settings.provider.data_collection == "deny"`, even for
+requests without a variant; a deny only inside a variant is insufficient and
+refuses with `openrouter_data_collection_not_denied`. The config output may
+contain credentials and is never recorded or printed. Existing Flash routes
+with built-in `#max` variants do not run this check. Scalens does not write
+the user's OpenCode config.
 
 ## Retired identities
 

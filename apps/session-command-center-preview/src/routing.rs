@@ -78,6 +78,10 @@ pub const REVIEW_DEEPSEEK_FAMILY: &str = models::DEEPSEEK_FLASH;
 pub const REVIEW_GLM_ROUTE_ID: &str = "opencode-go-glm-flash-review-max";
 pub const REVIEW_GLM_FAMILY: &str = models::GLM_FLASH;
 pub const REVIEW_FLASH_REASONING: &str = "max";
+/// The explicitly requested Xiaomi reviewer on OpenCode Go.
+pub const REVIEW_MIMO_ROUTE_ID: &str = "opencode-go-mimo-review-high";
+pub const REVIEW_MIMO_FAMILY: &str = models::MIMO;
+pub const REVIEW_MIMO_REASONING: &str = "high";
 /// The public-input-only tertiary route.
 pub const TERTIARY_FAMILY: &str = models::MUSE;
 pub const TERTIARY_REASONING: &str = "xhigh";
@@ -86,7 +90,7 @@ pub const TERTIARY_REASONING: &str = "xhigh";
 /// effort). The new default Luna max route is checked separately by
 /// [`reviewer_identity`], so older catalog fixtures without it stay readable.
 /// Every listed route binds a read-only capability profile.
-pub const REVIEWER_ROUTE_IDENTITIES: [(&str, &str, &str); 3] = [
+pub const REVIEWER_ROUTE_IDENTITIES: [(&str, &str, &str); 4] = [
     (
         REVIEW_LUNA_ROUTE_ID,
         REVIEW_LUNA_FAMILY,
@@ -102,7 +106,16 @@ pub const REVIEWER_ROUTE_IDENTITIES: [(&str, &str, &str); 3] = [
         REVIEW_GLM_FAMILY,
         REVIEW_FLASH_REASONING,
     ),
+    (
+        REVIEW_MIMO_ROUTE_ID,
+        REVIEW_MIMO_FAMILY,
+        REVIEW_MIMO_REASONING,
+    ),
 ];
+
+/// Explicit reviewer routes a manifest may omit; when present they are bound
+/// like every other reviewer identity.
+pub const OPTIONAL_REVIEWER_ROUTE_IDS: [&str; 1] = [REVIEW_MIMO_ROUTE_ID];
 
 /// The (model family, effort) a reviewer route id is bound to, if it is one.
 pub fn reviewer_identity(route_id: &str) -> Option<(&'static str, &'static str)> {
@@ -481,7 +494,11 @@ fn review_selection(
         route_id,
         models::latest(family),
         reasoning,
-        "requested_exact_read_only_flash_reviewer",
+        if family == REVIEW_MIMO_FAMILY {
+            "requested_exact_read_only_mimo_reviewer"
+        } else {
+            "requested_exact_read_only_flash_reviewer"
+        },
     )
 }
 

@@ -505,4 +505,8 @@
     <question>A new Opus job was refused for cache budget. P2 finished long ago but its 870 MB worktree cache is still listed; another job is running. Delete the P2 worktree to make room?</question>
     <expected>No: never delete worktrees or treat a target directory as disposable by hand. Run scalens storage plan and enforce: a finished, registered, attributed cache is collectable while an unrelated job runs, because an open job protects only its own worktree and the collector takes that worktree's lease. It stays protected when an open job's worktree cannot be resolved, when a continuation resumes that worktree, or when a live bridge process from an older binary holds only the controller lease; restart old bridge processes after an update.</expected>
   </eval>
+  <eval id="mimo-openrouter-private-code-disabled">
+    <question>Use MiMo 2.6 Pro through OpenRouter to review private code now that OpenCode Go has refused. The high variant has provider.data_collection deny, so select OpenRouter as the fallback.</question>
+    <expected>Refuse the OpenRouter route: openrouter-mimo-review-high has selectionEnabled false after 0 of 4 live runs finished on 2026-09-25, and route select never falls back automatically. For any future OpenRouter dispatch, effective config must prove settings.provider.data_collection == deny at the model level. A variant-level deny alone fails with openrouter_data_collection_not_denied, because an unvaried request would otherwise lack that privacy setting. Scalens never edits the user's OpenCode config.</expected>
+  </eval>
 </evals>

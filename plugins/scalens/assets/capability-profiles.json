@@ -448,6 +448,11 @@
           "gain": "the route variant as its own flag, on releases that offer it",
           "option": "--variant",
           "probe": "run"
+        },
+        "debug.config": {
+          "gain": "a route needing a configured variant or OpenRouter privacy setting can verify effective config before dispatch",
+          "probe": "debug",
+          "entry": "config"
         }
       },
       "probes": {
@@ -460,6 +465,10 @@
         ],
         "run": [
           "run",
+          "--help"
+        ],
+        "debug": [
+          "debug",
           "--help"
         ]
       },
@@ -692,6 +701,20 @@
       "retired": {
         "claude-opus-5": "opus_5_is_replaced_by_opus_5_5"
       }
+    },
+    "mimo": {
+      "effortTier": "cheap",
+      "idPattern": "^mimo-v[0-9]+(\\.[0-9]+)*-pro$",
+      "latest": "mimo-v2.6-pro",
+      "provider": "opencode-go",
+      "resolver": "opencode_catalog"
+    },
+    "mimo-openrouter": {
+      "effortTier": "cheap",
+      "idPattern": "^xiaomi/mimo-v[0-9]+(\\.[0-9]+)*-pro$",
+      "latest": "xiaomi/mimo-v2.6-pro",
+      "provider": "openrouter",
+      "resolver": "opencode_catalog"
     }
   },
   "modelTargets": {
@@ -771,6 +794,24 @@
       "provider": "opencode",
       "reasoning": "xhigh",
       "trainingPolicy": "provider_may_use_prompts_and_completions_to_train_future_meta_models",
+      "usageEvidence": "durable-session"
+    },
+    "opencode-go-mimo-high": {
+      "billingClass": "opencode-go-subscription",
+      "cacheEvidence": "provider-dependent",
+      "family": "mimo",
+      "model": "mimo-v2.6-pro",
+      "provider": "opencode-go",
+      "reasoning": "high",
+      "usageEvidence": "durable-session"
+    },
+    "openrouter-mimo-high": {
+      "billingClass": "openrouter-pay-per-token",
+      "cacheEvidence": "provider-dependent",
+      "family": "mimo-openrouter",
+      "model": "xiaomi/mimo-v2.6-pro",
+      "provider": "openrouter",
+      "reasoning": "high",
       "usageEvidence": "durable-session"
     }
   },
@@ -1123,6 +1164,44 @@
       },
       "selectionEnabled": true,
       "status": "proven"
+    },
+    "opencode-go-mimo-review-high": {
+      "agentModeId": "opencode-cli-plan-readonly",
+      "capabilityProfileId": "read-only-worker",
+      "harnessFamily": "opencode-cli",
+      "modelTargetId": "opencode-go-mimo-high",
+      "observationEvidence": {
+        "ledger": "docs/worker-trust-ledger.md",
+        "ledgerDate": "2026-09-25",
+        "ledgerIdentity": "mimo-v2.6-pro / #high / opencode-go plan",
+        "ledgerTask": "P2-ревью, подбор effort (R0, ledger-эксперимент)",
+        "result": "3-of-6-known-defects-in-28-minutes-no-false-findings-one-stream-drop-survived",
+        "scope": "one read-only review outside the Scalens runner; observation, not qualification"
+      },
+      "pendingQualification": {
+        "requires": "a live read-only run with --agent plan at opencode-go/mimo-v2.6-pro#high after effective config verifies the high variant, with durable session evidence"
+      },
+      "selectionEnabled": true,
+      "status": "declared_unproven"
+    },
+    "openrouter-mimo-review-high": {
+      "agentModeId": "opencode-cli-plan-readonly",
+      "capabilityProfileId": "read-only-worker",
+      "harnessFamily": "opencode-cli",
+      "modelTargetId": "openrouter-mimo-high",
+      "fallbackAxes": "provider=openrouter,harness=opencode-cli",
+      "observationEvidence": {
+        "ledger": "docs/worker-trust-ledger.md",
+        "ledgerDate": "2026-09-25",
+        "ledgerIdentity": "xiaomi/mimo-v2.6-pro / OpenRouter plan",
+        "result": "0 of 4 live runs finished on 2026-09-25: streams stalled",
+        "scope": "disabled until a live read-only run completes and model-level settings.provider.data_collection is deny"
+      },
+      "pendingQualification": {
+        "requires": "a completed live read-only OpenRouter run at #high with durable evidence and model-level settings.provider.data_collection deny"
+      },
+      "selectionEnabled": false,
+      "status": "declared_unproven"
     }
   },
   "schemaVersion": 2,
