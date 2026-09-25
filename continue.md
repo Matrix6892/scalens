@@ -125,6 +125,42 @@ Done and committed (each with a green `./scripts/check.sh`):
     the live run: streaming hash of the 1.7 GB OpenCode DB and the OpenCode
     2.0 `session_message` store. Live `scalens worker opencode` on MiMo
     `#high`: `recovered`.
+- 2026-09-25 (`40cd1a3`, local, not pushed; Sol via `codex exec` in
+  disposable clones, DS Flash/max pre-acceptance review, Root hidden oracles
+  and mutants):
+  - `cycle::wait` refuses a nonzero timeout with an interval below one second
+    (`cycle_wait_interval_invalid`). A lost execution owner yields
+    `execution_failed`/`job_interrupted` and one `cycle continue`; a lost
+    understanding owner yields `understanding_failed` and `cycle finish`.
+    Sol/xhigh, 10 min, accepted without correction; hidden oracle 1/1 and
+    both new tests caught the reconciliation mutant. DS Flash found one minor
+    pre-existing test idiom (`calls` cannot observe a model call), 7.5 min.
+  - `scalens learning review-record --file F` stores Root-verified
+    `scalens-review-v1` records under `<learning state>/reviews/`;
+    `scalens learning review-panel [--format json|md]` shows a read-only per
+    family/effort scorecard.
+    Conflicts and malformed stored files exit 1. Sol/high, 17 min plus one
+    6 min correction: Root's hidden oracle and DS Flash (9.6 min) found exit
+    2 instead of 1; DS Flash also found five minor gaps (lenient date, four
+    mutant-surviving tests). All six were fixed; Root mutants (median→mean,
+    effort dropped from the key) were caught.
+  - An empty `opencode models` listing now fails closed as
+    `opencode_catalog_empty`. After the tools restarted, OpenCode 2.0.16
+    returned an empty listing with exit 0 once (`listed candidates: []` for
+    every family); a later call listed 619 lines. Sol/high, 7 min plus one
+    5 min correction. DS Flash found unused `models.standalone`: the manifest
+    never declared it, so Scalens never passed `--standalone`; OpenCode
+    2.0.16's `opencode models --standalone` lists nothing. The unused
+    capability was removed.
+  - Root recorded replay fixtures for Claude Code 2.1.282 and Codex 0.157.0
+    after the user's updates. `harness status`: claude-code green, codex-cli
+    amber only as a first observation, opencode-cli green.
+  - Root captured bridge jobs `2b04c8b0`, `3fe8f861` as KeyIntent experience
+    rows. Correcting rows (`-r3`, `-r2`) replace the first lesson's wrong
+    attribution to git commits: five denials were Edit and Bash calls in a
+    `TMPDIR` copy. `bridge-job-no-commit` still has no evidence row, so
+    `scalens brief lint-rules` exits 1. Gate: 867 passed, 1 ignored,
+    130 evals. Claude weekly window started at 74%; Codex weekly at 33%.
 
 Frozen on purpose, with the reason in SKILL.md: hash domains,
 `orch-brief-v2`, `orch-adaptive-briefing`, the `orch-worker` skill ID, runner
@@ -132,20 +168,18 @@ versions and `.orch-cell*` markers (hashed or persisted), plus dated history,
 ADR file names and research documents.
 
 Open Root decisions:
-- `cycle::wait` / `jobs::wait` loop forever on a zero interval with a nonzero
-  timeout; only the CLI bounds (1..=300) prevent it.
 - A adds `codex exec --disable` for host features, so the Codex argv differs
   from the qualified Luna runs; one live Luna re-qualification is advisable.
-- `scalens harness status` exits 0 even on red; `INSTALLED_CODEX_BIN` is still
-  a hardcoded path.
-- The brief lint rules carry no evidence IDs yet, so `scalens brief
+- `bridge-job-no-commit` still has no evidence row, so `scalens brief
   lint-rules` exits 1; the routing card's `covers_cards` is empty.
-- `scalens cycle` still has no test with a dead job owner; `interrupted` is
-  now continuable once with `cycle continue`.
 - Bridge admission is blocked by about 29 MB over the cache budget: the
   primary `target` holds 5.5 GB (a `cargo clean` needs a Root/user
   decision) and worktree `254c09da` keeps a 2 GB `unknown_marker` target.
-- GLM Flash `#max` fails with provider 400 "reasoning_effort is not allowed".
+- Muse registry latest is 1.2 while OpenCode lists
+  `muse-spark-1.3-contributor-free`; `scalens models sync` is pending.
+- GLM Flash `#max` needs a user config decision: the provider rejects
+  `reasoning_effort`, and the runner refuses an undefined variant before spawn.
+- Codex 0.157.0 is a first observation.
 - Bridge processes started before `aea783b` still use the old lease model;
   restart them before relying on scoped cache collection.
 
@@ -177,6 +211,20 @@ is ground truth; per reviewer record confirmed, false and missed findings,
 minutes and cost. After enough comparable reviews, the cascade that keeps
 recall at the lowest cost and Root time becomes the default; a new model or
 version (seen by `models status`) re-enters exploration automatically.
+
+`review-record` and `review-panel` now store Root-verified reviews and show
+the scorecard. Three DS Flash reviews from this wave are stored: 10 confirmed,
+0 false, recall 1.0 at deepseek-flash/max. That recall is inflated because
+ground truth used DS Flash's own findings plus Root's oracle; a second
+reviewer on the same diffs is needed for a fair comparison.
+
+User decision 2026-09-25: OpenAI models (Sol, Luna) run only through Codex;
+Claude runs only through the bridge. Neither runs through OpenRouter or
+OpenCode because per-token billing is expensive. OpenCode Go serves only
+DeepSeek/GLM/MiMo reviewers. To save Claude limits, code goes to GPT-6 Sol
+via `codex exec` in disposable clones, DS Flash/max (`opencode-go`,
+`--agent plan`, read-only) reviews before acceptance, and Root uses hidden
+oracles and mutants and integrates the result.
 
 Known bridge behavior: any single permission denial fails the whole job even
 when the diff is complete (kept fail-closed; the worktree retains the work).
