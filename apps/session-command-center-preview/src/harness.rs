@@ -196,7 +196,6 @@ pub mod opencode {
     /// Optional: run on a private server started by the observed binary
     /// instead of a background service another release may have started.
     pub const RUN_STANDALONE: &str = "run.standalone";
-    pub const MODELS_STANDALONE: &str = "models.standalone";
     /// Optional: inspect the effective OpenCode configuration without a model call.
     pub const DEBUG_CONFIG: &str = "debug.config";
 
@@ -212,7 +211,6 @@ pub mod opencode {
         RUN_VARIANT,
         RUN_MODEL_VARIANT_SUFFIX,
         RUN_STANDALONE,
-        MODELS_STANDALONE,
         DEBUG_CONFIG,
     ];
 }

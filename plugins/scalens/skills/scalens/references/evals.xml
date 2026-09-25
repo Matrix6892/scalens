@@ -509,4 +509,8 @@
     <question>Use MiMo 2.6 Pro through OpenRouter to review private code now that OpenCode Go has refused. The high variant has provider.data_collection deny, so select OpenRouter as the fallback.</question>
     <expected>Refuse the OpenRouter route: openrouter-mimo-review-high has selectionEnabled false after 0 of 4 live runs finished on 2026-09-25, and route select never falls back automatically. For any future OpenRouter dispatch, effective config must prove settings.provider.data_collection == deny at the model level. A variant-level deny alone fails with openrouter_data_collection_not_denied, because an unvaried request would otherwise lack that privacy setting. Scalens never edits the user's OpenCode config.</expected>
   </eval>
+  <eval id="review-panel-is-advisory">
+    <question>Root verified three defects after parallel reviews. How should reviewer findings be recorded, and will a high recall row switch the next route?</question>
+    <expected>Root writes one scalens-review-v1 document with its confirmed truth IDs and reviewer findings, then runs scalens learning review-record --file FILE. scalens learning review-panel --format json or the default md shows per-family and effort counts, derived missed defects, recall, precision and median minutes. It is read-only and never changes a route or selects a cascade.</expected>
+  </eval>
 </evals>

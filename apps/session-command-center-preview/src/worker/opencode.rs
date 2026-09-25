@@ -511,7 +511,9 @@ fn merge_settings(target: &mut Value, layer: &Value) {
 /// The `opencode models` listing of the OpenCode CLI behind `binary`, for a
 /// read-only status report.  The harness is observed first without recording
 /// anything, and a CLI that lacks a required capability is never run; `Err`
-/// names why no listing was read.
+/// names why no listing was read.  The background service in OpenCode 2.0.16
+/// can transiently return an empty listing with exit 0; this fails closed as
+/// `opencode_catalog_empty`.
 pub fn observed_catalog(manifest: &Value, binary: &Path, state: &Path) -> Result<String, String> {
     let observation = harness::Registry::for_manifest(manifest)
         .and_then(|families| {
@@ -522,7 +524,7 @@ pub fn observed_catalog(manifest: &Value, binary: &Path, state: &Path) -> Result
         .map_err(|cause| cause.to_string())?;
     let listed = process::run(
         &observation.executable,
-        &models_args(Some(&observation)),
+        &models_args(),
         &[],
         Duration::from_secs(60),
         &[],
@@ -531,8 +533,10 @@ pub fn observed_catalog(manifest: &Value, binary: &Path, state: &Path) -> Result
     if listed.timed_out || listed.return_code != 0 {
         return Err(format!("opencode models exited {}", listed.return_code));
     }
-    String::from_utf8(listed.stdout)
-        .map_err(|cause| format!("opencode models is not UTF-8: {cause}"))
+    let listing = String::from_utf8(listed.stdout)
+        .map_err(|cause| format!("opencode models is not UTF-8: {cause}"))?;
+    validate_catalog(&listing, Some(&observation.release))?;
+    Ok(listing)
 }
 
 /// The route to launch, with a `family` pair replaced by the exact
@@ -541,6 +545,9 @@ pub fn observed_catalog(manifest: &Value, binary: &Path, state: &Path) -> Result
 /// An exact `model` pair is launched as given, unless the registry retired it.
 /// Error modes: both `family` and `model`, an unknown or non-OpenCode family,
 /// an unreadable catalog, or a registry latest the catalog does not list.
+/// Models are listed through the background service.  OpenCode 2.0.16 can
+/// transiently return an empty listing with exit 0; `opencode_catalog_empty`
+/// refuses the family route before any `run` process is spawned.
 fn resolve_route(
     request: &RecoveryRequest,
     observation: Option<&Observation>,
@@ -572,7 +579,7 @@ fn resolve_route(
     let program = observation.map_or(&request.opencode_binary, |seen| &seen.executable);
     let listed = process::run(
         program,
-        &models_args(observation),
+        &models_args(),
         &[],
         request.timeout.min(Duration::from_secs(120)),
         &[],
@@ -590,6 +597,7 @@ fn resolve_route(
             "model_unresolved: opencode models is not UTF-8: {cause}"
         ))
     })?;
+    validate_catalog(listing, observation.map(|seen| seen.release.as_str())).map_err(error)?;
     let exact = spec
         .resolve_opencode_catalog(listing)
         .map_err(OpenCodeError::ModelUnresolved)?;
@@ -616,14 +624,26 @@ fn resolve_route(
     ))
 }
 
-/// `opencode models`, listed by the observed binary itself when it offers
-/// `--standalone`.
-fn models_args(observation: Option<&Observation>) -> Vec<OsString> {
-    let mut args = vec![OsString::from("models")];
-    if observation.is_some_and(|seen| seen.has(capability::MODELS_STANDALONE)) {
-        args.push("--standalone".into());
+/// List models through the background service.  OpenCode 2.0.16 can return
+/// an empty listing transiently with exit 0; callers reject it with
+/// `opencode_catalog_empty`.
+fn models_args() -> Vec<OsString> {
+    vec![OsString::from("models")]
+}
+
+fn validate_catalog(listing: &str, release: Option<&str>) -> Result<(), String> {
+    if listing.lines().map(str::trim).any(|line| {
+        !line.chars().any(char::is_whitespace)
+            && line
+                .split_once('/')
+                .is_some_and(|(provider, model)| !provider.is_empty() && !model.is_empty())
+    }) {
+        return Ok(());
     }
-    args
+    Err(format!(
+        "opencode_catalog_empty: OpenCode {} listed no provider/model entries",
+        release.unwrap_or("release unknown")
+    ))
 }
 
 /// The optional capabilities a launch used.
@@ -632,7 +652,6 @@ fn optional_used(observation: &Observation) -> Vec<&str> {
         capability::RUN_STANDALONE,
         capability::RUN_VARIANT,
         capability::RUN_MODEL_VARIANT_SUFFIX,
-        capability::MODELS_STANDALONE,
     ]
     .into_iter()
     .filter(|id| observation.has(id))

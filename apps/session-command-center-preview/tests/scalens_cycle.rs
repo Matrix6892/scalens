@@ -708,6 +708,17 @@ fn job_record(bridge: &Path, job_id: &str) -> Value {
     serde_json::from_slice(&read(&path)).expect("job JSON")
 }
 
+/// Simulate a claimed job whose worker exited without a terminal receipt.
+fn forge_unowned_running_job(bridge: &Path, job_id: &str) {
+    let path = bridge.join("jobs").join(format!("{job_id}.json"));
+    let mut job = job_record(bridge, job_id);
+    assert_eq!(job["status"], "queued");
+    job["status"] = json!("running");
+    job["started_at"] = job["created_at"].clone();
+    job["worker_pid"] = json!(4242);
+    write_json(&path, &job);
+}
+
 /// A started cycle whose accepted execution turn ended with `reply`, as
 /// `status` then records it.
 fn executed(fixture: &Fixture, reply: Reply, calls: &Rc<Cell<u32>>) -> cycle::Outcome {
@@ -1491,6 +1502,34 @@ fn wait_times_out_on_a_running_job_and_changes_nothing() {
     assert_eq!(job_ids(&fixture.bridge).len(), 2, "wait dispatched a job");
 }
 
+/// An invalid library interval is refused before status can read or write the
+/// cycle, and before the caller's pause is invoked.
+#[test]
+fn wait_refuses_zero_interval_before_reading_the_cycle() {
+    let fixture = Fixture::clean();
+    let started = cycle::start(&fixture.request(), &rules()).expect("start");
+    let record_path = started.dir.join(cycle::RECORD_FILE);
+    let before = read(&record_path);
+    let mut pauses = 0;
+    let error = cycle::wait(&started.dir, seconds(5), Duration::ZERO, &mut |_| {
+        pauses += 1;
+    })
+    .expect_err("zero interval");
+    assert!(matches!(error, CycleError::WaitIntervalInvalid), "{error}");
+    assert!(error.to_string().contains("cycle_wait_interval_invalid"));
+    assert_eq!(pauses, 0);
+    assert_eq!(read(&record_path), before, "wait changed the cycle");
+
+    let missing = fixture.root.join("missing-cycle");
+    let error = cycle::wait(&missing, seconds(5), Duration::ZERO, &mut |_| {
+        pauses += 1;
+    })
+    .expect_err("invalid interval before a missing cycle is read");
+    assert!(matches!(error, CycleError::WaitIntervalInvalid), "{error}");
+    assert_eq!(pauses, 0);
+    assert!(!missing.exists());
+}
+
 /// A job that finishes during a pause ends the wait at the next read, which
 /// advances the cycle as `status` does.
 #[test]
@@ -1565,6 +1604,97 @@ fn wait_options_outside_their_bounds_are_refused_before_any_read() {
 }
 
 // ------------------------------------------------------------ continuation --
+
+/// A dead execution owner is reconciled by status; Root may continue the
+/// interrupted turn once, and an interrupted continuation spends that chance.
+#[test]
+fn status_recovers_an_unowned_execution_and_allows_one_continuation() {
+    let fixture = Fixture::clean();
+    let calls = Rc::new(Cell::new(0));
+    let ready = understood(&fixture, Reply::Text(understanding_text()), &calls);
+    let accepted = cycle::accept(&ready.dir, 0).expect("accept");
+    assert_eq!(accepted.record.state, State::ExecutionRunning);
+    let id = accepted.record.cycle_id.clone();
+    let old_job = execution_job(&accepted);
+    forge_unowned_running_job(&fixture.bridge, &old_job);
+
+    let output = cycle_cli("status", &accepted.dir, &["--json"]);
+    assert_eq!(output.status.code(), Some(0), "{output:?}");
+    let report: Value = serde_json::from_slice(&output.stdout).expect("status JSON");
+    assert_eq!(report["state"], "execution_failed");
+    assert_eq!(report["record"]["execution"]["job_status"], "interrupted");
+    assert_eq!(
+        report["record"]["execution"]["error_code"],
+        "job_interrupted"
+    );
+    assert_eq!(
+        job_record(&fixture.bridge, &old_job)["status"],
+        "interrupted"
+    );
+    let next = report["next_action"].as_str().expect("next action");
+    assert!(
+        next.starts_with(&format!("scalens cycle continue {id}   ")),
+        "{next}"
+    );
+    assert_eq!(calls.get(), 1, "status reached the model");
+
+    let continued = cycle::continue_execution(&accepted.dir).expect("first continue");
+    assert_eq!(continued.record.state, State::ExecutionRunning);
+    assert_eq!(continued.record.execution_attempts.len(), 1);
+    assert_eq!(continued.record.execution_attempts[0].job_id, old_job);
+    let continuation = execution_job(&continued);
+    forge_unowned_running_job(&fixture.bridge, &continuation);
+    let failed_again = cycle::status(&accepted.dir).expect("status after second owner loss");
+    assert_eq!(failed_again.record.state, State::ExecutionFailed);
+    assert_eq!(
+        failed_again
+            .record
+            .execution
+            .as_ref()
+            .expect("execution")
+            .job_status,
+        "interrupted"
+    );
+    assert!(
+        !cycle::next_action(&failed_again).contains("scalens cycle continue"),
+        "{}",
+        cycle::next_action(&failed_again)
+    );
+    let error = continue_refused(&fixture, &accepted.dir, "already continued");
+    assert_eq!(refused_state(error), State::ExecutionFailed);
+    assert_eq!(calls.get(), 1, "recovery reached the model");
+}
+
+/// An understanding turn has no continuation path after its owner is lost.
+#[test]
+fn status_recovers_an_unowned_understanding_without_offering_continue() {
+    let fixture = Fixture::clean();
+    let started = cycle::start(&fixture.request(), &rules()).expect("start");
+    assert_eq!(started.record.state, State::UnderstandingRunning);
+    let id = started.record.cycle_id.clone();
+    let job = understanding_job(&started);
+    forge_unowned_running_job(&fixture.bridge, &job);
+
+    let output = cycle_cli("status", &started.dir, &["--json"]);
+    assert_eq!(output.status.code(), Some(0), "{output:?}");
+    let report: Value = serde_json::from_slice(&output.stdout).expect("status JSON");
+    assert_eq!(report["state"], "understanding_failed");
+    assert_eq!(
+        report["record"]["understanding"]["job_status"],
+        "interrupted"
+    );
+    assert_eq!(
+        report["record"]["understanding"]["error_code"],
+        "job_interrupted"
+    );
+    assert_eq!(job_record(&fixture.bridge, &job)["status"], "interrupted");
+    let next = report["next_action"].as_str().expect("next action");
+    assert!(
+        next.starts_with(&format!("scalens cycle finish {id} --verdict failed")),
+        "{next}"
+    );
+    assert!(!next.contains("scalens cycle continue"), "{next}");
+}
 
 /// A provider retry time still ahead.
 const LATER: &str = "2099-01-01T00:00:00Z";

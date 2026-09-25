@@ -289,6 +289,10 @@ pub enum CycleError {
     },
     #[error("{0}")]
     Contract(String),
+    #[error(
+        "cycle_wait_interval_invalid: Wait interval must be at least one second when timeout is nonzero."
+    )]
+    WaitIntervalInvalid,
     #[error(transparent)]
     Learning(#[from] learning::LearningError),
     #[error(transparent)]
@@ -1080,7 +1084,8 @@ pub fn status(dir: &Path) -> Result<Outcome> {
 /// Repeat [`status`] until the cycle leaves `understanding_running` and
 /// `execution_running`, calling `pause` between two reads, or until the pauses
 /// add up to `timeout`. The last step is clipped to the timeout, and a zero
-/// timeout reads once.
+/// timeout reads once. A nonzero timeout requires an interval of at least one
+/// second.
 ///
 /// The cycle lock is held only inside each `status`, never during `pause`. A
 /// timeout cancels nothing and changes no cycle or job: the job keeps running
@@ -1091,6 +1096,9 @@ pub fn wait(
     interval: Duration,
     pause: &mut dyn FnMut(Duration),
 ) -> Result<Waited> {
+    if !timeout.is_zero() && interval < Duration::from_secs(1) {
+        return Err(CycleError::WaitIntervalInvalid);
+    }
     let mut waited = Duration::ZERO;
     loop {
         let outcome = status(dir)?;

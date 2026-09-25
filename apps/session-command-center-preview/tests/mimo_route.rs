@@ -15,7 +15,7 @@ use session_command_center_preview::models;
 use session_command_center_preview::profiles;
 use session_command_center_preview::routing::{self, CheapRouteOffer, SelectionRequest, WorkClass};
 use session_command_center_preview::worker::opencode::{
-    OpenCodeError, RecoveryRequest, check_effective_config, recover,
+    OpenCodeError, RecoveryRequest, check_effective_config, observed_catalog, recover,
 };
 use tempfile::TempDir;
 
@@ -229,14 +229,19 @@ fn layered_config_requires_the_variant_and_model_level_openrouter_deny() {
     );
 }
 
-fn fake_request(dir: &TempDir, config: &str) -> (NativeCli, RecoveryRequest) {
+fn fake_request(
+    dir: &TempDir,
+    config: &str,
+    catalog: &str,
+    standalone: bool,
+) -> (NativeCli, RecoveryRequest) {
     let mut responses = opencode_responses(
         OpenCodeExtras {
-            standalone: false,
+            standalone,
             variant_flag: false,
             variant_suffix: true,
         },
-        &format!("opencode-go/{}\n", models::latest(models::MIMO)),
+        catalog,
     );
     responses.push((
         "debug --help".into(),
@@ -284,7 +289,12 @@ fn runner_checks_effective_config_before_spawning_the_pinned_mimo_variant() {
             "opencode-go":{"models":{"mimo-v2.6-pro":{"variants":[]}}}
         }}}]),
     );
-    let (fake, request) = fake_request(&dir, &absent);
+    let (fake, request) = fake_request(
+        &dir,
+        &absent,
+        &format!("opencode-go/{}\n", models::latest(models::MIMO)),
+        false,
+    );
     let error = recover(&request).unwrap_err();
     assert!(!error.to_string().contains("secret-token"));
     assert_eq!(code(error), "opencode_variant_undefined");
@@ -303,7 +313,12 @@ fn runner_checks_effective_config_before_spawning_the_pinned_mimo_variant() {
             {"id":"high","settings":{"reasoningEffort":"high"}}
         ]}}}
     }}}]));
-    let (fake, request) = fake_request(&dir, &present);
+    let (fake, request) = fake_request(
+        &dir,
+        &present,
+        &format!("opencode-go/{}\n", models::latest(models::MIMO)),
+        false,
+    );
     let error = recover(&request).unwrap_err();
     assert!(
         error
@@ -315,6 +330,44 @@ fn runner_checks_effective_config_before_spawning_the_pinned_mimo_variant() {
         "run --session session-1 --format json --model opencode-go/{}#high --agent plan Review",
         models::latest(models::MIMO)
     )));
+}
+
+#[test]
+fn an_empty_opencode_catalog_refuses_status_and_family_launch() {
+    for catalog in [
+        "",
+        "  \n\t\n",
+        "no models available\nother\n",
+        "opencode-go model/name\n",
+    ] {
+        let dir = TempDir::new().unwrap();
+        let (fake, request) = fake_request(&dir, "", catalog, true);
+        let reason = observed_catalog(&manifest(), &fake.path, &request.harness_state).unwrap_err();
+        assert!(
+            reason.starts_with("opencode_catalog_empty: OpenCode 2.0.16"),
+            "{reason}"
+        );
+        let refusal = recover(&request).unwrap_err();
+        assert!(
+            refusal
+                .to_string()
+                .starts_with("opencode_catalog_empty: OpenCode 2.0.16"),
+            "{refusal}"
+        );
+        assert_eq!(
+            fake.calls()
+                .lines()
+                .filter(|call| call.starts_with("models") && *call != "models --help")
+                .collect::<Vec<_>>(),
+            ["models", "models"]
+        );
+        assert!(
+            !fake
+                .calls()
+                .lines()
+                .any(|line| line.starts_with("run ") && line != "run --help")
+        );
+    }
 }
 
 #[test]
@@ -365,14 +418,14 @@ fn built_in_flash_variant_does_not_inspect_effective_config() {
     let model = models::latest(models::DEEPSEEK_FLASH);
     let mut responses = opencode_responses(
         OpenCodeExtras {
-            standalone: false,
+            standalone: true,
             variant_flag: false,
             variant_suffix: true,
         },
         &format!("opencode-go/{model}\n"),
     );
     let run = format!(
-        "run --session session-1 --format json --model opencode-go/{model}#max --agent plan Review"
+        "run --standalone --session session-1 --format json --model opencode-go/{model}#max --agent plan Review"
     );
     responses.push((run.clone(), String::new()));
     let fake = NativeCli::build(dir.path(), "opencode", "2.0.16", &responses);
@@ -406,5 +459,12 @@ fn built_in_flash_variant_does_not_inspect_effective_config() {
         "{error}"
     );
     assert!(!fake.received("debug config"));
+    assert_eq!(
+        fake.calls()
+            .lines()
+            .filter(|call| call.starts_with("models") && *call != "models --help")
+            .collect::<Vec<_>>(),
+        ["models"]
+    );
     assert!(fake.received(&run));
 }

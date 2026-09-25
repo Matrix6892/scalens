@@ -18,6 +18,24 @@
       "sha256": "ffc51f3187f5d0345bad045b091b7ff92e868cf34fc71a4db2c01d580a21f166",
       "recorded_at": "2026-09-24",
       "source": "codex exec --json, gpt luna family at low effort, read-only sandbox, trivial prompt; scrubbed /Users/<name> to /Users/fixture"
+    },
+    {
+      "family": "claude-code",
+      "release": "2.1.282",
+      "scenario": "minimal-success",
+      "path": "apps/session-command-center-preview/tests/fixtures/transcripts/claude-code/2.1.282/minimal-success.jsonl",
+      "sha256": "d4f630226f2001d24076969ca63d11d1e0d45b5de27cfc922bbbb649aa92d7ae",
+      "recorded_at": "2026-09-25",
+      "source": "scalens run_claude_task, filesystem none, trivial prompt; stdout.raw of the invocation evidence; scrubbed /Users/<name> to /Users/fixture"
+    },
+    {
+      "family": "codex-cli",
+      "release": "0.157.0",
+      "scenario": "minimal-success",
+      "path": "apps/session-command-center-preview/tests/fixtures/transcripts/codex-cli/0.157.0/minimal-success.jsonl",
+      "sha256": "536199c817eaaed753a3f63adf240af43ee556cfa233552727233a787dcbc147",
+      "recorded_at": "2026-09-25",
+      "source": "codex exec --json, gpt luna family at low effort, read-only sandbox, trivial prompt; scrubbed /Users/<name> to /Users/fixture"
     }
   ]
 }

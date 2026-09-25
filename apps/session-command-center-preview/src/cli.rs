@@ -676,7 +676,7 @@ fn read_lint_rules(path: Option<String>) -> Result<brief::lint::Rules> {
     Ok(brief::lint::Rules::parse(&bytes)?)
 }
 
-const LEARNING_USAGE: &str = "learning <score|record|activate|deactivate|select|evaluate-lessons|prepare|accept-understanding|settle|experience-record|experience-query|experience-capsule|experience-prepare|capture|card|ledger>";
+const LEARNING_USAGE: &str = "learning <score|record|activate|deactivate|select|evaluate-lessons|prepare|accept-understanding|settle|experience-record|experience-query|experience-capsule|experience-prepare|capture|card|ledger|review-record|review-panel>";
 
 fn command_learning(args: &[String]) -> Result<i32> {
     let Some(command) = args.first().map(String::as_str) else {
@@ -701,6 +701,39 @@ fn command_learning(args: &[String]) -> Result<i32> {
     let state_root = take_one(&mut flags, "--state-root", false)?;
     let cycle = learning_cycle(state_root)?;
     let (result, blocked) = match command {
+        "review-record" => {
+            let path = take_one(&mut flags, "--file", true)?.expect("required");
+            reject_unknown_multi(&flags)?;
+            match cycle.record_review(Path::new(&path)) {
+                Ok(record) => (record, false),
+                Err(learning::ReviewError::Refused(message)) => {
+                    eprintln!("{PROGRAM}: {message}");
+                    return Ok(1);
+                }
+                Err(error) => return Err(error.into()),
+            }
+        }
+        "review-panel" => {
+            let format = take_one(&mut flags, "--format", false)?.unwrap_or_else(|| "md".into());
+            reject_unknown_multi(&flags)?;
+            ensure!(
+                matches!(format.as_str(), "md" | "json"),
+                "review-panel --format must be json or md"
+            );
+            let panel = match cycle.review_panel() {
+                Ok(panel) => panel,
+                Err(learning::ReviewError::Refused(message)) => {
+                    eprintln!("{PROGRAM}: {message}");
+                    return Ok(1);
+                }
+                Err(error) => return Err(error.into()),
+            };
+            if format == "md" {
+                print!("{}", learning::review_panel_markdown(&panel));
+                return Ok(0);
+            }
+            (panel, false)
+        }
         "capture" => {
             let job = take_one(&mut flags, "--job", false)?;
             let luna = take_one(&mut flags, "--luna-receipt", false)?;
