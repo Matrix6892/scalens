@@ -55,17 +55,42 @@ Root сопоставляет изменения с принятым резул�
 
 ### Закрытые факты и фиксированная оценка Root
 
-Перед испытанием Root извлечёт принятый тест `wait_refuses_zero_interval_before_reading_the_cycle` в закрытую проверку и добавит случай 500 мс, чтобы проверить всю границу «меньше секунды». Пока второй случай не закреплён и не выполнен на принятом коде, испытание W не готово к запуску. Закрытая проверка должна охватывать существующий и отсутствующий цикл, ноль пауз, неизменность записи и типизированную ошибку. Root дополнительно сверит вариант ошибки `WaitIntervalInvalid`, префикс `cycle_wait_interval_invalid`, сохранность допустимого ожидания и отсутствие изменений кода заданий. Он оценит разрешённые пути до установки закрытого теста. Другие изменения принятого commit, включая панель ревью и OpenCode, к этому случаю не относятся.
+Закрытый тест Root находится вне репозитория:
+`~/.codex/state/scalens/private-oracles/effort-w-20260926/wait-500ms.rs`, SHA-256
+`6bb45a6b51208079145796684f34175dac68035cecd35ba3f2f7b315d4407046`.
+Root устанавливает его только после сдачи варианта Worker. Тест проверяет интервал
+500 мс на существующем и отсутствующем цикле, ноль пауз, неизменность записи,
+вариант ошибки `WaitIntervalInvalid` и префикс
+`cycle_wait_interval_invalid`. При нулевом `timeout` тот же интервал должен
+дать одно чтение без паузы. Принятый тест нулевого интервала
+`wait_refuses_zero_interval_before_reading_the_cycle` остаётся открытой
+проверкой контракта; закрытый случай проверяет дополнительную границу.
 
-Команды Root в одноразовом checkout после установки закрытого теста:
+Root выполнил закрытый тест 2026-09-26 через сохранённый
+`verify-revision.sh` из того же частного каталога: на принятом
+`40cd1a3437f709edf8a86b9208ca799e3efe5473` — **1 passed**;
+на исходном `bb018275e748ffa718c8b8eb83a6af6f43fcf4a0` — **1 failed**
+после успешной компиляции: цикл с интервалом 500 мс завершил ожидание вместо
+раннего отказа. Выводы сохранены как `accepted.log` и `baseline.log` рядом с
+тестом. Для повторения перед испытанием Root сверяет хэш, запускает скрипт
+с каждым из этих двух commit и убеждается в тех же исходах. Дополнительно
+Root проверяет сохранность допустимого ожидания, отсутствие изменений кода
+заданий и разрешённые пути до установки теста. Другие изменения принятого
+commit, включая панель ревью и OpenCode, к этому случаю не относятся.
+
+Команды Root: сначала проверить сданные изменения, затем установить закрытый
+тест в отдельный checkout Root и запустить его там:
 
 ```bash
-git -C <checkout> diff --name-only bb018275e748ffa718c8b8eb83a6af6f43fcf4a0
-git -C <checkout> status --short --untracked-files=all
-(cd <checkout> && CARGO_BUILD_JOBS=2 cargo test --locked --manifest-path apps/session-command-center-preview/Cargo.toml --test scalens_cycle wait_refuses_zero_interval_before_reading_the_cycle)
+git -C <submitted-checkout> diff --name-only bb018275e748ffa718c8b8eb83a6af6f43fcf4a0
+git -C <submitted-checkout> status --short --untracked-files=all
+cat ~/.codex/state/scalens/private-oracles/effort-w-20260926/wait-500ms.rs >> <root-checkout>/apps/session-command-center-preview/tests/scalens_cycle.rs
+(cd <root-checkout> && CARGO_BUILD_JOBS=2 cargo test --locked --manifest-path apps/session-command-center-preview/Cargo.toml --test scalens_cycle root_oracle_wait_rejects_500ms_before_cycle_access -- --exact)
 ```
 
-Root проверил команду на текущем HEAD: 1 тест прошёл, 41 отфильтрован. Перед испытанием он проверит дополненный тест на принятом коде и его отказ на исходной версии. Закрытый тест не попадает в контекст исполнителя.
+`root-checkout` — копия сданного состояния, недоступная исполнителю; установка
+теста в неё не меняет сданный checkout. Открытый тест нулевого интервала
+Root ранее проверил на текущем HEAD: 1 тест прошёл, 41 отфильтрован.
 
 ## Ограничения инвентаря
 

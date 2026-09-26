@@ -53,6 +53,14 @@ untracked `.scalens-context/` is untouched.
   2026-09-29 00:00 Moscow;
   this is Root's cutoff, not an implemented OpenCode expiry. Keep historical
   observed identities when the model is revealed. No future automation enabled.
+- **Effort replay case W is ready for a bounded trial:** Root fixed a private
+  500 ms interval oracle outside the repository and recorded its SHA-256 in
+  [the case inventory](docs/experiments/effort-replay-cases-20260926.md).
+  The exact accepted commit passed 1/1; the exact baseline compiled and failed
+  1/1 because it waited instead of rejecting the interval before cycle access.
+  The oracle also checks the missing cycle, unchanged record, no pauses and a
+  zero-timeout read. The full gate on `5d7656a` passed before this documentation
+  update. No effort trial or route change has been made.
 
 ## One working queue (2026-09-26)
 
@@ -63,7 +71,6 @@ authority; Root owns acceptance and `continue.md` throughout.
 | Priority | Result and check | Dependency and file owner | Status |
 | --- | --- | --- | --- |
 | P1 | Establish a truthful evidence row for `bridge-job-no-commit` or keep `brief lint-rules` visibly incomplete. A direct commit denial was not observed in the two cited jobs; a deterministic boundary check must state exactly what it proves. | Root owns `apps/session-command-center-preview/src/opus/`, the experience judgment and `plugins/scalens/assets/brief-lint-rules.json`. | Source review done; rule origin corrected, `evidence: []` retained. No invented row. |
-| P1 | Finish two reproducible accepted task cases with fixed inputs and checks. The wait case needs a private 500 ms check, verified green on accepted code and red on its baseline, before any effort trial. | Root owns [case inventory](docs/experiments/effort-replay-cases-20260926.md) and private oracle; no Worker access to it. | Cases documented; current accepted zero-interval test passed 1/1. Private fractional case pending. |
 | P2 | Collect cited public benchmark rows for those cases, including model/effort, date, metric and price provenance; reject incomparable rows. | Root owns research evidence; matched local case scores remain separate from published benchmark scores. | Ready for a separate bounded research packet; no route change. |
 | P2 | Compare requested and observed effort on matched tasks and accepted quality per full cost, then propose a manifest change only if evidence supports it. | Needs P1/P2 observations; Root owns `plugins/scalens/assets/capability-profiles.json` and route tests. | Evidence pending; temporary `effortTiers` remain active. |
 | P2 | Requalify the current Luna route after the Codex host argv gained `--disable`; record the exact live harness and result. | Needs live route and quota admission; Root owns qualification evidence. | Open, independently actionable. |
