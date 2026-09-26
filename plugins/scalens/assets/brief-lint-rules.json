@@ -124,7 +124,7 @@
       ],
       "message": "A bridge job never commits: the isolated worktree's diff is the deliverable and Root commits after review. Remove the commit step or state that Root commits.",
       "evidence": [],
-      "origin": "KeyIntent bug report 2026-09-24 (jobs 2b04c8b0 and 3fe8f861: the brief said \"Commit your work in the worktree\" while the bridge boundary forbids commits)",
+      "origin": "Bridge Root-commit contract in plugins/scalens/skills/scalens/SKILL.md and claude-code-playbook.md; KeyIntent jobs 2b04c8b0 and 3fe8f861 contained a conflicting commit instruction, but their permission denials were not git commit attempts (verified 2026-09-26). No commit-specific experience row yet.",
       "covers_cards": []
     }
   ]

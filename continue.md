@@ -1,7 +1,10 @@
 # Current: temporary Space Bunny pilot, 2026-09-26
 
-Root: Codex host. Source baseline `69331ea`; the changes below are local and
-recorded in the current local commit; nothing was pushed. The pre-existing
+Root for this session: GPT-6 Sol at `xhigh` in Codex, by the user's explicit
+2026-09-26 appointment. This is a session exception to the standing Astra/Opus
+host policy, not a change to that policy. Root alone accepts and integrates.
+The second wave started from `b1960c8`; the first pilot used source baseline
+`69331ea`. Use `git log -1` for the latest local commit. Nothing was pushed. The pre-existing
 untracked `.scalens-context/` is untouched.
 
 - User requested verified Space Bunny references and temporary useful workers,
@@ -40,12 +43,44 @@ untracked `.scalens-context/` is untouched.
   copies were preserved. Both previously blocked host checks passed afterward.
 - User explicitly set Bunny default to **max**; exceptions require a recorded
   reason. Always pass the variant; provider `default` is not asserted to be max.
-- **Next:** the first wave is integrated and green. Admit another bounded
-  packet from the existing backlog using the dated pilot plan; this is not a
-  claim that the whole backlog is done. Do not automatically continue after
+- **Second wave:** two bounded response-only packets from the dated pilot
+  plan returned; Flash/max criticized both, Root checked the findings and
+  integrated the cases document and truthful rule origin. The full repository
+  gate is **GREEN: 869 passed, 1 ignored, 130 evals**, including Clippy,
+  release and activation check. Five machine receipts and Root adjudication
+  are under `~/.codex/state/scalens/space-bunny-20260926/`. Do not
+  automatically continue after
   2026-09-29 00:00 Moscow;
   this is Root's cutoff, not an implemented OpenCode expiry. Keep historical
   observed identities when the model is revealed. No future automation enabled.
+
+## One working queue (2026-09-26)
+
+The rows below are the current authorized backlog. A completed row leaves this
+table after its result is recorded above. Owners name file surfaces, not model
+authority; Root owns acceptance and `continue.md` throughout.
+
+| Priority | Result and check | Dependency and file owner | Status |
+| --- | --- | --- | --- |
+| P1 | Establish a truthful evidence row for `bridge-job-no-commit` or keep `brief lint-rules` visibly incomplete. A direct commit denial was not observed in the two cited jobs; a deterministic boundary check must state exactly what it proves. | Root owns `apps/session-command-center-preview/src/opus/`, the experience judgment and `plugins/scalens/assets/brief-lint-rules.json`. | Source review done; rule origin corrected, `evidence: []` retained. No invented row. |
+| P1 | Finish two reproducible accepted task cases with fixed inputs and checks. The wait case needs a private 500 ms check, verified green on accepted code and red on its baseline, before any effort trial. | Root owns [case inventory](docs/experiments/effort-replay-cases-20260926.md) and private oracle; no Worker access to it. | Cases documented; current accepted zero-interval test passed 1/1. Private fractional case pending. |
+| P2 | Collect cited public benchmark rows for those cases, including model/effort, date, metric and price provenance; reject incomparable rows. | Root owns research evidence; matched local case scores remain separate from published benchmark scores. | Ready for a separate bounded research packet; no route change. |
+| P2 | Compare requested and observed effort on matched tasks and accepted quality per full cost, then propose a manifest change only if evidence supports it. | Needs P1/P2 observations; Root owns `plugins/scalens/assets/capability-profiles.json` and route tests. | Evidence pending; temporary `effortTiers` remain active. |
+| P2 | Requalify the current Luna route after the Codex host argv gained `--disable`; record the exact live harness and result. | Needs live route and quota admission; Root owns qualification evidence. | Open, independently actionable. |
+| P2 | Review first-observed Codex CLI `0.157.1` and Claude Code `2.1.283`, plus the Muse registry/catalog difference, without silently promoting or syncing a model. | Root owns `models status`, `harness status` and any registry decision. | Read-only status captured 2026-09-26: both harnesses amber; Muse registry 1.2, catalog 1.3 and unresolved. |
+| P2 | Correct confirmed drift in current entry docs, including the stale Luna qualification line in `docs/DEVELOPMENT.md`; check each statement against the live manifest. | Root owns current docs and full gate; dated evidence stays historical. | One current drift found; next scheduled entry-doc audit after the third completed wave. |
+| P3 | Compare cheap reviewers on the same accepted diff using Root's independent findings and false positives; keep review-panel counts honest. | Needs a suitable future diff and explicit reviewer route; Root owns review records. | Waiting for comparable work. |
+| P3 | Finish the original F4 automatic correction criterion or explicitly retain its narrower accepted scope: a failed controller self-check currently reports to Root and `auto_once` refuses. | R2 bridge behavior, strong route/quota and a new deterministic failure/recovery test; Root owns `apps/session-command-center-preview/src/opus/` and skill contract. | Open; current narrower implementation is intentional. |
+| P3 | Evaluate whether Linear adds useful shared queue visibility while local cycle/job records remain authoritative; no private packet export. | Product and privacy decision before integration; Root owns proposal. | Open research, external connection blocked. |
+| P3 | Revisit still-open t3code-derived candidates only when a reproduced Scalens need names a consumer and check. | `docs/architecture-evidence.md` is research, not authority to broaden H1; Root owns scope. | Awaiting concrete failure/use case. |
+
+Product decisions outside this queue's automatic authority: wider H1 activation,
+publishing or push/PR/deploy, private-data export to Linear, and a change to
+the standing Root identity. External blocks: the unverified GLM Flash `#max`
+provider/config combination and any unknown Bunny price, identity or expiry.
+The supervised Bunny cutoff is exclusive at 2026-09-29 00:00 Moscow; check the
+effective zero price before each new call. Do not infer a benchmark result or
+qualification from the first two pilot packets.
 
 ## Previous checkpoint: finish line F1–F6, 2026-09-25
 
