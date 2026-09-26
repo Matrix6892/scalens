@@ -162,6 +162,24 @@ hidden oracle the Worker never saw, integrates it itself and records the row wit
 `learning capture` (below). This is an observation, not a route: it never
 qualifies the model, grants a production write route or changes selection.
 
+**Temporary Space Bunny experiment (user-authorized 2026-09-26).** Follow the
+dated [verified CLI note](../../../../space-bunny.md) and the local experiment
+profile under `~/.codex/state/scalens/space-bunny-20260926/`. Root checks the
+current zero price and the exclusive cutoff (2026-09-29 00:00 Europe/Moscow)
+before every dispatch; this is a supervised admission rule, not a runtime
+expiry feature. Use the existing exact-model OpenCode adapter with an explicit
+four-hour timeout, a bounded packet and isolated worktree. Dispatch with explicit
+`max` by default (user decision 2026-09-26); another effort needs a
+concrete recorded exception reason before dispatch. Never omit the variant and
+assume the provider's `default` means `max`. Initial packets are
+response-only with all tools denied; Root applies their replacements. The user
+authorized Luna/max or DeepSeek Flash/max preliminary criticism before Root
+acceptance. Bunny's vendor is unknown, so do not claim cross-vendor independence.
+Keep receipts and adjudicated learning after retirement; associate a revealed
+identity only with evidence, never rewrite observed IDs or transfer qualification.
+Remove this temporary paragraph and local dispatch profile after the experiment;
+retain the dated note and learning. No production route or fallback is added.
+
 **Learn after every Worker result, without carrying history.** Prefer a check
 over a card, and a card over brief text:
 

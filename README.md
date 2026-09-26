@@ -27,8 +27,9 @@ Claude Code (решение пользователя 2026-09-22). Подробн
 — тот же Opus на `xhigh`;
 `max` включается только по явному запросу пользователя и никогда не
 повышается автоматически. Дешёвую объективно проверяемую работу по замыслу
-берёт актуальная Luna на `max`; независимую проверку без права записи выполняет
-Luna на `high`, а Flash-ревьюеры подключаются только по явному запросу. Muse/xhigh через OpenCode Zen
+берёт актуальная Luna на `max`; независимую проверку без права записи по умолчанию выполняет
+Luna на `max`; Luna на `high` и Flash-ревьюеры подключаются только по явному
+запросу. Muse/xhigh через OpenCode Zen
 разрешён только для явно публичных данных. Управляющий контур продукта собран
 в одном Rust-бинарнике
 `apps/session-command-center-preview/target/release/scalens`. Модели, harness'ы и
@@ -200,8 +201,9 @@ provider delete блокируется. Ни одна native recursive delete н
 - Недорогие модели разных производителей получают роли Builder, Critic,
   исследователя фактов или ремонтника по фактической эффективности, а не
   навсегда. Простую объективно проверяемую работу выполняет актуальная Luna на
-  `max`; Luna на `high` используется для независимой проверки без права записи,
-  а Flash-ревьюеры подключаются только по явному запросу. Muse/xhigh допускает только
+  `max`; независимую проверку без права записи по умолчанию выполняет Luna на
+  `max`, а Luna на `high` и Flash-ревьюеры подключаются только по явному
+  запросу. Muse/xhigh допускает только
   публичные данные. Модели и harness'ы —
   адаптеры, а не навсегда закреплённые семантические роли.
 - Каждый Worker получает один разрешённый Brief, свежий ограниченный контекст,
@@ -296,7 +298,7 @@ Modernized PDL Approach for Ada Software Development
 
 | Часть | Статус сегодня | Граница |
 | --- | --- | --- |
-| Scalens | Root — единственный root orchestrator и владелец финальной приёмки. Manifest назначает основным маршрутом изолированный актуальный Opus/high, для последствий — актуальный Opus/xhigh, публичным третьим — Muse/xhigh; простую проверяемую работу выполняет актуальная Luna/max, Luna/high используется для read-only review, а Flash-ревьюеры подключаются только по явному запросу. Работают cache-friendly Brief compiler, adaptive UnderstandingReceipt с запечатанным `accept-understanding`, компилируемые preparation controls по `task_role`, per-actor AttemptReceipt и namespace-bound `record/select/prepare/settle/evaluate` loop | Это обязательный current skill-протокол, а не Rust scheduler hook. Смена Worker остаётся новым Root-решением, а не скрытым provider fallback. Запись опыта сама не активирует урок и не меняет routing/policy/prompt; `max` не повышается автоматически |
+| Scalens | Root — единственный root orchestrator и владелец финальной приёмки. Manifest назначает основным маршрутом изолированный актуальный Opus/high, для последствий — актуальный Opus/xhigh, публичным третьим — Muse/xhigh; простую проверяемую работу выполняет актуальная Luna/max, независимую read-only проверку по умолчанию выполняет Luna/max, а Luna/high и Flash-ревьюеры подключаются только по явному запросу. Работают cache-friendly Brief compiler, adaptive UnderstandingReceipt с запечатанным `accept-understanding`, компилируемые preparation controls по `task_role`, per-actor AttemptReceipt и namespace-bound `record/select/prepare/settle/evaluate` loop | Это обязательный current skill-протокол, а не Rust scheduler hook. Смена Worker остаётся новым Root-решением, а не скрытым provider fallback. Запись опыта сама не активирует урок и не меняет routing/policy/prompt; `max` не повышается автоматически |
 | Scalens subscription bridge | Rust/MCP (протокол вызова инструментов) adapter; bounded последний Opus (`claude-opus-5` выведен из работы; Fable — только при явном выборе) и локальные durable-задания работают через `scalens opus mcp`, а незакрытые сбои видны через `scalens opus failures` | Локальные durable-задания не доказывают широкий H00/H1 transport; bridge не получает auto-merge/push/PR/deploy authority |
 | Worker route adapters | Живыми canary подтверждены Codex CLI `0.153.4` → `gpt-5.6-luna`/max (read-only и изолированная запись) и OpenCode CLI `1.18.23` → Zen `muse-spark-1.2-contributor-free`/xhigh. Все сохранили exact identity; Muse доказал последовательные `ponytail`/`orch-worker`. Ox Alpha и всё поколение `deepseek-v4-` сохранены только как историческое evidence и отключены для новых задач | Каждая запись Luna дополнительно требует совпадающей exact-cell `WriteQualification` и именованного managed-профиля прав; blanket workspace-write нет. Маршрут Flash как исполнителя остаётся отключённым до чистой квалификации Harness; Flash-ревьюеры подключаются только по явному запросу. Muse принимает только явно публичные данные: каталог сейчас показывает нулевую цену, но prompts и completions могут обучать будущие модели Meta, а бесплатность не считается вечной. Live calls не повторяются обычным repository gate |
 | Хранилище сборок и ячеек Worker | Общий Rust-контур admission: `scalens storage plan\|enforce` для кэшей Opus-заданий и `scalens storage cells plan\|enforce` для ячеек DSH/Luna. Store-owned `.orch-cells/<cell-name>` держит lease и запись жизненного цикла вне путей Worker, schema 2 связывает фактическую файловую инкарнацию, dispatch-lease исключительный, каталог target сохраняется для reopen | Бюджеты 8/12/1 GiB — это admission-checkpoint, а не непрерывная квота работающего процесса. Неизмеренный размер блокирует admission независимо от класса кэша, а неуправляемый dispatch аннулирует прежний допуск к очистке, сохраняя usage |

@@ -36,6 +36,15 @@
       "sha256": "536199c817eaaed753a3f63adf240af43ee556cfa233552727233a787dcbc147",
       "recorded_at": "2026-09-25",
       "source": "codex exec --json, gpt luna family at low effort, read-only sandbox, trivial prompt; scrubbed /Users/<name> to /Users/fixture"
+    },
+    {
+      "family": "opencode-cli",
+      "release": "2.0.18",
+      "scenario": "session-messages",
+      "path": "apps/session-command-center-preview/tests/fixtures/transcripts/opencode-cli/2.0.18/session-messages.jsonl",
+      "sha256": "18cd8e2b7f9fea44ad411bb516014f6818098972853f91f2221000aeb8151f08",
+      "recorded_at": "2026-09-26",
+      "source": "Space Bunny Go smoke; actual persisted session_message assistant rows; top-level message IDs removed; no credentials or user content. Replayed by worker::opencode unit tests."
     }
   ]
 }

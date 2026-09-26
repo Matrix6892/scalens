@@ -1269,4 +1269,119 @@ mod tests {
             Value::Null
         );
     }
+
+    #[test]
+    fn recorded_opencode_2_0_18_variants_are_read_in_seq_order() {
+        const RECORDED: &str = include_str!(
+            "../../tests/fixtures/transcripts/opencode-cli/2.0.18/session-messages.jsonl"
+        );
+
+        let connection = Connection::open_in_memory().unwrap();
+        connection
+            .execute_batch(
+                "CREATE TABLE session_v2 (id TEXT PRIMARY KEY);
+                 CREATE TABLE session_message (id TEXT, session_id TEXT, type TEXT, seq INTEGER, data TEXT);
+                 INSERT INTO session_v2 VALUES ('ses-recorded');",
+            )
+            .unwrap();
+        let recorded_rows = RECORDED.lines().collect::<Vec<_>>();
+        assert_eq!(recorded_rows.len(), 2);
+        for (id, seq, data) in [
+            ("message-a", 2, recorded_rows[1]),
+            ("message-b", 1, recorded_rows[0]),
+        ] {
+            connection
+                .execute(
+                    "INSERT INTO session_message VALUES (?1, 'ses-recorded', 'assistant', ?2, ?3)",
+                    params![id, seq, data],
+                )
+                .unwrap();
+        }
+
+        let store = session_store(&connection, "ses-recorded").unwrap();
+        assert_eq!(store, SessionStore::V2);
+        let messages = assistant_messages(&connection, store, "ses-recorded").unwrap();
+        assert_eq!(messages.len(), 2);
+        assert_eq!(
+            messages
+                .iter()
+                .map(|(id, _)| id.as_str())
+                .collect::<Vec<_>>(),
+            ["message-b", "message-a"]
+        );
+
+        let expected = [
+            ("message-b", "default", 1_790_448_612_564_u64),
+            ("message-a", "max", 1_790_448_621_213_u64),
+        ];
+        for ((id, payload), (expected_id, expected_variant, expected_completed)) in
+            messages.iter().zip(expected)
+        {
+            assert_eq!(id.as_str(), expected_id);
+            assert_eq!(payload["providerID"], "opencode-go");
+            assert_eq!(payload["modelID"], "space-bunny-free");
+            assert_eq!(payload["variant"], expected_variant);
+            assert_eq!(payload["finish"], "stop");
+            assert_eq!(payload["cost"], json!(0));
+            assert_eq!(
+                normalized_tokens(payload.get("tokens")),
+                json!({"input": 23215, "output": 2})
+            );
+            assert_eq!(
+                require_completed_at(payload, id).unwrap(),
+                &json!(expected_completed)
+            );
+            assert_eq!(
+                message_text(&connection, store, "ses-recorded", id, payload).unwrap(),
+                "OK"
+            );
+        }
+    }
+
+    #[test]
+    fn terminal_looking_recorded_message_without_completion_time_is_refused() {
+        const RECORDED: &str = include_str!(
+            "../../tests/fixtures/transcripts/opencode-cli/2.0.18/session-messages.jsonl"
+        );
+
+        let mut copied_recorded_row: Value =
+            serde_json::from_str(RECORDED.lines().nth(1).unwrap()).unwrap();
+        assert_eq!(
+            copied_recorded_row
+                .get_mut("time")
+                .and_then(Value::as_object_mut)
+                .unwrap()
+                .remove("completed"),
+            Some(json!(1_790_448_621_213_u64))
+        );
+
+        let connection = Connection::open_in_memory().unwrap();
+        connection
+            .execute_batch(
+                "CREATE TABLE session_v2 (id TEXT PRIMARY KEY);
+                 CREATE TABLE session_message (id TEXT, session_id TEXT, type TEXT, seq INTEGER, data TEXT);
+                 INSERT INTO session_v2 VALUES ('ses-without-completion');",
+            )
+            .unwrap();
+        connection
+            .execute(
+                "INSERT INTO session_message VALUES (?1, 'ses-without-completion', 'assistant', 1, ?2)",
+                params!["message-without-completion", copied_recorded_row.to_string()],
+            )
+            .unwrap();
+
+        let store = session_store(&connection, "ses-without-completion").unwrap();
+        assert_eq!(store, SessionStore::V2);
+        let messages = assistant_messages(&connection, store, "ses-without-completion").unwrap();
+        assert_eq!(messages.len(), 1);
+        let (id, payload) = &messages[0];
+        assert_eq!(id, "message-without-completion");
+        assert_eq!(
+            message_text(&connection, store, "ses-without-completion", id, payload).unwrap(),
+            "OK"
+        );
+        assert_eq!(payload["finish"], "stop");
+        assert!(payload["time"].get("completed").is_none());
+        assert!(require_completed_at(payload, id).is_err());
+    }
 }

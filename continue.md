@@ -1,4 +1,53 @@
-# Current: finish line F1–F6, latest by default, observed harnesses, `scalens cycle`, 2026-09-25
+# Current: temporary Space Bunny pilot, 2026-09-26
+
+Root: Codex host. Source baseline `69331ea`; the changes below are local and
+recorded in the current local commit; nothing was pushed. The pre-existing
+untracked `.scalens-context/` is untouched.
+
+- User requested verified Space Bunny references and temporary useful workers,
+  with Luna/max or DeepSeek Flash/max criticism before Root acceptance. See
+  [CLI reference](space-bunny.md) and [pilot results and next work](docs/experiments/space-bunny-pilot-20260926.md).
+- OpenCode 2.0.18: all 18 provider/effort/default smoke calls returned OK;
+  another OpenRouter/max call passed with effective model-level data collection
+  denied, zero maximum prices and no fallback. Config backups are named in the
+  reference. Credentials were not printed or changed.
+- Existing `scalens worker opencode`, exact model, max, response-only plan agent,
+  all tools denied, 14,400-second timeout. Two managed worktrees:
+  `~/.codex/worktrees/bunny-docs/scalens` and
+  `~/.codex/worktrees/bunny-opencode/scalens`. No production route added.
+- Bunny Go repaired four current reviewer-default statements; Bunny Zen added
+  two tests for real OpenCode V2 rows. Flash/max reviewed both first; Root
+  confirmed its one ordering-test improvement and integrated the bounded changes.
+  All 9 OpenCode module tests and 4 transcript tests passed; dropped ORDER BY
+  mutant failed as expected; all-target Clippy and skill validation passed;
+  XML still has 130 evals. Final `./scripts/check.sh` is **GREEN: 869 passed,
+  1 ignored, 130 evals**, including release build and activation check.
+- Earlier full gates were blocked by disk reserve in `deepseek_host` (about 1.5 GiB short
+  of 12 GiB reserve + 1 GiB headroom); a diagnostic run past it hit the same
+  reserve in `luna_codex_pin`. An earlier background-priority UI timing test
+  failed, then passed at normal priority and in the later gate. No guard changed.
+  Root cleaned only this package's dev artifacts with Cargo (1.8 GiB), keeping
+  release and all worktrees; rebuild needs much of that space again.
+- Local state and immutable receipts:
+  `~/.codex/state/scalens/space-bunny-20260926/`. Four `learning capture` rows
+  are stored, plus review records `space-bunny-docs-20260926` and
+  `space-bunny-opencode-20260926`. Scope-level judgments and the final green repository gate are recorded
+  separately. No costs or Root-time savings were inferred.
+- User approved verified-unused shared cache cleanup: `uv cache prune` removed
+  5.2 GiB of logical cached entries; 27 unused Homebrew download archives
+  (1.93 GiB, no open handles) were removed. Physical free space reached
+  14.31 GiB immediately and about 21 GiB later; installed programs and working
+  copies were preserved. Both previously blocked host checks passed afterward.
+- User explicitly set Bunny default to **max**; exceptions require a recorded
+  reason. Always pass the variant; provider `default` is not asserted to be max.
+- **Next:** the first wave is integrated and green. Admit another bounded
+  packet from the existing backlog using the dated pilot plan; this is not a
+  claim that the whole backlog is done. Do not automatically continue after
+  2026-09-29 00:00 Moscow;
+  this is Root's cutoff, not an implemented OpenCode expiry. Keep historical
+  observed identities when the model is revealed. No future automation enabled.
+
+## Previous checkpoint: finish line F1–F6, 2026-09-25
 
 Root in this session: Claude Opus 5.5 in Claude Code, by the user's choice.
 Active plan: [finish line](docs/architecture/scalens-finish-line-20260922.md).
