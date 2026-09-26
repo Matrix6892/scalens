@@ -71,24 +71,36 @@ untracked `.scalens-context/` is untouched.
   requalify the isolated-write route or change selection. Related stale Luna
   statements in `README.md`, `docs/DEVELOPMENT.md` and route policy were
   corrected; a broader entry-doc audit remains in the queue.
+- **Q01 closed with an explicitly incomplete evidence rule (2026-09-27):**
+  the two cited KeyIntent jobs did not attempt `git commit`. The rule's
+  `evidence: []` remains; a live `brief lint-rules` against the real store
+  returned 1 and named `bridge-job-no-commit` as lacking an experience row.
+  The deterministic `lint_rules_reports_rules_without_stored_evidence` test
+  passed 1/1. These checks prove the absence is visible and fail closed; they
+  do **not** prove a commit attempt would be denied. The prompt instructs the
+  Worker not to commit, while a commit-specific runtime denial remains
+  unobserved. [Pilot source review](docs/experiments/space-bunny-pilot-20260926.md)
+  and the live command are the evidence for this narrow closure.
 
-## One working queue (2026-09-26)
+## One working queue (2026-09-27)
 
-The rows below are the current authorized backlog. A completed row leaves this
-table after its result is recorded above. Owners name file surfaces, not model
-authority; Root owns acceptance and `continue.md` throughout.
+The rows below are the current authorized backlog: **1 of 9 closed, 8 open**.
+IDs remain stable after closure; record a closed row's result above before
+removing it from this table. The denominator remains nine, including rows
+waiting on evidence or a product decision.
+Owners name file surfaces, not model authority; Root owns acceptance and
+`continue.md` throughout.
 
-| Priority | Result and check | Dependency and file owner | Status |
-| --- | --- | --- | --- |
-| P1 | Establish a truthful evidence row for `bridge-job-no-commit` or keep `brief lint-rules` visibly incomplete. A direct commit denial was not observed in the two cited jobs; a deterministic boundary check must state exactly what it proves. | Root owns `apps/session-command-center-preview/src/opus/`, the experience judgment and `plugins/scalens/assets/brief-lint-rules.json`. | Source review done; rule origin corrected, `evidence: []` retained. No invented row. |
-| P2 | Collect cited public benchmark rows for those cases, including model/effort, date, metric and price provenance; reject incomparable rows. | Root owns research evidence; matched local case scores remain separate from published benchmark scores. | Ready for a separate bounded research packet; no route change. |
-| P2 | Compare requested and observed effort on matched tasks and accepted quality per full cost, then propose a manifest change only if evidence supports it. | Needs P1/P2 observations; Root owns `plugins/scalens/assets/capability-profiles.json` and route tests. | Evidence pending; temporary `effortTiers` remain active. |
-| P2 | Review first-observed Codex CLI `0.157.1` and Claude Code `2.1.283`, plus the Muse registry/catalog difference, without silently promoting or syncing a model. | Root owns `models status`, `harness status` and any registry decision. | Read-only status captured 2026-09-26: both harnesses amber; Muse registry 1.2, catalog 1.3 and unresolved. |
-| P2 | Finish an entry-doc audit for remaining current claims against the live manifest; dated evidence stays historical. | Root owns `README.md`, `docs/DEVELOPMENT.md`, `LLM-INDEX.md` and the full gate. | Luna qualification and retired Flash drift corrected during requalification; broader audit remains. |
-| P3 | Compare cheap reviewers on the same accepted diff using Root's independent findings and false positives; keep review-panel counts honest. | Needs a suitable future diff and explicit reviewer route; Root owns review records. | Waiting for comparable work. |
-| P3 | Finish the original F4 automatic correction criterion or explicitly retain its narrower accepted scope: a failed controller self-check currently reports to Root and `auto_once` refuses. | R2 bridge behavior, strong route/quota and a new deterministic failure/recovery test; Root owns `apps/session-command-center-preview/src/opus/` and skill contract. | Open; current narrower implementation is intentional. |
-| P3 | Evaluate whether Linear adds useful shared queue visibility while local cycle/job records remain authoritative; no private packet export. | Product and privacy decision before integration; Root owns proposal. | Open research, external connection blocked. |
-| P3 | Revisit still-open t3code-derived candidates only when a reproduced Scalens need names a consumer and check. | `docs/architecture-evidence.md` is research, not authority to broaden H1; Root owns scope. | Awaiting concrete failure/use case. |
+| ID | Priority | Result and closure check | Dependency and file owner | Evidence and status |
+| --- | --- | --- | --- | --- |
+| Q02 | P2 | Collect cited public benchmark rows with model/effort, date, metric and price provenance; reject incomparable rows. | Root owns research evidence; matched local case scores remain separate from published benchmark scores. | [Case inventory](docs/experiments/effort-replay-cases-20260926.md) exists; public-source evidence pending. No route change. |
+| Q03 | P2 | Compare requested and observed effort on matched tasks and accepted quality per full cost; propose a manifest change only if the evidence supports it. | Needs Q01/Q02 observations; Root owns `plugins/scalens/assets/capability-profiles.json` and route tests. | [Case inventory](docs/experiments/effort-replay-cases-20260926.md) and private W oracle are ready; trials and full-cost evidence pending. Temporary `effortTiers` remain active. |
+| Q04 | P2 | Review first-observed Codex CLI `0.157.1` and Claude Code `2.1.283`, plus the Muse registry/catalog difference; record a decision without silent promotion or sync. | Root owns `models status`, `harness status` and any registry decision. | Read-only status captured 2026-09-26: both harnesses amber; Muse registry 1.2, catalog 1.3 and unresolved. Luna read-only requalification covers only its route. |
+| Q05 | P2 | Audit remaining current entry-document claims against the live manifest and correct drift; preserve dated evidence as history. | Root owns `README.md`, `docs/DEVELOPMENT.md`, `LLM-INDEX.md` and the full gate. | Luna qualification and retired Flash drift corrected; broader audit pending. |
+| Q06 | P3 | Compare cheap reviewers on the same accepted diff against Root's independent findings and false positives; report honest counts. | Needs a suitable diff and explicit reviewer route; Root owns review records. | Waiting for comparable work. |
+| Q07 | P3 | Finish the original F4 automatic correction criterion or explicitly retain and document its narrower accepted scope. | R2 bridge behavior, strong route/quota and a new deterministic failure/recovery test; Root owns `apps/session-command-center-preview/src/opus/` and skill contract. | A failed controller self-check reports to Root and `auto_once` refuses; the original criterion remains open. |
+| Q08 | P3 | Evaluate whether Linear adds useful shared queue visibility and make an explicit product/privacy decision without exporting private packets. | Local cycle/job records remain authoritative; Root owns the proposal and decision. | Research pending; external connection blocked. |
+| Q09 | P3 | Revisit t3code-derived candidates only after a reproduced Scalens need identifies a consumer and check; record the decision. | `docs/architecture-evidence.md` is research, not authority to broaden H1; Root owns scope. | Awaiting concrete failure or use case. |
 
 Product decisions outside this queue's automatic authority: wider H1 activation,
 publishing or push/PR/deploy, private-data export to Linear, and a change to
