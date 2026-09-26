@@ -1068,15 +1068,15 @@
       "harnessFamily": "codex-cli",
       "modelTargetId": "openai-luna-max",
       "qualificationEvidence": {
-        "observedAt": "2026-09-23",
-        "result": "max-reasoning-json-readonly-pass-root-oracle-2-of-2",
-        "rolloutSha256": "d65f01e958a9473df9f4ef4c1360a57f4b6489089945fdbefb66396c7aebf1bc",
+        "observedAt": "2026-09-27",
+        "result": "max-reasoning-json-readonly-pass-root-oracle-2-of-2-after-one-correction",
+        "rolloutSha256": "d1ae5ffaaaa34fd9551376163064695101a47c59bc23dbc2506384cc8ecb2a92",
         "runnerVersion": "orch-native-luna-rust-v1",
-        "threadId": "01a0cf95-34c2-7a30-a8a4-748eca95defe",
-        "harnessRelease": "0.156.1",
+        "threadId": "01a0df95-ac2c-7c23-9951-61d0606f564a",
+        "harnessRelease": "0.157.1",
         "observedModel": "gpt-6-luna",
-        "receipt": "~/.codex/tmp/workers/luna-qual/receipt-codex-luna-max.json",
-        "supersedes": "2026-09-09 evidence on gpt-5.6-luna and Codex 0.153.4 (rollout b1a9ffdd…); family luna, latest by default"
+        "receipt": "~/.codex/state/scalens/luna-requal-20260927/receipt-correction.json",
+        "supersedes": "2026-09-23 read-only qualification on Codex 0.156.1, rollout d65f01e958a9473df9f4ef4c1360a57f4b6489089945fdbefb66396c7aebf1bc; 2026-09-09 gpt-5.6-luna evidence remains historical"
       },
       "selectionEnabled": true,
       "status": "proven"

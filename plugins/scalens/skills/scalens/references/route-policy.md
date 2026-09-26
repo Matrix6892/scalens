@@ -400,12 +400,14 @@ the Worker spawns; bytes that changed after the observation fail with
 check follows the observation, and the rollout must record the observed
 release.
 
-The routes' `qualificationEvidence` was observed on `0.153.4`; each production
-route carries a `pendingHarnessObservation` until one accepted live run
-through the runner on the release observed at that dispatch is recorded. A
+The read-only `codex-luna-max` route passed a live requalification on Codex
+CLI `0.157.1` with the narrowing `--disable` options in use (one correction;
+Root oracle 2/2). The isolated-write route's accepted deliveries remain on
+`0.153.4` and its `pendingHarnessObservation` is still open. A
 `WriteQualification` binds the Codex release it was recorded on and is
 refused on any other observed release, so the next write after an update needs
-a fresh bounded probe.
+a fresh bounded probe. The dated [read-only evidence](../../../../../docs/experiments/luna-requalification-20260927.md)
+does not qualify a write cell.
 
 The lesson of the 2026-09-23 auto-update stays history: the `0.153.4` and
 `0.148.0` entries hashed the npm launcher `bin/codex.js`, a thin script that is

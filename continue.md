@@ -61,6 +61,16 @@ untracked `.scalens-context/` is untouched.
   The oracle also checks the missing cycle, unchanged record, no pauses and a
   zero-timeout read. The full gate on `5d7656a` passed before this documentation
   update. No effort trial or route change has been made.
+- **Luna read-only requalified on Codex CLI `0.157.1`:** `codex-luna-max`
+  dispatched `gpt-6-luna/max` through the Scalens runner with `--disable`
+  capabilities in use, read-only sandbox and no workspace changes. The first
+  attested receipt failed the public mapping syntax check; one same-route
+  correction passed that check and Root's frozen 2/2 outcome check. Root
+  rehashed the native CLI and durable rollout. The [dated evidence](docs/experiments/luna-requalification-20260927.md)
+  and manifest now name the accepted receipt and exact harness. This does not
+  requalify the isolated-write route or change selection. Related stale Luna
+  statements in `README.md`, `docs/DEVELOPMENT.md` and route policy were
+  corrected; a broader entry-doc audit remains in the queue.
 
 ## One working queue (2026-09-26)
 
@@ -73,9 +83,8 @@ authority; Root owns acceptance and `continue.md` throughout.
 | P1 | Establish a truthful evidence row for `bridge-job-no-commit` or keep `brief lint-rules` visibly incomplete. A direct commit denial was not observed in the two cited jobs; a deterministic boundary check must state exactly what it proves. | Root owns `apps/session-command-center-preview/src/opus/`, the experience judgment and `plugins/scalens/assets/brief-lint-rules.json`. | Source review done; rule origin corrected, `evidence: []` retained. No invented row. |
 | P2 | Collect cited public benchmark rows for those cases, including model/effort, date, metric and price provenance; reject incomparable rows. | Root owns research evidence; matched local case scores remain separate from published benchmark scores. | Ready for a separate bounded research packet; no route change. |
 | P2 | Compare requested and observed effort on matched tasks and accepted quality per full cost, then propose a manifest change only if evidence supports it. | Needs P1/P2 observations; Root owns `plugins/scalens/assets/capability-profiles.json` and route tests. | Evidence pending; temporary `effortTiers` remain active. |
-| P2 | Requalify the current Luna route after the Codex host argv gained `--disable`; record the exact live harness and result. | Needs live route and quota admission; Root owns qualification evidence. | Open, independently actionable. |
 | P2 | Review first-observed Codex CLI `0.157.1` and Claude Code `2.1.283`, plus the Muse registry/catalog difference, without silently promoting or syncing a model. | Root owns `models status`, `harness status` and any registry decision. | Read-only status captured 2026-09-26: both harnesses amber; Muse registry 1.2, catalog 1.3 and unresolved. |
-| P2 | Correct confirmed drift in current entry docs, including the stale Luna qualification line in `docs/DEVELOPMENT.md`; check each statement against the live manifest. | Root owns current docs and full gate; dated evidence stays historical. | One current drift found; next scheduled entry-doc audit after the third completed wave. |
+| P2 | Finish an entry-doc audit for remaining current claims against the live manifest; dated evidence stays historical. | Root owns `README.md`, `docs/DEVELOPMENT.md`, `LLM-INDEX.md` and the full gate. | Luna qualification and retired Flash drift corrected during requalification; broader audit remains. |
 | P3 | Compare cheap reviewers on the same accepted diff using Root's independent findings and false positives; keep review-panel counts honest. | Needs a suitable future diff and explicit reviewer route; Root owns review records. | Waiting for comparable work. |
 | P3 | Finish the original F4 automatic correction criterion or explicitly retain its narrower accepted scope: a failed controller self-check currently reports to Root and `auto_once` refuses. | R2 bridge behavior, strong route/quota and a new deterministic failure/recovery test; Root owns `apps/session-command-center-preview/src/opus/` and skill contract. | Open; current narrower implementation is intentional. |
 | P3 | Evaluate whether Linear adds useful shared queue visibility while local cycle/job records remain authoritative; no private packet export. | Product and privacy decision before integration; Root owns proposal. | Open research, external connection blocked. |
