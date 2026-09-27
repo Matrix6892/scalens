@@ -81,10 +81,28 @@ untracked `.scalens-context/` is untouched.
   Worker not to commit, while a commit-specific runtime denial remains
   unobserved. [Pilot source review](docs/experiments/space-bunny-pilot-20260926.md)
   and the live command are the evidence for this narrow closure.
+- **Q04 reviewed (2026-09-27):** Codex CLI `0.157.1` has a green read-only
+  observation and the separately accepted Luna/max receipt; isolated-write
+  still needs its own release-bound qualification. Claude Code `2.1.283` is a
+  first observation with required options present and no recorded transcript;
+  this is a harness review, not a new Opus route qualification. Muse stays
+  unresolved: the registry names 1.2 while the prior catalog named 1.3, and
+  the current `opencode models` response is empty. Root did not sync, promote
+  or call Muse. Bunny/max proposed these decisions, Flash/max found two
+  incorrect citation paths in the corrected draft, and Root checked the live
+  status and canonical manifest independently.
+- **Q09 reviewed and deferred (2026-09-27):** no reproduced Scalens failure
+  currently justifies the seven t3code-derived architecture candidates or
+  the remaining numbered durable-refusal idea. The source already records
+  the adopted wait, continuation, redaction, retry-time and transcript-replay
+  slices. Provider-session reopen (#13113) and live-provider recovery remain
+  research until a concrete consumer and regression check are named. Root
+  rejected the Bunny draft's misattributed citations flagged by Flash and
+  based this scope decision on [the source inventory](docs/architecture-evidence.md#что-взять-у-t3code).
 
 ## One working queue (2026-09-27)
 
-The rows below are the current authorized backlog: **1 of 9 closed, 8 open**.
+The rows below are the current authorized backlog: **3 of 9 closed, 6 open**.
 IDs remain stable after closure; record a closed row's result above before
 removing it from this table. The denominator remains nine, including rows
 waiting on evidence or a product decision.
@@ -95,12 +113,10 @@ Owners name file surfaces, not model authority; Root owns acceptance and
 | --- | --- | --- | --- | --- |
 | Q02 | P2 | Collect cited public benchmark rows with model/effort, date, metric and price provenance; reject incomparable rows. | Root owns research evidence; matched local case scores remain separate from published benchmark scores. | [Case inventory](docs/experiments/effort-replay-cases-20260926.md) exists; public-source evidence pending. No route change. |
 | Q03 | P2 | Compare requested and observed effort on matched tasks and accepted quality per full cost; propose a manifest change only if the evidence supports it. | Needs Q01/Q02 observations; Root owns `plugins/scalens/assets/capability-profiles.json` and route tests. | [Case inventory](docs/experiments/effort-replay-cases-20260926.md) and private W oracle are ready; trials and full-cost evidence pending. Temporary `effortTiers` remain active. |
-| Q04 | P2 | Review first-observed Codex CLI `0.157.1` and Claude Code `2.1.283`, plus the Muse registry/catalog difference; record a decision without silent promotion or sync. | Root owns `models status`, `harness status` and any registry decision. | Read-only status captured 2026-09-26: both harnesses amber; Muse registry 1.2, catalog 1.3 and unresolved. Luna read-only requalification covers only its route. |
-| Q05 | P2 | Audit remaining current entry-document claims against the live manifest and correct drift; preserve dated evidence as history. | Root owns `README.md`, `docs/DEVELOPMENT.md`, `LLM-INDEX.md` and the full gate. | Luna qualification and retired Flash drift corrected; broader audit pending. |
+| Q05 | P2 | Audit remaining current entry-document claims against the live manifest and correct drift; preserve dated evidence as history. | Root owns `README.md`, `docs/DEVELOPMENT.md`, `LLM-INDEX.md` and the full gate. | Five verified MiMo/high and reviewer-status corrections are applied locally; verification and Root closure pending. |
 | Q06 | P3 | Compare cheap reviewers on the same accepted diff against Root's independent findings and false positives; report honest counts. | Needs a suitable diff and explicit reviewer route; Root owns review records. | Waiting for comparable work. |
 | Q07 | P3 | Finish the original F4 automatic correction criterion or explicitly retain and document its narrower accepted scope. | R2 bridge behavior, strong route/quota and a new deterministic failure/recovery test; Root owns `apps/session-command-center-preview/src/opus/` and skill contract. | A failed controller self-check reports to Root and `auto_once` refuses; the original criterion remains open. |
 | Q08 | P3 | Evaluate whether Linear adds useful shared queue visibility and make an explicit product/privacy decision without exporting private packets. | Local cycle/job records remain authoritative; Root owns the proposal and decision. | Research pending; external connection blocked. |
-| Q09 | P3 | Revisit t3code-derived candidates only after a reproduced Scalens need identifies a consumer and check; record the decision. | `docs/architecture-evidence.md` is research, not authority to broaden H1; Root owns scope. | Awaiting concrete failure or use case. |
 
 Product decisions outside this queue's automatic authority: wider H1 activation,
 publishing or push/PR/deploy, private-data export to Linear, and a change to

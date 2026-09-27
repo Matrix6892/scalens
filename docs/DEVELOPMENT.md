@@ -460,10 +460,11 @@ as their writable cell.
 
 Independent review (`route select` class `independent_review`) selects a
 read-only reviewer: the latest Codex Luna at max by default, or on explicit
-request Luna at high or the latest opencode-go `deepseek-flash` or `glm-flash`
-at max. These
-routes are `declared_unproven` with ledger observation evidence, are bound to
-the `read-only-worker` profile and refuse any `writable_paths`.
+request Luna at high, the latest opencode-go `deepseek-flash` or `glm-flash`
+at max, or the latest opencode-go `mimo` at high. The default `codex-luna-max`
+route is `proven`; the requested review routes are `declared_unproven` with
+ledger observation evidence. The OpenCode review routes use the
+`read-only-worker` profile and refuse any `writable_paths`.
 
 ### Model families: latest by default
 
