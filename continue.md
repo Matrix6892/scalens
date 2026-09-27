@@ -99,10 +99,20 @@ untracked `.scalens-context/` is untouched.
   research until a concrete consumer and regression check are named. Root
   rejected the Bunny draft's misattributed citations flagged by Flash and
   based this scope decision on [the source inventory](docs/architecture-evidence.md#что-взять-у-t3code).
+- **Q05 accepted (2026-09-27):** five current entry-document statements now
+  name the explicitly requested MiMo/high reviewer, and `docs/DEVELOPMENT.md`
+  distinguishes the proven default Luna route from declared-unproven requested
+  review routes. Root verified the replacements against the manifest. The full
+  gate on `74839b5` passed **869 tests, 1 ignored, 130 evals**; the corrected
+  Bunny/max receipt and Flash/max criticism are preserved in the local queue
+  state, with learning row `capture-opencode-59658b69bc39e4cc`. Q06 has a
+  frozen accepted diff and private Root findings under
+  `~/.codex/state/scalens/backlog-20260927/` for a negative-control reviewer comparison;
+  that case can measure false positives, not recall.
 
 ## One working queue (2026-09-27)
 
-The rows below are the current authorized backlog: **3 of 9 closed, 6 open**.
+The rows below are the current authorized backlog: **4 of 9 closed, 5 open**.
 IDs remain stable after closure; record a closed row's result above before
 removing it from this table. The denominator remains nine, including rows
 waiting on evidence or a product decision.
@@ -113,8 +123,7 @@ Owners name file surfaces, not model authority; Root owns acceptance and
 | --- | --- | --- | --- | --- |
 | Q02 | P2 | Collect cited public benchmark rows with model/effort, date, metric and price provenance; reject incomparable rows. | Root owns research evidence; matched local case scores remain separate from published benchmark scores. | [Case inventory](docs/experiments/effort-replay-cases-20260926.md) exists; public-source evidence pending. No route change. |
 | Q03 | P2 | Compare requested and observed effort on matched tasks and accepted quality per full cost; propose a manifest change only if the evidence supports it. | Needs Q01/Q02 observations; Root owns `plugins/scalens/assets/capability-profiles.json` and route tests. | [Case inventory](docs/experiments/effort-replay-cases-20260926.md) and private W oracle are ready; trials and full-cost evidence pending. Temporary `effortTiers` remain active. |
-| Q05 | P2 | Audit remaining current entry-document claims against the live manifest and correct drift; preserve dated evidence as history. | Root owns `README.md`, `docs/DEVELOPMENT.md`, `LLM-INDEX.md` and the full gate. | Five verified MiMo/high and reviewer-status corrections are applied locally; verification and Root closure pending. |
-| Q06 | P3 | Compare cheap reviewers on the same accepted diff against Root's independent findings and false positives; report honest counts. | Needs a suitable diff and explicit reviewer route; Root owns review records. | Waiting for comparable work. |
+| Q06 | P3 | Compare cheap reviewers on the same accepted diff against Root's independent findings and false positives; report honest counts. | Needs explicit reviewer routes and a frozen Root oracle; Root owns review records. | Accepted Q05 entry-doc diff and zero-finding Root oracle frozen outside the Worker workspace. Independent reviewer dispatch pending; this negative control cannot measure recall. |
 | Q07 | P3 | Finish the original F4 automatic correction criterion or explicitly retain and document its narrower accepted scope. | R2 bridge behavior, strong route/quota and a new deterministic failure/recovery test; Root owns `apps/session-command-center-preview/src/opus/` and skill contract. | A failed controller self-check reports to Root and `auto_once` refuses; the original criterion remains open. |
 | Q08 | P3 | Evaluate whether Linear adds useful shared queue visibility and make an explicit product/privacy decision without exporting private packets. | Local cycle/job records remain authoritative; Root owns the proposal and decision. | Research pending; external connection blocked. |
 
