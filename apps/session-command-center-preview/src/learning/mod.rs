@@ -8,6 +8,7 @@
 mod confidence;
 mod cycle;
 mod experience;
+mod review;
 mod store;
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -29,6 +30,7 @@ pub use experience::{
     CARD_DEFAULT_BYTES, CaptureSource, CardRequest, Judgment, compile_experience_capsule,
     render_capsule_text,
 };
+pub use review::{ReviewError, review_panel_markdown};
 
 pub const MAX_SELECTED_LESSONS: usize = 3;
 /// Finite prompt budget for injected lesson text, in canonical JSON bytes.

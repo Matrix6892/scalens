@@ -287,8 +287,8 @@ pub struct OpenCodeExtras {
     pub variant_suffix: bool,
 }
 
-/// The probe responses of a fake OpenCode.  `models` is what `opencode
-/// models` (with or without `--standalone`) lists.
+/// The probe responses of a fake OpenCode.  `models` is what plain
+/// `opencode models` lists.
 pub fn opencode_responses(extras: OpenCodeExtras, models: &str) -> Vec<(String, String)> {
     let mut run = String::from(
         "USAGE\n  opencode run [flags] [<message...>]\n\nFLAGS\n  --session, -s string    Session ID to continue\n  --agent string          Agent to use\n  --format choice         Output format (choices: default, json)\n",
@@ -317,6 +317,5 @@ pub fn opencode_responses(extras: OpenCodeExtras, models: &str) -> Vec<(String, 
         ("run --help".to_owned(), run),
         ("models --help".to_owned(), models_help),
         ("models".to_owned(), models.to_owned()),
-        ("models --standalone".to_owned(), models.to_owned()),
     ]
 }

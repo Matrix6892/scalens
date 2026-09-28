@@ -127,6 +127,11 @@ pub(crate) struct JobRecord {
     /// The delegation this record itself registered, which the profile journal
     /// resolves to a worktree path and its source root.
     pub delegation: Option<String>,
+    /// A continuation can name its retained worktree by session before it has
+    /// written a result or error receipt.
+    pub session: Option<String>,
+    /// Readable arguments without a session: the job creates a new worktree.
+    pub fresh: bool,
     /// Every checkout this record itself names, from the worktree it reported
     /// and from the arguments it was submitted with.
     ///
@@ -175,6 +180,8 @@ pub(crate) fn records(state: &Path) -> Result<Vec<JobRecord>> {
                 .or_else(|| string(&job["error"]["details"]["retained_worktree"])),
             delegation: string(&job["result"]["delegation_id"])
                 .or_else(|| string(&job["error"]["details"]["delegation_id"])),
+            session: string(&job["arguments"]["session_id"]),
+            fresh: job["arguments"].is_object() && job["arguments"]["session_id"].is_null(),
             sources,
         });
     }
@@ -1084,7 +1091,8 @@ pub fn get(state: &Path, id: &str) -> Result<Value> {
 ///
 /// The last step is clipped to the timeout, and a zero timeout reads once. A
 /// timeout cancels nothing and changes no job; `get` keeps its own recovery of
-/// a running job whose lease is free. An error from `get` returns at once.
+/// a running job whose lease is free. A nonzero timeout requires an interval
+/// of at least one second. An error from `get` returns at once.
 pub fn wait(
     state: &Path,
     id: &str,
@@ -1092,6 +1100,13 @@ pub fn wait(
     interval: Duration,
     pause: &mut dyn FnMut(Duration),
 ) -> Result<(Value, bool, Duration)> {
+    if !timeout.is_zero() && interval < Duration::from_secs(1) {
+        return Err(BridgeError::new(
+            "job_wait_interval_invalid",
+            "Wait interval must be at least one second when timeout is nonzero.",
+            "Pass an interval of at least one second, or use a zero timeout for one read.",
+        ));
+    }
     let mut waited = Duration::ZERO;
     loop {
         let job = get(state, id)?;

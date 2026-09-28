@@ -102,15 +102,19 @@ a call, with its gain recorded in the manifest.
 
 ## Effort
 
-Prefer `effort: "auto"`. The resolver applies a quality-first floor, so an explicit low value cannot downgrade a complex task.
+Prefer `effort: "auto"`. The manifest's `effortTiers` bind the allowed levels
+per model family; Opus and Fable are the strong tier.
 
 | Effective effort | Use |
 |---|---|
-| `low` | Mechanical micro-work only: one typo, formatting, extraction, or similarly tiny operation. |
-| `medium` | Simple, bounded transformation with supplied facts and few criteria. |
+| `low` | Refused with `effort_not_allowed` before any provider call. |
+| `medium` | `auto` for mechanical or routine work: a simple, bounded transformation with supplied facts and few criteria. |
 | `high` | Default for ordinary specialist work. |
-| `xhigh` | Architecture, security, complex design, long synthesis, fan-out, or high cost of error. |
+| `xhigh` | `auto` for complex work: architecture, security, recovery, money, concurrency, or high cost of error. |
 | `max` | Only an explicit user request. Continuing execution or correcting an unsuccessful `xhigh` turn preserves its effort. |
+
+An explicit effort is used exactly. `auto` never reads the brief's length, and
+a profile raise applies to `auto` only and never reaches `max`.
 
 Do not lower effort merely to preserve quota. Narrow or defer the task when the reserve guard blocks it.
 

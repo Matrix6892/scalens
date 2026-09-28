@@ -22,6 +22,7 @@ use serde_json::{Value, json};
 use super::claude;
 use super::error::BridgeError;
 use super::policy::WorkplaceSpec;
+use super::process;
 use super::redact;
 
 /// Chosen, revisable operation bounds for each declared manifest probe
@@ -324,7 +325,7 @@ fn probe_manifest(
         ]
     };
     let started = Instant::now();
-    let result = claude::run_bounded_process(
+    let result = process::run_bounded_process(
         cargo,
         &args,
         cwd,

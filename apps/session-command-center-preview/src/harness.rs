@@ -196,7 +196,8 @@ pub mod opencode {
     /// Optional: run on a private server started by the observed binary
     /// instead of a background service another release may have started.
     pub const RUN_STANDALONE: &str = "run.standalone";
-    pub const MODELS_STANDALONE: &str = "models.standalone";
+    /// Optional: inspect the effective OpenCode configuration without a model call.
+    pub const DEBUG_CONFIG: &str = "debug.config";
 
     pub const REQUIRED: &[&str] = &[
         RUN,
@@ -210,7 +211,7 @@ pub mod opencode {
         RUN_VARIANT,
         RUN_MODEL_VARIANT_SUFFIX,
         RUN_STANDALONE,
-        MODELS_STANDALONE,
+        DEBUG_CONFIG,
     ];
 }
 
@@ -866,7 +867,10 @@ impl Family {
             probe_failures: evaluation.probe_failures.clone(),
             cached: cached.is_some(),
         };
-        if recording == Recording::Record && (cached.is_none() || first_observation) {
+        if recording == Recording::Record
+            && (cached.is_none() || first_observation)
+            && evaluation.probe_failures.is_empty()
+        {
             let first_observed_at = read_cache(&path)
                 .map(|cache| cache.first_observed_at)
                 .unwrap_or_else(|| chrono::Utc::now().to_rfc3339());
@@ -1193,6 +1197,7 @@ impl CacheRecord {
             && self.sha256 == sha256
             && self.release == release
             && self.spec_digest == spec_digest
+            && self.evaluation.probe_failures.is_empty()
     }
 }
 

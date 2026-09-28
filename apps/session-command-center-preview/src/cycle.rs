@@ -146,6 +146,9 @@ impl State {
             (Some(S::ExecutionRunning), E::ExecutionDelivered) => S::ExecutionReady,
             (Some(S::ExecutionRunning), E::ExecutionFailed) => S::ExecutionFailed,
             (Some(S::ExecutionFailed), E::ExecutionContinued) => S::ExecutionRunning,
+            (Some(S::UnderstandingFailed), E::UnderstandingRedispatched) => S::UnderstandingRunning,
+            (Some(S::ExecutionFailed), E::ExecutionRedispatched) => S::ExecutionRunning,
+            (Some(S::UnderstandingFailed | S::ExecutionFailed), E::Rerouted) => S::Abandoned,
             (
                 Some(
                     S::ExecutionReady | S::ExecutionFailed | S::UnderstandingFailed | S::Abandoned,
@@ -180,10 +183,18 @@ pub enum Event {
     /// Root's one explicit continuation of an interrupted execution.
     ExecutionContinued,
     Captured,
+    /// Root's explicit repeat of an understanding turn a subscription
+    /// preflight refused before any model process started.
+    UnderstandingRedispatched,
+    /// The same for an execution turn.
+    ExecutionRedispatched,
+    /// Root moved the packet of a preflight-refused cycle to a new cycle on
+    /// another route.
+    Rerouted,
 }
 
 impl Event {
-    pub const ALL: [Event; 12] = [
+    pub const ALL: [Event; 15] = [
         Event::Prepared,
         Event::Blocked,
         Event::UnderstandingDispatched,
@@ -196,6 +207,9 @@ impl Event {
         Event::ExecutionFailed,
         Event::ExecutionContinued,
         Event::Captured,
+        Event::UnderstandingRedispatched,
+        Event::ExecutionRedispatched,
+        Event::Rerouted,
     ];
 }
 
@@ -258,7 +272,7 @@ pub enum CycleError {
         cycle_id: String,
         state: State,
         phase: Phase,
-        /// `resume`, or `continue` for a continuation.
+        /// `resume`, `continue` for a continuation, or `redispatch`.
         command: &'static str,
         error: Box<BridgeError>,
     },
@@ -275,6 +289,10 @@ pub enum CycleError {
     },
     #[error("{0}")]
     Contract(String),
+    #[error(
+        "cycle_wait_interval_invalid: Wait interval must be at least one second when timeout is nonzero."
+    )]
+    WaitIntervalInvalid,
     #[error(transparent)]
     Learning(#[from] learning::LearningError),
     #[error(transparent)]
@@ -330,6 +348,20 @@ pub struct CycleRecord {
     /// failed execution here when the bridge accepts its continuation.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub execution_attempts: Vec<JobRef>,
+    /// Every job a subscription preflight refused before any model process
+    /// started, oldest first: `redispatch` moves it here when the bridge
+    /// accepts the repeated dispatch.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub preflight_refusals: Vec<JobRef>,
+    /// The preflight-refused cycle whose packet `reroute` moved here.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rerouted_from: Option<ReroutedFrom>,
+    /// The cycle `reroute` moved this cycle's packet to.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rerouted_to: Option<ReroutedTo>,
+    /// The new cycle directory reserved before a reroute starts preparation.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reroute_intent: Option<RerouteIntent>,
     pub abandoned: Option<AbandonRef>,
     pub capture: Option<CaptureRef>,
     /// The last dispatch the bridge refused. Cleared by the next dispatch.
@@ -418,6 +450,35 @@ pub struct JobRef {
     /// which `continue` refuses.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub retry_after: Option<String>,
+    /// Whether a model process was started for the job, from its
+    /// `invocation_evidence.capture_state`: `false` only for `absent_intent`,
+    /// `true` for any other state, absent when the job record states none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub model_invoked: Option<bool>,
+}
+
+/// Where a rerouted cycle's packet came from.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ReroutedFrom {
+    pub cycle_id: String,
+    /// The job the subscription preflight refused.
+    pub job_id: String,
+    pub error_code: String,
+}
+
+/// Where a rerouted cycle's packet went.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ReroutedTo {
+    pub cycle_id: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct RerouteIntent {
+    pub cycle_dir: String,
+    pub route_id: String,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -528,10 +589,47 @@ impl CycleRecord {
         })
     }
 
+    /// How many preflight-refused jobs of `phase` a redispatch superseded.
+    fn refusals(&self, phase: Phase) -> usize {
+        self.preflight_refusals
+            .iter()
+            .filter(|job| job.phase == phase)
+            .count()
+    }
+
+    /// Refuse `action`, which needs `unmet`.
+    fn refuse(&self, action: &'static str, unmet: String) -> CycleError {
+        CycleError::Refused {
+            cycle_id: self.cycle_id.clone(),
+            state: self.state,
+            action,
+            allowed: unmet,
+        }
+    }
+
     /// Refuse `action` while the provider's `retry_after` lies ahead. A
     /// present value that is not an RFC3339 time fails closed.
-    fn require_retry_time(&self, action: &'static str, retry_after: Option<&str>) -> Result<()> {
-        let Some(text) = retry_after else {
+    fn retry_after<'a>(&'a self, job_retry_after: Option<&'a str>) -> Result<Option<&'a str>> {
+        let error_retry_after = self
+            .last_error
+            .as_ref()
+            .and_then(|error| error.retry_after.as_deref());
+        let mut latest = None;
+        for text in [job_retry_after, error_retry_after].into_iter().flatten() {
+            let time = retry_time(text)?;
+            if latest.is_none_or(|(_, previous)| time > previous) {
+                latest = Some((text, time));
+            }
+        }
+        Ok(latest.map(|(text, _)| text))
+    }
+
+    fn require_retry_time(
+        &self,
+        action: &'static str,
+        job_retry_after: Option<&str>,
+    ) -> Result<()> {
+        let Some(text) = self.retry_after(job_retry_after)? else {
             return Ok(());
         };
         if Utc::now() < retry_time(text)? {
@@ -593,6 +691,58 @@ impl CycleRecord {
                 attempt.job_id
             )));
         }
+        for (phase, event) in [
+            (Phase::Understanding, Event::UnderstandingRedispatched),
+            (Phase::Execution, Event::ExecutionRedispatched),
+        ] {
+            let redispatched = self
+                .history
+                .iter()
+                .filter(|step| step.event == event)
+                .count();
+            let refused = self.refusals(phase);
+            if redispatched != refused {
+                return Err(contract(format!(
+                    "{RECORD_FILE} history holds {redispatched} {phase}_redispatched step(s) but preflight_refusals holds {refused} {phase} job(s); each redispatch supersedes one refused job"
+                )));
+            }
+        }
+        if self.preflight_refusals.len() > MAX_REDISPATCHES {
+            return Err(contract(format!(
+                "{RECORD_FILE} preflight_refusals holds {} jobs; a cycle redispatches at most {MAX_REDISPATCHES} times",
+                self.preflight_refusals.len()
+            )));
+        }
+        if let Some(job) = self
+            .preflight_refusals
+            .iter()
+            .find(|job| preflight_unmet(job).is_some())
+        {
+            return Err(contract(format!(
+                "{RECORD_FILE} preflight_refusals holds job {}, which no subscription preflight refused before a model process started",
+                job.job_id
+            )));
+        }
+        let rerouted = self
+            .history
+            .iter()
+            .any(|step| step.event == Event::Rerouted);
+        if rerouted != self.rerouted_to.is_some() {
+            return Err(contract(format!(
+                "{RECORD_FILE} must hold rerouted_to exactly when its history holds the rerouted step"
+            )));
+        }
+        if self.reroute_intent.is_some()
+            && !matches!(
+                self.state,
+                State::UnderstandingFailed | State::ExecutionFailed
+            )
+            && self.rerouted_to.is_none()
+        {
+            return Err(contract(format!(
+                "{RECORD_FILE} holds reroute_intent outside a failed or rerouted cycle"
+            )));
+        }
         use State as S;
         let prepared = self.prepared.is_some() && self.lint.as_ref().is_some_and(|lint| lint.clean);
         let understood = prepared && self.understanding.is_some();
@@ -603,6 +753,15 @@ impl CycleRecord {
             S::UnderstandingRunning => understood,
             S::UnderstandingReady => understood && self.receipt.is_some(),
             S::UnderstandingFailed => understood && failed(&self.understanding),
+            // A rerouted cycle may never have had a receipt to reject.
+            S::Abandoned if self.rerouted_to.is_some() => {
+                understood
+                    && (!self
+                        .history
+                        .iter()
+                        .any(|step| step.event == Event::ExecutionDispatched)
+                        || self.execution.is_some())
+            }
             S::Abandoned => understood && self.receipt.is_some() && self.abandoned.is_some(),
             S::Sealed => understood && self.receipt.is_some() && self.sealed.is_some(),
             S::ExecutionRunning | S::ExecutionReady => {
@@ -658,6 +817,16 @@ pub struct FinishRequest {
     pub commit: Option<String>,
 }
 
+/// The inputs of `scalens cycle reroute`.
+#[derive(Clone, Debug)]
+pub struct RerouteRequest {
+    /// The directory of the cycle a subscription preflight refused.
+    pub cycle: PathBuf,
+    /// The new cycle, as `start` takes it: the same packet file, a selection
+    /// request for another route.
+    pub start: StartRequest,
+}
+
 /// A cycle after one command.
 #[derive(Clone, Debug)]
 pub struct Outcome {
@@ -697,6 +866,14 @@ pub fn prepared_route_id(selection_request: &Value) -> Result<String> {
 /// nothing. A dispatch the bridge refuses leaves a `prepared` cycle and
 /// returns [`CycleError::Dispatch`].
 pub fn start(request: &StartRequest, rules: &lint::Rules) -> Result<Outcome> {
+    start_inner(request, rules, false)
+}
+
+fn start_inner(
+    request: &StartRequest,
+    rules: &lint::Rules,
+    reroute_replay: bool,
+) -> Result<Outcome> {
     let packet = learning::read_json(&request.packet, "packet")?;
     brief::validate_packet(&packet)?;
     let selection_request = learning::read_json(&request.selection_request, "selection request")?;
@@ -815,7 +992,19 @@ pub fn start(request: &StartRequest, rules: &lint::Rules) -> Result<Outcome> {
             parent.join(&cycle_id)
         }
     };
-    create_private_dir(&dir)?;
+    if reroute_replay && dir.exists() {
+        let metadata = fs::symlink_metadata(&dir).map_err(io_error("inspect", &dir))?;
+        if !metadata.file_type().is_dir() || dir.join(RECORD_FILE).exists() {
+            return Err(contract(format!(
+                "{} already holds a cycle or is not a directory",
+                dir.display()
+            )));
+        }
+        fs::set_permissions(&dir, fs::Permissions::from_mode(0o700))
+            .map_err(io_error("restrict", &dir))?;
+    } else {
+        create_private_dir(&dir)?;
+    }
     let _lock = lock(&dir)?;
     for (name, bytes) in &files {
         write_private(&dir.join(name), bytes)?;
@@ -851,6 +1040,10 @@ pub fn start(request: &StartRequest, rules: &lint::Rules) -> Result<Outcome> {
         sealed: None,
         execution: None,
         execution_attempts: Vec::new(),
+        preflight_refusals: Vec::new(),
+        rerouted_from: None,
+        rerouted_to: None,
+        reroute_intent: None,
         abandoned: None,
         capture: None,
         last_error: None,
@@ -891,7 +1084,8 @@ pub fn status(dir: &Path) -> Result<Outcome> {
 /// Repeat [`status`] until the cycle leaves `understanding_running` and
 /// `execution_running`, calling `pause` between two reads, or until the pauses
 /// add up to `timeout`. The last step is clipped to the timeout, and a zero
-/// timeout reads once.
+/// timeout reads once. A nonzero timeout requires an interval of at least one
+/// second.
 ///
 /// The cycle lock is held only inside each `status`, never during `pause`. A
 /// timeout cancels nothing and changes no cycle or job: the job keeps running
@@ -902,6 +1096,9 @@ pub fn wait(
     interval: Duration,
     pause: &mut dyn FnMut(Duration),
 ) -> Result<Waited> {
+    if !timeout.is_zero() && interval < Duration::from_secs(1) {
+        return Err(CycleError::WaitIntervalInvalid);
+    }
     let mut waited = Duration::ZERO;
     loop {
         let outcome = status(dir)?;
@@ -1129,6 +1326,265 @@ fn continuation_context(failed: &JobRef) -> String {
     )
 }
 
+/// The failure codes of a subscription preflight: the quota reserve, the
+/// shared provider pause, and a usage read that is unavailable or rate
+/// limited. The bridge checks each before it starts a model process.
+pub const PREFLIGHT_CODES: [&str; 4] = [
+    "subscription_quota_reserve",
+    "provider_cooldown_active",
+    "subscription_usage_unavailable",
+    "subscription_usage_rate_limited",
+];
+
+/// How many preflight-refused turns one cycle redispatches.
+const MAX_REDISPATCHES: usize = 3;
+
+/// Root's explicit repeat of a turn a subscription preflight refused before
+/// any model process started: the same arguments as the refused dispatch,
+/// that is the prepared delegation, or the sealed one in the understanding
+/// session, under a new request key. Nothing else ever redispatches a cycle,
+/// and a cycle redispatches at most [`MAX_REDISPATCHES`] times.
+///
+/// Every refusal returns before the dispatch and writes nothing. When the
+/// bridge accepts, the refused job moves to `preflight_refusals` and the new
+/// job takes its place; `execution_attempts`, and with it the one
+/// continuation, stays untouched. A dispatch the bridge refuses leaves the
+/// cycle failed with its jobs unchanged and returns [`CycleError::Dispatch`].
+/// The request key and the arguments are deterministic, so repeating a
+/// redispatch interrupted by a crash returns the job the bridge already has.
+pub fn redispatch(dir: &Path) -> Result<Outcome> {
+    let _lock = lock_cycle(dir)?;
+    let mut record = load(dir)?;
+    record.require(
+        "redispatch",
+        &[State::UnderstandingFailed, State::ExecutionFailed],
+    )?;
+    if let Some(unmet) = redispatch_unmet(&record) {
+        return Err(record.refuse("redispatch", unmet));
+    }
+    let refused = failed_job(&record).expect("checked record").clone();
+    record.require_retry_time("redispatch", refused.retry_after.as_deref())?;
+    let (phase, event) = if record.state == State::UnderstandingFailed {
+        (Phase::Understanding, Event::UnderstandingRedispatched)
+    } else {
+        (Phase::Execution, Event::ExecutionRedispatched)
+    };
+    let mut arguments = turn_arguments(dir, &record, phase)?;
+    if phase == Phase::Execution
+        && let Some(interrupted) = record.execution_attempts.last()
+    {
+        arguments["context"] = json!(continuation_context(interrupted));
+    }
+    let number = record.refusals(phase) + 1;
+    let key = request_key(&record.cycle_id, phase) + &format!("-redispatch-{number}");
+    let job_ref = start_job(dir, &mut record, phase, key, arguments, "redispatch")?;
+    record.preflight_refusals.push(refused);
+    match phase {
+        Phase::Understanding => record.understanding = Some(job_ref),
+        Phase::Execution => record.execution = Some(job_ref),
+    }
+    record.last_error = None;
+    record.apply(event, "redispatch")?;
+    save(dir, &mut record)?;
+    Ok(Outcome {
+        dir: dir.to_path_buf(),
+        record,
+    })
+}
+
+/// Move the frozen packet of a cycle a subscription preflight refused to
+/// another route: a new cycle through the unchanged [`start`], with its own
+/// preparation and understanding turn, linked both ways to the old cycle,
+/// which is abandoned and waits for `finish`. Nothing but the link is carried
+/// over from the old cycle.
+///
+/// Every refusal returns before [`start`] and writes nothing. A new cycle that
+/// `start` blocks is returned unlinked, and the old cycle stays as it was. A
+/// new cycle whose understanding dispatch the bridge refused stays `prepared`
+/// and is linked, and its [`CycleError::Dispatch`] is returned.
+pub fn reroute(request: &RerouteRequest, rules: &lint::Rules) -> Result<Outcome> {
+    let _lock = lock_cycle(&request.cycle)?;
+    let mut old = load(&request.cycle)?;
+    old.require(
+        "reroute",
+        &[State::UnderstandingFailed, State::ExecutionFailed],
+    )?;
+    let refused = failed_job(&old).expect("checked record").clone();
+    if let Some(unmet) = preflight_unmet(&refused) {
+        return Err(old.refuse("reroute", unmet));
+    }
+    let packet = learning::read_json(&request.start.packet, "packet")?;
+    let digest = brief::digest(&packet)?;
+    if digest != old.packet.digest {
+        let unmet = format!(
+            "the packet of the refused cycle, digest {}, but {} has digest {digest}",
+            old.packet.digest,
+            request.start.packet.display()
+        );
+        return Err(old.refuse("reroute", unmet));
+    }
+    let selection = learning::read_json(&request.start.selection_request, "selection request")?;
+    let route_id = prepared_route_id(&selection)?;
+    if route_id == old.route.route_id {
+        let unmet = format!("a selection request for another route than {route_id}");
+        return Err(old.refuse("reroute", unmet));
+    }
+    let proposed_dir = request.start.cycle_dir.clone().unwrap_or_else(|| {
+        request
+            .cycle
+            .parent()
+            .expect("a cycle directory has a parent")
+            .join(format!("{}-reroute", old.cycle_id))
+    });
+    let proposed_dir = PathBuf::from(absolute(&proposed_dir)?);
+    if let Some(intent) = &old.reroute_intent {
+        if intent.cycle_dir != proposed_dir.to_string_lossy() || intent.route_id != route_id {
+            return Err(old.refuse(
+                "reroute",
+                format!(
+                    "the recorded reroute intent for directory {} and route {}, but the request names directory {} and route {route_id}",
+                    intent.cycle_dir,
+                    intent.route_id,
+                    proposed_dir.display()
+                ),
+            ));
+        }
+    } else {
+        if proposed_dir.exists() {
+            return Err(old.refuse(
+                "reroute",
+                format!(
+                    "an unused new cycle directory, but {} already exists",
+                    proposed_dir.display()
+                ),
+            ));
+        }
+        old.reroute_intent = Some(RerouteIntent {
+            cycle_dir: proposed_dir.display().to_string(),
+            route_id: route_id.clone(),
+        });
+        save(&request.cycle, &mut old)?;
+    }
+    let mut start_request = request.start.clone();
+    start_request.cycle_dir = Some(proposed_dir.clone());
+    let started = if proposed_dir.join(RECORD_FILE).exists() {
+        let existing = load(&proposed_dir)?;
+        if existing.state == State::Prepared && existing.last_error.is_none() {
+            resume(&proposed_dir)
+        } else {
+            Ok(Outcome {
+                dir: proposed_dir.clone(),
+                record: existing,
+            })
+        }
+    } else {
+        start_inner(&start_request, rules, true)
+    };
+    let dir = match &started {
+        Ok(new) => new.dir.clone(),
+        Err(CycleError::Dispatch { .. }) => proposed_dir,
+        Err(_) => return started,
+    };
+    let _new_lock = lock_cycle(&dir)?;
+    let mut new = load(&dir)?;
+    if new.packet.digest != digest {
+        return Err(old.refuse(
+            "reroute",
+            format!(
+                "the checked packet digest {digest}, but the new cycle froze {}",
+                new.packet.digest
+            ),
+        ));
+    }
+    if new.route.route_id == old.route.route_id || new.route.route_id != route_id {
+        return Err(old.refuse(
+            "reroute",
+            format!(
+                "a new route {route_id} different from the old route {}, but the new cycle froze {}",
+                old.route.route_id, new.route.route_id
+            ),
+        ));
+    }
+    if new.state == State::Blocked {
+        return started;
+    }
+    let from = ReroutedFrom {
+        cycle_id: old.cycle_id.clone(),
+        job_id: refused.job_id,
+        error_code: refused.error_code.expect("checked preflight code"),
+    };
+    if new
+        .rerouted_from
+        .as_ref()
+        .is_some_and(|existing| existing != &from)
+    {
+        return Err(old.refuse(
+            "reroute",
+            format!("the new cycle's link to cycle {}", old.cycle_id),
+        ));
+    }
+    if new.rerouted_from.is_none() {
+        new.rerouted_from = Some(from);
+        save(&dir, &mut new)?;
+    }
+    old.rerouted_to = Some(ReroutedTo {
+        cycle_id: new.cycle_id.clone(),
+    });
+    old.apply(Event::Rerouted, "reroute")?;
+    save(&request.cycle, &mut old)?;
+    started?;
+    Ok(Outcome { dir, record: new })
+}
+
+/// The job an `understanding_failed` or `execution_failed` cycle failed with.
+fn failed_job(record: &CycleRecord) -> Option<&JobRef> {
+    match record.state {
+        State::UnderstandingFailed => record.understanding.as_ref(),
+        State::ExecutionFailed => record.execution.as_ref(),
+        _ => None,
+    }
+}
+
+/// What a failed job lacks to count as refused by a subscription preflight,
+/// or `None` when it was: a preflight code, and a job record whose invocation
+/// evidence shows that no model process was started.
+fn preflight_unmet(job: &JobRef) -> Option<String> {
+    let code = job.error_code.as_deref().unwrap_or("no error code");
+    if !PREFLIGHT_CODES.contains(&code) {
+        return Some(format!(
+            "a job refused by a subscription preflight ({}), not {code}",
+            PREFLIGHT_CODES.join(", ")
+        ));
+    }
+    let evidence = match job.model_invoked {
+        Some(false) => return None,
+        Some(true) => "records an invocation intent",
+        None => "records no invocation evidence",
+    };
+    Some(format!(
+        "a job that started no model process (invocation evidence absent_intent), but job {} {evidence}",
+        job.job_id
+    ))
+}
+
+/// What a cycle lacks for `redispatch`, or `None` when it may redispatch. The
+/// provider's retry time is checked when the command runs.
+fn redispatch_unmet(record: &CycleRecord) -> Option<String> {
+    let Some(job) = failed_job(record) else {
+        return Some("a failed understanding or execution".to_owned());
+    };
+    if let Some(unmet) = preflight_unmet(job) {
+        return Some(unmet);
+    }
+    let redispatched = record.preflight_refusals.len();
+    if redispatched >= MAX_REDISPATCHES {
+        return Some(format!(
+            "at most {MAX_REDISPATCHES} redispatches per cycle, but it already redispatched {redispatched} times"
+        ));
+    }
+    None
+}
+
 /// Record Root's judgment through `learning capture` for the execution job,
 /// or for the understanding job when there was no execution, and close the
 /// cycle. A job that already has exactly one row is adopted, so a crash
@@ -1293,11 +1749,28 @@ pub fn next_action(outcome: &Outcome) -> String {
                 .to_owned()
         }
     };
-    // A continuable failure offers `continue` before `finish`, and a provider
-    // retry time still ahead comes before the command it delays.
-    let action = if continuable(record) {
+    // A continuable failure offers `continue` before `finish`, a failure a
+    // subscription preflight refused offers `redispatch` and `reroute`, and a
+    // provider retry time still ahead comes before the command it delays.
+    let action = if failed_job(record).is_some_and(|job| {
+        job.error_code.as_deref() == Some("harness_changed_since_prepare")
+            && job.model_invoked == Some(false)
+    }) {
+        format!(
+            "fresh preparation: check `scalens harness status`, then `scalens cycle start` from the same packet with the current harness and repeat understanding/acceptance; preserve this cycle and its seal, then {action}"
+        )
+    } else if continuable(record) {
         format!(
             "scalens cycle continue {id}   (one continuation in the same session and worktree), or {action}"
+        )
+    } else if preflight_refused(record) {
+        let redispatch = if redispatchable(record) {
+            format!("scalens cycle redispatch {id}   (same route, no preparation spent), or ")
+        } else {
+            String::new()
+        };
+        format!(
+            "{redispatch}scalens cycle reroute {id} --packet FILE --selection-request FILE --work-class CLASS ..., or {action}"
         )
     } else {
         action
@@ -1317,16 +1790,32 @@ fn continuable(record: &CycleRecord) -> bool {
         .and_then(|job| job.retry_after.as_deref());
     record.state == State::ExecutionFailed
         && continuation_unmet(record).is_none()
-        && retry_after.is_none_or(|text| retry_time(text).is_ok())
+        && record.retry_after(retry_after).is_ok()
+}
+
+/// Whether a subscription preflight refused the failed job of the cycle
+/// before any model process started.
+fn preflight_refused(record: &CycleRecord) -> bool {
+    failed_job(record).is_some_and(|job| preflight_unmet(job).is_none())
+}
+
+/// Whether `redispatch` may dispatch from the cycle as it stands, apart from
+/// the time. A recorded retry time that is no RFC3339 time fails closed.
+fn redispatchable(record: &CycleRecord) -> bool {
+    let retry_after = failed_job(record).and_then(|job| job.retry_after.as_deref());
+    redispatch_unmet(record).is_none() && record.retry_after(retry_after).is_ok()
 }
 
 /// The provider retry time still ahead that the next command waits for.
 fn pending_retry(record: &CycleRecord) -> Option<&str> {
     let retry_after = match record.state {
         State::Prepared | State::Sealed => record.last_error.as_ref()?.retry_after.as_deref(),
-        State::ExecutionFailed if continuable(record) => {
-            record.execution.as_ref()?.retry_after.as_deref()
-        }
+        State::ExecutionFailed if continuable(record) => record
+            .retry_after(record.execution.as_ref()?.retry_after.as_deref())
+            .ok()?,
+        State::UnderstandingFailed | State::ExecutionFailed if redispatchable(record) => record
+            .retry_after(failed_job(record)?.retry_after.as_deref())
+            .ok()?,
         _ => None,
     };
     retry_after.filter(|text| retry_ahead(text))
@@ -1391,6 +1880,20 @@ pub fn render(outcome: &Outcome) -> String {
     if let Some(blocked) = &record.blocked {
         lines.push(format!("  blocked: {:?}: {}", blocked.kind, blocked.reason));
     }
+    if let Some(from) = &record.rerouted_from {
+        lines.push(format!(
+            "  rerouted from: cycle {}, whose job {} a subscription preflight refused with {}",
+            from.cycle_id, from.job_id, from.error_code
+        ));
+    }
+    for (index, job) in record.preflight_refusals.iter().enumerate() {
+        lines.push(format!(
+            "  {} preflight refusal {}: {}",
+            job.phase,
+            index + 1,
+            job_line(job)
+        ));
+    }
     if let Some(job) = &record.understanding {
         lines.push(format!("  understanding: {}", job_line(job)));
     }
@@ -1427,6 +1930,9 @@ pub fn render(outcome: &Outcome) -> String {
     }
     if let Some(abandoned) = &record.abandoned {
         lines.push(format!("  abandoned: {}", abandoned.reason));
+    }
+    if let Some(to) = &record.rerouted_to {
+        lines.push(format!("  rerouted to: cycle {}", to.cycle_id));
     }
     if let Some(capture) = &record.capture {
         lines.push(format!(
@@ -1465,6 +1971,9 @@ fn job_line(job: &JobRef) -> String {
     }
     if let Some(code) = &job.error_code {
         parts.push(format!("error {code}"));
+        if job.model_invoked == Some(false) {
+            parts.push("no model process started".to_owned());
+        }
     }
     if let Some(until) = &job.retry_after {
         parts.push(format!("retry after {until}"));
@@ -1547,7 +2056,28 @@ fn delegation(record: &CycleRecord, phase: Phase, prepared: Value, session: Opti
 }
 
 fn dispatch(dir: &Path, record: &mut CycleRecord, phase: Phase) -> Result<()> {
-    let arguments = match phase {
+    let arguments = turn_arguments(dir, record, phase)?;
+    let key = request_key(&record.cycle_id, phase);
+    let job_ref = start_job(dir, record, phase, key, arguments, "resume")?;
+    let event = match phase {
+        Phase::Understanding => {
+            record.understanding = Some(job_ref);
+            Event::UnderstandingDispatched
+        }
+        Phase::Execution => {
+            record.execution = Some(job_ref);
+            Event::ExecutionDispatched
+        }
+    };
+    record.last_error = None;
+    record.apply(event, "dispatch")?;
+    save(dir, record)
+}
+
+/// The arguments of the turn of `phase`, as its first dispatch sends them: the
+/// prepared delegation, or the sealed one in the understanding session.
+fn turn_arguments(dir: &Path, record: &CycleRecord, phase: Phase) -> Result<Value> {
+    Ok(match phase {
         Phase::Understanding => {
             let digest = &record.prepared.as_ref().expect("checked record").sha256;
             let prepared = read_bound(dir, PREPARED_FILE, digest)?;
@@ -1567,22 +2097,7 @@ fn dispatch(dir: &Path, record: &mut CycleRecord, phase: Phase) -> Result<()> {
                 })?;
             delegation(record, phase, sealed, Some(&session))
         }
-    };
-    let key = request_key(&record.cycle_id, phase);
-    let job_ref = start_job(dir, record, phase, key, arguments, "resume")?;
-    let event = match phase {
-        Phase::Understanding => {
-            record.understanding = Some(job_ref);
-            Event::UnderstandingDispatched
-        }
-        Phase::Execution => {
-            record.execution = Some(job_ref);
-            Event::ExecutionDispatched
-        }
-    };
-    record.last_error = None;
-    record.apply(event, "dispatch")?;
-    save(dir, record)
+    })
 }
 
 /// Start the job of `key` and return its reference. A refusal is saved as the
@@ -1619,6 +2134,7 @@ fn start_job(
                 self_check: None,
                 duration_ms: None,
                 retry_after: None,
+                model_invoked: None,
             };
             observe(&mut job_ref, &job);
             Ok(job_ref)
@@ -1646,7 +2162,7 @@ fn refusal(phase: Phase, error: &BridgeError) -> ErrorRef {
     ErrorRef {
         action: format!("dispatch {phase}"),
         code: error.code.clone(),
-        message: error.message.clone(),
+        message: crate::opus::redact::provider_text(&error.message),
         at: now(),
         retry_after: retry_after_text(retry_after),
     }
@@ -1756,6 +2272,9 @@ fn observe(job_ref: &mut JobRef, job: &Value) {
         _ => None,
     };
     job_ref.retry_after = retry_after_text(details.get("retry_after"));
+    job_ref.model_invoked = job["invocation_evidence"]["capture_state"]
+        .as_str()
+        .map(|state| state != "absent_intent");
     job_ref.job_status = status;
 }
 
@@ -2051,6 +2570,10 @@ mod tests {
             sealed: None,
             execution: None,
             execution_attempts: Vec::new(),
+            preflight_refusals: Vec::new(),
+            rerouted_from: None,
+            rerouted_to: None,
+            reroute_intent: None,
             abandoned: None,
             capture: None,
             last_error: None,
@@ -2060,6 +2583,38 @@ mod tests {
                 event: Event::Blocked,
                 at,
             }],
+        }
+    }
+
+    #[test]
+    fn harness_change_without_invocation_points_to_fresh_preparation() {
+        for invoked in [Some(false), Some(true), None] {
+            let mut record = blocked_record();
+            record.state = State::UnderstandingFailed;
+            record.understanding = Some(
+                serde_json::from_value(json!({
+                    "phase": "understanding", "request_key": "key", "job_id": "job",
+                    "dispatched_at": now(), "job_status": "failed",
+                    "error_code": "harness_changed_since_prepare", "model_invoked": invoked
+                }))
+                .unwrap(),
+            );
+            let outcome = Outcome {
+                dir: PathBuf::from("/cycle"),
+                record,
+            };
+            let before = serde_json::to_value(&outcome.record).unwrap();
+            let action = next_action(&outcome);
+            assert_eq!(
+                action.contains("fresh preparation"),
+                invoked == Some(false),
+                "{action}"
+            );
+            if invoked == Some(false) {
+                assert!(action.contains("scalens cycle start"));
+                assert!(!action.contains("redispatch"));
+            }
+            assert_eq!(serde_json::to_value(&outcome.record).unwrap(), before);
         }
     }
 
@@ -2105,6 +2660,18 @@ mod tests {
                 E::ExecutionContinued,
                 S::ExecutionRunning,
             ),
+            (
+                Some(S::UnderstandingFailed),
+                E::UnderstandingRedispatched,
+                S::UnderstandingRunning,
+            ),
+            (
+                Some(S::ExecutionFailed),
+                E::ExecutionRedispatched,
+                S::ExecutionRunning,
+            ),
+            (Some(S::UnderstandingFailed), E::Rerouted, S::Abandoned),
+            (Some(S::ExecutionFailed), E::Rerouted, S::Abandoned),
             (Some(S::ExecutionReady), E::Captured, S::Captured),
             (Some(S::ExecutionFailed), E::Captured, S::Captured),
             (Some(S::UnderstandingFailed), E::Captured, S::Captured),

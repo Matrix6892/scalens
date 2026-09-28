@@ -15,17 +15,17 @@ static URL_USERINFO: LazyLock<Regex> = LazyLock::new(|| {
 static URL: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r#"[A-Za-z][A-Za-z0-9+.-]*://[^\s"'<>)]*"#).expect("URL regex"));
 static AUTH_SCHEME: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r#"(?i)\b(Bearer|Basic)([ \t]+)([^\s,;"'<>)]+)"#)
+    Regex::new(r#"(?i)\b(Bearer|Basic)([ \t]+)(?:"([^"\s]+)"|'([^'\s]+)'|([^\s,;"'<>)]+))"#)
         .expect("authorization scheme regex")
 });
 static KEY_VALUE: LazyLock<Regex> = LazyLock::new(|| {
     let names = SENSITIVE_KEYS
         .iter()
-        .map(|name| regex::escape(name))
+        .map(|name| regex::escape(name).replace('_', "[_-]?"))
         .collect::<Vec<_>>()
         .join("|");
     Regex::new(&format!(
-        r#"(?P<key>["']?[A-Za-z0-9_-]*(?i:{names})[A-Za-z0-9_-]*["']?)(?P<sep>\s*[:=]\s*)(?P<value>(?i:Bearer|Basic)[ \t]+\[REDACTED\]|"[^"]*"|'[^']*'|[^\s,;&"']+)"#,
+        r#"(?P<key>["']?[A-Za-z0-9_-]*(?i:{names})[A-Za-z0-9_-]*["']?)(?P<sep>\s*[:=]\s*)(?P<value>(?i:Bearer|Basic)[ \t]+["']?\[REDACTED\]["']?|\[REDACTED\]|"[^"]*"|'[^']*'|[^\s,;&"'}}\]]+)"#,
     ))
     .expect("key/value regex")
 });
@@ -34,10 +34,10 @@ static BARE_KEY: LazyLock<Regex> = LazyLock::new(|| {
         .expect("provider key regex")
 });
 
+/// Key fragments whose value is a secret. `_` stands for an optional `_` or
+/// `-`, so `api_key` also covers `api-key`, `apikey` and `apiKey`.
 const SENSITIVE_KEYS: &[&str] = &[
     "api_key",
-    "api-key",
-    "apikey",
     "token",
     "secret",
     "password",
@@ -49,9 +49,35 @@ const SENSITIVE_KEYS: &[&str] = &[
     "private_key",
 ];
 
+/// Plural `tokens` keys that hold credentials rather than a usage count.
+const CREDENTIAL_TOKEN_LISTS: &[&str] = &[
+    "accesstokens",
+    "refreshtokens",
+    "authtokens",
+    "apitokens",
+    "sessiontokens",
+    "bearertokens",
+    "idtokens",
+];
+
+/// A key is sensitive when it names a secret. A plural `tokens` key is a usage
+/// count (`max_tokens`, `input_tokens`) unless it names credentials, such as
+/// `access_tokens`. `_` and `-` are ignored, so camelCase keys match too.
 fn sensitive_key(key: &str) -> bool {
-    let name = key.trim_matches(['"', '\'']).to_ascii_lowercase();
-    !name.contains("tokens") && SENSITIVE_KEYS.iter().any(|part| name.contains(part))
+    let name = key
+        .trim_matches(['"', '\''])
+        .to_ascii_lowercase()
+        .replace(['_', '-'], "");
+    if name.contains("tokens")
+        && !CREDENTIAL_TOKEN_LISTS
+            .iter()
+            .any(|list| name.contains(list))
+    {
+        return false;
+    }
+    SENSITIVE_KEYS
+        .iter()
+        .any(|part| name.contains(&part.replace('_', "")))
 }
 
 fn redact_pairs(text: &str) -> String {
@@ -73,7 +99,7 @@ fn redact_pairs(text: &str) -> String {
         if name.contains("authorization")
             && (content.to_ascii_lowercase().starts_with("bearer ")
                 || content.to_ascii_lowercase().starts_with("basic "))
-            && content.ends_with(REDACTED)
+            && content.trim_end_matches(['"', '\'']).ends_with(REDACTED)
         {
             result.push_str(whole.as_str());
         } else {
@@ -106,7 +132,15 @@ pub fn provider_text(text: &str) -> String {
         }
     });
     let text = AUTH_SCHEME.replace_all(&text, |captures: &Captures<'_>| {
-        format!("{}{}{REDACTED}", &captures[1], &captures[2])
+        // A quoted credential keeps its quotes around the marker.
+        let quote = if captures.get(3).is_some() {
+            "\""
+        } else if captures.get(4).is_some() {
+            "'"
+        } else {
+            ""
+        };
+        format!("{}{}{quote}{REDACTED}{quote}", &captures[1], &captures[2])
     });
     let text = redact_pairs(&text);
     let text = BARE_KEY.replace_all(&text, REDACTED);
@@ -194,6 +228,15 @@ mod tests {
             provider_text("authorization: Bearer [REDACTED]"),
             "authorization: Bearer [REDACTED]"
         );
+        // A quoted credential is redacted, not just its scheme (DS Flash review).
+        assert_eq!(
+            provider_text("Authorization: Bearer \"eyJhbGciOiJIUzI1NiJ9.e30.Zm9v\""),
+            "Authorization: Bearer \"[REDACTED]\""
+        );
+        assert_eq!(
+            provider_text("{\"Authorization\": \"Bearer eyJhbGciOiJIUzI1NiJ9.e30.Zm9v\"}"),
+            "{\"Authorization\": \"[REDACTED]\"}"
+        );
     }
 
     #[test]
@@ -215,6 +258,16 @@ mod tests {
             ("private_key=abc", "private_key=[REDACTED]"),
             ("\"token\": \"abc def\"", "\"token\": \"[REDACTED]\""),
             ("'Secret': 'abc def'", "'Secret': '[REDACTED]'"),
+            ("privateKey=abc", "privateKey=[REDACTED]"),
+            ("sessionKey: abc", "sessionKey: [REDACTED]"),
+            (
+                "access_tokens=eyJhbGciOiJIUzI1NiJ9.payload.signature",
+                "access_tokens=[REDACTED]",
+            ),
+            ("refreshTokens: abc", "refreshTokens: [REDACTED]"),
+            // An unquoted value stops before a JSON closing bracket.
+            ("{\"api_key\": null}", "{\"api_key\": [REDACTED]}"),
+            ("[token=abc]", "[token=[REDACTED]]"),
         ];
         for (input, expected) in cases {
             assert_eq!(provider_text(input), expected, "{input}");

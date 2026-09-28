@@ -19,7 +19,7 @@
         }
       ],
       "message": "A bridge job brief must grant exactly the worktree and the per-call `$TMPDIR`, and must never forbid `$TMPDIR`: it is the bridge's scratch, and a Worker pushed elsewhere hits a policy denial that fails the whole job.",
-      "evidence": [],
+      "evidence": ["c2-retire-beta-20260923-opus55-high", "f5-independent-review-20260923-opus55-high"],
       "origin": "docs/worker-trust-ledger.md lessons C2 (2026-09-23: the brief forbade $TMPDIR) and F5 (2026-09-22: a write outside the worktree failed the job)",
       "covers_cards": []
     },
@@ -34,7 +34,7 @@
         }
       ],
       "message": "A Codex workspace-write cell cannot write `.git`: do not require git write commands; use plain file operations and let Root stage and commit.",
-      "evidence": [],
+      "evidence": ["w2-archive-20260922-luna-v1"],
       "origin": "docs/worker-trust-ledger.md lesson W2 (2026-09-22: gpt-6-luna, codex workspace-write, the brief required git mv)",
       "covers_cards": []
     },
@@ -53,7 +53,7 @@
         }
       ],
       "message": "A docs-only brief must explicitly forbid running the full gate and the tests; Root runs the gate after integration.",
-      "evidence": [],
+      "evidence": ["w2-archive-20260922-luna-v1"],
       "origin": "docs/worker-trust-ledger.md lesson W2 (2026-09-22: the Worker ran the full check.sh unasked)",
       "covers_cards": []
     },
@@ -78,7 +78,7 @@
         }
       ],
       "message": "`CARGO_TARGET_DIR` must be an absolute path (for example `$TMPDIR/target`); a relative value lands the build inside the repository.",
-      "evidence": [],
+      "evidence": ["w1-harness-pin-20260922-glmflash"],
       "origin": "docs/worker-trust-ledger.md lesson on an absolute CARGO_TARGET_DIR; the W1 GLM A/B row (2026-09-22) records a target inside the repository",
       "covers_cards": []
     },
@@ -93,7 +93,7 @@
         }
       ],
       "message": "An `rg ... prints nothing` acceptance check without a path scope contradicts a required test that names the same token; scope the `rg` to source and documentation paths.",
-      "evidence": [],
+      "evidence": ["f6-t2-hardening-20260923-dsflash-max"],
       "origin": "docs/worker-trust-ledger.md lesson F6-T2 (2026-09-23: deepseek-v4.1-flash reported the contradiction)",
       "covers_cards": []
     },
@@ -108,8 +108,23 @@
         }
       ],
       "message": "A Codex cell that writes tests must be allowed to run exactly one new test target (for example `cargo test --offline -j 2 --test NAME`); forbid every other `cargo test`, the full suite and the gate.",
-      "evidence": [],
+      "evidence": ["t3v3-retry-after-20260924-sol-xhigh"],
       "origin": "docs/worker-trust-ledger.md lesson (2026-09-24 C: gpt-6-sol, codex workspace-write; its own unit test could never pass and went unseen because the brief forbade cargo test; D with one allowed target needed no Root edit)",
+      "covers_cards": []
+    },
+    {
+      "id": "bridge-job-no-commit",
+      "applies_to": "bridge-job",
+      "checks": [
+        {
+          "forbid": "(?i)\\bcommit\\b[^\\n]{0,40}\\b(?:work|changes?|result|patch|diff|it)\\b|\\bgit\\s+commit\\b|закоммит|сделай\\s+коммит",
+          "unless_same_line": "(?i)\\bdo not\\b|\\bdon't\\b|\\bnever\\b|\\bmust not\\b|\\bno\\b|\\bwithout\\b|\\bavoid\\b|\\bforbid|\\broot\\s+(?:commits|integrates|will commit)|не\\s|\\bбез\\b|нельзя|запрещ|root\\s+(?:коммитит|интегрирует)",
+          "why": "the bridge BOUNDARY forbids commits inside the isolated worktree; Root reviews the diff and commits during integration"
+        }
+      ],
+      "message": "A bridge job never commits: the isolated worktree's diff is the deliverable and Root commits after review. Remove the commit step or state that Root commits.",
+      "evidence": [],
+      "origin": "Bridge Root-commit contract in plugins/scalens/skills/scalens/SKILL.md and claude-code-playbook.md; KeyIntent jobs 2b04c8b0 and 3fe8f861 contained a conflicting commit instruction, but their permission denials were not git commit attempts (verified 2026-09-26). No commit-specific experience row yet.",
       "covers_cards": []
     }
   ]

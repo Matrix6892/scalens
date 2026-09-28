@@ -43,9 +43,6 @@ use crate::harness::{self, HarnessError, Observation, Recording};
 use crate::models::{self, Registry};
 use crate::storage::{CacheBudget, cells};
 
-/// The configured `codex` launcher: an npm global install whose native
-/// executable lives in the platform package beside it.
-pub const INSTALLED_CODEX_BIN: &str = "/Users/mshkurat/.local/bin/codex";
 /// Routes the command line uses when no `--route` is given.
 pub const DEFAULT_READ_ONLY_ROUTE: &str = "codex-luna-max";
 pub const DEFAULT_WRITE_ROUTE: &str = "codex-luna-isolated-write";
@@ -1978,9 +1975,15 @@ fn attest_login(binary: &Path, timeout: Duration) -> Result<(), LunaError> {
     let login_lines = [login.stdout.as_slice(), login.stderr.as_slice()]
         .into_iter()
         .flat_map(|raw| {
-            String::from_utf8_lossy(raw).lines().map(str::trim)
-                .filter(|line| !line.is_empty() && !line.starts_with("WARNING: failed to clean up stale arg0 temp dirs: Permission denied (os error 13)"))
-                .map(str::to_owned).collect::<Vec<_>>()
+            String::from_utf8_lossy(raw)
+                .lines()
+                .map(str::trim)
+                .filter(|line| {
+                    !line.is_empty()
+                        && !line.starts_with("WARNING: failed to clean up stale arg0 temp dirs:")
+                })
+                .map(str::to_owned)
+                .collect::<Vec<_>>()
         })
         .collect::<Vec<_>>();
     if login_lines != ["Logged in using ChatGPT"] {
@@ -2342,6 +2345,40 @@ fn text<'a>(bytes: &'a [u8], label: &str) -> Result<&'a str, LunaError> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn login_tolerates_only_known_cleanup_warning_with_positive_subscription_status() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        let binary = dir.path().join("login-fixture");
+        for (output, accepted) in [
+            (
+                "WARNING: failed to clean up stale arg0 temp dirs: Directory not empty (os error 66)\nLogged in using ChatGPT",
+                true,
+            ),
+            (
+                "WARNING: failed to clean up stale arg0 temp dirs: Permission denied (os error 13)\nLogged in using ChatGPT",
+                true,
+            ),
+            (
+                "WARNING: failed to clean up stale arg0 temp dirs: Directory not empty (os error 66)",
+                false,
+            ),
+            ("Logged in using an API key", false),
+            (
+                "Logged in using ChatGPT\nUnexpected authentication error",
+                false,
+            ),
+        ] {
+            fs::write(&binary, format!("#!/bin/sh\nprintf '%s\\n' '{output}'\n")).unwrap();
+            fs::set_permissions(&binary, fs::Permissions::from_mode(0o755)).unwrap();
+            assert_eq!(
+                attest_login(&binary, Duration::from_secs(2)).is_ok(),
+                accepted,
+                "{output}"
+            );
+        }
+    }
 
     #[test]
     fn invite_credits_are_admitted_and_recorded_but_unknown_or_unlimited_refuse() {

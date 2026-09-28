@@ -13,6 +13,7 @@ pub mod harness_pin;
 pub mod mcp;
 pub mod policy;
 pub mod prepared;
+pub(crate) mod process;
 pub mod profile;
 pub mod redact;
 pub mod self_check;

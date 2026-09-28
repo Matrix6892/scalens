@@ -228,7 +228,7 @@ fn assert_read_only_refusal(error: &BriefError, route_id: &str) {
 // ---------------------------------------------------------------------------
 
 #[test]
-fn independent_review_parses_and_defaults_to_read_only_luna_at_high() {
+fn independent_review_parses_and_defaults_to_read_only_luna_at_max() {
     let class = WorkClass::parse("independent_review").expect("exact class name");
     assert_eq!(class, WorkClass::IndependentReview);
     assert_eq!(class.as_str(), "independent_review");
@@ -239,13 +239,13 @@ fn independent_review_parses_and_defaults_to_read_only_luna_at_high() {
     assert_eq!(selection.executor, Executor::Luna);
     assert_eq!(
         selection.route_id.as_deref(),
-        Some(routing::REVIEW_LUNA_ROUTE_ID)
+        Some(routing::REVIEW_LUNA_MAX_ROUTE_ID)
     );
     assert_eq!(
         selection.model.as_deref(),
         Some(latest(routing::REVIEW_LUNA_FAMILY))
     );
-    assert_eq!(selection.reasoning.as_deref(), Some("high"));
+    assert_eq!(selection.reasoning.as_deref(), Some("max"));
     assert_eq!(selection.quality_floor, QualityFloor::ReadOnlyReview);
     assert_eq!(selection.reason, "read_only_luna_is_the_default_reviewer");
     assert!(selection.rejected.is_empty());
@@ -271,14 +271,14 @@ fn an_explicit_exact_flash_offer_selects_that_reviewer_at_max() {
         assert!(selection.rejected.is_empty(), "{route_id}");
     }
 
-    // Asking explicitly for the default reviewer is the default reviewer.
+    // The high reviewer remains selectable on an exact offer.
     let luna = review(Some(offer(
         routing::REVIEW_LUNA_ROUTE_ID,
         latest(routing::REVIEW_LUNA_FAMILY),
         routing::REVIEW_LUNA_REASONING,
     )));
     assert_eq!(luna.executor, Executor::Luna);
-    assert_eq!(luna.reason, "read_only_luna_is_the_default_reviewer");
+    assert_eq!(luna.reason, "requested_exact_read_only_luna_reviewer");
     assert!(luna.rejected.is_empty());
 }
 
@@ -289,7 +289,7 @@ fn a_wrong_or_unknown_reviewer_offer_is_rejected_and_falls_back_to_luna() {
         assert_eq!(selection.executor, Executor::Luna, "{wrong:?}");
         assert_eq!(
             selection.route_id.as_deref(),
-            Some(routing::REVIEW_LUNA_ROUTE_ID)
+            Some(routing::REVIEW_LUNA_MAX_ROUTE_ID)
         );
         assert_eq!(
             selection.model.as_deref(),
@@ -393,6 +393,10 @@ fn independent_review_never_resolves_to_a_writer_or_opus() {
 fn the_shipped_manifest_binds_every_reviewer_read_only_without_claiming_qualification() {
     let manifest = shipped_manifest();
     profiles::validate_document(&manifest).expect("shipped manifest validates");
+    let ledger = std::fs::read_to_string(
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../docs/worker-trust-ledger.md"),
+    )
+    .expect("worker trust ledger");
     for (route_id, _, _) in routing::REVIEWER_ROUTE_IDENTITIES {
         let route = &manifest["routes"][route_id];
         assert_eq!(route["selectionEnabled"], true, "{route_id}");
@@ -402,9 +406,13 @@ fn the_shipped_manifest_binds_every_reviewer_read_only_without_claiming_qualific
             route["observationEvidence"]["ledger"],
             "docs/worker-trust-ledger.md"
         );
-        assert_eq!(
-            route["observationEvidence"]["ledgerTask"],
-            "Ревью D1 на чтение (R0)"
+        // Each reviewer cites a row that really exists in the ledger.
+        let task = route["observationEvidence"]["ledgerTask"]
+            .as_str()
+            .unwrap_or_else(|| panic!("{route_id} names no ledger task"));
+        assert!(
+            ledger.contains(&format!("| {task} |")),
+            "{route_id}: {task}"
         );
     }
     let opencode = &manifest["harnesses"]["opencode-cli-2.0.14"];
@@ -625,9 +633,9 @@ fn the_cli_selects_independent_review_and_checks_the_reviewer_exactly() {
         json!({"work_class": "independent_review"}),
     ));
     assert_eq!(default["executor"], "luna");
-    assert_eq!(default["route_id"], routing::REVIEW_LUNA_ROUTE_ID);
+    assert_eq!(default["route_id"], routing::REVIEW_LUNA_MAX_ROUTE_ID);
     assert_eq!(default["model"], latest(routing::REVIEW_LUNA_FAMILY));
-    assert_eq!(default["reasoning"], "high");
+    assert_eq!(default["reasoning"], "max");
     assert_eq!(default["reason"], "read_only_luna_is_the_default_reviewer");
 
     for (route_id, model) in flash_reviewers() {
@@ -658,7 +666,7 @@ fn the_cli_selects_independent_review_and_checks_the_reviewer_exactly() {
             },
         }),
     ));
-    assert_eq!(wrong["route_id"], routing::REVIEW_LUNA_ROUTE_ID);
+    assert_eq!(wrong["route_id"], routing::REVIEW_LUNA_MAX_ROUTE_ID);
     assert_eq!(
         wrong["rejected"][0]["reason"],
         "reviewer_identity_is_not_exact"

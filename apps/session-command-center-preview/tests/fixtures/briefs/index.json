@@ -12,6 +12,8 @@
     {"file": "rg-empty-contradicts-test.md", "kinds": ["any"], "fires": ["rg-empty-vs-required-test"]},
     {"file": "rg-empty-scoped.md", "kinds": ["any"], "fires": []},
     {"file": "codex-cell-no-tests.md", "kinds": ["codex-cell"], "fires": ["codex-cell-one-test-target"]},
-    {"file": "codex-cell-one-test-target.md", "kinds": ["codex-cell"], "fires": []}
+    {"file": "codex-cell-one-test-target.md", "kinds": ["codex-cell"], "fires": []},
+    {"file": "bridge-job-commit-required.md", "kinds": ["bridge-job"], "fires": ["bridge-job-no-commit"]},
+    {"file": "bridge-job-root-commits.md", "kinds": ["bridge-job"], "fires": []}
   ]
 }

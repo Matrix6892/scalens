@@ -728,3 +728,81 @@ fn an_experience_row_records_the_observed_harness() {
         );
     }
 }
+
+#[test]
+fn transient_optional_probe_failures_are_not_reused_from_cache() {
+    let dir = tempfile::tempdir().unwrap();
+    let state = dir.path().join("state");
+    let mut responses = opencode_responses(OpenCodeExtras::default(), "provider/model\n");
+    responses.push((
+        "debug --help".into(),
+        "Commands:\n  config  Show config\n".into(),
+    ));
+    let fake = NativeCli::build(dir.path(), "opencode", OPENCODE_RELEASE, &responses);
+    let family = harness::shipped().require(harness::OPENCODE_CLI).unwrap();
+    let first = family
+        .observe(&fake.path, &state, Recording::Record)
+        .unwrap();
+    let cache = state
+        .join(harness::STATE_DIRECTORY)
+        .join(harness::OPENCODE_CLI)
+        .join(format!("{}.json", first.sha256));
+    let mut value: Value = serde_json::from_slice(&fs::read(&cache).unwrap()).unwrap();
+    value["evaluation"]["probe_failures"] = json!(["opencode debug --help: transient failure"]);
+    value["evaluation"]["optional_present"] = json!([]);
+    fs::write(&cache, serde_json::to_vec(&value).unwrap()).unwrap();
+    let recovered = family
+        .observe(&fake.path, &state, Recording::Record)
+        .unwrap();
+    assert!(
+        !recovered.cached,
+        "transient failure must trigger a fresh probe"
+    );
+    assert!(recovered.has(harness::opencode::DEBUG_CONFIG));
+    assert!(
+        family
+            .observe(&fake.path, &state, Recording::ReadOnly)
+            .unwrap()
+            .cached
+    );
+}
+
+#[test]
+fn doctor_does_not_require_retired_dsh_installation() {
+    let dir = tempfile::tempdir().unwrap();
+    let manifest_path = dir
+        .path()
+        .join("plugins/scalens/assets/capability-profiles.json");
+    fs::create_dir_all(manifest_path.parent().unwrap()).unwrap();
+    fs::write(
+        &manifest_path,
+        serde_json::to_vec(&shipped_manifest()).unwrap(),
+    )
+    .unwrap();
+    let claude = claude(dir.path(), "claude", &[], ClaudeExtras::default());
+    let codex = codex(dir.path(), "codex");
+    let opencode = opencode(dir.path(), "opencode", OpenCodeExtras::default());
+    let output = Command::new(SCALENS)
+        .args(["doctor", "--json", "--repository-root"])
+        .arg(dir.path())
+        .arg("--claude-bin")
+        .arg(&claude.path)
+        .arg("--codex-bin")
+        .arg(&codex.path)
+        .arg("--opencode-bin")
+        .arg(&opencode.path)
+        .arg("--bridge-state")
+        .arg(dir.path().join("state"))
+        .output()
+        .unwrap();
+    let report: Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert!(output.status.success(), "{report}");
+    assert_eq!(report["ready"], true);
+    assert!(
+        report["checks"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|check| check["name"] != "base_patch")
+    );
+}

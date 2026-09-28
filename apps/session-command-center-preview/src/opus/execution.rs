@@ -28,7 +28,7 @@ use super::self_check;
 use super::workplace;
 use super::worktree::{
     IsolatedWorktree, WorktreeSnapshot, capture_git_source_epoch, create_isolated_worktree,
-    create_pinned_isolated_worktree, inspect_isolated_worktree,
+    create_pinned_isolated_worktree, inspect_isolated_worktree, planned_worktree_path,
 };
 
 /// Output exists even when its validation or worktree inspection failed.
@@ -598,6 +598,7 @@ impl ExecutionService {
             .map(|value| value.parse::<EffortInput>())
             .transpose()?
             .unwrap_or(EffortInput::Auto);
+        policy::validate_effort_input(requested_effort)?;
         // A named model is checked first: a retired or foreign ID is refused
         // before any preflight, worktree or provider work.
         let named_model = optional_string(args, "model", 1, 80)?;
@@ -891,7 +892,7 @@ impl ExecutionService {
             profile_sample_size: 0,
             profile_recommendation: None,
         };
-        let policy_effort = policy::resolve_effort(requested_effort, &effort_context);
+        let policy_effort = policy::resolve_effort(requested_effort, &effort_context)?;
         // A bound phase uses the effort the route was prepared with, so the
         // candidate cohort is keyed by that effort. Max still requires an
         // explicit max request.
@@ -930,7 +931,7 @@ impl ExecutionService {
                 profile_recommendation: Some(cohort_evidence.recommendation.to_string()),
                 ..effort_context
             },
-        );
+        )?;
         let effective_effort = bound_effort.unwrap_or(effective_effort);
         let adaptive_notes = self
             .profile_store
@@ -1109,6 +1110,18 @@ impl ExecutionService {
             .as_ref()
             .map_or(Value::Null, crate::harness::Observation::to_json);
 
+        let _worktree_lease = if effective_access == FilesystemAccess::IsolatedWorktree {
+            let path = match &previous.worktree {
+                Some(worktree) => std::path::PathBuf::from(&worktree.path),
+                None => planned_worktree_path(&self.profile_store.state_dir, &delegation_id)?,
+            };
+            Some(crate::storage::worktree_execution_lease(
+                &self.profile_store.state_dir,
+                &path,
+            )?)
+        } else {
+            None
+        };
         let isolated = if effective_access == FilesystemAccess::IsolatedWorktree {
             if let Some(worktree) = &previous.worktree {
                 let isolated = IsolatedWorktree {

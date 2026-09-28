@@ -17,7 +17,7 @@ use std::ffi::OsString;
 use std::fs;
 use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use rusqlite::{Connection, ErrorCode, OpenFlags, params};
 use serde::{Deserialize, Serialize};
@@ -25,7 +25,7 @@ use serde_json::{Map, Number, Value, json};
 use thiserror::Error;
 
 use super::process;
-use super::{sha256, sha256_file, write_json_new};
+use super::{sha256, sha256_file_streaming, write_json_new};
 use crate::harness::{self, HarnessError, Observation, Recording, opencode as capability};
 use crate::models;
 
@@ -45,13 +45,24 @@ pub enum OpenCodeError {
     /// The observed OpenCode harness refused before anything was launched.
     #[error("{0}")]
     Harness(#[from] HarnessError),
+    /// Effective configuration was unavailable or did not prove a route guard.
+    #[error("{code}: {provider}/{model}#{variant}: {key}")]
+    Config {
+        code: &'static str,
+        provider: String,
+        model: String,
+        variant: String,
+        key: &'static str,
+    },
 }
 
 impl OpenCodeError {
     pub fn exit_code(&self) -> i32 {
         match self {
             Self::Busy(_) => 2,
-            Self::Failed(_) | Self::ModelUnresolved(_) | Self::Harness(_) => 1,
+            Self::Failed(_) | Self::ModelUnresolved(_) | Self::Harness(_) | Self::Config { .. } => {
+                1
+            }
         }
     }
 }
@@ -111,8 +122,11 @@ pub fn recover(request: &RecoveryRequest) -> Result<Value, OpenCodeError> {
         &route,
         Some(&observation),
     )?;
+    check_route_config(&observation, &route)?;
     let baseline_connection = read_only_connection(&database).map_err(map_baseline_error)?;
-    let baseline = assistant_messages(&baseline_connection, &request.session_id)
+    let store =
+        session_store(&baseline_connection, &request.session_id).map_err(map_baseline_error)?;
+    let baseline = assistant_messages(&baseline_connection, store, &request.session_id)
         .map_err(map_baseline_error)?;
     drop(baseline_connection);
     let known_ids = baseline
@@ -153,7 +167,7 @@ pub fn recover(request: &RecoveryRequest) -> Result<Value, OpenCodeError> {
 
     let connection = read_only_connection(&database).map_err(|cause| error(cause.to_string()))?;
     let before = database_evidence(&database)?;
-    let candidates = assistant_messages(&connection, &request.session_id)
+    let candidates = assistant_messages(&connection, store, &request.session_id)
         .map_err(|cause| error(cause.to_string()))?;
     let new = candidates
         .into_iter()
@@ -201,7 +215,7 @@ pub fn recover(request: &RecoveryRequest) -> Result<Value, OpenCodeError> {
     let tokens = normalized_tokens(payload.get("tokens"));
     let finish = payload.get("finish").and_then(Value::as_str);
     if finish == Some("length") {
-        let partial = part_text(&connection, &request.session_id, message_id)
+        let partial = message_text(&connection, store, &request.session_id, message_id, payload)
             .map_err(|cause| error(cause.to_string()))?;
         let after = database_evidence(&database)?;
         if after != before {
@@ -237,7 +251,7 @@ pub fn recover(request: &RecoveryRequest) -> Result<Value, OpenCodeError> {
             "new message {message_id} has unexpected finish state"
         )));
     }
-    let result_text = part_text(&connection, &request.session_id, message_id)
+    let result_text = message_text(&connection, store, &request.session_id, message_id, payload)
         .map_err(|cause| error(cause.to_string()))?;
     if result_text.trim().is_empty() {
         let after = database_evidence(&database)?;
@@ -312,10 +326,194 @@ pub fn recover(request: &RecoveryRequest) -> Result<Value, OpenCodeError> {
     Ok(receipt)
 }
 
+fn config_error(
+    code: &'static str,
+    provider: &str,
+    model: &str,
+    variant: &str,
+    key: &'static str,
+) -> OpenCodeError {
+    OpenCodeError::Config {
+        code,
+        provider: provider.to_owned(),
+        model: model.to_owned(),
+        variant: variant.to_owned(),
+        key,
+    }
+}
+
+/// Check only routes whose variant is user-defined, and every OpenRouter route.
+/// The subprocess inherits the same cwd and environment as the eventual run.
+fn check_route_config(
+    observation: &Observation,
+    route: &[(String, String)],
+) -> Result<(), OpenCodeError> {
+    let Some(model) = route
+        .iter()
+        .find(|(key, _)| key == "model")
+        .map(|(_, value)| value.as_str())
+    else {
+        return Ok(());
+    };
+    let Some((provider, model_id)) = model.split_once('/') else {
+        return Ok(());
+    };
+    if provider != "openrouter"
+        && !(provider == "opencode-go"
+            && models::registry().family_of(model_id) == Some(models::MIMO))
+    {
+        return Ok(());
+    }
+    let variant = route
+        .iter()
+        .find(|(key, _)| key == "variant")
+        .map(|(_, value)| value.as_str())
+        .unwrap_or("");
+    let unreadable = || {
+        config_error(
+            "opencode_config_unreadable",
+            provider,
+            model_id,
+            variant,
+            "opencode debug config",
+        )
+    };
+    if !observation.has(capability::DEBUG_CONFIG) {
+        return Err(unreadable());
+    }
+    let output = process::run(
+        &observation.executable,
+        &["debug".into(), "config".into()],
+        &[],
+        Duration::from_secs(20),
+        &[],
+    )
+    .map_err(|_| unreadable())?;
+    if output.timed_out || output.return_code != 0 {
+        return Err(unreadable());
+    }
+    let listing = std::str::from_utf8(&output.stdout).map_err(|_| unreadable())?;
+    check_effective_config(
+        listing,
+        provider,
+        model_id,
+        variant,
+        provider == "opencode-go",
+    )
+}
+
+/// Validate a normalized `opencode debug config` listing without retaining or
+/// exposing its other entries, which may contain credentials.
+pub fn check_effective_config(
+    listing: &str,
+    provider: &str,
+    model: &str,
+    variant: &str,
+    variant_required: bool,
+) -> Result<(), OpenCodeError> {
+    let unreadable = || {
+        config_error(
+            "opencode_config_unreadable",
+            provider,
+            model,
+            variant,
+            "opencode debug config",
+        )
+    };
+    let documents: Value = serde_json::from_str(listing).map_err(|_| unreadable())?;
+    let documents = documents.as_array().ok_or_else(unreadable)?;
+    let mut settings = Value::Object(Map::new());
+    let mut variants = BTreeMap::<String, Value>::new();
+    for entry in documents {
+        let kind = entry
+            .get("type")
+            .and_then(Value::as_str)
+            .ok_or_else(unreadable)?;
+        if kind == "directory" {
+            continue;
+        }
+        if kind != "document" {
+            return Err(unreadable());
+        }
+        let info = entry
+            .get("info")
+            .and_then(Value::as_object)
+            .ok_or_else(unreadable)?;
+        let Some(providers) = info.get("providers") else {
+            continue;
+        };
+        let providers = providers.as_object().ok_or_else(unreadable)?;
+        let Some(provider_entry) = providers.get(provider) else {
+            continue;
+        };
+        let Some(model_entries) = provider_entry.get("models") else {
+            continue;
+        };
+        let models = model_entries.as_object().ok_or_else(unreadable)?;
+        let Some(model_entry) = models.get(model) else {
+            continue;
+        };
+        if let Some(layer) = model_entry.get("settings") {
+            if !layer.is_object() {
+                return Err(unreadable());
+            }
+            merge_settings(&mut settings, layer);
+        }
+        if let Some(layer) = model_entry.get("variants") {
+            for item in layer.as_array().ok_or_else(unreadable)? {
+                let id = item
+                    .get("id")
+                    .and_then(Value::as_str)
+                    .ok_or_else(unreadable)?;
+                if !item.get("settings").is_some_and(Value::is_object) {
+                    return Err(unreadable());
+                }
+                variants.insert(id.to_owned(), item.clone());
+            }
+        }
+    }
+    if (variant_required || !variant.is_empty()) && !variants.contains_key(variant) {
+        return Err(config_error(
+            "opencode_variant_undefined",
+            provider,
+            model,
+            variant,
+            "variants.id",
+        ));
+    }
+    if provider == "openrouter"
+        && settings
+            .pointer("/provider/data_collection")
+            .and_then(Value::as_str)
+            != Some("deny")
+    {
+        return Err(config_error(
+            "openrouter_data_collection_not_denied",
+            provider,
+            model,
+            variant,
+            "settings.provider.data_collection",
+        ));
+    }
+    Ok(())
+}
+
+fn merge_settings(target: &mut Value, layer: &Value) {
+    if let (Some(target), Some(layer)) = (target.as_object_mut(), layer.as_object()) {
+        for (key, value) in layer {
+            merge_settings(target.entry(key).or_insert(Value::Null), value);
+        }
+    } else {
+        *target = layer.clone();
+    }
+}
+
 /// The `opencode models` listing of the OpenCode CLI behind `binary`, for a
 /// read-only status report.  The harness is observed first without recording
 /// anything, and a CLI that lacks a required capability is never run; `Err`
-/// names why no listing was read.
+/// names why no listing was read.  The background service in OpenCode 2.0.16
+/// can transiently return an empty listing with exit 0; one bounded local retry
+/// precedes the `opencode_catalog_empty` refusal.
 pub fn observed_catalog(manifest: &Value, binary: &Path, state: &Path) -> Result<String, String> {
     let observation = harness::Registry::for_manifest(manifest)
         .and_then(|families| {
@@ -324,19 +522,15 @@ pub fn observed_catalog(manifest: &Value, binary: &Path, state: &Path) -> Result
                 .observe(binary, state, Recording::ReadOnly)
         })
         .map_err(|cause| cause.to_string())?;
-    let listed = process::run(
-        &observation.executable,
-        &models_args(Some(&observation)),
-        &[],
-        Duration::from_secs(60),
-        &[],
-    )
-    .map_err(|cause| cause.to_string())?;
+    let listed = read_catalog(&observation.executable, Duration::from_secs(60))
+        .map_err(|cause| cause.to_string())?;
     if listed.timed_out || listed.return_code != 0 {
         return Err(format!("opencode models exited {}", listed.return_code));
     }
-    String::from_utf8(listed.stdout)
-        .map_err(|cause| format!("opencode models is not UTF-8: {cause}"))
+    let listing = String::from_utf8(listed.stdout)
+        .map_err(|cause| format!("opencode models is not UTF-8: {cause}"))?;
+    validate_catalog(&listing, Some(&observation.release))?;
+    Ok(listing)
 }
 
 /// The route to launch, with a `family` pair replaced by the exact
@@ -345,6 +539,9 @@ pub fn observed_catalog(manifest: &Value, binary: &Path, state: &Path) -> Result
 /// An exact `model` pair is launched as given, unless the registry retired it.
 /// Error modes: both `family` and `model`, an unknown or non-OpenCode family,
 /// an unreadable catalog, or a registry latest the catalog does not list.
+/// Models are listed through the background service.  OpenCode 2.0.16 can
+/// transiently return an empty listing with exit 0; after one bounded retry,
+/// `opencode_catalog_empty` refuses the family route before any Worker spawn.
 fn resolve_route(
     request: &RecoveryRequest,
     observation: Option<&Observation>,
@@ -374,14 +571,8 @@ fn resolve_route(
         .filter(|spec| *spec.resolver() == models::Resolver::OpencodeCatalog)
         .ok_or_else(|| error(format!("{name} is not an OpenCode catalog model family")))?;
     let program = observation.map_or(&request.opencode_binary, |seen| &seen.executable);
-    let listed = process::run(
-        program,
-        &models_args(observation),
-        &[],
-        request.timeout.min(Duration::from_secs(120)),
-        &[],
-    )
-    .map_err(|cause| error(format!("model_unresolved: opencode models: {cause}")))?;
+    let listed = read_catalog(program, request.timeout.min(Duration::from_secs(120)))
+        .map_err(|cause| error(format!("model_unresolved: opencode models: {cause}")))?;
     if listed.timed_out || listed.return_code != 0 {
         return Err(error(format!(
             "model_unresolved: opencode models exited {}; stderr_sha256={}",
@@ -394,6 +585,7 @@ fn resolve_route(
             "model_unresolved: opencode models is not UTF-8: {cause}"
         ))
     })?;
+    validate_catalog(listing, observation.map(|seen| seen.release.as_str())).map_err(error)?;
     let exact = spec
         .resolve_opencode_catalog(listing)
         .map_err(OpenCodeError::ModelUnresolved)?;
@@ -420,14 +612,45 @@ fn resolve_route(
     ))
 }
 
-/// `opencode models`, listed by the observed binary itself when it offers
-/// `--standalone`.
-fn models_args(observation: Option<&Observation>) -> Vec<OsString> {
-    let mut args = vec![OsString::from("models")];
-    if observation.is_some_and(|seen| seen.has(capability::MODELS_STANDALONE)) {
-        args.push("--standalone".into());
+/// List models through the background service.  OpenCode 2.0.16 can return
+/// an empty listing transiently with exit 0; retry that read once before
+/// callers reject it with `opencode_catalog_empty`.
+fn read_catalog(
+    program: &Path,
+    timeout: Duration,
+) -> Result<process::ProcessOutput, process::ProcessError> {
+    let started = Instant::now();
+    let first = process::run(program, &models_args(), &[], timeout, &[])?;
+    let remaining = timeout.saturating_sub(started.elapsed());
+    // Retry only a successful empty local read, within the original time budget.
+    // No Worker invocation, nonzero exit, timeout or malformed output is retried.
+    if first.return_code == 0
+        && !first.timed_out
+        && !remaining.is_zero()
+        && std::str::from_utf8(&first.stdout).is_ok_and(|text| text.trim().is_empty())
+    {
+        return process::run(program, &models_args(), &[], remaining, &[]);
     }
-    args
+    Ok(first)
+}
+
+fn models_args() -> Vec<OsString> {
+    vec![OsString::from("models")]
+}
+
+fn validate_catalog(listing: &str, release: Option<&str>) -> Result<(), String> {
+    if listing.lines().map(str::trim).any(|line| {
+        !line.chars().any(char::is_whitespace)
+            && line
+                .split_once('/')
+                .is_some_and(|(provider, model)| !provider.is_empty() && !model.is_empty())
+    }) {
+        return Ok(());
+    }
+    Err(format!(
+        "opencode_catalog_empty: OpenCode {} listed no provider/model entries",
+        release.unwrap_or("release unknown")
+    ))
 }
 
 /// The optional capabilities a launch used.
@@ -436,7 +659,6 @@ fn optional_used(observation: &Observation) -> Vec<&str> {
         capability::RUN_STANDALONE,
         capability::RUN_VARIANT,
         capability::RUN_MODEL_VARIANT_SUFFIX,
-        capability::MODELS_STANDALONE,
     ]
     .into_iter()
     .filter(|id| observation.has(id))
@@ -598,30 +820,107 @@ fn map_baseline_error(cause: rusqlite::Error) -> OpenCodeError {
     }
 }
 
+/// Where a session's messages live.  OpenCode 2 keeps them in
+/// `session_message` with the text inline; older sessions stay in `message`
+/// plus `part`.  The store is chosen once, before the launch.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum SessionStore {
+    Legacy,
+    V2,
+}
+
+fn session_store(connection: &Connection, session_id: &str) -> rusqlite::Result<SessionStore> {
+    let has_v2: bool = connection.query_row(
+        "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'session_v2')",
+        [],
+        |row| row.get(0),
+    )?;
+    if has_v2
+        && connection.query_row(
+            "SELECT EXISTS(SELECT 1 FROM session_v2 WHERE id = ?1)",
+            params![session_id],
+            |row| row.get::<_, bool>(0),
+        )?
+    {
+        Ok(SessionStore::V2)
+    } else {
+        Ok(SessionStore::Legacy)
+    }
+}
+
+fn parse_row(raw: &str) -> rusqlite::Result<Value> {
+    serde_json::from_str(raw).map_err(|cause| {
+        rusqlite::Error::FromSqlConversionFailure(
+            raw.len(),
+            rusqlite::types::Type::Text,
+            Box::new(cause),
+        )
+    })
+}
+
+/// Assistant messages in order, as legacy-shaped payloads: an OpenCode 2 row
+/// gets `providerID`, `modelID` and `variant` from its `model` object.
 fn assistant_messages(
     connection: &Connection,
+    store: SessionStore,
     session_id: &str,
 ) -> rusqlite::Result<Vec<(String, Value)>> {
-    let mut statement = connection
-        .prepare("SELECT id, data FROM message WHERE session_id = ?1 ORDER BY time_created, id")?;
+    let query = match store {
+        SessionStore::Legacy => {
+            "SELECT id, data FROM message WHERE session_id = ?1 ORDER BY time_created, id"
+        }
+        SessionStore::V2 => {
+            "SELECT id, data FROM session_message WHERE session_id = ?1 AND type = 'assistant' ORDER BY seq"
+        }
+    };
+    let mut statement = connection.prepare(query)?;
     let rows = statement.query_map(params![session_id], |row| {
         Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
     })?;
     let mut messages = Vec::new();
     for row in rows {
         let (id, raw) = row?;
-        let payload: Value = serde_json::from_str(&raw).map_err(|cause| {
-            rusqlite::Error::FromSqlConversionFailure(
-                raw.len(),
-                rusqlite::types::Type::Text,
-                Box::new(cause),
-            )
-        })?;
+        let mut payload = parse_row(&raw)?;
+        if store == SessionStore::V2
+            && let Some(object) = payload.as_object_mut()
+        {
+            let model = object.get("model").cloned().unwrap_or(Value::Null);
+            object.insert("role".into(), "assistant".into());
+            object.insert("providerID".into(), model["providerID"].clone());
+            object.insert("modelID".into(), model["id"].clone());
+            object.insert("variant".into(), model["variant"].clone());
+        }
         if payload["role"] == "assistant" {
             messages.push((id, payload));
         }
     }
     Ok(messages)
+}
+
+fn message_text(
+    connection: &Connection,
+    store: SessionStore,
+    session_id: &str,
+    message_id: &str,
+    payload: &Value,
+) -> rusqlite::Result<String> {
+    match store {
+        SessionStore::Legacy => part_text(connection, session_id, message_id),
+        SessionStore::V2 => text_of(payload["content"].as_array().into_iter().flatten()),
+    }
+}
+
+fn text_of<'a>(parts: impl Iterator<Item = &'a Value>) -> rusqlite::Result<String> {
+    let mut result = String::new();
+    for part in parts {
+        if part["type"] == "text" {
+            let text = part["text"].as_str().ok_or_else(|| {
+                rusqlite::Error::InvalidColumnType(0, "text".into(), rusqlite::types::Type::Null)
+            })?;
+            result.push_str(text);
+        }
+    }
+    Ok(result)
 }
 
 fn part_text(
@@ -632,27 +931,13 @@ fn part_text(
     let mut statement = connection.prepare(
         "SELECT data FROM part WHERE session_id = ?1 AND message_id = ?2 ORDER BY time_created, rowid",
     )?;
-    let rows = statement.query_map(params![session_id, message_id], |row| {
-        row.get::<_, String>(0)
-    })?;
-    let mut result = String::new();
-    for row in rows {
-        let raw = row?;
-        let part: Value = serde_json::from_str(&raw).map_err(|cause| {
-            rusqlite::Error::FromSqlConversionFailure(
-                raw.len(),
-                rusqlite::types::Type::Text,
-                Box::new(cause),
-            )
-        })?;
-        if part["type"] == "text" {
-            let text = part["text"].as_str().ok_or_else(|| {
-                rusqlite::Error::InvalidColumnType(0, "text".into(), rusqlite::types::Type::Null)
-            })?;
-            result.push_str(text);
-        }
-    }
-    Ok(result)
+    let parts = statement
+        .query_map(params![session_id, message_id], |row| {
+            row.get::<_, String>(0)
+        })?
+        .map(|row| row.and_then(|raw| parse_row(&raw)))
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+    text_of(parts.iter())
 }
 
 fn normalized_tokens(value: Option<&Value>) -> Value {
@@ -703,13 +988,14 @@ fn database_evidence(path: &Path) -> Result<DatabaseEvidence, OpenCodeError> {
     let sidecar = |suffix: &str| -> Result<Option<String>, OpenCodeError> {
         let path = PathBuf::from(format!("{}{suffix}", path.display()));
         path.is_file()
-            .then(|| sha256_file(&path).map_err(error))
+            .then(|| sha256_file_streaming(&path, MAX_DB_BYTES).map_err(error))
             .transpose()
     };
     Ok(DatabaseEvidence {
         device: metadata.dev(),
         inode: metadata.ino(),
-        sha256: sha256_file(path).map_err(error)?,
+        // Real OpenCode databases pass 1 GiB; hash them without loading them.
+        sha256: sha256_file_streaming(path, MAX_DB_BYTES).map_err(error)?,
         sha256_wal: sidecar("-wal")?,
         sha256_journal: sidecar("-journal")?,
         shm_exists: PathBuf::from(format!("{}-shm", path.display())).exists(),
@@ -760,6 +1046,87 @@ fn absolute_candidate(path: &Path) -> Result<PathBuf, OpenCodeError> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn v2_database() -> Connection {
+        let connection = Connection::open_in_memory().unwrap();
+        connection
+            .execute_batch(
+                "CREATE TABLE message (id TEXT, session_id TEXT, time_created INTEGER, data TEXT);
+                 CREATE TABLE session_v2 (id TEXT PRIMARY KEY);
+                 CREATE TABLE session_message (id TEXT, session_id TEXT, type TEXT, seq INTEGER, data TEXT);
+                 INSERT INTO session_v2 VALUES ('ses-2');
+                 INSERT INTO message VALUES ('old', 'ses-1', 1, '{\"role\":\"assistant\"}');",
+            )
+            .unwrap();
+        let rows = [
+            (
+                "final",
+                "assistant",
+                5,
+                json!({"time":{"completed":9},"finish":"stop",
+                "model":{"id":"mimo-v2.6-pro","providerID":"opencode-go","variant":"high"},
+                "content":[{"type":"reasoning","text":"think"},{"type":"text","text":"Ro"},{"type":"text","text":"me"}]}),
+            ),
+            ("user", "user", 1, json!({"text":"Capital?"})),
+            (
+                "tool",
+                "assistant",
+                2,
+                json!({"time":{"completed":3},"finish":"tool-calls",
+                "model":{"id":"mimo-v2.6-pro","providerID":"opencode-go"},"content":[]}),
+            ),
+        ];
+        for (id, kind, seq, data) in rows {
+            connection
+                .execute(
+                    "INSERT INTO session_message VALUES (?1, 'ses-2', ?2, ?3, ?4)",
+                    params![id, kind, seq, data.to_string()],
+                )
+                .unwrap();
+        }
+        connection
+    }
+
+    #[test]
+    fn an_opencode_2_session_is_read_from_session_message_in_seq_order() {
+        let connection = v2_database();
+        let store = session_store(&connection, "ses-2").unwrap();
+        assert_eq!(store, SessionStore::V2);
+        let messages = assistant_messages(&connection, store, "ses-2").unwrap();
+        let ids = messages
+            .iter()
+            .map(|(id, _)| id.as_str())
+            .collect::<Vec<_>>();
+        assert_eq!(ids, ["tool", "final"]);
+        let (id, last) = messages.last().unwrap();
+        assert_eq!(last["providerID"], "opencode-go");
+        assert_eq!(last["modelID"], "mimo-v2.6-pro");
+        assert_eq!(last["variant"], "high");
+        assert_eq!(messages[0].1["variant"], Value::Null);
+        let text = message_text(&connection, store, "ses-2", id, last).unwrap();
+        assert_eq!(text, "Rome");
+    }
+
+    #[test]
+    fn a_session_absent_from_session_v2_keeps_the_legacy_store() {
+        let connection = v2_database();
+        assert_eq!(
+            session_store(&connection, "ses-1").unwrap(),
+            SessionStore::Legacy
+        );
+        let legacy = Connection::open_in_memory().unwrap();
+        legacy
+            .execute_batch(
+                "CREATE TABLE message (id TEXT, session_id TEXT, time_created INTEGER, data TEXT);",
+            )
+            .unwrap();
+        assert_eq!(
+            session_store(&legacy, "ses-2").unwrap(),
+            SessionStore::Legacy
+        );
+        let old = assistant_messages(&connection, SessionStore::Legacy, "ses-1").unwrap();
+        assert_eq!(old.len(), 1);
+    }
 
     #[test]
     fn command_requires_unique_allowlisted_route_axes() {
@@ -848,6 +1215,55 @@ mod tests {
     }
 
     #[test]
+    fn empty_catalog_is_retried_once_before_family_resolution() {
+        let root = tempfile::tempdir().unwrap();
+        let family = models::registry().family(models::GLM_FLASH).unwrap();
+        let pinned = format!("{}/{}", family.provider(), family.latest());
+        let request = resolving(root.path(), &pinned, &[("family", models::GLM_FLASH)]);
+        let script = fs::read_to_string(&request.opencode_binary).unwrap();
+        fs::write(
+            &request.opencode_binary,
+            script.replace(
+                "[ \"$1\" = models ]",
+                &format!(
+                    "[ $(wc -l < '{}') -gt 1 ] || exit 0\n[ \"$1\" = models ]",
+                    root.path().join("calls.log").display()
+                ),
+            ),
+        )
+        .unwrap();
+        let (route, _) = resolve_route(&request, None).expect("second local catalog read recovers");
+        assert_eq!(route, vec![("model".to_owned(), pinned)]);
+        assert_eq!(
+            fs::read_to_string(root.path().join("calls.log"))
+                .unwrap()
+                .lines()
+                .count(),
+            2
+        );
+    }
+
+    #[test]
+    fn empty_catalog_retry_is_bounded_and_nonzero_is_not_retried() {
+        for (listing, exit, expected_calls) in [("", 0, 2), ("", 1, 1)] {
+            let root = tempfile::tempdir().unwrap();
+            let request = resolving(root.path(), listing, &[("family", models::GLM_FLASH)]);
+            if exit != 0 {
+                let script = fs::read_to_string(&request.opencode_binary).unwrap();
+                fs::write(&request.opencode_binary, format!("{script}exit {exit}\n")).unwrap();
+            }
+            assert!(resolve_route(&request, None).is_err());
+            assert_eq!(
+                fs::read_to_string(root.path().join("calls.log"))
+                    .unwrap()
+                    .lines()
+                    .count(),
+                expected_calls
+            );
+        }
+    }
+
+    #[test]
     fn an_unlisted_latest_is_refused_naming_the_listed_candidates() {
         let root = tempfile::tempdir().unwrap();
         let family = models::registry().family(models::DEEPSEEK_FLASH).unwrap();
@@ -908,5 +1324,120 @@ mod tests {
             normalized_tokens(Some(&json!({"input": true}))),
             Value::Null
         );
+    }
+
+    #[test]
+    fn recorded_opencode_2_0_18_variants_are_read_in_seq_order() {
+        const RECORDED: &str = include_str!(
+            "../../tests/fixtures/transcripts/opencode-cli/2.0.18/session-messages.jsonl"
+        );
+
+        let connection = Connection::open_in_memory().unwrap();
+        connection
+            .execute_batch(
+                "CREATE TABLE session_v2 (id TEXT PRIMARY KEY);
+                 CREATE TABLE session_message (id TEXT, session_id TEXT, type TEXT, seq INTEGER, data TEXT);
+                 INSERT INTO session_v2 VALUES ('ses-recorded');",
+            )
+            .unwrap();
+        let recorded_rows = RECORDED.lines().collect::<Vec<_>>();
+        assert_eq!(recorded_rows.len(), 2);
+        for (id, seq, data) in [
+            ("message-a", 2, recorded_rows[1]),
+            ("message-b", 1, recorded_rows[0]),
+        ] {
+            connection
+                .execute(
+                    "INSERT INTO session_message VALUES (?1, 'ses-recorded', 'assistant', ?2, ?3)",
+                    params![id, seq, data],
+                )
+                .unwrap();
+        }
+
+        let store = session_store(&connection, "ses-recorded").unwrap();
+        assert_eq!(store, SessionStore::V2);
+        let messages = assistant_messages(&connection, store, "ses-recorded").unwrap();
+        assert_eq!(messages.len(), 2);
+        assert_eq!(
+            messages
+                .iter()
+                .map(|(id, _)| id.as_str())
+                .collect::<Vec<_>>(),
+            ["message-b", "message-a"]
+        );
+
+        let expected = [
+            ("message-b", "default", 1_790_448_612_564_u64),
+            ("message-a", "max", 1_790_448_621_213_u64),
+        ];
+        for ((id, payload), (expected_id, expected_variant, expected_completed)) in
+            messages.iter().zip(expected)
+        {
+            assert_eq!(id.as_str(), expected_id);
+            assert_eq!(payload["providerID"], "opencode-go");
+            assert_eq!(payload["modelID"], "space-bunny-free");
+            assert_eq!(payload["variant"], expected_variant);
+            assert_eq!(payload["finish"], "stop");
+            assert_eq!(payload["cost"], json!(0));
+            assert_eq!(
+                normalized_tokens(payload.get("tokens")),
+                json!({"input": 23215, "output": 2})
+            );
+            assert_eq!(
+                require_completed_at(payload, id).unwrap(),
+                &json!(expected_completed)
+            );
+            assert_eq!(
+                message_text(&connection, store, "ses-recorded", id, payload).unwrap(),
+                "OK"
+            );
+        }
+    }
+
+    #[test]
+    fn terminal_looking_recorded_message_without_completion_time_is_refused() {
+        const RECORDED: &str = include_str!(
+            "../../tests/fixtures/transcripts/opencode-cli/2.0.18/session-messages.jsonl"
+        );
+
+        let mut copied_recorded_row: Value =
+            serde_json::from_str(RECORDED.lines().nth(1).unwrap()).unwrap();
+        assert_eq!(
+            copied_recorded_row
+                .get_mut("time")
+                .and_then(Value::as_object_mut)
+                .unwrap()
+                .remove("completed"),
+            Some(json!(1_790_448_621_213_u64))
+        );
+
+        let connection = Connection::open_in_memory().unwrap();
+        connection
+            .execute_batch(
+                "CREATE TABLE session_v2 (id TEXT PRIMARY KEY);
+                 CREATE TABLE session_message (id TEXT, session_id TEXT, type TEXT, seq INTEGER, data TEXT);
+                 INSERT INTO session_v2 VALUES ('ses-without-completion');",
+            )
+            .unwrap();
+        connection
+            .execute(
+                "INSERT INTO session_message VALUES (?1, 'ses-without-completion', 'assistant', 1, ?2)",
+                params!["message-without-completion", copied_recorded_row.to_string()],
+            )
+            .unwrap();
+
+        let store = session_store(&connection, "ses-without-completion").unwrap();
+        assert_eq!(store, SessionStore::V2);
+        let messages = assistant_messages(&connection, store, "ses-without-completion").unwrap();
+        assert_eq!(messages.len(), 1);
+        let (id, payload) = &messages[0];
+        assert_eq!(id, "message-without-completion");
+        assert_eq!(
+            message_text(&connection, store, "ses-without-completion", id, payload).unwrap(),
+            "OK"
+        );
+        assert_eq!(payload["finish"], "stop");
+        assert!(payload["time"].get("completed").is_none());
+        assert!(require_completed_at(payload, id).is_err());
     }
 }

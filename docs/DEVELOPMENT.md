@@ -120,7 +120,7 @@ continue.md                         current handoff only
 apps/session-command-center-preview/ Rust Preview plus the `scalens` command binary
 plugins/scalens/                    canonical plugin, skill and route manifests
   .codex-plugin/plugin.json         plugin metadata
-  assets/, scripts/                 pinned capability profiles and Critic corpus
+  assets/, scripts/                 pinned capability profiles, plugin icons and Critic corpus
   skills/scalens/SKILL.md           compact runtime contract and router
   skills/scalens/agents/openai.yaml Codex UI metadata
   skills/scalens/references/        progressive-disclosure operating guidance
@@ -142,14 +142,16 @@ src/deepseek-worker-skills/          cell-staged support skills, separate from t
 
 The anchor name `current-orch-worker-flow` is kept for existing links.
 
-1. Root freezes a host-neutral CurrentOrchBriefInputV1 and chooses a proven route
-   with `scalens route select --request FILE` against
-   `plugins/scalens/assets/capability-profiles.json`. Its `workerRoutePolicy`
+1. Root freezes a host-neutral CurrentOrchBriefInputV1 and uses
+   `scalens route select --request FILE` for the Rust work-class policy’s
+   executor/model/effort suggestion. This does not validate or dispatch an exact
+   manifest route; preparation and the selected adapter perform that admission.
+   The `workerRoutePolicy` in `plugins/scalens/assets/capability-profiles.json`
    names the current identities: `claude-code-opus-high` as primary,
    `claude-code-opus-xhigh` for consequential work, `codex-luna-max` as the cheap
-   primary and `dsh-flash-beta-native` as the cheap secondary, which stays
-   `selectionEnabled: false` until its Harness qualifies. A packet that crosses a
-   real component edge includes only its optional evidence-backed
+   primary. The former `dsh-flash-beta-native` secondary is retired and cannot
+   be selected. A packet that crosses a real component edge includes only its
+   optional evidence-backed
    `boundary_contracts`; an internal change omits them.
 2. `scalens learning prepare` requires exact `runtime_host_route_id`, calls
    the namespaced selector and then the Rust Brief compiler. Implementation,
@@ -184,7 +186,8 @@ The anchor name `current-orch-worker-flow` is kept for existing links.
    through `start_claude_job`; cheap objectively checkable work goes to the
    qualified Codex Luna cell, and OpenCode Zen Muse/xhigh accepts explicitly
    public input only. The DSH Flash cells use the pinned `nono` boundary;
-   OpenCode's isolated cell does not claim equivalent credential-proxy
+   that path is historical and has no selectable route. OpenCode's isolated
+   cell does not claim equivalent credential-proxy
    containment.
 5. Root validates deterministic gates, an independent Critic and a per-actor
    AttemptReceipt from durable session logs. `scalens learning settle`
@@ -420,16 +423,17 @@ up the group. This process budget does not replace per-route preflight checks.
 The manifest's primary route is `claude-code-opus-high`, the isolated Opus
 Worker; consequential work uses `claude-code-opus-xhigh`.
 
-The cheap primary route is `codex-luna-max`: the `luna` family (qualified on
-`gpt-5.6-luna`; the latest Luna runs), max reasoning,
-ChatGPT authentication, a read-only sandbox and durable rollout evidence on the
-`codex-cli` harness family. It cannot write a checkout. The separate
+The cheap primary route is `codex-luna-max`: the `luna` family, qualified on
+`gpt-6-luna` at max reasoning, with ChatGPT authentication, a read-only sandbox
+and durable rollout evidence on the `codex-cli` harness family. Its read-only
+route passed live requalification on Codex CLI `0.157.1` with the narrowing
+`--disable` options in use; it cannot write a checkout. The separate
 `codex-luna-isolated-write` route runs the same family under a named managed
-permission profile and is also promoted, but each dispatch still requires a
-matching exact-cell `WriteQualification` over `src`, `target`, `scratch` and
-`tmp`, recorded on the Codex release observed at that dispatch. Both routes'
-evidence was observed on `0.153.4` and waits for one accepted live run through
-the runner. No release is pinned: at each dispatch the runner resolves the
+permission profile and is also promoted based on older `0.153.4` deliveries,
+but each dispatch still requires a matching exact-cell `WriteQualification`
+over `src`, `target`, `scratch` and `tmp`, recorded on the Codex release
+observed at that dispatch. Its new-release write observation remains pending.
+No release is pinned: at each dispatch the runner resolves the
 native vendor executable behind `~/.local/bin/codex` (never the npm launcher
 script, which does not change between releases), hashes it, reads its
 `--version`, checks the required `exec` options in `codex exec --help` and
@@ -439,34 +443,30 @@ catalog (`codex debug models --bundled`), checks the digest again before the
 spawn and requires the rollout to record the observed release;
 `scalens doctor` prints a `harnesses` line per family and
 `scalens harness status` the full observation, so an update shows up as a first
-observation before any dispatch. `codex-luna-6-max` (target qualified
-on `gpt-6-luna`, the same `luna` family, at max) is declared but not selectable
-until Root's live run. Cell creation and
+observation before any dispatch. `codex-luna-6-max` is a superseded declaration
+for the same family and remains unselectable; `codex-luna-max` is the live
+read-only route. Cell creation and
 qualification have library APIs only; there is no generic public create
 command.
 
 The former cheap secondary route `dsh-flash-beta-native` (exact
 `deepseek-v4.1-flash-expires-on-0910`) expired on 2026-09-10 and is retired;
-its evidence stays readable. The rest of this paragraph describes it as
-historical context. It ran at max reasoning, with every subagent,
-workflow and Ralph surface disabled so Flash executes one flat packet. The
-intended cheap policy is this route inside a confirmed cheaper price window and
-Luna in an expensive or unknown one, decided per dispatch by
-`admit_exact_beta`, not a permanent Luna-first ordering. It stays
-`selectionEnabled: false` until a clean pinned Harness artifact and exact beta
-overlay digest exist, so cheap work currently lands on Luna; read-only research
-in an isolated cell is not production qualification. The retired `deepseek-v4-`
-generation is never its successor. The
+its evidence stays readable. The intended cheaper-window policy is history:
+`admit_exact_beta` now selects Luna for every request, and no DSH route is
+selectable. Read-only research in an isolated cell is not production
+qualification. The retired `deepseek-v4-` generation is never its successor. The
 DSH connector requires a prepared directory under `~/.dsh/worker-cells/`, pinned
 Harness/nono/RTK/patch identities, cell-local Ponytail and Scalens Worker skills
 and a passing per-dispatch preflight. Workers may not receive this repository
 as their writable cell.
 
 Independent review (`route select` class `independent_review`) selects a
-read-only reviewer: the latest Codex Luna at high by default, or on explicit
-request the latest opencode-go `deepseek-flash` or `glm-flash` at max. These
-routes are `declared_unproven` with ledger observation evidence, are bound to
-the `read-only-worker` profile and refuse any `writable_paths`.
+read-only reviewer: the latest Codex Luna at max by default, or on explicit
+request Luna at high, the latest opencode-go `deepseek-flash` or `glm-flash`
+at max, or the latest opencode-go `mimo` at high. The default `codex-luna-max`
+route is `proven`; the requested review routes are `declared_unproven` with
+ledger observation evidence. The OpenCode review routes use the
+`read-only-worker` profile and refuse any `writable_paths`.
 
 ### Model families: latest by default
 
@@ -506,6 +506,27 @@ and `scalens harness status [--json] [--claude-bin|--codex-bin|--opencode-bin
 FILE] [--bridge-state DIR]` shows it without recording anything. An adapter
 that starts using a new option adds it as an optional capability with its
 `gain`; a family that declares an authority-widening option fails validation.
+
+`src/quota.rs` builds `scalens quota status`: the Claude rows reuse the job
+preflight's auth check and usage fetch (`opus::claude::quota_subscription_usage`,
+harness observed with `Recording::ReadOnly`, skipped during a bridge cooldown);
+the Codex rows read at most 2 MiB from the end of the most recently modified
+rollout in the three newest day directories. `quota::from_readings` is the test
+seam. `doctor` calls `quota::codex_status` so the gate stays offline.
+`src/storage.rs` collects worktree caches under two leases: the controller
+lease `execution.lease` (executions shared, collector exclusive) and one lease
+per worktree, `<state>/leases/<sha256 of the canonical worktree path>.lease`,
+which `execution.rs` (new, resumed and continued delegations), worktree
+creation and finalization hold shared. When the controller lease is busy the
+collector takes each candidate's worktree lease exclusively. Open job records
+protect only their worktrees (record path, delegation or session mapping); a
+job with readable arguments and no session is fresh and claims no existing
+worktree. `tests/storage_open_jobs.rs` covers the rules; the race between plan
+and removal is guarded by the candidate lease and covered by review only.
+`src/cost.rs` builds `scalens cost root|codex`: the Codex side streams rollouts
+started up to the interval's end and modified within seven days before it, and
+a window missing from a newer event counts as absent rather than reusing an
+older reading.
 
 Tests never pin a release. Fake CLIs live in `tests/fixtures/fake_harness.rs`
 (native fakes compiled with `rustc`, help texts built from the required
@@ -608,14 +629,11 @@ qualified tool probes. It prints one `harnesses` line per harness family from
 the read-only observation (`--version` and help listings only): green (with
 `first observed <time>` once a dispatch recorded the release), amber for a
 first observation (ready), red for a missing required capability or an
-unresolvable executable (not ready). It checks the pinned DSH checkout, built Harness files,
-Node/nono/RTK identities, sandbox profile and route patches, required skill
-files, managed cell root and build/check tools on `PATH`. It also checks bounded
-presence of pnpm's `node_modules/.modules.yaml` and `package.json` for the CLI's
-direct `commander` and `@deepseek-ai/dsh-app-boot` imports (1 MiB each). Transitive
-module resolution and full lockfile/build validation stay in the existing gates.
-Credential inspection checks file type, size and mode 600 without opening or
-reading credential contents.
+unresolvable executable (not ready). It checks build/check tools on `PATH`.
+DSH-only checkout, Node/nono/RTK, patch, sandbox, skill, cell-root and credential
+metadata checks run only if a DSH route is selectable. With all DSH routes
+retired, missing DSH installations do not block current Scalens work. The
+connector's own host-inspection tests and per-dispatch checks remain intact.
 Exit status is `0` when all checks pass and `2` when a prerequisite is missing,
 invalid or mismatched. Text output lists failures with repair guidance; JSON
 returns `schema_version`, `ready` and individual `checks`.

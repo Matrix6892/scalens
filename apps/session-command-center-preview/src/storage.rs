@@ -25,6 +25,7 @@ use std::time::SystemTime;
 use crate::held_lock::HeldLock;
 use fs2::FileExt;
 use serde_json::{Value, json};
+use sha2::{Digest, Sha256};
 use walkdir::WalkDir;
 
 use crate::opus::error::BridgeError;
@@ -265,6 +266,98 @@ pub fn execution_lease(state_dir: &Path) -> Result<HeldLock> {
     Ok(HeldLock::new(file))
 }
 
+/// An execution holds this shared lease from before using one worktree until
+/// all provider and worktree work has returned.
+pub fn worktree_execution_lease(state_dir: &Path, worktree: &Path) -> Result<HeldLock> {
+    let file = open_worktree_lease(state_dir, worktree, true)?
+        .ok_or_else(|| io("Cannot create the worktree lease"))?;
+    FileExt::try_lock_shared(&file).map_err(|cause| {
+        BridgeError::new(
+            "execution_lease_unavailable",
+            format!("The build-cache collector owns this worktree lease: {cause}"),
+            "Retry after the collector releases the worktree lease.",
+        )
+    })?;
+    Ok(HeldLock::new(file))
+}
+
+/// Try to exclude executions from one worktree while its cache is rechecked
+/// and removed. The lease file survives cache deletion.
+pub fn worktree_collector_lease(state_dir: &Path, worktree: &Path) -> Result<HeldLock> {
+    let file = open_worktree_lease(state_dir, worktree, true)?
+        .ok_or_else(|| io("Cannot create the worktree lease"))?;
+    FileExt::try_lock_exclusive(&file).map_err(|cause| {
+        BridgeError::new(
+            "execution_in_progress",
+            format!("An execution holds this worktree lease: {cause}"),
+            "Let this worktree's execution finish before collecting its cache.",
+        )
+    })?;
+    Ok(HeldLock::new(file))
+}
+
+fn worktree_lease_path(state_dir: &Path, worktree: &Path) -> Result<PathBuf> {
+    let canonical = match fs::canonicalize(worktree) {
+        Ok(path) => path,
+        Err(cause) if cause.kind() == std::io::ErrorKind::NotFound => {
+            let parent = worktree
+                .parent()
+                .ok_or_else(|| io("Missing worktree parent"))?;
+            fs::canonicalize(parent).map_err(io)?.join(
+                worktree
+                    .file_name()
+                    .ok_or_else(|| io("Missing worktree name"))?,
+            )
+        }
+        Err(cause) => return Err(io(format!("Worktree path cannot be resolved: {cause}"))),
+    };
+    let digest = hex::encode(Sha256::digest(canonical.as_os_str().as_encoded_bytes()));
+    Ok(canonical_state(state_dir)
+        .join("leases")
+        .join(format!("{digest}.lease")))
+}
+
+fn open_worktree_lease(state_dir: &Path, worktree: &Path, create: bool) -> Result<Option<File>> {
+    let path = worktree_lease_path(state_dir, worktree)?;
+    let directory = path.parent().ok_or_else(|| io("Missing lease directory"))?;
+    if create {
+        fs::create_dir_all(directory).map_err(io)?;
+    }
+    match fs::symlink_metadata(directory) {
+        Ok(metadata) if metadata.is_dir() && !metadata.file_type().is_symlink() => {}
+        Err(cause) if !create && cause.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Ok(_) => return Err(io("Worktree lease directory is not a plain directory")),
+        Err(cause) => return Err(io(cause)),
+    }
+    let file = OpenOptions::new()
+        .read(true)
+        .write(true)
+        .create(create)
+        .truncate(false)
+        .mode(0o600)
+        .custom_flags(libc::O_NOFOLLOW)
+        .open(&path);
+    match file {
+        Ok(file) => Ok(Some(file)),
+        Err(cause) if !create && cause.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(cause) => Err(io(format!(
+            "{} cannot be inspected: {cause}",
+            path.display()
+        ))),
+    }
+}
+
+fn worktree_execution_active(state_dir: &Path, worktree: &Path) -> Result<bool> {
+    let Some(file) = open_worktree_lease(state_dir, worktree, false)? else {
+        return Ok(false);
+    };
+    match FileExt::try_lock_exclusive(&file) {
+        Ok(()) => Ok(false),
+        Err(cause) if cause.kind() == std::io::ErrorKind::WouldBlock => Ok(true),
+        Err(cause) => Err(io(format!("Worktree lease cannot be inspected: {cause}"))),
+    }
+}
+
 /// The collector side. Held across the whole ownership and activity recheck and
 /// across every removal, in addition to `jobs/submit.lock`.
 fn collector_lease(state_dir: &Path) -> Result<HeldLock> {
@@ -298,13 +391,17 @@ fn open_lease(state_dir: &Path, create: bool) -> Result<File> {
 ///
 /// An absent lease is explicit absence. A lease that cannot be inspected is
 /// unknown, and unknown counts as live.
-fn execution_active(state_dir: &Path) -> bool {
+fn execution_active(state_dir: &Path) -> Option<bool> {
     match fs::symlink_metadata(state_dir.join(LEASE_FILE)) {
-        Err(cause) if cause.kind() == std::io::ErrorKind::NotFound => false,
-        Err(_) => true,
+        Err(cause) if cause.kind() == std::io::ErrorKind::NotFound => Some(false),
+        Err(_) => None,
         Ok(_) => match open_lease(state_dir, false) {
-            Ok(file) => FileExt::try_lock_exclusive(&file).is_err(),
-            Err(_) => true,
+            Ok(file) => match FileExt::try_lock_exclusive(&file) {
+                Ok(()) => Some(false),
+                Err(cause) if cause.kind() == std::io::ErrorKind::WouldBlock => Some(true),
+                Err(_) => None,
+            },
+            Err(_) => None,
         },
     }
 }
@@ -407,7 +504,8 @@ enum Attribution {
 /// What the durable job records and the profile journal jointly say about the
 /// bridge worktrees under one state directory.
 struct Ownership {
-    active_jobs: bool,
+    active_worktrees: BTreeSet<PathBuf>,
+    unresolved_active: Option<String>,
     registered: BTreeSet<PathBuf>,
     attribution: BTreeMap<PathBuf, Attribution>,
 }
@@ -422,6 +520,14 @@ impl Ownership {
     }
 }
 
+fn active_worktree_path(state: &Path, candidate: &Path) -> Result<PathBuf> {
+    let path = fs::canonicalize(candidate).map_err(io)?;
+    if path.parent() != Some(state.join("worktrees").as_path()) {
+        return Err(io("Open job worktree is not a bridge worktree"));
+    }
+    Ok(path)
+}
+
 /// Resolve registration, activity and source attribution together.
 ///
 /// A durable job record names both the worktree it used and the checkout it ran
@@ -433,6 +539,7 @@ fn ownership(state: &Path) -> Result<Ownership> {
 
     let mut sources: BTreeMap<PathBuf, BTreeSet<String>> = BTreeMap::new();
     let mut delegation_path: BTreeMap<String, PathBuf> = BTreeMap::new();
+    let mut session_paths: BTreeMap<String, BTreeSet<PathBuf>> = BTreeMap::new();
     for event in &events {
         if let StoredEvent::WorktreeCreated(created) = event {
             let path = canonical_or_owned(Path::new(&created.path));
@@ -440,11 +547,17 @@ fn ownership(state: &Path) -> Result<Ownership> {
                 .entry(path.clone())
                 .or_default()
                 .insert(created.source_root.clone());
-            delegation_path.insert(created.delegation_id.clone(), path);
+            delegation_path.insert(created.delegation_id.clone(), path.clone());
+            session_paths
+                .entry(created.session_id.clone())
+                .or_default()
+                .insert(path);
         }
     }
 
     let mut registered = BTreeSet::new();
+    let mut active_worktrees = BTreeSet::new();
+    let mut unresolved_active = None;
     for record in records.iter().filter(|record| record.terminal) {
         let mut paths = Vec::new();
         if let Some(path) = &record.worktree {
@@ -465,12 +578,74 @@ fn ownership(state: &Path) -> Result<Ownership> {
         }
     }
 
+    for record in records.iter().filter(|record| !record.terminal) {
+        if !journal_complete {
+            unresolved_active = Some(
+                "the profile journal is incomplete while a durable job is open, so every worktree cache stays protected".to_owned(),
+            );
+            break;
+        }
+        let mut paths = BTreeSet::new();
+        if let Some(path) = &record.worktree {
+            match active_worktree_path(state, Path::new(path)) {
+                Ok(path) => {
+                    paths.insert(path);
+                }
+                Err(_) => {
+                    unresolved_active = Some(format!(
+                        "an open durable job names an unresolvable worktree {path}, so every worktree cache stays protected"
+                    ));
+                }
+            }
+        }
+        if let Some(delegation) = &record.delegation
+            && let Some(path) = delegation_path.get(delegation)
+        {
+            match active_worktree_path(state, path) {
+                Ok(path) => {
+                    paths.insert(path);
+                }
+                Err(_) => {
+                    unresolved_active = Some(format!(
+                        "an open durable job's delegation {delegation} names an unresolvable worktree, so every worktree cache stays protected"
+                    ));
+                }
+            }
+        }
+        if let Some(session) = &record.session
+            && let Some(recorded) = session_paths.get(session)
+        {
+            for path in recorded {
+                match active_worktree_path(state, path) {
+                    Ok(path) => {
+                        paths.insert(path);
+                    }
+                    Err(_) => {
+                        unresolved_active = Some(format!(
+                            "an open durable job's session {session} names an unresolvable worktree, so every worktree cache stays protected"
+                        ));
+                    }
+                }
+            }
+        }
+        // A job with readable arguments and no session creates a new worktree
+        // under a fresh delegation ID, so it can never write into an existing
+        // one. Anything else must resolve.
+        if paths.is_empty() && !record.fresh {
+            unresolved_active = Some(
+                "an open job's worktree cannot be resolved, so every worktree cache stays protected".to_owned(),
+            );
+        }
+        active_worktrees.extend(paths);
+    }
+
     let attribution = sources
         .into_iter()
         .map(|(path, recorded)| (path, attribute(&recorded, journal_complete)))
         .collect();
     Ok(Ownership {
-        active_jobs: records.iter().any(|record| !record.terminal),
+        active_worktrees,
+        unresolved_active,
         registered,
         attribution,
     })
@@ -644,13 +819,33 @@ fn enforce_locked(state_dir: &Path, binding: &Binding, budget: CacheBudget) -> R
     });
 
     let mut removed = Vec::new();
-    // The collector side of the lease is held across every recheck and every
-    // removal, so no provider execution can begin while a cache is going away.
-    // A live execution simply keeps its caches: the plan already blocks with
-    // its own accounting, and nothing is deleted to make room.
-    if let Ok(_collector) = collector_lease(&state) {
+    // Prefer the controller lease. When another execution owns it, take each
+    // candidate's stable worktree lease across its recheck and removal.
+    let controller = collector_lease(&state);
+    if controller.is_ok()
+        || controller
+            .as_ref()
+            .is_err_and(|e| e.code == "execution_in_progress")
+    {
         let mut measured = before.measured_cache_bytes;
         for candidate in candidates {
+            let worktree = candidate
+                .path
+                .strip_prefix(state.join("worktrees"))
+                .ok()
+                .and_then(|path| path.components().next())
+                .map(|name| state.join("worktrees").join(name.as_os_str()));
+            let _worktree_lease = if controller.is_err() {
+                let Some(worktree) = worktree.as_deref() else {
+                    continue;
+                };
+                match worktree_collector_lease(&state, worktree) {
+                    Ok(lease) => Some(lease),
+                    Err(_) => continue,
+                }
+            } else {
+                None
+            };
             // Actual free space, re-read before each decision. Logical file
             // bytes are not physically reclaimed space once cloning, hardlinks
             // or other host activity are involved, so the loop never runs on a
@@ -715,8 +910,8 @@ fn recheck(
         .ok_or_else(|| "the cache is not inside a bridge worktree".to_owned())?
         .to_path_buf();
     let ownership = ownership(state).map_err(|error| error.to_string())?;
-    if ownership.active_jobs {
-        return Err("a durable job became active".to_owned());
+    if ownership.unresolved_active.is_some() || ownership.active_worktrees.contains(&worktree) {
+        return Err("a durable job claims this worktree or its location is unknown".to_owned());
     }
     if !ownership.registered.contains(&worktree) {
         return Err("no terminal durable job registers this worktree any more".to_owned());
@@ -878,6 +1073,32 @@ fn build(state_dir: &Path, binding: &Binding, budget: CacheBudget) -> Result<Cac
 
     let ownership = ownership(&state)?;
     let execution_live = execution_active(&state);
+    let worktrees = bridge_worktrees(&state);
+    let mut lease_activity = BTreeMap::new();
+    let mut lease_error = None;
+    for worktree in &worktrees {
+        match worktree_execution_active(&state, worktree) {
+            Ok(active) => {
+                lease_activity.insert(worktree.clone(), active);
+            }
+            Err(error) => {
+                lease_error = Some(format!(
+                    "a worktree lease cannot be inspected, so every worktree cache stays protected: {error}"
+                ))
+            }
+        }
+    }
+    // ponytail: a global-only holder has no worktree identity; preserve all
+    // caches until a live scoped lease exists. Mixed old/new bridge processes
+    // cannot be distinguished here, so Root retires old processes on rollout.
+    let global_only_execution =
+        execution_live == Some(true) && !lease_activity.values().any(|active| *active);
+    if execution_live.is_none() {
+        lease_error = Some(
+            "the controller lease cannot be inspected, so every worktree cache stays protected"
+                .to_owned(),
+        );
+    }
 
     let mut entries = Vec::new();
     if let Some(root) = &root {
@@ -889,7 +1110,7 @@ fn build(state_dir: &Path, binding: &Binding, budget: CacheBudget) -> Result<Cac
             entries.push(entry(probe, class, reason, true));
         }
     }
-    for worktree in bridge_worktrees(&state) {
+    for worktree in worktrees {
         let attribution = ownership.of(&worktree);
         // A shared subscription state directory is not deletion authority. Only
         // a cache whose own durable evidence names THIS checkout is in scope.
@@ -926,8 +1147,10 @@ fn build(state_dir: &Path, binding: &Binding, budget: CacheBudget) -> Result<Cac
                 &probe,
                 unattributed.as_deref(),
                 ownership.registered.contains(&worktree),
-                ownership.active_jobs,
-                execution_live,
+                ownership.unresolved_active.as_deref(),
+                ownership.active_worktrees.contains(&worktree),
+                lease_error.as_deref(),
+                global_only_execution || lease_activity.get(&worktree).copied().unwrap_or(false),
             );
             entries.push(entry(probe, class, reason, true));
         }
@@ -1020,7 +1243,9 @@ fn classify_worktree(
     probe: &Probe,
     unattributed: Option<&str>,
     registered: bool,
-    active_jobs: bool,
+    unresolved_active: Option<&str>,
+    active_job: bool,
+    lease_error: Option<&str>,
     execution_live: bool,
 ) -> (CacheClass, String) {
     if probe.symlink {
@@ -1036,6 +1261,12 @@ fn classify_worktree(
                 .to_owned(),
         );
     }
+    if let Some(reason) = unresolved_active {
+        return (CacheClass::ActiveJob, reason.to_owned());
+    }
+    if let Some(reason) = lease_error {
+        return (CacheClass::ActiveExecution, reason.to_owned());
+    }
     if let Some(reason) = unattributed {
         return (CacheClass::UnknownOwner, reason.to_owned());
     }
@@ -1046,17 +1277,17 @@ fn classify_worktree(
                 .to_owned(),
         );
     }
-    if active_jobs {
+    if active_job {
         return (
             CacheClass::ActiveJob,
-            "a queued or running durable job exists, so every worktree cache stays protected"
+            "a queued or running durable job uses this worktree, so its cache stays protected"
                 .to_owned(),
         );
     }
     if execution_live {
         return (
             CacheClass::ActiveExecution,
-            "a provider execution holds the controller lease, so its caches stay untouched"
+            "a provider execution holds this worktree's lease or has no worktree identity"
                 .to_owned(),
         );
     }

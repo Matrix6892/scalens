@@ -66,24 +66,31 @@ pub const CHEAP_REASONING: &str = "max";
 /// these pairs is not dispatchable.
 pub const CHEAP_ROUTE_IDENTITIES: [(&str, &str); 1] = [(LUNA_ROUTE_ID, LUNA_FAMILY)];
 
-/// The default independent reviewer: Codex Luna, read-only, at `high`.
+/// The selectable non-default Luna reviewer, read-only, at `high`.
 pub const REVIEW_LUNA_ROUTE_ID: &str = "codex-luna-6-review-high";
 pub const REVIEW_LUNA_FAMILY: &str = models::LUNA;
 pub const REVIEW_LUNA_REASONING: &str = "high";
+/// The default read-only Luna reviewer at the cheap tier's `max` effort.
+pub const REVIEW_LUNA_MAX_ROUTE_ID: &str = "codex-luna-review-max";
 /// The two opencode-go Flash reviewers a caller may request explicitly.
 pub const REVIEW_DEEPSEEK_ROUTE_ID: &str = "opencode-go-deepseek-flash-review-max";
 pub const REVIEW_DEEPSEEK_FAMILY: &str = models::DEEPSEEK_FLASH;
 pub const REVIEW_GLM_ROUTE_ID: &str = "opencode-go-glm-flash-review-max";
 pub const REVIEW_GLM_FAMILY: &str = models::GLM_FLASH;
 pub const REVIEW_FLASH_REASONING: &str = "max";
+/// The explicitly requested Xiaomi reviewer on OpenCode Go.
+pub const REVIEW_MIMO_ROUTE_ID: &str = "opencode-go-mimo-review-high";
+pub const REVIEW_MIMO_FAMILY: &str = models::MIMO;
+pub const REVIEW_MIMO_REASONING: &str = "high";
 /// The public-input-only tertiary route.
 pub const TERTIARY_FAMILY: &str = models::MUSE;
 pub const TERTIARY_REASONING: &str = "xhigh";
 
-/// Exactly the read-only reviewer identities as (route id, model family,
-/// effort).  Each one is bound to a read-only capability profile in the
-/// manifest, and none of them may receive a write grant.
-pub const REVIEWER_ROUTE_IDENTITIES: [(&str, &str, &str); 3] = [
+/// The existing explicit reviewer identities as (route id, model family,
+/// effort). The new default Luna max route is checked separately by
+/// [`reviewer_identity`], so older catalog fixtures without it stay readable.
+/// Every listed route binds a read-only capability profile.
+pub const REVIEWER_ROUTE_IDENTITIES: [(&str, &str, &str); 4] = [
     (
         REVIEW_LUNA_ROUTE_ID,
         REVIEW_LUNA_FAMILY,
@@ -99,10 +106,22 @@ pub const REVIEWER_ROUTE_IDENTITIES: [(&str, &str, &str); 3] = [
         REVIEW_GLM_FAMILY,
         REVIEW_FLASH_REASONING,
     ),
+    (
+        REVIEW_MIMO_ROUTE_ID,
+        REVIEW_MIMO_FAMILY,
+        REVIEW_MIMO_REASONING,
+    ),
 ];
+
+/// Explicit reviewer routes a manifest may omit; when present they are bound
+/// like every other reviewer identity.
+pub const OPTIONAL_REVIEWER_ROUTE_IDS: [&str; 1] = [REVIEW_MIMO_ROUTE_ID];
 
 /// The (model family, effort) a reviewer route id is bound to, if it is one.
 pub fn reviewer_identity(route_id: &str) -> Option<(&'static str, &'static str)> {
+    if route_id == REVIEW_LUNA_MAX_ROUTE_ID {
+        return Some((REVIEW_LUNA_FAMILY, CHEAP_REASONING));
+    }
     REVIEWER_ROUTE_IDENTITIES
         .iter()
         .find(|(id, _, _)| *id == route_id)
@@ -286,7 +305,7 @@ pub struct Selection {
 /// the registry latest of its family, with a machine-readable reason.
 /// Invariant: a consequential class always resolves to Opus at `xhigh`,
 /// whatever the cheap offer says, and an independent review always resolves
-/// to one of the read-only [`REVIEWER_ROUTE_IDENTITIES`].  An offer matches an
+/// to a read-only reviewer identity. An offer matches an
 /// identity when it names the route, the effort and either the family or a
 /// non-retired exact ID of it.  Error mode: an offer that is not one of
 /// [`CHEAP_ROUTE_IDENTITIES`] at `max` (or, for a review, one of the reviewer
@@ -409,9 +428,8 @@ fn record_cheap_offer(offer: Option<&CheapRouteOffer>, rejected: &mut Vec<Reject
     });
 }
 
-/// Resolve the review branch: an explicitly requested Flash reviewer only when
-/// the offer matches its route, family and effort, the read-only Luna reviewer
-/// in every other case.  No branch here can name Opus or a writer.
+/// Resolve an exact reviewer offer, otherwise use Luna at `max`.
+/// No branch here can name Opus or a writer.
 fn review_selection(
     offer: Option<&CheapRouteOffer>,
     rejected: &mut Vec<RejectedCandidate>,
@@ -424,9 +442,9 @@ fn review_selection(
 ) {
     let luna = (
         Executor::Luna,
-        REVIEW_LUNA_ROUTE_ID,
+        REVIEW_LUNA_MAX_ROUTE_ID,
         models::latest(REVIEW_LUNA_FAMILY),
-        REVIEW_LUNA_REASONING,
+        CHEAP_REASONING,
         "read_only_luna_is_the_default_reviewer",
     );
     let Some(offer) = offer else {
@@ -438,6 +456,12 @@ fn review_selection(
             model: offer.model.clone(),
             reason: offer.reason.clone(),
         });
+        return luna;
+    }
+    if offer.route_id == REVIEW_LUNA_MAX_ROUTE_ID
+        && offers_family(&offer.model, REVIEW_LUNA_FAMILY)
+        && offer.reasoning == CHEAP_REASONING
+    {
         return luna;
     }
     let Some(&(route_id, family, reasoning)) =
@@ -457,14 +481,24 @@ fn review_selection(
         return luna;
     };
     if route_id == REVIEW_LUNA_ROUTE_ID {
-        return luna;
+        return (
+            Executor::Luna,
+            route_id,
+            models::latest(family),
+            reasoning,
+            "requested_exact_read_only_luna_reviewer",
+        );
     }
     (
         Executor::OpencodeFlash,
         route_id,
         models::latest(family),
         reasoning,
-        "requested_exact_read_only_flash_reviewer",
+        if family == REVIEW_MIMO_FAMILY {
+            "requested_exact_read_only_mimo_reviewer"
+        } else {
+            "requested_exact_read_only_flash_reviewer"
+        },
     )
 }
 

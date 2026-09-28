@@ -66,16 +66,6 @@ impl EffortLevel {
             Self::Max => "max",
         }
     }
-
-    fn rank(self) -> usize {
-        match self {
-            Self::Low => 0,
-            Self::Medium => 1,
-            Self::High => 2,
-            Self::Xhigh => 3,
-            Self::Max => 4,
-        }
-    }
 }
 
 impl fmt::Display for EffortLevel {
@@ -729,27 +719,36 @@ fn public_web_tag(tag: &str) -> bool {
     )
 }
 
-fn raise_effort(level: EffortLevel, allow_max: bool) -> EffortLevel {
+fn raise_effort(level: EffortLevel) -> EffortLevel {
     match level {
         EffortLevel::Low => EffortLevel::Medium,
         EffortLevel::Medium => EffortLevel::High,
         EffortLevel::High => EffortLevel::Xhigh,
-        EffortLevel::Xhigh if allow_max => EffortLevel::Max,
         level => level,
     }
 }
 
-fn higher_effort(requested: EffortLevel, minimum: EffortLevel) -> EffortLevel {
-    if requested.rank() >= minimum.rank() {
-        requested
-    } else {
-        minimum
+/// Refuse an effort the Opus bridge must never dispatch.
+pub fn validate_effort_input(requested: EffortInput) -> Result<(), BridgeError> {
+    if requested == EffortInput::Low {
+        return Err(BridgeError::new(
+            "effort_not_allowed",
+            "Low effort is not allowed for the Opus bridge.",
+            "Use medium for light tasks, or choose auto to let the bridge select effort.",
+        ));
     }
+    Ok(())
 }
 
-/// Resolve quality-first effort without allowing an explicit low request to
-/// under-select a complex task.
-pub fn resolve_effort(requested: EffortInput, context: &EffortContext) -> EffortLevel {
+/// Resolve an explicit effort exactly; `auto` uses task signals and learned advice.
+pub fn resolve_effort(
+    requested: EffortInput,
+    context: &EffortContext,
+) -> Result<EffortLevel, BridgeError> {
+    validate_effort_input(requested)?;
+    if let Some(explicit) = Option::<EffortLevel>::from(requested) {
+        return Ok(explicit);
+    }
     let combined = [
         context.task.as_str(),
         &context.task_tags.join(" "),
@@ -774,9 +773,7 @@ pub fn resolve_effort(requested: EffortInput, context: &EffortContext) -> Effort
         && context.workflow == ClaudeWorkflow::None
         && context.fanout == FanoutMode::None;
 
-    if is_mechanical {
-        selected = EffortLevel::Low;
-    } else if is_routine {
+    if is_mechanical || is_routine {
         selected = EffortLevel::Medium;
     }
 
@@ -791,14 +788,9 @@ pub fn resolve_effort(requested: EffortInput, context: &EffortContext) -> Effort
         || context.fanout == FanoutMode::Small
         || complex_hint().is_match(&combined)
         || source_size > 40_000
-        || task_size > 6_000
         || criterion_count > 10
     {
         selected = EffortLevel::Xhigh;
-    }
-
-    if let Some(requested) = Option::<EffortLevel>::from(requested) {
-        selected = higher_effort(requested, selected);
     }
 
     if context.profile_sample_size >= 3
@@ -806,10 +798,10 @@ pub fn resolve_effort(requested: EffortInput, context: &EffortContext) -> Effort
             == Some("prefer_sol_unless_independent_view_is_valuable")
     {
         // Session continuation and learned recommendations cannot authorize max.
-        selected = raise_effort(selected, false);
+        selected = raise_effort(selected);
     }
 
-    selected
+    Ok(selected)
 }
 
 pub fn workflow_needs_project(workflow: ClaudeWorkflow) -> bool {
@@ -938,34 +930,34 @@ mod tests {
         let mut context = base();
         context.task = "Исправь одну опечатку.".into();
         assert_eq!(
-            resolve_effort(EffortInput::Auto, &context),
-            EffortLevel::Low
+            resolve_effort(EffortInput::Auto, &context).unwrap(),
+            EffortLevel::Medium
         );
 
         context.task = "Кратко перепиши ограниченный абзац.".into();
         context.context = Some("Исходный абзац.".into());
         assert_eq!(
-            resolve_effort(EffortInput::Auto, &context),
+            resolve_effort(EffortInput::Auto, &context).unwrap(),
             EffortLevel::Medium
         );
 
         context.task = "Подготовь ответ.".into();
         context.context = None;
         assert_eq!(
-            resolve_effort(EffortInput::Auto, &context),
+            resolve_effort(EffortInput::Auto, &context).unwrap(),
             EffortLevel::High
         );
 
         context.task = "Спроектируй критичную архитектуру миграции.".into();
         assert_eq!(
-            resolve_effort(EffortInput::Low, &context),
-            EffortLevel::Xhigh
+            resolve_effort(EffortInput::Low, &context).unwrap_err().code,
+            "effort_not_allowed"
         );
 
         context.task = "Проведи архитектурный review.".into();
         context.workflow = ClaudeWorkflow::CodeReview;
         assert_eq!(
-            resolve_effort(EffortInput::Auto, &context),
+            resolve_effort(EffortInput::Auto, &context).unwrap(),
             EffortLevel::Xhigh
         );
 
@@ -973,10 +965,13 @@ mod tests {
         context.is_revision = true;
         context.previous_effort = Some(EffortLevel::Xhigh);
         assert_eq!(
-            resolve_effort(EffortInput::Auto, &context),
+            resolve_effort(EffortInput::Auto, &context).unwrap(),
             EffortLevel::Xhigh
         );
-        assert_eq!(resolve_effort(EffortInput::Max, &context), EffortLevel::Max);
+        assert_eq!(
+            resolve_effort(EffortInput::Max, &context).unwrap(),
+            EffortLevel::Max
+        );
     }
 
     #[test]

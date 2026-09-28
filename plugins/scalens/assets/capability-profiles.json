@@ -151,6 +151,17 @@
     "wayfinder": "no_change"
   },
   "defaultRoute": "claude-code-opus-high",
+  "effortTiers": {
+    "strong": {
+      "allowed": ["medium", "high", "xhigh", "max"],
+      "default": "high",
+      "maxRequiresExplicitUserRequest": true
+    },
+    "cheap": {
+      "allowed": ["high", "xhigh", "max"],
+      "default": "max"
+    }
+  },
   "harnessFamilies": {
     "claude-code": {
       "connector": "scalens opus",
@@ -437,6 +448,11 @@
           "gain": "the route variant as its own flag, on releases that offer it",
           "option": "--variant",
           "probe": "run"
+        },
+        "debug.config": {
+          "gain": "a route needing a configured variant or OpenRouter privacy setting can verify effective config before dispatch",
+          "probe": "debug",
+          "entry": "config"
         }
       },
       "probes": {
@@ -449,6 +465,10 @@
         ],
         "run": [
           "run",
+          "--help"
+        ],
+        "debug": [
+          "debug",
           "--help"
         ]
       },
@@ -621,12 +641,14 @@
   "manifestRelease": "2026-09-09",
   "modelFamilies": {
     "astra": {
+      "effortTier": "strong",
       "idPattern": "^gpt-[0-9]+(\\.[0-9]+)*-astra$",
       "latest": "gpt-6-astra",
       "provider": "openai",
       "resolver": "codex_catalog"
     },
     "deepseek-flash": {
+      "effortTier": "cheap",
       "idPattern": "^deepseek-v[0-9]+(\\.[0-9]+)*-flash$",
       "latest": "deepseek-v4.1-flash",
       "provider": "opencode-go",
@@ -642,24 +664,28 @@
     },
     "fable": {
       "alias": "fable",
+      "effortTier": "strong",
       "idPattern": "^claude-fable-[0-9]+(-[0-9]+)*$",
       "latest": "claude-fable-5-1",
       "provider": "anthropic",
       "resolver": "claude_alias"
     },
     "glm-flash": {
+      "effortTier": "cheap",
       "idPattern": "^glm-[0-9]+(\\.[0-9]+)*-flash$",
       "latest": "glm-5.3-flash",
       "provider": "opencode-go",
       "resolver": "opencode_catalog"
     },
     "luna": {
+      "effortTier": "cheap",
       "idPattern": "^gpt-[0-9]+(\\.[0-9]+)*-luna$",
       "latest": "gpt-6-luna",
       "provider": "openai",
       "resolver": "codex_catalog"
     },
     "muse": {
+      "effortTier": "cheap",
       "idPattern": "^muse-spark-[0-9]+(\\.[0-9]+)*-contributor-free$",
       "latest": "muse-spark-1.2-contributor-free",
       "provider": "opencode",
@@ -667,6 +693,7 @@
     },
     "opus": {
       "alias": "opus",
+      "effortTier": "strong",
       "idPattern": "^claude-opus-[0-9]+(-[0-9]+)*$",
       "latest": "claude-opus-5-5",
       "provider": "anthropic",
@@ -674,6 +701,20 @@
       "retired": {
         "claude-opus-5": "opus_5_is_replaced_by_opus_5_5"
       }
+    },
+    "mimo": {
+      "effortTier": "cheap",
+      "idPattern": "^mimo-v[0-9]+(\\.[0-9]+)*-pro$",
+      "latest": "mimo-v2.6-pro",
+      "provider": "opencode-go",
+      "resolver": "opencode_catalog"
+    },
+    "mimo-openrouter": {
+      "effortTier": "cheap",
+      "idPattern": "^xiaomi/mimo-v[0-9]+(\\.[0-9]+)*-pro$",
+      "latest": "xiaomi/mimo-v2.6-pro",
+      "provider": "openrouter",
+      "resolver": "opencode_catalog"
     }
   },
   "modelTargets": {
@@ -753,6 +794,24 @@
       "provider": "opencode",
       "reasoning": "xhigh",
       "trainingPolicy": "provider_may_use_prompts_and_completions_to_train_future_meta_models",
+      "usageEvidence": "durable-session"
+    },
+    "opencode-go-mimo-high": {
+      "billingClass": "opencode-go-subscription",
+      "cacheEvidence": "provider-dependent",
+      "family": "mimo",
+      "model": "mimo-v2.6-pro",
+      "provider": "opencode-go",
+      "reasoning": "high",
+      "usageEvidence": "durable-session"
+    },
+    "openrouter-mimo-high": {
+      "billingClass": "openrouter-pay-per-token",
+      "cacheEvidence": "provider-dependent",
+      "family": "mimo-openrouter",
+      "model": "xiaomi/mimo-v2.6-pro",
+      "provider": "openrouter",
+      "reasoning": "high",
       "usageEvidence": "durable-session"
     }
   },
@@ -1009,18 +1068,39 @@
       "harnessFamily": "codex-cli",
       "modelTargetId": "openai-luna-max",
       "qualificationEvidence": {
-        "observedAt": "2026-09-23",
-        "result": "max-reasoning-json-readonly-pass-root-oracle-2-of-2",
-        "rolloutSha256": "d65f01e958a9473df9f4ef4c1360a57f4b6489089945fdbefb66396c7aebf1bc",
+        "observedAt": "2026-09-27",
+        "result": "max-reasoning-json-readonly-pass-root-oracle-2-of-2-after-one-correction",
+        "rolloutSha256": "d1ae5ffaaaa34fd9551376163064695101a47c59bc23dbc2506384cc8ecb2a92",
         "runnerVersion": "orch-native-luna-rust-v1",
-        "threadId": "01a0cf95-34c2-7a30-a8a4-748eca95defe",
-        "harnessRelease": "0.156.1",
+        "threadId": "01a0df95-ac2c-7c23-9951-61d0606f564a",
+        "harnessRelease": "0.157.1",
         "observedModel": "gpt-6-luna",
-        "receipt": "~/.codex/tmp/workers/luna-qual/receipt-codex-luna-max.json",
-        "supersedes": "2026-09-09 evidence on gpt-5.6-luna and Codex 0.153.4 (rollout b1a9ffdd…); family luna, latest by default"
+        "receipt": "~/.codex/state/scalens/luna-requal-20260927/receipt-correction.json",
+        "supersedes": "2026-09-23 read-only qualification on Codex 0.156.1, rollout d65f01e958a9473df9f4ef4c1360a57f4b6489089945fdbefb66396c7aebf1bc; 2026-09-09 gpt-5.6-luna evidence remains historical"
       },
       "selectionEnabled": true,
       "status": "proven"
+    },
+    "codex-luna-review-max": {
+      "agentModeId": "codex-cli-readonly",
+      "capabilityProfileId": "read-only-worker",
+      "harnessFamily": "codex-cli",
+      "modelTargetId": "openai-luna-max",
+      "observationEvidence": {
+        "ledger": "docs/worker-trust-ledger.md",
+        "ledgerDate": "2026-09-22",
+        "ledgerIdentity": "gpt-6-luna / high / codex exec",
+        "ledgerResult": "принято",
+        "ledgerTask": "Ревью D1 на чтение (R0)",
+        "result": "read-only-review-understanding-4-of-4",
+        "scope": "one Root-verified read-only review outside the Scalens runner; findings are hypotheses Root verifies; an observation, not a qualification"
+      },
+      "pendingQualification": {
+        "requires": "a live read-only run through the Scalens Luna runner with durable rollout evidence at exactly gpt-6-luna and max on the Codex CLI release observed at that dispatch",
+        "harnessNote": "the route binds the codex-cli family since the observed-harness change; the ledger observation above ran on Codex CLI 0.148.0 outside the runner"
+      },
+      "selectionEnabled": true,
+      "status": "declared_unproven"
     },
     "opencode-go-deepseek-flash-review-max": {
       "agentModeId": "opencode-cli-plan-readonly",
@@ -1084,6 +1164,44 @@
       },
       "selectionEnabled": true,
       "status": "proven"
+    },
+    "opencode-go-mimo-review-high": {
+      "agentModeId": "opencode-cli-plan-readonly",
+      "capabilityProfileId": "read-only-worker",
+      "harnessFamily": "opencode-cli",
+      "modelTargetId": "opencode-go-mimo-high",
+      "observationEvidence": {
+        "ledger": "docs/worker-trust-ledger.md",
+        "ledgerDate": "2026-09-25",
+        "ledgerIdentity": "mimo-v2.6-pro / #high / opencode-go plan",
+        "ledgerTask": "P2-ревью, подбор effort (R0, ledger-эксперимент)",
+        "result": "3-of-6-known-defects-in-28-minutes-no-false-findings-one-stream-drop-survived",
+        "scope": "one read-only review outside the Scalens runner; observation, not qualification"
+      },
+      "pendingQualification": {
+        "requires": "a live read-only run with --agent plan at opencode-go/mimo-v2.6-pro#high after effective config verifies the high variant, with durable session evidence"
+      },
+      "selectionEnabled": true,
+      "status": "declared_unproven"
+    },
+    "openrouter-mimo-review-high": {
+      "agentModeId": "opencode-cli-plan-readonly",
+      "capabilityProfileId": "read-only-worker",
+      "harnessFamily": "opencode-cli",
+      "modelTargetId": "openrouter-mimo-high",
+      "fallbackAxes": "provider=openrouter,harness=opencode-cli",
+      "observationEvidence": {
+        "ledger": "docs/worker-trust-ledger.md",
+        "ledgerDate": "2026-09-25",
+        "ledgerIdentity": "xiaomi/mimo-v2.6-pro / OpenRouter plan",
+        "result": "0 of 4 live runs finished on 2026-09-25: streams stalled",
+        "scope": "disabled until a live read-only run completes and model-level settings.provider.data_collection is deny"
+      },
+      "pendingQualification": {
+        "requires": "a completed live read-only OpenRouter run at #high with durable evidence and model-level settings.provider.data_collection deny"
+      },
+      "selectionEnabled": false,
+      "status": "declared_unproven"
     }
   },
   "schemaVersion": 2,

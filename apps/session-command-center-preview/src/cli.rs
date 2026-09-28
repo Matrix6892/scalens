@@ -22,8 +22,8 @@ use crate::p00::{
     GitReceipt, ReviewRequest, emit_closure, validate_before_git,
 };
 use crate::{
-    activation, attribution, brief, credentials, critic, cycle, harness, learning, models, opus,
-    profiles, routing, trusted_git, validation, worker,
+    activation, attribution, brief, cost, credentials, critic, cycle, harness, learning, models,
+    opus, profiles, quota, routing, trusted_git, validation, worker,
 };
 
 /// The one command name.
@@ -226,6 +226,7 @@ fn run() -> Result<i32> {
             return Ok(0);
         }
         Some("learning") => return command_learning(&args[1..]),
+        Some("cost") => return cost::run(&args[1..]),
         Some("cycle") => return command_cycle(&args[1..]),
         Some("brief") => return command_brief(&args[1..]),
         Some("critic") => return command_critic(&args[1..]),
@@ -241,6 +242,7 @@ fn run() -> Result<i32> {
         Some("route") => return command_route(&args[1..]),
         Some("activate") => return command_activate(&args[1..]),
         Some("doctor") => return command_doctor(&args[1..]),
+        Some("quota") => return command_quota(&args[1..]),
         Some("opus") => return command_opus(&args[1..]),
         Some("storage") => return command_storage(&args[1..]),
         Some("p00") => {}
@@ -265,8 +267,38 @@ fn usage_line(tail: &str) -> String {
 
 fn usage() -> String {
     format!(
-        "usage: {PROGRAM} <learning|cycle|brief|checkpoint|source|worker|credential|profiles|models|harness|validate|receipt|critic|route|activate|doctor|opus|storage|p00> <command> [options]"
+        "usage: {PROGRAM} <learning|cost|cycle|brief|checkpoint|source|worker|credential|profiles|models|harness|validate|receipt|critic|route|activate|doctor|quota|opus|storage|p00> <command> [options]"
     )
+}
+
+fn command_quota(args: &[String]) -> Result<i32> {
+    ensure!(
+        args.first().is_some_and(|arg| arg == "status"),
+        "usage: {PROGRAM} quota status [--json] [--codex-sessions DIR] [--bridge-state DIR]"
+    );
+    let args = &args[1..];
+    let json_count = args.iter().filter(|arg| arg.as_str() == "--json").count();
+    ensure!(json_count <= 1, "duplicate --json");
+    let rest = args
+        .iter()
+        .filter(|arg| arg.as_str() != "--json")
+        .cloned()
+        .collect::<Vec<_>>();
+    let mut flags = parse_flags(&rest)?;
+    let sessions = flags
+        .remove("--codex-sessions")
+        .map_or_else(quota::default_codex_sessions, PathBuf::from);
+    let state = flags
+        .remove("--bridge-state")
+        .map_or_else(opus::claude::default_harness_state, PathBuf::from);
+    reject_unknown(&flags)?;
+    let report = quota::status(&sessions, &state);
+    if json_count == 1 {
+        print_json(&report)?;
+    } else {
+        println!("{}", quota::text(&report));
+    }
+    Ok(0)
 }
 
 fn command_doctor(args: &[String]) -> Result<i32> {
@@ -291,12 +323,23 @@ fn command_doctor(args: &[String]) -> Result<i32> {
         PathBuf::from,
     );
     reject_unknown(&flags)?;
+    // Doctor stays offline: the Claude usage endpoint is read only by `quota status`.
+    let quota_report = quota::codex_status(&quota::default_codex_sessions());
+    let quota_line = serde_json::json!({
+        "status": quota::health(&quota_report),
+        "detail": format!("codex: {}; claude: run `{PROGRAM} quota status`", quota::summary(&quota_report)),
+    });
     let harnesses = doctor_harnesses(&root.join(ROUTE_MANIFEST_PATH), &launchers, &bridge_state);
     let models_line = doctor_models_line(&root.join(ROUTE_MANIFEST_PATH), &bridge_state);
-    let request =
-        worker::deepseek::DispatchRequest::with_defaults(worker::deepseek::DEFAULT_CELL_ROOT, root);
-    let mut checks = worker::deepseek::inspect_host_dependencies(&request);
-    checks.extend(harness_checks(&harnesses));
+    let mut checks = harness_checks(&harnesses);
+    // Retired connectors are not prerequisites for current Scalens work.
+    if worker::deepseek::Route::default_for_dispatch().is_ok() {
+        let request = worker::deepseek::DispatchRequest::with_defaults(
+            worker::deepseek::DEFAULT_CELL_ROOT,
+            root,
+        );
+        checks.extend(worker::deepseek::inspect_host_dependencies(&request));
+    }
     let path = env::var_os("PATH").unwrap_or_default();
     for tool in ["git", "cargo", "rustfmt", "cargo-clippy", "xmllint", "rg"] {
         let available = env::split_paths(&path).any(|directory| {
@@ -319,6 +362,7 @@ fn command_doctor(args: &[String]) -> Result<i32> {
             "checks": checks,
             "harnesses": harnesses,
             "models": models_line,
+            "quota": quota_line,
         }))?;
     } else if ready {
         println!(
@@ -348,6 +392,11 @@ fn command_doctor(args: &[String]) -> Result<i32> {
             "models: {}: {}",
             models_line["status"].as_str().unwrap_or_default(),
             models_line["detail"].as_str().unwrap_or_default()
+        );
+        println!(
+            "quota: {}: {}",
+            quota_line["status"].as_str().unwrap_or_default(),
+            quota_line["detail"].as_str().unwrap_or_default()
         );
     }
     Ok(if ready { 0 } else { 2 })
@@ -461,7 +510,13 @@ fn command_harness(args: &[String]) -> Result<i32> {
             println!("  {}", harness::status_line(row));
         }
     }
-    Ok(0)
+    Ok(i32::from(
+        report["families"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .any(|row| row["status"] == "red"),
+    ))
 }
 
 /// Observe, read-only, the harness family a route binds, so a preparation
@@ -626,7 +681,7 @@ fn read_lint_rules(path: Option<String>) -> Result<brief::lint::Rules> {
     Ok(brief::lint::Rules::parse(&bytes)?)
 }
 
-const LEARNING_USAGE: &str = "learning <score|record|activate|deactivate|select|evaluate-lessons|prepare|accept-understanding|settle|experience-record|experience-query|experience-capsule|experience-prepare|capture|card|ledger>";
+const LEARNING_USAGE: &str = "learning <score|record|activate|deactivate|select|evaluate-lessons|prepare|accept-understanding|settle|experience-record|experience-query|experience-capsule|experience-prepare|capture|card|ledger|review-record|review-panel>";
 
 fn command_learning(args: &[String]) -> Result<i32> {
     let Some(command) = args.first().map(String::as_str) else {
@@ -651,6 +706,39 @@ fn command_learning(args: &[String]) -> Result<i32> {
     let state_root = take_one(&mut flags, "--state-root", false)?;
     let cycle = learning_cycle(state_root)?;
     let (result, blocked) = match command {
+        "review-record" => {
+            let path = take_one(&mut flags, "--file", true)?.expect("required");
+            reject_unknown_multi(&flags)?;
+            match cycle.record_review(Path::new(&path)) {
+                Ok(record) => (record, false),
+                Err(learning::ReviewError::Refused(message)) => {
+                    eprintln!("{PROGRAM}: {message}");
+                    return Ok(1);
+                }
+                Err(error) => return Err(error.into()),
+            }
+        }
+        "review-panel" => {
+            let format = take_one(&mut flags, "--format", false)?.unwrap_or_else(|| "md".into());
+            reject_unknown_multi(&flags)?;
+            ensure!(
+                matches!(format.as_str(), "md" | "json"),
+                "review-panel --format must be json or md"
+            );
+            let panel = match cycle.review_panel() {
+                Ok(panel) => panel,
+                Err(learning::ReviewError::Refused(message)) => {
+                    eprintln!("{PROGRAM}: {message}");
+                    return Ok(1);
+                }
+                Err(error) => return Err(error.into()),
+            };
+            if format == "md" {
+                print!("{}", learning::review_panel_markdown(&panel));
+                return Ok(0);
+            }
+            (panel, false)
+        }
         "capture" => {
             let job = take_one(&mut flags, "--job", false)?;
             let luna = take_one(&mut flags, "--luna-receipt", false)?;
@@ -946,7 +1034,22 @@ cycle start --packet FILE --selection-request FILE --skills-root DIR --work-clas
        scalens cycle reject CYCLE --reason TEXT [--bridge-state DIR]
        scalens cycle resume CYCLE [--bridge-state DIR]
        scalens cycle continue CYCLE [--json] [--bridge-state DIR]
+       scalens cycle redispatch CYCLE [--json] [--bridge-state DIR]
+       scalens cycle reroute CYCLE --packet FILE --selection-request FILE --skills-root DIR --work-class CLASS [--skill NAME]... [--manifest FILE] [--signals FILE] [--lint-rules FILE] [--cwd DIR] [--cycle-dir DIR] [--bridge-state DIR] [--state-root DIR] [--harness-bin PATH] [--harness-state DIR]
        scalens cycle finish CYCLE --verdict accepted|revised|failed|abandoned --cause C --task-family F [--lesson TEXT]... [--hidden-oracle passed|failed|none] [--root-minutes N] [--commit SHA] [--bridge-state DIR]";
+
+/// The `scalens cycle` commands that name an existing cycle first, apart from
+/// `reroute`.
+const CYCLE_COMMANDS: [&str; 8] = [
+    "status",
+    "wait",
+    "accept",
+    "reject",
+    "resume",
+    "continue",
+    "redispatch",
+    "finish",
+];
 
 /// `scalens cycle`: one prepared Opus delegation as one durable command
 /// sequence over the manual contract (`route select`, `learning prepare`,
@@ -956,7 +1059,10 @@ cycle start --packet FILE --selection-request FILE --skills-root DIR --work-clas
 /// route or the preparation blocks. `wait` exits 0 once the cycle is no longer
 /// running a job and 4 when its timeout expired while the job still runs; the
 /// job keeps running. `continue` is Root's one explicit continuation of an
-/// interrupted execution. A refused transition and every other error exit 2.
+/// interrupted execution. `redispatch` repeats a turn a subscription preflight
+/// refused, and `reroute` moves its packet to a new cycle on another route,
+/// with the exit codes of `start`. A refused transition and every other error
+/// exit 2.
 fn command_cycle(args: &[String]) -> Result<i32> {
     let Some(command) = args.first().map(String::as_str) else {
         bail!(usage_line(CYCLE_USAGE));
@@ -964,13 +1070,10 @@ fn command_cycle(args: &[String]) -> Result<i32> {
     if command == "start" {
         return command_cycle_start(&args[1..]);
     }
-    ensure!(
-        matches!(
-            command,
-            "status" | "wait" | "accept" | "reject" | "resume" | "continue" | "finish"
-        ),
-        usage_line(CYCLE_USAGE)
-    );
+    if command == "reroute" {
+        return command_cycle_reroute(&args[1..]);
+    }
+    ensure!(CYCLE_COMMANDS.contains(&command), usage_line(CYCLE_USAGE));
     let Some(reference) = args.get(1).filter(|arg| !arg.starts_with("--")) else {
         bail!(
             "{command} needs the cycle ID or directory first\n{}",
@@ -982,8 +1085,8 @@ fn command_cycle(args: &[String]) -> Result<i32> {
         .filter(|arg| arg.as_str() == "--json")
         .count();
     ensure!(
-        json_count == 0 || matches!(command, "status" | "wait" | "continue"),
-        "--json applies only to cycle status, cycle wait and cycle continue"
+        json_count == 0 || matches!(command, "status" | "wait" | "continue" | "redispatch"),
+        "--json applies only to cycle status, cycle wait, cycle continue and cycle redispatch"
     );
     ensure!(json_count <= 1, "duplicate option: --json");
     let rest = args[2..]
@@ -1031,6 +1134,10 @@ fn command_cycle(args: &[String]) -> Result<i32> {
         "continue" => {
             reject_unknown_multi(&flags)?;
             cycle::continue_execution(&dir)?
+        }
+        "redispatch" => {
+            reject_unknown_multi(&flags)?;
+            cycle::redispatch(&dir)?
         }
         _ => {
             let root_minutes = take_one(&mut flags, "--root-minutes", false)?
@@ -1099,6 +1206,30 @@ fn wait_report(timed_out: bool, waited: Duration) -> serde_json::Value {
 }
 
 fn command_cycle_start(args: &[String]) -> Result<i32> {
+    let (request, rules) = cycle_start_request(args)?;
+    let outcome = cycle::start(&request, &rules)?;
+    print_started(&outcome)
+}
+
+/// `cycle reroute CYCLE` takes the options of `cycle start` for the new cycle;
+/// its `--bridge-state` also locates CYCLE.
+fn command_cycle_reroute(args: &[String]) -> Result<i32> {
+    let Some(reference) = args.first().filter(|arg| !arg.starts_with("--")) else {
+        bail!(
+            "reroute needs the cycle ID or directory first\n{}",
+            usage_line(CYCLE_USAGE)
+        );
+    };
+    let (start, rules) = cycle_start_request(&args[1..])?;
+    let cycle = cycle::locate(reference, &start.bridge_state);
+    let outcome = cycle::reroute(&cycle::RerouteRequest { cycle, start }, &rules)?;
+    print_started(&outcome)
+}
+
+/// A new cycle as the `cycle start` options describe it, with the lint rules
+/// its compiled Brief is checked against. The prepared route's harness is
+/// observed here.
+fn cycle_start_request(args: &[String]) -> Result<(cycle::StartRequest, brief::lint::Rules)> {
     let mut flags = parse_multi_flags(args)?;
     let packet = take_one(&mut flags, "--packet", true)?.expect("required");
     let selection_request = take_one(&mut flags, "--selection-request", true)?.expect("required");
@@ -1131,24 +1262,28 @@ fn command_cycle_start(args: &[String]) -> Result<i32> {
     )?)?;
     let observed_harness =
         observe_route_harness(&route_manifest, &route, harness_bin, harness_state)?;
-    let outcome = cycle::start(
-        &cycle::StartRequest {
-            packet: packet.into(),
-            selection_request: selection_request.into(),
-            manifest,
-            skills_root: skills_root.into(),
-            skills,
-            signals,
-            work_class,
-            source_cwd,
-            cycle_dir,
-            bridge_state,
-            learning_state,
-            observed_harness,
-        },
-        &rules,
-    )?;
-    print!("{}", cycle::render(&outcome));
+    let request = cycle::StartRequest {
+        packet: packet.into(),
+        selection_request: selection_request.into(),
+        manifest,
+        skills_root: skills_root.into(),
+        skills,
+        signals,
+        work_class,
+        source_cwd,
+        cycle_dir,
+        bridge_state,
+        learning_state,
+        observed_harness,
+    };
+    Ok((request, rules))
+}
+
+/// Print a new cycle and return its exit code: 0 once the understanding turn
+/// is dispatched, 1 on brief lint findings and 3 when the route or the
+/// preparation blocks.
+fn print_started(outcome: &cycle::Outcome) -> Result<i32> {
+    print!("{}", cycle::render(outcome));
     Ok(
         match outcome.record.blocked.as_ref().map(|blocked| blocked.kind) {
             None => 0,
@@ -1849,10 +1984,9 @@ fn command_models(args: &[String]) -> Result<i32> {
         || opus::profile::ProfileStore::default_local().state_dir,
         PathBuf::from,
     );
-    let codex_bin = take_one(&mut flags, "--codex-bin", false)?.map_or_else(
-        || PathBuf::from(worker::luna::INSTALLED_CODEX_BIN),
-        PathBuf::from,
-    );
+    let codex_bin = take_one(&mut flags, "--codex-bin", false)?
+        .map(PathBuf::from)
+        .or_else(|| executable_on_path("codex"));
     let opencode_bin = take_one(&mut flags, "--opencode-bin", false)?
         .map(PathBuf::from)
         .or_else(|| executable_on_path("opencode"));
@@ -1861,7 +1995,10 @@ fn command_models(args: &[String]) -> Result<i32> {
     let manifest = brief::read_json(&manifest_path)?;
     let registry = models::Registry::from_manifest(&manifest)?;
     let observed = alias_observations(&registry, &state)?;
-    let codex = worker::luna::observed_codex_catalog(&manifest, &codex_bin, &state);
+    let codex = match &codex_bin {
+        Some(binary) => worker::luna::observed_codex_catalog(&manifest, binary, &state),
+        None => Err("codex is not on PATH; pass --codex-bin".to_owned()),
+    };
     let opencode = match &opencode_bin {
         Some(binary) => worker::opencode::observed_catalog(&manifest, binary, &state),
         None => Err("opencode is not on PATH; pass --opencode-bin".to_owned()),
@@ -2437,7 +2574,8 @@ fn command_luna_worker(args: &[String]) -> Result<i32> {
     // and probes the native executable behind it before anything runs.
     let codex_binary = take_one(&mut flags, "--codex-bin", false)?
         .map(PathBuf::from)
-        .unwrap_or_else(|| PathBuf::from(worker::luna::INSTALLED_CODEX_BIN));
+        .or_else(|| executable_on_path("codex"))
+        .context("codex is not on PATH; pass --codex-bin")?;
     let harness_state = take_one(&mut flags, "--harness-state", false)?.map_or_else(
         || opus::profile::ProfileStore::default_local().state_dir,
         PathBuf::from,

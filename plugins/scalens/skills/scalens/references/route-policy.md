@@ -8,8 +8,10 @@ Worker route. The exact source of truth remains
 ## Selection by work class
 
 `routing::select` maps one work class to one model family and effort, reports
-that family's latest exact ID from the registry and records a machine-readable
-reason:
+that family's latest exact ID from the build-time embedded registry and records
+a machine-readable reason. `route select` does not read or validate on-disk
+route entries. `profiles validate --manifest FILE` validates their structure;
+preparation and the selected adapter perform exact-route admission:
 
 | Work class | Executor | Model family | Effort |
 |---|---|---|---|
@@ -18,7 +20,12 @@ reason:
 | `financial`, `recovery`, `complex_code` | Opus Worker | `opus` | `xhigh` |
 | `mechanical` | deterministic Rust | none | none |
 | `simple_checked` | qualified Luna route `codex-luna-max` | `luna` | `max` |
-| `independent_review` | read-only reviewer: Luna, or Flash on explicit request | `luna`; `deepseek-flash` or `glm-flash` via opencode-go | `high`; `max` |
+| `independent_review` | read-only reviewer: Luna (`codex-luna-review-max`) by default; Flash or MiMo on explicit request | `luna`; `deepseek-flash`, `glm-flash` or `mimo` via opencode-go | `max` for default Luna and Flash; `high` for requested MiMo or Luna |
+
+Reviewer entries are currently `declared_unproven`. The selector can return
+these candidates, but prepared route loading refuses them until qualified.
+Direct reviewer calls are supervised trials; the low-level Luna runner does
+not itself enforce the route’s `proven` status.
 
 The `orchestration` row is the manifest's `rootModel`, the family `astra`. The
 host may run Root as the latest Astra or, in Claude Code, the latest Opus (user
@@ -26,9 +33,10 @@ decision 2026-09-22); legacy field names stay unchanged.
 
 ## Model families: latest by default
 
-The manifest's `modelFamilies` is the one place an exact model ID lives, so a
-model release changes no code, test or document. `src/models.rs` embeds the
-shipped registry and is the only code that reads it. Each family declares:
+The manifest's `modelFamilies` is the source of each family's current `latest`
+ID. Route targets separately retain exact qualification IDs as evidence.
+`src/models.rs` embeds the shipped registry; rebuild the release binary after
+changing `modelFamilies`, including after `models sync --apply`. Each family declares:
 
 - `provider`, which every model target of the family must share;
 - `latest`, the newest exact ID Root has recorded;
@@ -61,10 +69,13 @@ Each runner resolves the family at dispatch and fails closed before spawn:
   of the family with the highest priority (the smallest `priority`) whose
   `upgrade` is null and that is not retired. None, or a tie, refuses with
   `model_unresolved`. The digest is checked again before the spawn.
-- **OpenCode (Flash, Muse).** The runner reads `opencode models` and launches
+- **OpenCode (Flash, MiMo, Muse).** The runner reads `opencode models` and launches
   the registry latest only while the listing offers it; otherwise it refuses
   with `model_unresolved`, naming the listed family candidates. An exact
   `provider/model` pin is launched as given unless the registry retired it.
+  A successful but empty catalog read is retried once within the original
+  timeout; a second empty listing is refused. Nonzero exits, timeouts and
+  Worker invocations are not retried.
   The catalog is read without `--standalone`: on OpenCode 2.0.15,
   `opencode models --standalone` printed nothing, while the plain listing
   printed 618 models (checked by Root, 2026-09-23). `run --standalone` and the
@@ -80,7 +91,8 @@ every required capability of its harness family, and reads Codex's bundled
 catalog with `codex debug models --bundled`, the same catalog the runner
 dispatches from, so status and dispatch always agree; a new Luna arrives with
 the next Codex release), the
-newest ID the bridge observed from a family alias, and any drift. Exact,
+newest ID the Claude bridge observed from a family alias, and any drift. This
+is not an invocation history for all adapters. Exact,
 revision and prepared turns never count as alias observations. `scalens
 doctor` prints one `models` line from the registry and the bridge job records
 only; it turns amber on drift. `scalens models sync --manifest FILE` prints
@@ -111,10 +123,13 @@ Rules the policy enforces rather than documents:
 4. Peer review is added only for a stated, untested threat.
 5. There is no third-party routing dependency and no catch-all route.
 6. `independent_review` resolves only to a read-only reviewer, never to a
-   writer and never to Opus. The default is `codex-luna-6-review-high`
-   (the `luna` family at `high` on the observed Codex CLI). A caller may ask for
-   `opencode-go-deepseek-flash-review-max` or `opencode-go-glm-flash-review-max`
-   (the observed OpenCode CLI, `--agent plan`, variant `max`) by adding
+   writer and never to Opus. The default is `codex-luna-review-max`
+   (the `luna` family at `max`, the cheap tier's default, on the observed Codex
+   CLI). A caller may ask for `codex-luna-6-review-high`,
+   `opencode-go-deepseek-flash-review-max`,
+   `opencode-go-glm-flash-review-max` (variant `max`) or
+   `opencode-go-mimo-review-high` (variant `high`) on the observed OpenCode
+   CLI with `--agent plan` by adding
    `"reviewer": {"route_id", "model", "reasoning"}` to the `route select`
    request, where `model` is the family name or one of its non-retired exact
    IDs. Only an offer whose route, family and effort match
@@ -130,13 +145,35 @@ and `learning prepare` refuse a packet with nonempty
 model call. A review finding is a hypothesis; a fix goes out as a separate
 packet on a writer route.
 
-The reviewer routes are `declared_unproven` with `selectionEnabled: true`. The
+The selectable reviewer routes are `declared_unproven` with `selectionEnabled: true`. The
 validator allows that combination only for these exact read-only routes, and
 only while each cites `observationEvidence`: the three 2026-09-22 R0 rows of
-`docs/worker-trust-ledger.md`, observed at `high` outside the Scalens runner.
+`docs/worker-trust-ledger.md`, observed at `high` outside the Scalens runner,
+plus the MiMo 2026-09-25 P2 review row: OpenCode Go `#high` found 3/6 known
+defects in 28 minutes, without false findings, despite one dropped stream.
 That is an observation, not a qualification. `learning prepare` still refuses
 the routes as not proven, fallback never selects them, and they are never
 promoted to production write.
+
+`openrouter-mimo-review-high` is declared with `selectionEnabled: false` and
+`fallbackAxes: provider=openrouter,harness=opencode-cli`. All four live
+OpenRouter trials on 2026-09-25 stalled without a completed report, so route
+selection and fallback cannot choose it. It is not an automatic substitute
+when OpenCode Go is refused. Both MiMo families represent vendor Xiaomi for
+the author/reviewer separation rule.
+
+MiMo has no built-in OpenCode effort variants. Before launching MiMo, the
+runner reads `opencode debug config` with a 20-second timeout in the same
+directory and environment as the run. It layers document entries in load
+order, checks that the route variant exists, and refuses with
+`opencode_variant_undefined` if absent. A failed or unavailable config command
+refuses with `opencode_config_unreadable`. Every OpenRouter target additionally
+requires model-level `settings.provider.data_collection == "deny"`, even for
+requests without a variant; a deny only inside a variant is insufficient and
+refuses with `openrouter_data_collection_not_denied`. The config output may
+contain credentials and is never recorded or printed. Existing Flash routes
+with built-in `#max` variants do not run this check. Scalens does not write
+the user's OpenCode config.
 
 ## Retired identities
 
@@ -309,7 +346,9 @@ releases), hashes it, reads its release and checks every required capability
 in the real `--help` output. The probes are `--version`, help listings and
 `codex features list`: no token, no network. Their result is cached per digest
 under the bridge state (`harness/<family>/<sha256>.json`, directories `0700`,
-files `0600`), so the same bytes are not probed twice. A missing required
+files `0600`), so successful observations of the same bytes can be reused.
+An evaluation with a failed optional probe is neither reused nor persisted;
+the next observation probes again instead of preserving a transient failure. A missing required
 capability, an unresolvable or script executable, an unreadable release or a
 failed probe refuses before the spawn with a typed code that names the cause:
 `harness_capability_missing` (with the option and the help command that lacks
@@ -335,7 +374,12 @@ changes before the dispatch, the bridge refuses with
 `harness_changed_since_prepare` after the spend-free preflight and before any
 task or context text is sent; Root prepares the delegation again on the
 installed release. The Claude Code versions directory is still tried first,
-so a sealed release that is still installed runs its own sealed bytes.
+so a sealed release that is still installed runs its own sealed bytes, including
+path-safe prereleases accepted by the harness version grammar. When the job
+records that no model was invoked, `cycle status` points Root to a fresh
+`cycle start` from the same packet and a new understanding/acceptance step.
+Do this within the existing task authorization; a changed version alone does
+not require user clarification. Keep the old seal and cycle for audit.
 
 The argv is the required options plus the optional ones the observed binary
 offers. Each adopted option only narrows or stabilizes a call, and when it is
@@ -353,6 +397,10 @@ help listings, record nothing and make no provider call.
 
 ## Luna Codex harness
 
+Login requires the exact positive `Logged in using ChatGPT` status. The known
+`WARNING: failed to clean up stale arg0 temp dirs:` diagnostic is ignored
+regardless of its OS-error suffix; other unexpected output still refuses.
+
 Credits: the ChatGPT account's invite credits may be spent (user decision
 2026-09-23). The runner admits a rollout whose `credits` object has
 `unlimited: false`, a boolean `has_credits` and a finite non-negative
@@ -360,8 +408,8 @@ Credits: the ChatGPT account's invite credits may be spent (user decision
 in the receipt; an unknown or unlimited credit state still fails closed.
 
 Every Luna route, `codex-luna-max` (read-only), `codex-luna-isolated-write`
-(named managed permission profile), `codex-luna-6-max` and
-`codex-luna-6-review-high`, binds the `codex-cli` family. The runner resolves
+(named managed permission profile), `codex-luna-6-max`,
+`codex-luna-6-review-high` and `codex-luna-review-max`, binds the `codex-cli` family. The runner resolves
 the native vendor executable
 `@openai/codex/node_modules/@openai/codex-darwin-arm64/vendor/aarch64-apple-darwin/bin/codex`
 behind the launcher `~/.local/bin/codex` without running it: it follows the
@@ -375,12 +423,14 @@ the Worker spawns; bytes that changed after the observation fail with
 check follows the observation, and the rollout must record the observed
 release.
 
-The routes' `qualificationEvidence` was observed on `0.153.4`; each production
-route carries a `pendingHarnessObservation` until one accepted live run
-through the runner on the release observed at that dispatch is recorded. A
+The read-only `codex-luna-max` route passed a live requalification on Codex
+CLI `0.157.1` with the narrowing `--disable` options in use (one correction;
+Root oracle 2/2). The isolated-write route's accepted deliveries remain on
+`0.153.4` and its `pendingHarnessObservation` is still open. A
 `WriteQualification` binds the Codex release it was recorded on and is
 refused on any other observed release, so the next write after an update needs
-a fresh bounded probe.
+a fresh bounded probe. The dated [read-only evidence](../../../../../docs/experiments/luna-requalification-20260927.md)
+does not qualify a write cell.
 
 The lesson of the 2026-09-23 auto-update stays history: the `0.153.4` and
 `0.148.0` entries hashed the npm launcher `bin/codex.js`, a thin script that is

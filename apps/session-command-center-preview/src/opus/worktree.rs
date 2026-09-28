@@ -145,6 +145,26 @@ fn stale_source_epoch(expected: &str, actual: &str) -> BridgeError {
     )
 }
 
+/// Resolve the exact worktree path before any operation inside that worktree,
+/// so the execution can lock its stable cache lease first.
+pub(crate) fn planned_worktree_path(
+    state_dir: &Path,
+    workspace_id: &str,
+) -> Result<PathBuf, BridgeError> {
+    assert_safe_workspace_id(workspace_id)?;
+    let worktrees_root = state_dir.join("worktrees");
+    fs::create_dir_all(&worktrees_root).map_err(|cause| {
+        io_error(
+            "worktree_state_unavailable",
+            format!("Cannot create isolated worktree state directory: {cause}"),
+            "Make the local state directory writable and retry.",
+        )
+    })?;
+    secure_directory(&worktrees_root)?;
+    // Keep the same canonical path used by worktree creation and tool grants.
+    Ok(canonicalize_path(&worktrees_root, "worktree state directory")?.join(workspace_id))
+}
+
 fn create_worktree(
     source_candidate: &Path,
     state_dir: &Path,
@@ -186,16 +206,8 @@ fn create_worktree(
         })?
         .to_path_buf();
 
-    let worktrees_root = state_dir.join("worktrees");
-    fs::create_dir_all(&worktrees_root).map_err(|cause| {
-        io_error(
-            "worktree_state_unavailable",
-            format!("Cannot create isolated worktree state directory: {cause}"),
-            "Make the local state directory writable and retry.",
-        )
-    })?;
-    secure_directory(&worktrees_root)?;
-    let worktree_path = worktrees_root.join(workspace_id);
+    let worktree_path = planned_worktree_path(state_dir, workspace_id)?;
+    let _worktree_lease = crate::storage::worktree_execution_lease(state_dir, &worktree_path)?;
     if fs::symlink_metadata(&worktree_path).is_ok() {
         return Err(worktree_error(
             "worktree_already_exists",
@@ -460,7 +472,13 @@ pub fn assert_finalization_removed(
     let state = canonicalize_path(state_dir, "state directory")?;
     let path = Path::new(&owner.path);
     let parent = state.join("worktrees");
-    if path.parent() != Some(parent.as_path())
+    // A worktree recorded through a symlinked state directory names the same
+    // parent by its alias.
+    let recorded_parent = path
+        .parent()
+        .map(|recorded| canonicalize_path(recorded, "recorded worktree parent"))
+        .transpose()?;
+    if recorded_parent.as_deref() != Some(parent.as_path())
         || canonicalize_path(&parent, "worktree parent")? != parent
         || path
             .file_name()
@@ -533,6 +551,7 @@ pub fn remove_isolated_worktree(
     baseline_commit: &str,
     expected_diff_sha256: &str,
 ) -> Result<WorktreeSnapshot, BridgeError> {
+    let _worktree_lease = crate::storage::worktree_execution_lease(state_dir, worktree_path)?;
     let snapshot = inspect_isolated_worktree(worktree_path, cwd, state_dir, baseline_commit)?;
     if snapshot.diff_sha256 != expected_diff_sha256 {
         return Err(BridgeError::with_detail_values(
