@@ -19,7 +19,7 @@ Scalens lets one expensive orchestrator (**Root**) hand bounded tasks to cheaper
 
 ## Routing today
 
-The versioned `plugins/scalens/assets/capability-profiles.json` owns routes and model families; `scalens route select --request FILE` makes the executable decision. Details: [runtime skill](plugins/scalens/skills/scalens/SKILL.md), [route policy](plugins/scalens/skills/scalens/references/route-policy.md), [development guide](docs/DEVELOPMENT.md).
+The versioned `plugins/scalens/assets/capability-profiles.json` owns route configuration and model families. `scalens route select --request FILE` applies the Rust work-class policy to suggest an executor, model and effort; preparation and the selected adapter validate the exact manifest route. Details: [runtime skill](plugins/scalens/skills/scalens/SKILL.md), [route policy](plugins/scalens/skills/scalens/references/route-policy.md), [development guide](docs/DEVELOPMENT.md).
 
 | Work | Worker |
 | --- | --- |
@@ -50,7 +50,7 @@ The versioned `plugins/scalens/assets/capability-profiles.json` owns routes and 
 ## Source and activation
 
 - Physical repository: `/Users/mshkurat/repos/scalens`. Canonical skill: `plugins/scalens/skills/scalens/`; `/Users/mshkurat/.codex/skills/scalens` is a direct symlink. Edit only canonical source.
-- Historical compatibility symlinks: `/Users/mshkurat/repos/delegate-to-opus` (Git links of 47 historical worktrees), `~/.codex/state/orch`, `~/.codex/state/delegate-to-opus` and `~/.local/share/orch` (to their new locations so old absolute paths stay readable). New code and documents never use these names.
+- Historical compatibility symlinks: `~/.codex/state/orch`, `~/.codex/state/delegate-to-opus` and `~/.local/share/orch` (to their new locations so old absolute paths stay readable). New code and documents never use these names.
 - Subscription adapter: `apps/session-command-center-preview/src/opus/`; its Claude/DeepSeek instructions are internal skill references. No overnight automation is enabled. State defaults: learning `/Users/mshkurat/.codex/state/scalens`; bridge `/Users/mshkurat/.codex/state/scalens-bridge`.
 - MCP server `scalens` runs `scalens opus mcp` from `/Users/mshkurat/.codex/config.toml` and Claude Code (`claude mcp list`). After binary or config changes, restart `/Applications/ChatGPT.app` and reconnect Claude Code (`/mcp`).
 - Build and activate: `cargo build --release --bin scalens --manifest-path apps/session-command-center-preview/Cargo.toml`, then `scalens activate --check`. Use `scalens activate --apply` only when the link is absent; it refuses an occupied path.

@@ -867,7 +867,10 @@ impl Family {
             probe_failures: evaluation.probe_failures.clone(),
             cached: cached.is_some(),
         };
-        if recording == Recording::Record && (cached.is_none() || first_observation) {
+        if recording == Recording::Record
+            && (cached.is_none() || first_observation)
+            && evaluation.probe_failures.is_empty()
+        {
             let first_observed_at = read_cache(&path)
                 .map(|cache| cache.first_observed_at)
                 .unwrap_or_else(|| chrono::Utc::now().to_rfc3339());
@@ -1194,6 +1197,7 @@ impl CacheRecord {
             && self.sha256 == sha256
             && self.release == release
             && self.spec_digest == spec_digest
+            && self.evaluation.probe_failures.is_empty()
     }
 }
 

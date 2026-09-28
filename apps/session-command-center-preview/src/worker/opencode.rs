@@ -17,7 +17,7 @@ use std::ffi::OsString;
 use std::fs;
 use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use rusqlite::{Connection, ErrorCode, OpenFlags, params};
 use serde::{Deserialize, Serialize};
@@ -512,8 +512,8 @@ fn merge_settings(target: &mut Value, layer: &Value) {
 /// read-only status report.  The harness is observed first without recording
 /// anything, and a CLI that lacks a required capability is never run; `Err`
 /// names why no listing was read.  The background service in OpenCode 2.0.16
-/// can transiently return an empty listing with exit 0; this fails closed as
-/// `opencode_catalog_empty`.
+/// can transiently return an empty listing with exit 0; one bounded local retry
+/// precedes the `opencode_catalog_empty` refusal.
 pub fn observed_catalog(manifest: &Value, binary: &Path, state: &Path) -> Result<String, String> {
     let observation = harness::Registry::for_manifest(manifest)
         .and_then(|families| {
@@ -522,14 +522,8 @@ pub fn observed_catalog(manifest: &Value, binary: &Path, state: &Path) -> Result
                 .observe(binary, state, Recording::ReadOnly)
         })
         .map_err(|cause| cause.to_string())?;
-    let listed = process::run(
-        &observation.executable,
-        &models_args(),
-        &[],
-        Duration::from_secs(60),
-        &[],
-    )
-    .map_err(|cause| cause.to_string())?;
+    let listed = read_catalog(&observation.executable, Duration::from_secs(60))
+        .map_err(|cause| cause.to_string())?;
     if listed.timed_out || listed.return_code != 0 {
         return Err(format!("opencode models exited {}", listed.return_code));
     }
@@ -546,8 +540,8 @@ pub fn observed_catalog(manifest: &Value, binary: &Path, state: &Path) -> Result
 /// Error modes: both `family` and `model`, an unknown or non-OpenCode family,
 /// an unreadable catalog, or a registry latest the catalog does not list.
 /// Models are listed through the background service.  OpenCode 2.0.16 can
-/// transiently return an empty listing with exit 0; `opencode_catalog_empty`
-/// refuses the family route before any `run` process is spawned.
+/// transiently return an empty listing with exit 0; after one bounded retry,
+/// `opencode_catalog_empty` refuses the family route before any Worker spawn.
 fn resolve_route(
     request: &RecoveryRequest,
     observation: Option<&Observation>,
@@ -577,14 +571,8 @@ fn resolve_route(
         .filter(|spec| *spec.resolver() == models::Resolver::OpencodeCatalog)
         .ok_or_else(|| error(format!("{name} is not an OpenCode catalog model family")))?;
     let program = observation.map_or(&request.opencode_binary, |seen| &seen.executable);
-    let listed = process::run(
-        program,
-        &models_args(),
-        &[],
-        request.timeout.min(Duration::from_secs(120)),
-        &[],
-    )
-    .map_err(|cause| error(format!("model_unresolved: opencode models: {cause}")))?;
+    let listed = read_catalog(program, request.timeout.min(Duration::from_secs(120)))
+        .map_err(|cause| error(format!("model_unresolved: opencode models: {cause}")))?;
     if listed.timed_out || listed.return_code != 0 {
         return Err(error(format!(
             "model_unresolved: opencode models exited {}; stderr_sha256={}",
@@ -625,8 +613,27 @@ fn resolve_route(
 }
 
 /// List models through the background service.  OpenCode 2.0.16 can return
-/// an empty listing transiently with exit 0; callers reject it with
-/// `opencode_catalog_empty`.
+/// an empty listing transiently with exit 0; retry that read once before
+/// callers reject it with `opencode_catalog_empty`.
+fn read_catalog(
+    program: &Path,
+    timeout: Duration,
+) -> Result<process::ProcessOutput, process::ProcessError> {
+    let started = Instant::now();
+    let first = process::run(program, &models_args(), &[], timeout, &[])?;
+    let remaining = timeout.saturating_sub(started.elapsed());
+    // Retry only a successful empty local read, within the original time budget.
+    // No Worker invocation, nonzero exit, timeout or malformed output is retried.
+    if first.return_code == 0
+        && !first.timed_out
+        && !remaining.is_zero()
+        && std::str::from_utf8(&first.stdout).is_ok_and(|text| text.trim().is_empty())
+    {
+        return process::run(program, &models_args(), &[], remaining, &[]);
+    }
+    Ok(first)
+}
+
 fn models_args() -> Vec<OsString> {
     vec![OsString::from("models")]
 }
@@ -1205,6 +1212,55 @@ mod tests {
         assert_eq!(evidence["registry_latest"], family.latest());
         assert_eq!(evidence["resolved_model"], pinned);
         assert_eq!(evidence["catalog_sha256"], sha256(listing.as_bytes()));
+    }
+
+    #[test]
+    fn empty_catalog_is_retried_once_before_family_resolution() {
+        let root = tempfile::tempdir().unwrap();
+        let family = models::registry().family(models::GLM_FLASH).unwrap();
+        let pinned = format!("{}/{}", family.provider(), family.latest());
+        let request = resolving(root.path(), &pinned, &[("family", models::GLM_FLASH)]);
+        let script = fs::read_to_string(&request.opencode_binary).unwrap();
+        fs::write(
+            &request.opencode_binary,
+            script.replace(
+                "[ \"$1\" = models ]",
+                &format!(
+                    "[ $(wc -l < '{}') -gt 1 ] || exit 0\n[ \"$1\" = models ]",
+                    root.path().join("calls.log").display()
+                ),
+            ),
+        )
+        .unwrap();
+        let (route, _) = resolve_route(&request, None).expect("second local catalog read recovers");
+        assert_eq!(route, vec![("model".to_owned(), pinned)]);
+        assert_eq!(
+            fs::read_to_string(root.path().join("calls.log"))
+                .unwrap()
+                .lines()
+                .count(),
+            2
+        );
+    }
+
+    #[test]
+    fn empty_catalog_retry_is_bounded_and_nonzero_is_not_retried() {
+        for (listing, exit, expected_calls) in [("", 0, 2), ("", 1, 1)] {
+            let root = tempfile::tempdir().unwrap();
+            let request = resolving(root.path(), listing, &[("family", models::GLM_FLASH)]);
+            if exit != 0 {
+                let script = fs::read_to_string(&request.opencode_binary).unwrap();
+                fs::write(&request.opencode_binary, format!("{script}exit {exit}\n")).unwrap();
+            }
+            assert!(resolve_route(&request, None).is_err());
+            assert_eq!(
+                fs::read_to_string(root.path().join("calls.log"))
+                    .unwrap()
+                    .lines()
+                    .count(),
+                expected_calls
+            );
+        }
     }
 
     #[test]

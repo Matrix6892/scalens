@@ -331,10 +331,15 @@ fn command_doctor(args: &[String]) -> Result<i32> {
     });
     let harnesses = doctor_harnesses(&root.join(ROUTE_MANIFEST_PATH), &launchers, &bridge_state);
     let models_line = doctor_models_line(&root.join(ROUTE_MANIFEST_PATH), &bridge_state);
-    let request =
-        worker::deepseek::DispatchRequest::with_defaults(worker::deepseek::DEFAULT_CELL_ROOT, root);
-    let mut checks = worker::deepseek::inspect_host_dependencies(&request);
-    checks.extend(harness_checks(&harnesses));
+    let mut checks = harness_checks(&harnesses);
+    // Retired connectors are not prerequisites for current Scalens work.
+    if worker::deepseek::Route::default_for_dispatch().is_ok() {
+        let request = worker::deepseek::DispatchRequest::with_defaults(
+            worker::deepseek::DEFAULT_CELL_ROOT,
+            root,
+        );
+        checks.extend(worker::deepseek::inspect_host_dependencies(&request));
+    }
     let path = env::var_os("PATH").unwrap_or_default();
     for tool in ["git", "cargo", "rustfmt", "cargo-clippy", "xmllint", "rg"] {
         let available = env::split_paths(&path).any(|directory| {

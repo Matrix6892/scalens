@@ -99,7 +99,7 @@ checkout. Команда завершилась с кодом 0.
 
 ### P1. P00 может принять результат на неправильном исходном commit
 
-[orch.rs:1485](../../apps/session-command-center-preview/src/bin/orch.rs#L1485)
+`orch.rs:1485` (файл выведен из работы в C3, коммит `ea4afa5`)
 сверяет hash manifest с accepted epoch, но не сравнивает его `baseline_commit`
 с замороженным baseline текущего run. Git stage строит дерево из baseline,
 переданного manifest.

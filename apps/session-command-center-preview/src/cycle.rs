@@ -1752,7 +1752,14 @@ pub fn next_action(outcome: &Outcome) -> String {
     // A continuable failure offers `continue` before `finish`, a failure a
     // subscription preflight refused offers `redispatch` and `reroute`, and a
     // provider retry time still ahead comes before the command it delays.
-    let action = if continuable(record) {
+    let action = if failed_job(record).is_some_and(|job| {
+        job.error_code.as_deref() == Some("harness_changed_since_prepare")
+            && job.model_invoked == Some(false)
+    }) {
+        format!(
+            "fresh preparation: check `scalens harness status`, then `scalens cycle start` from the same packet with the current harness and repeat understanding/acceptance; preserve this cycle and its seal, then {action}"
+        )
+    } else if continuable(record) {
         format!(
             "scalens cycle continue {id}   (one continuation in the same session and worktree), or {action}"
         )
@@ -2576,6 +2583,38 @@ mod tests {
                 event: Event::Blocked,
                 at,
             }],
+        }
+    }
+
+    #[test]
+    fn harness_change_without_invocation_points_to_fresh_preparation() {
+        for invoked in [Some(false), Some(true), None] {
+            let mut record = blocked_record();
+            record.state = State::UnderstandingFailed;
+            record.understanding = Some(
+                serde_json::from_value(json!({
+                    "phase": "understanding", "request_key": "key", "job_id": "job",
+                    "dispatched_at": now(), "job_status": "failed",
+                    "error_code": "harness_changed_since_prepare", "model_invoked": invoked
+                }))
+                .unwrap(),
+            );
+            let outcome = Outcome {
+                dir: PathBuf::from("/cycle"),
+                record,
+            };
+            let before = serde_json::to_value(&outcome.record).unwrap();
+            let action = next_action(&outcome);
+            assert_eq!(
+                action.contains("fresh preparation"),
+                invoked == Some(false),
+                "{action}"
+            );
+            if invoked == Some(false) {
+                assert!(action.contains("scalens cycle start"));
+                assert!(!action.contains("redispatch"));
+            }
+            assert_eq!(serde_json::to_value(&outcome.record).unwrap(), before);
         }
     }
 

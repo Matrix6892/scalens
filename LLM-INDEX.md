@@ -7,7 +7,7 @@ host-selected final authority (user decision 2026-09-22).
 Sol-exclusive model wording in older authority documents; historical evidence
 keeps its original author.
 
-**Snapshot:** 2026-09-23. **Active plan:**
+**Snapshot:** 2026-09-28. **Active plan:**
 [finish line](docs/architecture/scalens-finish-line-20260922.md) (F1–F6 with
 risk-sized rituals R0/R1/R2); the state is in [continue.md](continue.md). The
 dated entries below are history unless the finish line names them.
@@ -66,13 +66,14 @@ demand, not a default prompt. After the three files above, choose one route.
 
 The product commands live in the Rust release binary
 `apps/session-command-center-preview/target/release/scalens`:
-`learning`, `brief`, `route`, `critic`, `checkpoint`, `source`, `storage`,
-`storage cells`, `worker luna`, `worker opencode`, `worker deepseek`,
+`cycle`, `route`, `brief`, `learning`, `critic`, `opus mcp`, `opus execute`,
+`opus job-run`, `opus job-wait`, `opus open-jobs`, `opus failures`,
+`opus review-failure`, `worker luna`, `worker opencode`, `worker deepseek`,
 `worker deepseek-probe`, `worker preflight-evaluate`, `worker pilot-prepare`,
-`credential`, `profiles`, `validate`, `receipt`, `activate`, `doctor`, `p00`,
-`opus mcp`, `opus execute`, `opus job-run`, `opus job-wait`, `opus open-jobs`,
-`opus failures` and
-`opus review-failure`. `scalens --help` prints the top-level usage.
+`doctor`, `quota`, `cost`, `models`, `harness`, `storage`, `storage cells`,
+`checkpoint`, `source`, `receipt`, `validate`, `profiles`, `credential`,
+`activate` and `p00`. `scalens --help` prints the top-level usage;
+see [the development guide](docs/DEVELOPMENT.md) for command examples.
 Rust owns the contracts, receipts and safety checks, while bounded adapters may
 launch third-party `git`, Claude Code, Codex, OpenCode and DSH Node CLI
 processes. The shell commands used for setup and repository gates are thin
@@ -86,7 +87,7 @@ wrappers and are not a second product runtime.
 | Freeze a shared component boundary or an ambiguous term before parallel Workers | [Boundary and terminology](plugins/scalens/skills/scalens/references/boundary-and-terminology.md), then the source its `evidence` handle names | The Rust packet validator in `apps/session-command-center-preview/src/brief.rs` when the machine-checked fields are in question |
 | Cover a known September 8 failure family in a new packet | [Scoped known failures](plugins/scalens/skills/scalens/references/known-failures-2026-09-08.md) | Only the row that matches the packet; these are historical source-error records, not accepted-execution evidence |
 | Prepare, settle, record, select, activate or evaluate delegation learning evidence | The release binary `apps/session-command-center-preview/target/release/scalens learning ...`, especially `prepare`, `settle` and `evaluate-lessons`; the [current handoff](continue.md) explains the receipt chain | New events/registry are explicitly namespaced; legacy unnamespaced evidence remains a separate historical cohort. Load only cited runtime handles, never commit runtime state or infer cross-project/H1 authority |
-| Judge what the local release already covers before promising a capability | [Release status](docs/product/scalens-release-status-20260909.md), then [current handoff](continue.md) | [Documentation drift inventory](docs/audits/scalens-documentation-drift-20260909.md) when a document seems to disagree with the runtime |
+| Judge what the local release already covers before promising a capability | [Current handoff](continue.md), then the «Что уже работает» table in [README](README.md) | [Release status](docs/product/scalens-release-status-20260909.md) as the dated 2026-09-09 baseline and the [drift inventory](docs/audits/scalens-documentation-drift-20260909.md) when a document seems to disagree with the runtime |
 | Plan or account for build caches and Worker cell storage | `scalens storage plan` and `scalens storage cells plan`, then [storage admission](plugins/scalens/skills/scalens/references/learning-and-recovery.md#storage-admission) | The Rust modules `src/storage.rs` and `src/storage/cells.rs` when a budget, class or lifecycle decision is in question |
 | Repair local prerequisites or an early repository-gate failure | Run `scalens doctor [--json] [--repository-root DIR]`, then [pinned local host dependencies](docs/DEVELOPMENT.md#pinned-local-host-dependencies) | Doctor reports local checks and repair guidance; it does not install dependencies or establish complete Worker/provider readiness |
 | Maintain or use the Opus subscription bridge (bounded exact-Opus work plus local durable jobs; broad H00/H1 transport authority is still not established) | [Runtime skill contract](plugins/scalens/skills/scalens/SKILL.md), [development guide](docs/DEVELOPMENT.md), then the directly relevant runtime reference | Existing FUSE audit or source files named by the contract |

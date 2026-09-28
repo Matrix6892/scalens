@@ -4,7 +4,7 @@ Moved verbatim from `continue.md` on 2026-09-23. Dated history, not current guid
 
 
 The user explicitly requested implementation of the accepted
-[reliable-cycle plan](docs/architecture/scalens-reliable-cycle-v1.md).
+[reliable-cycle plan](../../architecture/scalens-reliable-cycle-v1.md).
 One Worker at a time, no fan-out. Root owns verification/integration/acceptance.
 Initial baseline gate: 496 passed, 0 failed, 1 ignored, Clippy/release/
 activation and 97 XML definitions GREEN, but shared Cargo target contamination
@@ -88,5 +88,5 @@ Artifacts: ~/.codex/tmp/scalens-reliability-20260922/.
 ## Historical evidence
 
 Older waves and their then-current statements are preserved in
-[handoff history](docs/audits/scalens-handoff-history-20260922.md). They do not
+[handoff history](../../audits/scalens-handoff-history-20260922.md). They do not
 authorize a new launch or override the current state above.

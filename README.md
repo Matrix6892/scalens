@@ -6,8 +6,9 @@
 Claude Code (решение пользователя 2026-09-22). Подробности
 совместимости и старых полей `sol_*` —
 в [IA-0004](docs/product/worker-orchestration-intent-amendment-0004-root-model-compatibility.md).
-Точный ID запущенной модели записывается для каждого вызова; записи доступны в
-`scalens models status`.
+Сведения о конкретном вызове хранятся в его задании или квитанции результата.
+`scalens models status` показывает версии из реестра и локальных каталогов,
+а также последнее наблюдение модели Claude, выбранной по имени семейства.
 
 > Сначала убедиться, что мы строим правильный продукт. Сильный Root планирует
 > и принимает работу; подходящие экономичные Workers исполняют её со свежим
@@ -450,10 +451,14 @@ authority уже была отдельно выдана и использова�
   исторической группой до миграции с сохранением происхождения.
 - Все команды продукта находятся в одном бинарнике
   `apps/session-command-center-preview/target/release/scalens`. Основные точки
-  входа: `scalens learning ...`, `scalens brief ...`, `scalens route select`,
-  `scalens storage plan|enforce`, `scalens storage cells plan|enforce`,
-  `scalens doctor`, `scalens p00 ...`, `scalens worker luna`,
-  `scalens worker opencode`, `scalens opus mcp`, `scalens worker deepseek` — текущий Rust-контроллер DSH.
+  входа: `scalens cycle ...`, `scalens route select`, `scalens brief ...`,
+  `scalens learning ...`, `scalens opus mcp`, `scalens worker luna`,
+  `scalens worker opencode`, `scalens worker deepseek` (текущий Rust-контроллер
+  DSH), `scalens doctor`, `scalens quota status`, `scalens cost root|codex`,
+  `scalens models status|sync`, `scalens harness status`,
+  `scalens storage plan|enforce`, `scalens storage cells plan|enforce` и
+  `scalens p00 ...`. `scalens --help` показывает краткий список групп команд;
+  подробные примеры находятся в [руководстве разработчика](docs/DEVELOPMENT.md).
 - Обслуживание Scalens subscription bridge:
   [AGENTS.md](AGENTS.md), затем [development guide](docs/DEVELOPMENT.md) и
   [runtime skill contract](plugins/scalens/skills/scalens/SKILL.md).

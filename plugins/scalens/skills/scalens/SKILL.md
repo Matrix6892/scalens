@@ -58,8 +58,11 @@ grant.
 
 ## Route by work class
 
-`scalens route select --request FILE` is the executable decision; the pinned
-manifest `../../assets/capability-profiles.json` is the identity source of truth.
+`scalens route select --request FILE` applies the Rust work-class policy using
+the build-time embedded model-family registry. It does not validate current
+on-disk route entries in `../../assets/capability-profiles.json`; preparation
+and the selected adapter handle exact-route admission. Rebuild the release
+binary after changing `modelFamilies`.
 
 | Work class | Executor | Model family (latest by default) | Effort |
 | --- | --- | --- | --- |
@@ -70,14 +73,17 @@ manifest `../../assets/capability-profiles.json` is the identity source of truth
 | `simple_checked` | qualified Luna route | `luna` | `max` |
 | `independent_review` | read-only reviewer: Luna by default; Flash or MiMo on explicit request | `luna`; `deepseek-flash`, `glm-flash`, `mimo` (opencode-go) | `max` for default Luna and Flash; `high` for requested MiMo or Luna |
 
-- **Latest by default.** The manifest's `modelFamilies` registry is the one
-  place an exact model ID lives: each family has its `latest`, an anchored ID
+- **Latest by default.** The manifest's `modelFamilies` registry owns each
+  family's current `latest` ID: each family has its `latest`, an anchored ID
   pattern, a resolver and its retired IDs. The selector reports the family's
   latest; each runner resolves it at dispatch (the Claude Code alias, `codex
   debug models`, `opencode models`) and fails closed before spawn when it
-  cannot. A new release needs no code, test or document change. `scalens
+  cannot. A model release does not require hard-coded version changes outside
+  the registry; updating that embedded registry requires a rebuild. `scalens
   models status` (read-only, no provider call, no tokens) shows the registry latest, the
-  host-resolved latest, the last observed ID and drift; Root applies a move
+  host-resolved latest and drift, plus the newest alias-resolved Claude bridge
+  observation. Exact, revision and prepared turns are excluded from those
+  observations; this is not a history of all invocations. Root applies a move
   with `scalens models sync --manifest FILE --apply`. A target's `model` is
   the ID its route was qualified on and stays evidence.
 - **Observed harnesses.** Routes bind a harness family (`claude-code`,
@@ -87,8 +93,10 @@ manifest `../../assets/capability-profiles.json` is the identity source of truth
   required option is missing, and records `harness_observed`. A CLI update
   needs no edit: it runs as `first_observation: true`, which Root reviews in
   `scalens harness status`. A prepared delegation refuses
-  `harness_changed_since_prepare` after an update; prepare it again. Never
-  adopt a fallback model, a permission or sandbox bypass or network access
+  `harness_changed_since_prepare` after an update when the sealed binary is
+  unavailable. If no model was invoked, start a fresh cycle from the same
+  packet and repeat understanding/acceptance under the existing authorization.
+  A version change alone does not require user clarification. Never adopt a fallback model, a permission or sandbox bypass or network access
   because a CLI offers it.
 - The `orchestration` row is the manifest's `rootModel`; the host may run Root
   as any model listed under Authority.
@@ -105,9 +113,10 @@ manifest `../../assets/capability-profiles.json` is the identity source of truth
   `mimo-openrouter`, `muse`) use
   `high`, `xhigh` or `max`, with `max` the default. `low` is refused with
   `effort_not_allowed` before any provider call, an explicit effort is exact,
-  and `auto` picks `medium` for mechanical or routine work, `xhigh` for complex
-  work and `high` otherwise, never from brief length. The tiers are a
-  temporary hand-set policy; benchmark-driven selection is in the backlog.
+  while the tiers remain a temporary hand-set policy; benchmark-driven
+  selection is in the backlog. Separately, the Opus bridge’s `auto` heuristic
+  uses task hints, task/context size, acceptance-criteria count, workflow,
+  fanout and learned advice to choose `medium`, `high` or `xhigh`, never `max`.
 - Cheap routing is for objectively checkable work only and resolves only to
   qualified Luna. The exact beta Flash `deepseek-v4.1-flash-expires-on-0910`
   expired on 2026-09-10 without qualifying and is retired: `route select`
@@ -134,11 +143,20 @@ manifest `../../assets/capability-profiles.json` is the identity source of truth
   Any OpenRouter dispatch requires model-level
   `settings.provider.data_collection: deny`; a variant-level setting alone
   does not meet that privacy requirement.
+- Reviewer routes are currently `declared_unproven`: the selector can suggest
+  them, but prepared dispatch refuses them until qualified. Direct reviewer
+  calls are supervised trials, not proof of prepared-route admission.
 - Peer review buys a named independent check or a concrete untested threat. It
   is not a toll on every small patch, and no model review is automatic.
 - The retired beta's historical prices, the user-authorized parity assumption,
   its expiry, provenance and the write qualification live only in
   [`route-policy.md`](references/route-policy.md).
+
+Compatibility recovery remains bounded: failed optional CLI probes are checked
+again on the next observation; a successful empty OpenCode catalog read gets
+one retry within its original timeout. `doctor` omits prerequisites of retired
+DSH routes. Exact model, billing, containment and prepared-byte checks remain
+required. See [route policy](references/route-policy.md) for the recovery rules.
 
 ## Task loop
 

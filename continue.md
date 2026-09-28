@@ -1,4 +1,51 @@
-# Current: temporary Space Bunny pilot, 2026-09-26
+# Current: documentation reconciliation and GitHub delivery, 2026-09-28
+
+The user authorized committing, pushing and merging the accumulated work into
+`Matrix6892/scalens` on GitHub, and requested Luna/max subagents to remove
+documentation drift. Root owns verification and integration. The delivery branch
+is `codex/publish-docs-sync-20260928`; publication status is recorded by its GitHub
+pull request. The pre-existing `.scalens-context/` remains local runtime context
+and is excluded from the delivery.
+
+Two explicitly requested Luna/max subagents supplied read-only documentation
+findings. Root checked the cited code and reconciled CLI help, selector versus
+route admission, model-status scope, embedded registry rebuilds, effort auto
+heuristics and unproven reviewer status. Historical evidence was retained;
+archived relative links were repaired. That documentation pass changed no runtime policy.
+
+Four additional Luna/max subagents found bounded compatibility/recovery defects.
+Root reproduced the failures and implemented:
+
+- `doctor` omits DSH-only prerequisites while no DSH route is selectable;
+- failed optional harness probes are not cached or reused;
+- exact sealed Claude prerelease binaries use the same path-safe version grammar;
+- a successful empty OpenCode catalog read is retried once within its timeout;
+- the known Codex arg0-cleanup warning tolerates OS wording changes while
+  requiring the exact positive ChatGPT login status;
+- a harness-change refusal with `model_invoked=false` points to fresh preparation
+  of the same authorized packet; the old seal and cycle stay intact.
+
+Targeted verification passed **280 tests** across unit, doctor, harness,
+Luna, prepared-phase, cycle and documentation suites. The regression cases
+failed before their fixes. Final `./scripts/check.sh` is **GREEN: 879 passed,
+1 ignored, 133 unique evals**, with all-target Clippy, release build, profile,
+skill, repository and activation checks. The first pre-fix full run was stopped
+when the user expanded this task; an obsolete catalog-call-count assertion was
+then updated and the complete gate rerun green. No live model call or
+production-route qualification was performed by these tests.
+
+The initial prerequisite check passed all 26 checks before retired DSH checks
+were removed from the current admission path. Claude Code `2.1.284` and Codex
+CLI `0.158.0` are first observations without recorded transcripts; OpenCode
+`2.0.18` remains observed. New CLI releases with the required capabilities are
+allowed, not a reason to stop and ask the user. Existing billing, credentials,
+filesystem and prepared-byte guarantees remain required.
+
+The earlier checkpoints below preserve their original validation and publication
+status; statements such as “nothing was pushed” apply to their dates. The open
+queue remains unchanged.
+
+## Previous checkpoint: temporary Space Bunny pilot, 2026-09-26
 
 Root for this session: GPT-6 Sol at `xhigh` in Codex, by the user's explicit
 2026-09-26 appointment. This is a session exception to the standing Astra/Opus

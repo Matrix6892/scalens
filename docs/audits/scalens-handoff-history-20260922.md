@@ -1,7 +1,8 @@
 # Handoff history archived on 2026-09-22
 
 These checkpoints are historical evidence, not current instructions. They were
-previously in root `continue.md`; relative links retain that original context.
+previously in root `continue.md`. Relative links were rewritten on 2026-09-28 to
+resolve from this file's location; the text is otherwise unchanged.
 Read root `continue.md` for the sole current handoff.
 
 ## Historical checkpoints (their running/next statements are not current)
@@ -101,10 +102,10 @@ SQLite now has85 observations (40 new); reviewed advice catalog8 cards. New
 preparation selects6/4077 bytes and visibly omits2 for budget. No automatic policy
 promotion or proven savings. Partner/Shifter received corrected scenario/contract
 documents, not implemented product features. See
-[results and next step](docs/archive/2026-09-waves/five-pods-results-20260920.md),
-[preflight contract](docs/worker-preflight.md),
-[receipt mapping](docs/experience-receipt-ingestion-cases.md), and
-[selection corpus](docs/experience-selection-cases.md).
+[results and next step](../../docs/archive/2026-09-waves/five-pods-results-20260920.md),
+[preflight contract](../../docs/worker-preflight.md),
+[receipt mapping](../../docs/experience-receipt-ingestion-cases.md), and
+[selection corpus](../../docs/experience-selection-cases.md).
 Next useful vertical slice binds actual probe facts and admission under one
 owner, then ingests reviewed outcomes. Do not relabel unreviewed provider delivery
 accepted: current outcome enum has no delivered/unreviewed value.
@@ -116,8 +117,8 @@ project, compiled into bounded advice, and bound by request/catalog/history
 digests. No policy promotion or sealed-envelope mutation. Catalog persisted at
 `~/.codex/state/orch/experience-catalog.json`; target family `backlog-execution`.
 Root added8 checks; full gate461 passed/0 failed/1 ignored, Clippy/release/activation
-and95 XML definitions GREEN. Read [contract](docs/architecture-experience-prepare-cli.md)
-and [next steps](docs/archive/2026-09-waves/architecture-next-wave-20260920.md).
+and95 XML definitions GREEN. Read [contract](../../docs/architecture-experience-prepare-cli.md)
+and [next steps](../../docs/archive/2026-09-waves/architecture-next-wave-20260920.md).
 
 Five subscription Opus jobs finished: preparation implementation, two backlog
 decompositions, two fixture datasets. Primary first three ran in parallel.
@@ -148,10 +149,10 @@ and94 XML definitions GREEN. Total31 SQLite observations retain prior incidents,
 all current attempts, requested/effective effort and unknown costs. DSH production
 qualification is unchanged. New Flash usage estimate$0.06861, not an observed
 charge; cumulative admission reserve about$2.92 of user$5. All jobs finished.
-Read [results](docs/archive/2026-09-waves/architecture-parallel-results-20260920.md),
-[guide](docs/experience-capsule-guide.md),
-[preparation design](docs/architecture-experience-preparation.md), and
-[Jev research](docs/architecture-jev-experience.md). Jev is a typed decision
+Read [results](../../docs/archive/2026-09-waves/architecture-parallel-results-20260920.md),
+[guide](../../docs/experience-capsule-guide.md),
+[preparation design](../../docs/architecture-experience-preparation.md), and
+[Jev research](../../docs/architecture-jev-experience.md). Jev is a typed decision
 candidate over Rust-selected evidence; no Jev inference or new dependency yet.
 Next: verify OpenRouter decision API parity, then compare selectors on frozen
 questions before model-assisted advice becomes a normal preparation step.
@@ -170,8 +171,8 @@ Opus/high supplied proposal and Rust candidate; Root fixed pre-rejection chmod
 using a RED/GREEN test and read-only DB inspection. Flash through DSH/OpenRouter
 returned RB and high test-case draft; two max attempts hit controller deadlines
 with usage unknown. No Astra savings or effort superiority claimed. Read
-[contract](docs/architecture-experience.md) and
-[measured pilot](docs/archive/2026-09-waves/architecture-experience-pilot-20260920.md). Next: E2 links
+[contract](../../docs/architecture-experience.md) and
+[measured pilot](../../docs/archive/2026-09-waves/architecture-experience-pilot-20260920.md). Next: E2 links
 selected experience to a prediction frozen before the next assignment.
 All model jobs in this wave finished or were stopped; no background series.
 
@@ -190,8 +191,8 @@ Opus authored a product-note draft; Flash 4.1/max via OpenCode 1.18.31 and
 OpenRouter performed RB, quota-patch review and a corrected review in the same
 session. These were response-only useful probes, not coding-tool/write
 qualification or an equal-task benchmark. Root recorded Opus feedback and
-retained all Flash responses/cost observations. See [pilot evidence](docs/archive/2026-09-waves/architecture-pilot-20260920.md).
-Latest product direction: [adaptive design](docs/architecture-adaptive.md).
+retained all Flash responses/cost observations. See [pilot evidence](../../docs/archive/2026-09-waves/architecture-pilot-20260920.md).
+Latest product direction: [adaptive design](../../docs/architecture-adaptive.md).
 Any technically suitable model can occupy a role; effectiveness is learned
 separately. RB continuation and peer review are adaptive; cross-manufacturer
 review is optional and may loop directly with the writer within scope.
@@ -205,9 +206,9 @@ ban on the user's now-authorized bounded experiments.
 
 **Architecture discussion, 2026-09-20.** The user authorized research and saved
 design documents, not runtime implementation. New reading route:
-[architecture](docs/architecture.md), [staged plan](docs/architecture-plan.md),
-[decisions and open questions](docs/architecture-decisions.md),
-[source evidence and checks](docs/architecture-evidence.md).
+[architecture](../../docs/architecture.md), [staged plan](../../docs/architecture-plan.md),
+[decisions and open questions](../../docs/architecture-decisions.md),
+[source evidence and checks](../../docs/architecture-evidence.md).
 Accepted product direction: conserve Astra quota with quality preserved and
 bounded Flash spend; presets and a small personal panel; mandatory cheap critic
 from a different model manufacturer before Astra; new presets affect new tasks,
@@ -265,7 +266,7 @@ Opus execution for Scalens and KeyIntent, with verified lessons from both.
 This explicitly lifts the KeyIntent pause below; its existing task owns that
 project. Fresh AGENTS ceiling: two Workers globally, one per product now;
 exact Opus5/xhigh, no descendants. Current plan:
-[delivery plan](docs/product/scalens-delivery-plan-20260912.md).
+[delivery plan](../../docs/product/scalens-delivery-plan-20260912.md).
 A0 finished and is settled accepted_after_rework after one rebrief, one
 correction and Root design repairs; no A0 code was implemented. Record
 `a4b534e540e441517823438fbb8898dae498b5a862ccc6e0e2d115c012ccf62e`.
@@ -273,7 +274,7 @@ Its native tools were Read/Glob/Grep only;12 unique files/115914 serialized
 tool-result bytes. Four provider turns699.46s, local list estimateUSD2.619415;
 Root effort/task quota unknown. All four phase feedback retained.
 
-A1 [exact contract](docs/architecture/scalens-decision-protocol-v1.md) and
+A1 [exact contract](../../docs/architecture/scalens-decision-protocol-v1.md) and
 private Root executable cases are frozen. First understanding job
 `a2e42897-53ae-4c04-82c6-e1b5b37ffb1a` failed at600s without receipt;
 6uniqueRead/134148tool-result bytes,only Read/Grep,unchanged worktree.
@@ -302,7 +303,7 @@ G01a per its plan. Do not duplicate its edits or call the former pause current.
 The checkpoints below are historical; this resume takes precedence.
 
 **Active authorized wave: 2026-09-10, implementation of Astra/Opus controls.**
-User explicitly requests the [implementation wave](docs/product/scalens-implementation-wave-20260910.md),
+User explicitly requests the [implementation wave](../../docs/product/scalens-implementation-wave-20260910.md),
 starting with Grill Me/Wayfinder/reverse brief, then workplace/cancel, admission
 and full-cycle trials; up to six exact Opus/xhigh Workers, no descendants.
 This overrides the older two/five concurrency ceilings for this wave only;
@@ -328,7 +329,7 @@ feedback and settlement remain open and the single correction is consumed.
 Main clean HEAD `7e333d2b19ce013346baf4a6cc02850d1d44aa87` adds the B03c
 contract to the last accepted B03b checkpoint `0e599818a465e6ea10563395f4c29b2266d00560`.
 
-Current work is [Astra/Opus interaction reset](docs/product/scalens-interaction-reset-20260910.md).
+Current work is [Astra/Opus interaction reset](../../docs/product/scalens-interaction-reset-20260910.md).
 Canonical Scalens/Worker guidance now requires a usable check recipe, scoped
 recurrence review, correctness-sensitive Context Requests and actual publication
 consumer validation. These are instruction changes, not a runtime recurrence
@@ -380,7 +381,7 @@ below identify that provenance and must not be blindly renamed during jobs.
 User asks for feedback and improvement to occur whenever Scalens is used,
 including whether FSM is needed. Root reviewed one exact Opus5/xhigh packet
 with one understanding rebrief and one execution correction. Final decision:
-[learning closure card](docs/product/scalens-learning-closure-20260910.md).
+[learning closure card](../../docs/product/scalens-learning-closure-20260910.md).
 Use an existing-record reconciliation view, then a versioned scoped admission
 guard after identity/dependency/recovery contracts are proven. The guard and
 automatic improvement trial loop are NOT implemented; do not claim otherwise.
@@ -407,7 +408,7 @@ state is `/Users/mshkurat/.codex/state/orch/scalens-learning-closure-20260910/`.
 
 Sloy Root reports tooling delivered B01/B02 with 156 Rust tests + native checks;
 rejected process violations and Root failed-count repair remain attributed in
-the [Opus memory](docs/audits/scalens-opus-interaction-memory-20260910.md).
+the [Opus memory](../../docs/audits/scalens-opus-interaction-memory-20260910.md).
 B03a understanding is active in its separate task, job
 `192bf1a3-7c68-40dc-8a7f-9a0893cb41b8`; G01 not yet dispatch-ready. Do not
 duplicate its work or put optional DeepSeek qualification back on the critical
@@ -416,7 +417,7 @@ No remote effects, cleanup, new automations or Desktop restart in this task.
 
 **Checkpoint: 2026-09-10, Opus interaction memory preserved.**
 User requested durable memory of misunderstandings and execution mistakes.
-Read the scoped [Opus evidence register](docs/audits/scalens-opus-interaction-memory-20260910.md)
+Read the scoped [Opus evidence register](../../docs/audits/scalens-opus-interaction-memory-20260910.md)
 before the next relevant packet; canonical Scalens step 3 and learning reference
 now point there. It indexes existing adjudications, precise expected/actual
 cases, attribution, costs, successful corrections and candidate checks. This
@@ -478,8 +479,8 @@ in this checkpoint. Do not claim the still-blocked settlement is complete.
 Product Owner answered Q1–Q3: strong planning, economical execution with fresh
 context and suitable workspaces must increase throughput AND quality while
 reducing full cost; errors should yield verified, economically useful prevention.
-Read accepted [IA-0005](docs/product/worker-orchestration-intent-amendment-0005-quality-throughput-and-rust.md)
-and the [next-wave plan](docs/product/scalens-wave-quality-and-rust-20260910.md).
+Read accepted [IA-0005](../../docs/product/worker-orchestration-intent-amendment-0005-quality-throughput-and-rust.md)
+and the [next-wave plan](../../docs/product/scalens-wave-quality-and-rust-20260910.md).
 Owned Python/JS/TS workflow responsibilities move to Rust; historical evidence
 and external adapters remain. This does not qualify a model or promote policy.
 
@@ -506,7 +507,7 @@ Post-edit full gate: `/tmp/scalens-next-wave-final-20260910.log`, exit 0 —
 Prior uncommitted changes and runtime evidence remain preserved.
 
 **Checkpoint: 2026-09-10, follow-up audits and visible branding complete.**
-Read [Root-reviewed FSM/Rust/branding audit](docs/audits/scalens-fsm-rust-brand-review-20260910.md)
+Read [Root-reviewed FSM/Rust/branding audit](../../docs/audits/scalens-fsm-rust-brand-review-20260910.md)
 first. Exact Opus xhigh FSM and Rust audits plus Opus high branding are complete;
 eight durable calls are terminal, three packets settled and eight feedback entries
 record actual outcomes. Branding needed one understanding rebrief and one execution
@@ -555,9 +556,9 @@ Root checks pass. Native Opus probe proves Bash source denial, scratch success,
 scoped Write success and ungranted Write refusal. The expected negative probe
 remains a rejected job; the original audit failure has matching verified_prevention.
 
-Start with [FSM contracts](docs/product/scalens-fsm-20260910.md),
-[acceptance/evidence](docs/audits/scalens-fsm-acceptance-20260910.md) and
-[reviewed Fable product followup](docs/audits/scalens-product-evidence-20260910.md).
+Start with [FSM contracts](../../docs/product/scalens-fsm-20260910.md),
+[acceptance/evidence](../../docs/audits/scalens-fsm-acceptance-20260910.md) and
+[reviewed Fable product followup](../../docs/audits/scalens-product-evidence-20260910.md).
 Exact packets, rejected history, skill evidence, private oracles and costs live at
 `/Users/mshkurat/.codex/state/orch/scalens-fsm-20260910/` (never commit them).
 
@@ -584,11 +585,11 @@ tests and six independent Root regressions pass. All release Worker jobs are
 terminal; no packet awaits another repair turn.
 The accumulated in-flight handoff that
 used to live here is preserved verbatim in
-[wave handoff history](docs/audits/scalens-wave-handoff-history-20260909.md);
+[wave handoff history](../../docs/audits/scalens-wave-handoff-history-20260909.md);
 every operational instruction in that archive is obsolete.
 
 Read this file for the current state, then
-[the release status](docs/product/scalens-release-status-20260909.md) for what
+[the release status](../../docs/product/scalens-release-status-20260909.md) for what
 "production-ready local release" does and does not mean today.
 
 ## Repository and preservation state
@@ -598,7 +599,7 @@ Read this file for the current state, then
 - All 41 preexisting worktrees remain readable, with three release Worker
   snapshots added (44 total). No history/index reset or worktree deletion.
   Four already-applied historical branches were reconciled without changing the
-  source tree; see the [Git audit](docs/audits/scalens-git-reconciliation-20260909.md).
+  source tree; see the [Git audit](../../docs/audits/scalens-git-reconciliation-20260909.md).
   There is no configured remote and no remote effect.
 - Local commit and integration are Root's, and the user has authorized Root to
   perform them. The earlier "no primary commit" wording was a prior-wave scope,
@@ -668,7 +669,7 @@ covered by the repository gate.
   A fresh CLI MCP process advertises the corrected effort/session descriptions
   and retrieves completed job `c446631f-45ac-4e8d-b4d9-3649d9794ea4` unchanged,
   with observed `claude-opus-5` / `xhigh`. This is not a fresh GUI-session proof.
-  Mechanisms and evidence: [release verification](docs/audits/scalens-release-verification-20260909.md).
+  Mechanisms and evidence: [release verification](../../docs/audits/scalens-release-verification-20260909.md).
 - Always quote fresh gate output. Do not copy these numbers into a later
   completion claim after changing code.
 - Model evidence stays separate from gate evidence. The shared-meaning practice
@@ -677,11 +678,11 @@ covered by the repository gate.
   accepted and Opus/high was stopped after one rebrief that gave correct numbers
   but narrowed the semantic oracle. The instructional refinement written from
   that observation has no later live success to cite. Details:
-  [shared meaning](docs/product/scalens-shared-meaning-20260909.md) and
-  [improvement status](docs/product/scalens-improvement-status-20260909.md).
+  [shared meaning](../../docs/product/scalens-shared-meaning-20260909.md) and
+  [improvement status](../../docs/product/scalens-improvement-status-20260909.md).
 - Documentation packet `scalens-release-docs-20260909` (Opus/high, isolated
   worktree) produced the current documentation reconciliation and
-  [the drift inventory](docs/audits/scalens-documentation-drift-20260909.md).
+  [the drift inventory](../../docs/audits/scalens-documentation-drift-20260909.md).
   Root corrected its inaccurate lesson-limit/review claims and reran verification.
 
 ## Remaining limitations, with the action each needs

@@ -120,7 +120,7 @@ continue.md                         current handoff only
 apps/session-command-center-preview/ Rust Preview plus the `scalens` command binary
 plugins/scalens/                    canonical plugin, skill and route manifests
   .codex-plugin/plugin.json         plugin metadata
-  assets/, scripts/                 pinned capability profiles and Critic corpus
+  assets/, scripts/                 pinned capability profiles, plugin icons and Critic corpus
   skills/scalens/SKILL.md           compact runtime contract and router
   skills/scalens/agents/openai.yaml Codex UI metadata
   skills/scalens/references/        progressive-disclosure operating guidance
@@ -142,9 +142,11 @@ src/deepseek-worker-skills/          cell-staged support skills, separate from t
 
 The anchor name `current-orch-worker-flow` is kept for existing links.
 
-1. Root freezes a host-neutral CurrentOrchBriefInputV1 and chooses a proven route
-   with `scalens route select --request FILE` against
-   `plugins/scalens/assets/capability-profiles.json`. Its `workerRoutePolicy`
+1. Root freezes a host-neutral CurrentOrchBriefInputV1 and uses
+   `scalens route select --request FILE` for the Rust work-class policy’s
+   executor/model/effort suggestion. This does not validate or dispatch an exact
+   manifest route; preparation and the selected adapter perform that admission.
+   The `workerRoutePolicy` in `plugins/scalens/assets/capability-profiles.json`
    names the current identities: `claude-code-opus-high` as primary,
    `claude-code-opus-xhigh` for consequential work, `codex-luna-max` as the cheap
    primary. The former `dsh-flash-beta-native` secondary is retired and cannot
@@ -627,14 +629,11 @@ qualified tool probes. It prints one `harnesses` line per harness family from
 the read-only observation (`--version` and help listings only): green (with
 `first observed <time>` once a dispatch recorded the release), amber for a
 first observation (ready), red for a missing required capability or an
-unresolvable executable (not ready). It checks the pinned DSH checkout, built Harness files,
-Node/nono/RTK identities, sandbox profile and route patches, required skill
-files, managed cell root and build/check tools on `PATH`. It also checks bounded
-presence of pnpm's `node_modules/.modules.yaml` and `package.json` for the CLI's
-direct `commander` and `@deepseek-ai/dsh-app-boot` imports (1 MiB each). Transitive
-module resolution and full lockfile/build validation stay in the existing gates.
-Credential inspection checks file type, size and mode 600 without opening or
-reading credential contents.
+unresolvable executable (not ready). It checks build/check tools on `PATH`.
+DSH-only checkout, Node/nono/RTK, patch, sandbox, skill, cell-root and credential
+metadata checks run only if a DSH route is selectable. With all DSH routes
+retired, missing DSH installations do not block current Scalens work. The
+connector's own host-inspection tests and per-dispatch checks remain intact.
 Exit status is `0` when all checks pass and `2` when a prerequisite is missing,
 invalid or mismatched. Text output lists failures with repair guidance; JSON
 returns `schema_version`, `ready` and individual `checks`.

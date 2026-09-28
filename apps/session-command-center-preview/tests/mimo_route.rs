@@ -359,7 +359,7 @@ fn an_empty_opencode_catalog_refuses_status_and_family_launch() {
                 .lines()
                 .filter(|call| call.starts_with("models") && *call != "models --help")
                 .collect::<Vec<_>>(),
-            ["models", "models"]
+            vec!["models"; if catalog.trim().is_empty() { 4 } else { 2 }]
         );
         assert!(
             !fake

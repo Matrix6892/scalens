@@ -8,8 +8,10 @@ Worker route. The exact source of truth remains
 ## Selection by work class
 
 `routing::select` maps one work class to one model family and effort, reports
-that family's latest exact ID from the registry and records a machine-readable
-reason:
+that family's latest exact ID from the build-time embedded registry and records
+a machine-readable reason. `route select` does not read or validate on-disk
+route entries. `profiles validate --manifest FILE` validates their structure;
+preparation and the selected adapter perform exact-route admission:
 
 | Work class | Executor | Model family | Effort |
 |---|---|---|---|
@@ -20,15 +22,21 @@ reason:
 | `simple_checked` | qualified Luna route `codex-luna-max` | `luna` | `max` |
 | `independent_review` | read-only reviewer: Luna (`codex-luna-review-max`) by default; Flash or MiMo on explicit request | `luna`; `deepseek-flash`, `glm-flash` or `mimo` via opencode-go | `max` for default Luna and Flash; `high` for requested MiMo or Luna |
 
+Reviewer entries are currently `declared_unproven`. The selector can return
+these candidates, but prepared route loading refuses them until qualified.
+Direct reviewer calls are supervised trials; the low-level Luna runner does
+not itself enforce the route’s `proven` status.
+
 The `orchestration` row is the manifest's `rootModel`, the family `astra`. The
 host may run Root as the latest Astra or, in Claude Code, the latest Opus (user
 decision 2026-09-22); legacy field names stay unchanged.
 
 ## Model families: latest by default
 
-The manifest's `modelFamilies` is the one place an exact model ID lives, so a
-model release changes no code, test or document. `src/models.rs` embeds the
-shipped registry and is the only code that reads it. Each family declares:
+The manifest's `modelFamilies` is the source of each family's current `latest`
+ID. Route targets separately retain exact qualification IDs as evidence.
+`src/models.rs` embeds the shipped registry; rebuild the release binary after
+changing `modelFamilies`, including after `models sync --apply`. Each family declares:
 
 - `provider`, which every model target of the family must share;
 - `latest`, the newest exact ID Root has recorded;
@@ -65,6 +73,9 @@ Each runner resolves the family at dispatch and fails closed before spawn:
   the registry latest only while the listing offers it; otherwise it refuses
   with `model_unresolved`, naming the listed family candidates. An exact
   `provider/model` pin is launched as given unless the registry retired it.
+  A successful but empty catalog read is retried once within the original
+  timeout; a second empty listing is refused. Nonzero exits, timeouts and
+  Worker invocations are not retried.
   The catalog is read without `--standalone`: on OpenCode 2.0.15,
   `opencode models --standalone` printed nothing, while the plain listing
   printed 618 models (checked by Root, 2026-09-23). `run --standalone` and the
@@ -80,7 +91,8 @@ every required capability of its harness family, and reads Codex's bundled
 catalog with `codex debug models --bundled`, the same catalog the runner
 dispatches from, so status and dispatch always agree; a new Luna arrives with
 the next Codex release), the
-newest ID the bridge observed from a family alias, and any drift. Exact,
+newest ID the Claude bridge observed from a family alias, and any drift. This
+is not an invocation history for all adapters. Exact,
 revision and prepared turns never count as alias observations. `scalens
 doctor` prints one `models` line from the registry and the bridge job records
 only; it turns amber on drift. `scalens models sync --manifest FILE` prints
@@ -334,7 +346,9 @@ releases), hashes it, reads its release and checks every required capability
 in the real `--help` output. The probes are `--version`, help listings and
 `codex features list`: no token, no network. Their result is cached per digest
 under the bridge state (`harness/<family>/<sha256>.json`, directories `0700`,
-files `0600`), so the same bytes are not probed twice. A missing required
+files `0600`), so successful observations of the same bytes can be reused.
+An evaluation with a failed optional probe is neither reused nor persisted;
+the next observation probes again instead of preserving a transient failure. A missing required
 capability, an unresolvable or script executable, an unreadable release or a
 failed probe refuses before the spawn with a typed code that names the cause:
 `harness_capability_missing` (with the option and the help command that lacks
@@ -360,7 +374,12 @@ changes before the dispatch, the bridge refuses with
 `harness_changed_since_prepare` after the spend-free preflight and before any
 task or context text is sent; Root prepares the delegation again on the
 installed release. The Claude Code versions directory is still tried first,
-so a sealed release that is still installed runs its own sealed bytes.
+so a sealed release that is still installed runs its own sealed bytes, including
+path-safe prereleases accepted by the harness version grammar. When the job
+records that no model was invoked, `cycle status` points Root to a fresh
+`cycle start` from the same packet and a new understanding/acceptance step.
+Do this within the existing task authorization; a changed version alone does
+not require user clarification. Keep the old seal and cycle for audit.
 
 The argv is the required options plus the optional ones the observed binary
 offers. Each adopted option only narrows or stabilizes a call, and when it is
@@ -377,6 +396,10 @@ ready). The doctor and `scalens harness status` run only `--version` and the
 help listings, record nothing and make no provider call.
 
 ## Luna Codex harness
+
+Login requires the exact positive `Logged in using ChatGPT` status. The known
+`WARNING: failed to clean up stale arg0 temp dirs:` diagnostic is ignored
+regardless of its OS-error suffix; other unexpected output still refuses.
 
 Credits: the ChatGPT account's invite credits may be spent (user decision
 2026-09-23). The runner admits a rollout whose `credits` object has

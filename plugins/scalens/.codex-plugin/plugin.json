@@ -8,15 +8,25 @@
   "skills": "./skills/",
   "interface": {
     "displayName": "Scalens Worker Orchestrator",
-    "shortDescription": "Astra-led routing, sealed understanding and evidence-bound acceptance.",
-    "longDescription": "Scalens freezes one bounded packet with its boundary and terminology contracts, selects the exact Worker by work class — Opus 5.5 at high for ordinary substantive work, xhigh for financial, recovery and complex code, qualified cheap routes for objectively checkable work — runs understanding and execution in the same sealed envelope, preserves every adjudicated attempt, and leaves integration, policy and final acceptance with the host-selected Root.",
+    "shortDescription": "Root-led routing, sealed understanding and evidence-bound acceptance.",
+    "longDescription": "Scalens freezes one bounded packet with its boundary and terminology contracts, selects the exact Worker by work class: the latest Opus at high for ordinary substantive work, xhigh for financial, recovery and complex code, the qualified Luna route for objectively checkable work and read-only reviewers from another model family for independent criticism. It runs understanding and execution in the same sealed envelope, preserves every adjudicated attempt as a durable job, and leaves integration, policy and final acceptance with the host-selected Root.",
     "developerName": "Scalens project",
     "category": "Productivity",
-    "capabilities": ["Planning", "Delegation", "Verification"],
+    "capabilities": [
+      "Planning",
+      "Delegation",
+      "Verification"
+    ],
+    "brandColor": "#2F63A8",
+    "iconSmall": "assets/icon.png",
+    "iconLarge": "assets/logo.png",
     "defaultPrompt": [
-      "Prepare this work as one bounded Scalens packet.",
-      "Route this through the current work-class policy and return it for Root acceptance.",
-      "Review this through an independent bounded critic."
+      "Freeze this task as one bounded Scalens packet with its boundary and terminology contract.",
+      "Select the Worker route for this packet by work class and full accepted-task cost.",
+      "Run this packet through a Scalens cycle and return it for Root acceptance.",
+      "Review this diff read-only through an independent reviewer from another model family.",
+      "Show open Scalens jobs, subscription quota windows and harness status.",
+      "Recover the durable Scalens job with this ID and report its current state."
     ]
   }
 }

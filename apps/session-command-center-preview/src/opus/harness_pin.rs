@@ -25,7 +25,7 @@ const EXPECTED_HASH_LEN: usize = 64;
 /// Failure modes of [`pinned_claude_binary`].
 #[derive(Debug, PartialEq, Eq)]
 pub enum PinError {
-    /// release is not three dot-separated decimal numbers, e.g. "4.5.6"
+    /// release is not a path-safe version accepted by the Claude harness
     InvalidRelease(String),
     /// expected hash is not 64 lowercase hex characters
     InvalidExpectedHash(String),
@@ -95,9 +95,20 @@ pub fn pinned_claude_binary(
     }
 }
 
-/// A release is exactly three dot-separated non-empty ASCII decimal runs.
+/// Match the Claude harness release grammar, including its path-safe suffix.
 fn is_valid_release(release: &str) -> bool {
-    let mut parts = release.split('.');
+    let (core, suffix) = release
+        .split_once('-')
+        .map_or((release, None), |(core, suffix)| (core, Some(suffix)));
+    if suffix.is_some_and(|suffix| {
+        suffix.is_empty()
+            || !suffix
+                .bytes()
+                .all(|byte| byte.is_ascii_alphanumeric() || byte == b'.')
+    }) {
+        return false;
+    }
+    let mut parts = core.split('.');
     let (Some(major), Some(minor), Some(patch)) = (parts.next(), parts.next(), parts.next()) else {
         return false;
     };
@@ -190,6 +201,28 @@ mod tests {
         let result = pinned_claude_binary(dir.path(), RELEASE, &expected);
 
         assert_eq!(result, Ok(Some(path)));
+    }
+
+    #[test]
+    fn matching_prerelease_keeps_exact_bytes_and_path_safety() {
+        let dir = tempfile::tempdir().unwrap();
+        let release = "4.5.6-rc.1";
+        let content = b"prerelease bytes";
+        let path = write_release(dir.path(), release, content);
+        assert_eq!(
+            pinned_claude_binary(dir.path(), release, &digest(content)),
+            Ok(Some(path))
+        );
+        assert!(matches!(
+            pinned_claude_binary(dir.path(), release, &valid_hash()),
+            Err(PinError::HashMismatch { .. })
+        ));
+        for invalid in ["4.5.6-", "4.5.6-rc/../other", "4.5.6-rc\\other"] {
+            assert!(matches!(
+                pinned_claude_binary(dir.path(), invalid, &valid_hash()),
+                Err(PinError::InvalidRelease(_))
+            ));
+        }
     }
 
     #[test]

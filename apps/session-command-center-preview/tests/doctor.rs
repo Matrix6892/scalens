@@ -2,7 +2,7 @@ use serde_json::Value;
 use std::process::Command;
 
 #[test]
-fn doctor_reports_all_missing_repository_dependencies_without_changing_files() {
+fn doctor_reports_missing_route_manifest_without_changing_files() {
     let root = tempfile::tempdir().unwrap();
     let before = std::fs::read_dir(root.path()).unwrap().count();
     let output = Command::new(env!("CARGO_BIN_EXE_scalens"))
@@ -19,17 +19,14 @@ fn doctor_reports_all_missing_repository_dependencies_without_changing_files() {
         .iter()
         .filter(|check| check["ok"] == false)
         .collect::<Vec<_>>();
-    for name in [
-        "base_patch",
-        "flash_patch",
-        "sandbox_profile",
-        "orch_worker_skill",
-    ] {
-        assert!(
-            failures.iter().any(|check| check["name"] == name),
-            "missing {name}"
-        );
-    }
+    assert!(failures.iter().any(|check| check["name"] == "harnesses"));
+    assert!(
+        report["checks"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|check| check["name"] != "base_patch")
+    );
     assert!(
         failures
             .iter()
