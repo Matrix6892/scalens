@@ -3,8 +3,8 @@
 The user authorized committing, pushing and merging the accumulated work into
 `Matrix6892/scalens` on GitHub, and requested Luna/max subagents to remove
 documentation drift. Root owns verification and integration. The delivery branch
-is `codex/publish-docs-sync-20260928`; publication status is recorded by its GitHub
-pull request. The pre-existing `.scalens-context/` remains local runtime context
+is `codex/publish-docs-sync-20260928`; publication status is recorded in
+[GitHub PR #1](https://github.com/Matrix6892/scalens/pull/1). The pre-existing `.scalens-context/` remains local runtime context
 and is excluded from the delivery.
 
 Two explicitly requested Luna/max subagents supplied read-only documentation
