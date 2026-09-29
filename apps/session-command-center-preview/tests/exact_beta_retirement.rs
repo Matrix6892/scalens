@@ -1,6 +1,6 @@
 //! The exact beta Flash expired on 2026-09-10 and is retired.
 //!
-//! `simple_checked` resolves only to qualified Luna, no DSH route is
+//! `simple_checked` defaults to qualified Luna, no DSH route is
 //! selectable, `worker deepseek` has no default route and no `--code` mode,
 //! and every historical record that names the beta or `dsh-pro-code` stays
 //! readable.  Nothing here reaches a provider or starts a Worker.
@@ -104,17 +104,31 @@ fn the_expired_exact_beta_is_refused_by_exact_match_only() {
 }
 
 // ---------------------------------------------------------------------------
-// simple_checked resolves only to qualified Luna
+// simple_checked defaults to qualified Luna; explicit candidates stay separate
 // ---------------------------------------------------------------------------
 
 #[test]
-fn luna_is_the_only_cheap_identity() {
+fn cheap_identities_are_exact_and_luna_remains_the_qualified_default() {
     assert_eq!(
         routing::CHEAP_ROUTE_IDENTITIES,
-        [(routing::LUNA_ROUTE_ID, routing::LUNA_FAMILY)]
+        [
+            (routing::LUNA_ROUTE_ID, routing::LUNA_FAMILY),
+            ("codex-sol-low", models::SOL)
+        ]
     );
     assert_eq!(routing::LUNA_ROUTE_ID, "codex-luna-max");
     assert_eq!(routing::LUNA_FAMILY, models::LUNA);
+    assert_eq!(routing::checked_effort(routing::LUNA_ROUTE_ID), Some("max"));
+    assert_eq!(routing::checked_effort("codex-sol-low"), Some("low"));
+    let manifest: Value = serde_json::from_str(models::SHIPPED_MANIFEST).unwrap();
+    assert_eq!(
+        manifest["workerRoutePolicy"]["cheapPrimaryRoute"],
+        routing::LUNA_ROUTE_ID
+    );
+    assert_eq!(
+        manifest["routes"]["codex-sol-low"]["selectionEnabled"],
+        false
+    );
 }
 
 #[test]
@@ -163,7 +177,7 @@ fn simple_checked_records_a_dsh_offer_as_rejected_and_selects_luna() {
 }
 
 #[test]
-fn route_select_keeps_its_output_shape_and_rejects_a_dsh_pricing_offer() {
+fn route_select_preserves_selection_fields_and_rejects_a_dsh_pricing_offer() {
     let host = temporary();
     let admission = serde_json::to_value(parity_admission()).expect("admission json");
     let requests = [
@@ -197,7 +211,18 @@ fn route_select_keeps_its_output_shape_and_rejects_a_dsh_pricing_offer() {
             keys.sort();
             keys
         };
-        assert_eq!(keys(&value), ["pricing_admission", "selection"], "{label}");
+        assert_eq!(
+            keys(&value),
+            [
+                "dispatch_authorized",
+                "independence",
+                "pricing_admission",
+                "route_status",
+                "selection"
+            ],
+            "{label}"
+        );
+        assert_eq!(value["dispatch_authorized"], false, "{label}");
         let selection = &value["selection"];
         assert_eq!(
             keys(selection),

@@ -363,6 +363,19 @@ For a normal change:
 Compare against the last green gate of the current HEAD and quote your own
 fresh counts; an older number is never a substitute for a fresh run.
 
+For fast feedback before the full gate, run the affected module's existing
+tests. Documentation changes can start with:
+
+```bash
+taskpolicy -b nice -n 19 cargo test --manifest-path apps/session-command-center-preview/Cargo.toml --test docs_drift
+```
+
+Use temporary state and explicit fixture CLI paths when testing a diagnostic's
+logic. Keep installed-CLI checks in the host gate rather than making an ordinary
+regression depend on the developer's sessions or CLI release. The model-drift
+doctor case in `tests/model_registry.rs` is an example. These focused checks
+give feedback earlier; final acceptance still requires the full gate above.
+
 `check.sh` validates Scalens learning, guarded Critic corpus, Brief, Luna,
 OpenCode-receipt, P00 checkpoint/Git, identity and profile contracts; runs Rust
 fmt/test/clippy and release builds; validates skills, profiles and eval XML.
@@ -679,3 +692,18 @@ linked normative documents, not to this maintenance guide.
 ## Fable and long calls (2026-09-07)
 
 Explicit Fable requests select `claude-fable-5-1`; Opus remains the default. `start_claude_job` returns a durable ID, and `get_claude_job` retrieves the persisted result across MCP connections. Defaults: four hours of execution, maximum twelve. The worker is a separate `scalens opus job-run` process; short MCP disconnects do not kill it. State lives in the private bridge `jobs/` directory. Preserve subscription, credit, identity, quota and sandbox guards. This scoped local bridge extension is not acceptance of future H1 lifecycle features.
+
+## Model/effort changes and process provenance
+
+For a few user statements or a new release, use the canonical
+[adaptation reference](../plugins/scalens/skills/scalens/references/model-adaptation.md).
+`route select --request FILE --manifest FILE` validates and previews a proposal
+without dispatch. After a policy change rebuild the embedded cycle policy.
+Sol candidates use the existing native `worker luna --route ID` command;
+read-only candidate evidence never grants a production write cell.
+
+`doctor --json` now includes `runtime`: PID/start time, loaded executable
+device/inode versus the current release file, open jobs and registered
+worktrees. Unknown observations remain unknown. `different_loaded_file` means
+a retained process still loaded other bytes; reconnect its owner after a build.
+This report stops nothing and never declares a worktree accepted or disposable.

@@ -194,6 +194,8 @@ pub struct LunaRoute {
     pub native_preset: String,
     /// The registry family the route binds.
     pub family: models::Family,
+    /// One frozen registry owns both executor and review-author identity.
+    model_registry: Registry,
     /// The exact ID the route was qualified on (the target `model`), kept as
     /// evidence; it never selects what runs.
     pub qualified_model: String,
@@ -279,6 +281,7 @@ impl LunaRoute {
             model: family.latest().to_owned(),
             qualified_model: text(target, "model", &target_id)?,
             family,
+            model_registry: registry,
             reasoning,
         })
     }
@@ -590,6 +593,9 @@ fn load_inputs(request: &DispatchRequest) -> Result<Inputs, LunaError> {
         }
         bytes.insert(name, (canonical, content));
     }
+    let packet: Value =
+        serde_json::from_slice(&bytes["packet"].1).map_err(|cause| error(cause.to_string()))?;
+    validate_route_packet(&request.route, &packet)?;
     let skills = request
         .skills
         .iter()
@@ -628,6 +634,37 @@ fn load_inputs(request: &DispatchRequest) -> Result<Inputs, LunaError> {
         effective_prompt,
         bindings,
     })
+}
+
+/// Root supplies the scope and author before any provider call. A named
+/// oracle is mandatory for low; its completeness remains Root's judgment.
+pub fn validate_route_packet(route: &LunaRoute, packet: &Value) -> Result<(), LunaError> {
+    if route.family.name() == models::SOL && route.reasoning == "low" {
+        let named = |v: &Value| v.as_str().is_some_and(|s| !s.trim().is_empty());
+        if !named(&packet["packet_id"])
+            || !packet["acceptance_oracles"]
+                .as_array()
+                .is_some_and(|items| !items.is_empty() && items.iter().all(named))
+        {
+            return Err(error(
+                "sol_low_requires_packet_id_and_named_acceptance_oracles",
+            ));
+        }
+        if route.native_preset != READ_ONLY_PRESET {
+            return Err(error("sol_low_candidate_is_response_only"));
+        }
+    }
+    if crate::routing::reviewer_identity(&route.route_id).is_some() {
+        let author = packet["author_family"]
+            .as_str()
+            .and_then(|name| route.model_registry.family(name))
+            .ok_or_else(|| error("review_author_family_unknown"))?;
+        match (author.laboratory(), route.family.laboratory()) {
+            (Some(a), Some(b)) if a != b && author.name() != route.family.name() => {}
+            _ => return Err(error("review_requires_different_family_and_laboratory")),
+        }
+    }
+    Ok(())
 }
 
 // ---------------------------------------------------------------------------
@@ -1924,17 +1961,18 @@ fn parse_exec_events(stdout: &str) -> Result<ExecReplay, LunaError> {
     })
 }
 
-/// The observed CLI's model catalog.  `codex debug models --bundled` spends no
-/// token and makes no network call: it reads only the catalog shipped inside
-/// the observed executable, so dispatch and `scalens models status` resolve
-/// the same latest model, and a newer model arrives with the next Codex
-/// release.  Output that is not JSON refuses the dispatch as unresolvable.
+/// The observed CLI's refreshed first-party catalog. This zero-token query
+/// may refresh native metadata; a stale bundled catalog must not downgrade a
+/// newly released family. Invalid or unavailable output refuses dispatch.
 fn codex_catalog(binary: &Path, timeout: Duration) -> Result<Value, LunaError> {
-    let args = [
-        OsString::from("debug"),
-        OsString::from("models"),
-        OsString::from("--bundled"),
-    ];
+    read_codex_catalog(binary, timeout, true)
+}
+
+fn read_codex_catalog(binary: &Path, timeout: Duration, refresh: bool) -> Result<Value, LunaError> {
+    let mut args = vec![OsString::from("debug"), OsString::from("models")];
+    if !refresh {
+        args.push(OsString::from("--bundled"));
+    }
     let listed = checked_run(binary, &args, &[], timeout)
         .map_err(|cause| error(format!("model_unresolved: codex debug models: {cause}")))?;
     serde_json::from_slice(&listed.stdout).map_err(|cause| {
@@ -1960,7 +1998,7 @@ pub fn observed_codex_catalog(
                 .observe(launcher, state, Recording::ReadOnly)
         })
         .map_err(|cause| cause.to_string())?;
-    codex_catalog(launcher, Duration::from_secs(60)).map_err(|cause| cause.to_string())
+    read_codex_catalog(launcher, Duration::from_secs(60), false).map_err(|cause| cause.to_string())
 }
 
 /// Prove the observed CLI authenticates through the subscription, before any
@@ -2425,6 +2463,7 @@ mod tests {
             native_preset: READ_ONLY_PRESET.to_owned(),
             qualified_model: family.latest().to_owned(),
             family,
+            model_registry: models::registry().clone(),
             model: MODEL.to_owned(),
             reasoning: effort.to_owned(),
         }

@@ -1186,7 +1186,7 @@ mod audit_tests {
     }
 
     #[test]
-    fn background_refresh_returns_immediately_while_database_is_locked() {
+    fn background_refresh_returns_before_database_unlock() {
         let dir = tempdir().unwrap();
         let mut app = stored_app(dir.path());
         app.sources = Some(SourceRefresher::new(
@@ -1204,17 +1204,25 @@ mod audit_tests {
         draft.reviewed = true;
         let locker = rusqlite::Connection::open(dir.path().join("registry.sqlite")).unwrap();
         locker.execute_batch("BEGIN IMMEDIATE;").unwrap();
-        let started = Instant::now();
-        assert!(app.start_refresh_sources());
-        assert!(!app.save_closure_draft());
-        assert_eq!(
-            app.closure_draft.as_ref().unwrap().outcome,
-            "Waiting to save"
-        );
-        frame(&mut app, &egui::Context::default(), vec![]);
-        assert!(started.elapsed() < Duration::from_millis(250));
-        assert!(app.is_refreshing());
-        assert!(!app.start_refresh_sources());
+        let (tx, rx) = mpsc::channel();
+        let ui = std::thread::spawn(move || {
+            assert!(app.start_refresh_sources());
+            assert!(!app.save_closure_draft());
+            assert_eq!(
+                app.closure_draft.as_ref().unwrap().outcome,
+                "Waiting to save"
+            );
+            frame(&mut app, &egui::Context::default(), vec![]);
+            assert!(app.is_refreshing());
+            assert!(!app.start_refresh_sources());
+            tx.send(app).unwrap();
+        });
+        // The database remains locked until the UI returns. This deadline is
+        // a deadlock guard; rendering speed under parallel tests is not the contract.
+        let mut app = rx
+            .recv_timeout(Duration::from_secs(2))
+            .expect("UI must return while the database lock is still held");
+        ui.join().unwrap();
         locker.execute_batch("ROLLBACK;").unwrap();
         let deadline = Instant::now() + Duration::from_secs(5);
         while app.is_refreshing() && Instant::now() < deadline {

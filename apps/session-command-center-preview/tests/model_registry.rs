@@ -611,16 +611,32 @@ fn models_sync_apply_refuses_outside_a_regular_file_in_a_git_checkout() {
 
 #[test]
 fn the_doctor_line_turns_amber_on_drift_without_running_host_clis() {
+    let host = tempfile::tempdir().expect("isolated doctor home");
+    let unavailable = host.path().join("missing-cli");
     let doctor = |state: &Path| {
-        let output = scalens(&[
-            "doctor",
-            "--json",
-            "--repository-root",
-            text(&Path::new(env!("CARGO_MANIFEST_DIR")).join("../..")),
-            "--bridge-state",
-            text(state),
-        ]);
+        // Model reporting must survive unavailable harnesses. Keep quota reads
+        // and CLI observations independent of the developer's installed tools.
+        let output = Command::new(SCALENS)
+            .env("HOME", host.path())
+            .args([
+                "doctor",
+                "--json",
+                "--repository-root",
+                text(&Path::new(env!("CARGO_MANIFEST_DIR")).join("../..")),
+                "--bridge-state",
+                text(state),
+                "--claude-bin",
+                text(&unavailable),
+                "--codex-bin",
+                text(&unavailable),
+                "--opencode-bin",
+                text(&unavailable),
+            ])
+            .output()
+            .expect("run doctor with unavailable harnesses");
+        assert_eq!(output.status.code(), Some(2));
         let report: Value = serde_json::from_slice(&output.stdout).expect("doctor json");
+        assert_eq!(report["harnesses"]["status"], "red", "{report}");
         report["models"].clone()
     };
     let state = drifted_state();
@@ -635,6 +651,7 @@ fn the_doctor_line_turns_amber_on_drift_without_running_host_clis() {
     );
     let empty = tempfile::tempdir().expect("empty");
     assert_eq!(doctor(empty.path())["status"], "green");
+    assert_eq!(fs::read_dir(host.path()).unwrap().count(), 0);
 }
 
 // ---------------------------------------------------------------------------
@@ -729,4 +746,25 @@ fn moving_every_family_latest_needs_no_other_edit() {
             .expect(family);
         assert_eq!(entry["registry_latest"], id, "{family}");
     }
+}
+
+#[test]
+fn native_catalog_cannot_downgrade_a_newly_registered_sol() {
+    let family = session_command_center_preview::models::registry()
+        .family("sol")
+        .unwrap();
+    let catalog = |slug: &str| serde_json::json!({"models":[{"slug":slug,"visibility":"list","upgrade":null,"priority":1}]});
+    let stale = "gpt-0-sol";
+    assert!(family.resolve_codex_catalog(&catalog(stale)).is_err());
+    assert_eq!(
+        family
+            .resolve_codex_catalog(&catalog(family.latest()))
+            .unwrap(),
+        family.latest()
+    );
+    assert!(
+        family
+            .resolve_codex_catalog(&catalog("gpt-999-sol"))
+            .is_ok()
+    );
 }

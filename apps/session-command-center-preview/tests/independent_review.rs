@@ -361,7 +361,10 @@ fn independent_review_never_resolves_to_a_writer_or_opus() {
     for candidate in offers {
         let selection = review(candidate.clone());
         assert!(
-            matches!(selection.executor, Executor::Luna | Executor::OpencodeFlash),
+            matches!(
+                selection.executor,
+                Executor::Luna | Executor::Sol | Executor::OpencodeFlash
+            ),
             "{candidate:?} selected {:?}",
             selection.executor
         );
@@ -397,11 +400,22 @@ fn the_shipped_manifest_binds_every_reviewer_read_only_without_claiming_qualific
         Path::new(env!("CARGO_MANIFEST_DIR")).join("../../docs/worker-trust-ledger.md"),
     )
     .expect("worker trust ledger");
-    for (route_id, _, _) in routing::REVIEWER_ROUTE_IDENTITIES {
+    for (route_id, family, _) in routing::REVIEWER_ROUTE_IDENTITIES {
         let route = &manifest["routes"][route_id];
-        assert_eq!(route["selectionEnabled"], true, "{route_id}");
+        assert_eq!(
+            route["selectionEnabled"],
+            family != models::SOL,
+            "{route_id}"
+        );
         assert_eq!(route["status"], "declared_unproven", "{route_id}");
         assert!(route.get("qualificationEvidence").is_none(), "{route_id}");
+        if family == models::SOL {
+            // A user observation declares the response-only candidate; it must
+            // not borrow another reviewer's historical run as qualification.
+            assert!(route["observationEvidence"]["source"].as_str().is_some());
+            assert!(route["observationEvidence"].get("ledger").is_none());
+            continue;
+        }
         assert_eq!(
             route["observationEvidence"]["ledger"],
             "docs/worker-trust-ledger.md"
@@ -529,7 +543,7 @@ fn a_write_packet_on_each_reviewer_route_is_refused_by_brief_compilation() {
             assert_read_only_refusal(&error, route_id);
         }
         // Without a write grant the refusal is not a write refusal: the route
-        // is only selectable, not yet preparable.
+        // may be previewed, but is not yet preparable.
         for read_only in [packet(None), packet(Some(json!([])))] {
             let error = compile(&manifest, route_id, &read_only, &skills)
                 .expect_err("unproven reviewer is not preparable");

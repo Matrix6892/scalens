@@ -7,14 +7,16 @@ host-selected final authority (user decision 2026-09-22).
 Sol-exclusive model wording in older authority documents; historical evidence
 keeps its original author.
 
-**Snapshot:** 2026-09-28. **Active plan:**
-[finish line](docs/architecture/scalens-finish-line-20260922.md) (F1–F6 with
-risk-sized rituals R0/R1/R2); the state is in [continue.md](continue.md). The
-dated entries below are history unless the finish line names them.
+**Snapshot:** 2026-09-30. **Current work and open obligations:**
+[continue.md](continue.md), [maintenance backlog](docs/audits/scalens-maintenance-backlog-20260929.md)
+and [recent-session reconciliation](docs/audits/scalens-session-reconciliation-20260930.md).
+The [dated finish line](docs/architecture/scalens-finish-line-20260922.md)
+preserves F1–F6 and risk-sized rituals R0/R1/R2; it is not a second active queue.
+The dated entries below preserve the scope and evidence of their own wave.
 **Latest accepted intent:** [IA-0005](docs/product/worker-orchestration-intent-amendment-0005-quality-throughput-and-rust.md)
 adds quality growth, throughput, full-cost learning and owned-workflow Rust.
-Read it before the older product route. [Next wave](docs/product/scalens-wave-quality-and-rust-20260910.md)
-separates the running Sloy task from not-yet-dispatched Scalens packets.
+Read it before the older product route. The [2026-09-10 wave](docs/product/scalens-wave-quality-and-rust-20260910.md)
+records that wave's Sloy task and proposed Scalens packets, not today's running jobs.
 **Audience:** a model entering without conversation history
 **Goal:** load the smallest authoritative context needed for the current task.
 
@@ -83,6 +85,7 @@ wrappers and are not a second product runtime.
 
 | Intended work | Load next | Load only if needed |
 | --- | --- | --- |
+| Maintain documentation, shorten the handoff or continue the maintenance audit | [Current handoff](continue.md), [maintenance backlog](docs/audits/scalens-maintenance-backlog-20260929.md), then [development workflow](docs/DEVELOPMENT.md#development-workflow) | `tests/docs_drift.rs` for file-link, command-group and handoff-size checks; dated archive only for the cited historical decision |
 | Orchestrate work through the current Scalens work-class policy (latest Opus/high for substantive work, latest Opus/xhigh for financial, recovery and complex code, latest Luna/max for simple checkable work, latest Luna/max for default read-only review, latest Luna/high for read-only review only on explicit request, Flash reviewers only on explicit request, latest MiMo/high through OpenCode Go for read-only review only on explicit request, Muse/xhigh for explicitly public input only) | [Canonical orchestration skill](plugins/scalens/skills/scalens/SKILL.md), then the model and harness registry | [Route policy](plugins/scalens/skills/scalens/references/route-policy.md), learning mechanism and exact Worker-cell receipts only when the packet needs them |
 | Freeze a shared component boundary or an ambiguous term before parallel Workers | [Boundary and terminology](plugins/scalens/skills/scalens/references/boundary-and-terminology.md), then the source its `evidence` handle names | The Rust packet validator in `apps/session-command-center-preview/src/brief.rs` when the machine-checked fields are in question |
 | Cover a known September 8 failure family in a new packet | [Scoped known failures](plugins/scalens/skills/scalens/references/known-failures-2026-09-08.md) | Only the row that matches the packet; these are historical source-error records, not accepted-execution evidence |
@@ -169,3 +172,7 @@ preserves all Markdown, including ADRs and research, but is not intended to be
 inserted into one model context. The reason for this split and the duplication
 measurements are recorded in the [documentation information-architecture
 audit](docs/research/documentation-information-architecture-audit-2026-08-09.md).
+
+For new models or reasoning/cost observations, use
+[model adaptation](plugins/scalens/skills/scalens/references/model-adaptation.md)
+and [the current experiment](docs/experiments/model-adaptation-20260930.md).

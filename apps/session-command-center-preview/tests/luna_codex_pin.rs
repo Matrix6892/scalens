@@ -45,7 +45,7 @@ fn shipped_manifest() -> Value {
 /// A fake npm install of Codex under `root`.
 ///
 /// The launcher answers `--version`, the help probes (`help`), `login status`
-/// and `debug models --bundled` (from `catalog.json`, which
+/// and `debug models` / `debug models --bundled` (from `catalog.json`, which
 /// [`default_catalog`] seeds), and for `exec` writes a durable rollout that
 /// echoes the requested model and effort, exactly as the real CLI records
 /// them.  Every invocation is appended to `calls.log`, so a test can prove
@@ -160,6 +160,7 @@ impl FakeCodex {
             (line.starts_with("exec") && line != "exec --help")
                 || line == "login status"
                 || line == "debug models --bundled"
+                || line == "debug models"
         })
     }
 
@@ -173,7 +174,7 @@ echo "$*" >> '@CALLS@'
 case "$*" in
   --version) echo 'codex-cli @VERSION@'; exit 0 ;;
 @ANSWERS@  'login status') echo 'Logged in using ChatGPT'; exit 0 ;;
-  'debug models --bundled')
+  'debug models'|'debug models --bundled')
     if [ -f '@ROOT@/update-on-catalog' ]; then printf 'updated' >> '@VENDOR@'; fi
     cat '@CATALOG@'; exit 0 ;;
 esac
@@ -218,6 +219,7 @@ fn default_catalog() -> Value {
     json!({"models": [
         {"slug": latest(models::ASTRA), "visibility": "list", "priority": 0, "upgrade": null},
         {"slug": latest(models::LUNA), "visibility": "list", "priority": 1, "upgrade": null},
+        {"slug": latest(models::SOL), "visibility": "list", "priority": 2, "upgrade": null},
         {"slug": "gpt-5.6-luna", "visibility": "list", "priority": 4,
          "upgrade": {"model": latest(models::LUNA)}},
     ]})
@@ -238,7 +240,10 @@ fn frozen_inputs(root: &Path) -> PathBuf {
     let inputs = root.join("inputs");
     fs::create_dir_all(&inputs).expect("inputs");
     for (name, body) in [
-        ("packet.json", "{\"packet_id\":\"luna-pin\"}"),
+        (
+            "packet.json",
+            "{\"packet_id\":\"luna-pin\",\"author_family\":\"opus\"}",
+        ),
         ("gate.json", "{\"gate\":\"frozen\"}"),
         ("schema.json", "{\"type\":\"object\"}"),
         ("context.md", "frozen context"),
@@ -354,8 +359,12 @@ fn a_matching_vendor_digest_dispatches_and_the_route_decides_the_model() {
             .position(|line| line.starts_with("exec ") && *line != "exec --help");
         assert!(at("--version") < at("exec --help"), "{calls}");
         assert!(at("exec --help") < at("login status"), "{calls}");
-        assert!(at("login status") < at("debug models --bundled"), "{calls}");
-        assert!(at("debug models --bundled") < exec, "{calls}");
+        assert!(at("login status") < at("debug models"), "{calls}");
+        assert!(at("debug models") < exec, "{calls}");
+        assert!(
+            !calls.lines().any(|line| line == "debug models --bundled"),
+            "{calls}"
+        );
     }
 }
 
@@ -488,6 +497,10 @@ fn an_unresolvable_luna_latest_refuses_before_the_worker_spawns() {
         ]}),
         // Not a catalog.
         json!("unavailable"),
+        // A stale catalog must not substitute a prior-generation model.
+        json!({"models": [
+            {"slug": "gpt-5.6-luna", "visibility": "list", "priority": 0, "upgrade": null},
+        ]}),
     ] {
         let root = TempDir::new().expect("root");
         let fake = FakeCodex::release(root.path(), RELEASE);
@@ -505,7 +518,7 @@ fn an_unresolvable_luna_latest_refuses_before_the_worker_spawns() {
             "{catalog}: {failure}"
         );
         let calls = fake.calls();
-        assert!(calls.contains("debug models --bundled"), "{calls}");
+        assert!(calls.lines().any(|line| line == "debug models"), "{calls}");
         assert!(
             !calls
                 .lines()

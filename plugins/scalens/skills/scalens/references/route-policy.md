@@ -9,8 +9,11 @@ Worker route. The exact source of truth remains
 
 `routing::select` maps one work class to one model family and effort, reports
 that family's latest exact ID from the build-time embedded registry and records
-a machine-readable reason. `route select` does not read or validate on-disk
-route entries. `profiles validate --manifest FILE` validates their structure;
+a machine-readable reason. `route select` reads/validates the on-disk manifest (optional `--manifest`
+previews a proposal); cycles use the embedded registry/policy after rebuild.
+Explicit Sol/low checked and Sol/high reviewer candidates, author-laboratory
+checks and the rapid update workflow are in [model adaptation](model-adaptation.md).
+Selection never grants dispatch admission. `profiles validate --manifest FILE` validates their structure;
 preparation and the selected adapter perform exact-route admission:
 
 | Work class | Executor | Model family | Effort |
@@ -63,9 +66,9 @@ Each runner resolves the family at dispatch and fails closed before spawn:
   prepared (R2) delegation runs only on the exact ID resolved at prepare time.
   A retired ID, or one outside every Claude family, is refused before launch
   with `model_not_allowed`.
-- **Codex (Luna, Astra).** After the Codex harness is observed, the runner
-  reads the observed executable's bundled catalog, `codex debug models
-  --bundled` (no tokens, no network), and takes the listed slug
+- **Codex (Sol, Luna, Astra).** After the Codex harness is observed, the runner
+  refreshes the observed executable's native catalog, `codex debug models`
+  (zero model tokens; may refresh first-party metadata), and takes the listed slug
   of the family with the highest priority (the smallest `priority`) whose
   `upgrade` is null and that is not retired. None, or a tie, refuses with
   `model_unresolved`. The digest is checked again before the spawn.
@@ -88,9 +91,7 @@ fails closed.
 spends no tokens: for every family it shows the registry latest, the latest
 the observed host CLI's own catalog names (it asks only a CLI that offers
 every required capability of its harness family, and reads Codex's bundled
-catalog with `codex debug models --bundled`, the same catalog the runner
-dispatches from, so status and dispatch always agree; a new Luna arrives with
-the next Codex release), the
+catalog with `codex debug models --bundled` for offline diagnosis), the
 newest ID the Claude bridge observed from a family alias, and any drift. This
 is not an invocation history for all adapters. Exact,
 revision and prepared turns never count as alias observations. `scalens
@@ -106,8 +107,18 @@ manifest binds `defaultRoute` and `workerRoutePolicy.primaryRoute` to it. The
 cheap identity keeps its own explicitly named branch, `cheapPrimaryRoute` (Luna
 at `max`); the retired beta no longer fills a `cheapSecondaryRoute`.
 Consequential work stays on `opusConsequentialRoute` at `xhigh`. A cheap slot
-may be raised to the substantive primary, which costs money but never lowers
-quality; it may never name another identity.
+may be raised to the substantive primary or disabled with null, both of which
+suggest Opus/high for checked work. It may otherwise name only an exact
+`CHEAP_ROUTE_IDENTITIES` route at its checked effort. Naming Sol/low previews
+the candidate and does not make its disabled production route qualified.
+
+An on-disk preview resolves every suggested model, including Root and Opus,
+and rejects retired offers using that manifest's registry. A native Codex
+reviewer retains the same registry snapshot for its author identity; an
+older embedded registry cannot supply a missing author or laboratory.
+An invalid explicit offer is recorded and falls back to the configured
+default, including an Opus default when the cheap branch is disabled.
+This policy evaluation never retries a provider call.
 
 Rules the policy enforces rather than documents:
 
@@ -116,8 +127,10 @@ Rules the policy enforces rather than documents:
 2. A consequential class keeps `xhigh` even when a cheaper route is available.
    The cheap offer is recorded as rejected with
    `financial_quality_is_never_lowered_for_price`.
-3. `simple_checked` always resolves to qualified Luna. `CHEAP_ROUTE_IDENTITIES`
-   holds only Luna, and any other cheap offer is recorded as rejected: a DSH
+3. `simple_checked` defaults to qualified Luna; an explicit Sol/low offer is a
+   response-only candidate. `CHEAP_ROUTE_IDENTITIES`
+   holds Luna/max and the explicit response-only Sol/low candidate; other offers
+   are recorded as rejected: a DSH
    admission or pricing offer as `exact_beta_flash_is_retired`, anything else
    as `cheap_route_identity_is_not_exact`.
 4. Peer review is added only for a stated, untested threat.
@@ -125,7 +138,8 @@ Rules the policy enforces rather than documents:
 6. `independent_review` resolves only to a read-only reviewer, never to a
    writer and never to Opus. The default is `codex-luna-review-max`
    (the `luna` family at `max`, the cheap tier's default, on the observed Codex
-   CLI). A caller may ask for `codex-luna-6-review-high`,
+   CLI). A caller may preview the response-only `codex-sol-review-high`
+   candidate or ask for `codex-luna-6-review-high`,
    `opencode-go-deepseek-flash-review-max`,
    `opencode-go-glm-flash-review-max` (variant `max`) or
    `opencode-go-mimo-review-high` (variant `high`) on the observed OpenCode
@@ -134,7 +148,10 @@ Rules the policy enforces rather than documents:
    request, where `model` is the family name or one of its non-retired exact
    IDs. Only an offer whose route, family and effort match
    `REVIEWER_ROUTE_IDENTITIES` is used; anything else is recorded as
-   `reviewer_identity_is_not_exact` and the default reviewer runs.
+   `reviewer_identity_is_not_exact` and the default reviewer is suggested.
+   The optional `reviewDefaultRoute` chooses an exact reviewer identity;
+   `author_family` makes independence checkable in CLI preview. A missing
+   author is visible as unknown and never authorizes dispatch.
 
 The read-only limit is enforced, not documented. Every reviewer route uses the
 `read-only-worker` profile, and the manifest validator refuses a reviewer route

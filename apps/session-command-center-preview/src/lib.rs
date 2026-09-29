@@ -32,6 +32,7 @@ pub mod quota;
 mod refresh;
 mod registry;
 pub mod routing;
+pub mod runtime_status;
 mod snapshot;
 pub mod storage;
 pub mod trusted_git;
