@@ -85,6 +85,11 @@ its author-family/laboratory check.
 | `simple_checked` | qualified Luna route | `luna` | `max` |
 | `independent_review` | read-only reviewer: Luna by default; Flash or MiMo on explicit request | `luna`; `deepseek-flash`, `glm-flash`, `mimo` (opencode-go) | `max` for default Luna and Flash; `high` for requested MiMo or Luna |
 
+The dedicated default reviewer is `codex-luna-review-max`, currently
+`declared_unproven`; the proven response-only `codex-luna-max` route serves
+`simple_checked`. Prepared reviewer dispatch requires its own qualification.
+Direct native reviewer calls remain supervised candidate trials.
+
 - **Latest by default.** The manifest's `modelFamilies` registry owns each
   family's current `latest` ID: each family has its `latest`, an anchored ID
   pattern, a resolver and its retired IDs. The selector reports the family's

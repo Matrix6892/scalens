@@ -1,12 +1,42 @@
-# Current: Opus → Sol refusal receipts, 2026-09-30
+# Current: capabilities, documentation and delivery, 2026-09-30
 
 Root retains the host-selected authority from `AGENTS.md`. The current slice
 adds response-only Codex refusal receipts and their existing learning consumer;
 H1 remains planning. Model candidates retain their previous admission.
 The user authorized the remaining backlog and a 15-day B01 retention period.
 B04/B05 (icons/menu) were withdrawn on 2026-09-29 and remain withdrawn.
+The user subsequently requested current capabilities/defaults/options, isolation
+and optimization advice, documentation reconciliation and Git push/merge.
+The internal Worker autocomplete issue is an explicit new request.
+
+## Current reconciliation
+
+[Current usage](docs/product/scalens-current-usage.md) explains today's product;
+[the scoped audit](docs/audits/scalens-current-usage-audit-20260930.md) records
+corrected catalog, reviewer admission, effort and historical-identity claims.
+[DSPy/GEPA research](docs/research/scalens-optimization-evaluation-20260930.md)
+recommends executable independent holdout checks before prompt optimization.
+Prepared Opus's per-call build cache is a source-confirmed optimization candidate,
+not an implemented persistent cache or measured speedup.
+
+Local Codex `skills/config/write` disabled the separately registered internal
+Worker. A fresh `skills/list` reports `scalens-worker` disabled and
+`scalens:scalens` enabled; packet skill source/bindings are preserved. Private
+config backup and observation: `skill-discovery-20260930/`. CUA cannot inspect
+the Codex app, so visual Tab behavior remains unverified; reload/restart if its
+picker still uses old state. Public `activate` does not register the Worker.
 
 ## Delivery and verification
+
+The fresh full gate for documentation reconciliation and the unpublished
+implementation is **GREEN: 896 passed, 1 ignored, 140 unique XML scenarios**.
+Clippy, release, profile/skill/repository validation and activation passed.
+Six release CLI route previews matched the documented defaults and candidates,
+with `dispatch_authorized: false` throughout; no providers were invoked.
+Evidence: `current-usage-20260930/check-full.log`, `final-gate.json` and preview
+results in local Scalens state. The first smoke assertion incorrectly expected
+an Opus `route_id`; the corrected Root fixture accepts its executor/model/effort
+selection with null route fields. Runtime source was unchanged.
 
 The earlier implementation was delivered through
 [PR #1](https://github.com/Matrix6892/scalens/pull/1), merged as `61b6498`.
@@ -174,6 +204,13 @@ Q01/Q04/Q05/Q09's earlier records remain unchanged. Current decisions:
 | Q08 | Revised/no-change product decision: keep the local authoritative queue. Both stored reviewer findings were checked/corrected; [source note](docs/research/linear-queue-evaluation-20260927.md) explains when shared/remote friction could justify reconsideration. No Linear connection/export. |
 
 ## Next safe action
+
+Recommended next quality slice: map four important scenarios to executable
+good/bad cases and independent holdout variants, then compare one instruction
+on the resulting checks. Persistent prepared-Opus build caching is the next
+source-confirmed performance candidate; measure it while preserving ownership
+and source permissions. These recommendations do not close the obligations
+below or activate an optimizer.
 
 The current binary and activation checks passed; the durable queue manifest
 and `checkpoint-20260930.json` retain 8/9 scoped decisions and all original

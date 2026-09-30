@@ -26,7 +26,7 @@ The versioned `plugins/scalens/assets/capability-profiles.json` owns route confi
 | substantive implementation | latest Opus at `high` |
 | financial, recovery, complex code | latest Opus at `xhigh` |
 | simple, objectively checkable | latest Luna on the qualified route at `max` |
-| independent review (read-only) | latest Luna at `max` (`high` on request); Flash reviewers only on explicit request |
+| independent review (read-only) | suggest latest Luna at `max` (`high` on request); dedicated review routes remain `declared_unproven`; Flash reviewers only on explicit request |
 | mechanical | deterministic Rust or Root |
 
 - Model/effort updates use [the adaptation reference](plugins/scalens/skills/scalens/references/model-adaptation.md). Sol/low is an explicit bounded response-only candidate; Sol/high can review another laboratory's author. Qualified Luna remains until comparable full-cost evidence supports replacement. `route select --manifest FILE` previews on-disk policy; cycles use its rebuilt embedded copy. A hypothesis never grants production writes.

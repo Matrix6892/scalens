@@ -113,8 +113,12 @@ per model family; Opus and Fable are the strong tier.
 | `xhigh` | `auto` for complex work: architecture, security, recovery, money, concurrency, or high cost of error. |
 | `max` | Only an explicit user request. Continuing execution or correcting an unsuccessful `xhigh` turn preserves its effort. |
 
-An explicit effort is used exactly. `auto` never reads the brief's length, and
-a profile raise applies to `auto` only and never reaches `max`.
+An explicit effort is used exactly. `auto` uses task hints, task/context size,
+acceptance-criteria count, workflow and fan-out: small mechanical/routine work
+may select `medium`; complex work, large context or many criteria select
+`xhigh`; otherwise it starts at `high`. A profile raise applies to `auto`
+only and never reaches `max`. This is a heuristic, not a measured success
+probability. Prepared routes preserve their exact selected effort.
 
 Do not lower effort merely to preserve quota. Narrow or defer the task when the reserve guard blocks it.
 

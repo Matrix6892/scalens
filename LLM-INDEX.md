@@ -12,6 +12,9 @@ keeps its original author.
 and [recent-session reconciliation](docs/audits/scalens-session-reconciliation-20260930.md).
 The [dated finish line](docs/architecture/scalens-finish-line-20260922.md)
 preserves F1–F6 and risk-sized rituals R0/R1/R2; it is not a second active queue.
+For a user-facing explanation of current capabilities, defaults, options and
+isolation, read [current usage](docs/product/scalens-current-usage.md). For
+optimization/eval choices, read the [DSPy/GEPA assessment](docs/research/scalens-optimization-evaluation-20260930.md).
 The dated entries below preserve the scope and evidence of their own wave.
 Current response-only refusal work: [accepted specification](docs/product/scalens-readonly-failure-receipts-20260930.md)
 and [Opus → Sol evidence](docs/experiments/opus-sol-failure-receipts-20260930.md).
