@@ -87,7 +87,13 @@ PR #2829 всё ещё **OPEN**, head `692ad0a8fd0fa56fe95ba257ad08a078606a32ab`
 - 3 → `details.retry_after` (RFC3339 UTC, округление вверх) у квоты, паузы и 429; `cycle status` его показывает, `resume`/`continue` до него отказывают, автоповтора нет (Sol/xhigh).
 - 5 → `tests/fixtures/transcripts/<family>/<release>/`, индекс `plugins/scalens/assets/recorded-transcripts.json`, replay через `ClaudeStreamGuard` и `replay_exec_events`; `harness status` пишет `no recorded transcript for this release` (Sol/xhigh).
 
-Кандидаты, не начатые (исходный список):
+Исходный список кандидатов до второй волны (исторический снимок):
+
+Пункты 1, 2, 3 и 5 реализованы в указанной выше второй волне. Формулировки
+«сейчас нет» ниже описывают состояние до неё. Пункт 4 не следует считать
+полностью закрытым по аналогии: текущая капсула объясняет пропуски, а полный
+учёт отказов допуска требует отдельной сверки. Актуальные обязательства — в
+[аудите сессий](audits/scalens-session-reconciliation-20260930.md).
 
 1. Продолжение `interrupted`-исполнения в том же `session_id` и worktree по явной команде Root (аналог `RestartContinuation`: один раз, только при сильной ссылке на сессию, без автоповтора). Закрывает открытый пробел «`cycle` считает `interrupted` финальным». R2.
 2. Redaction URL/токенов/`Bearer` в тексте ошибок провайдера до записи в job и опыт (`ProviderFailure.redactProviderFailureText`). Сейчас в Scalens redaction нет. R1.

@@ -39,6 +39,8 @@ fn shipped_manifest_has_a_valid_tier_for_every_family() {
             family.effort_tier_name(),
             if [models::OPUS, models::FABLE, models::ASTRA].contains(&family.name()) {
                 "strong"
+            } else if family.name() == models::SOL {
+                "adaptive"
             } else {
                 "cheap"
             }
@@ -237,4 +239,216 @@ fn card_groups_observed_and_uncertain_requested_effort_in_level_order() {
         "{card}"
     );
     assert!(card.len() <= 1500);
+}
+
+#[test]
+fn sol_low_is_an_explicit_checked_candidate_and_never_lowers_consequential_work() {
+    let offer = || {
+        Some(CheapRouteOffer {
+            route_id: "codex-sol-low".into(),
+            model: models::SOL.into(),
+            reasoning: "low".into(),
+            preferred: true,
+            reason: "user_hypothesis".into(),
+        })
+    };
+    let select = |work_class| {
+        routing::select(&SelectionRequest {
+            work_class,
+            cheap_route: offer(),
+            stated_untested_threat: false,
+        })
+    };
+    let checked = select(WorkClass::SimpleChecked);
+    assert_eq!(checked.executor, routing::Executor::Sol);
+    assert_eq!(checked.reasoning.as_deref(), Some("low"));
+    assert!(checked.rejected.is_empty());
+    for class in [
+        WorkClass::Financial,
+        WorkClass::Recovery,
+        WorkClass::ComplexCode,
+    ] {
+        let result = select(class);
+        assert_eq!(result.executor, routing::Executor::Opus);
+        assert_eq!(result.reasoning.as_deref(), Some("xhigh"));
+        assert_eq!(result.rejected.len(), 1);
+    }
+}
+
+#[test]
+fn policy_preview_and_dispatch_preserve_author_and_oracle_boundaries() {
+    use session_command_center_preview::worker::luna::{LunaRoute, validate_route_packet};
+    let mut manifest = shipped_manifest();
+    manifest["workerRoutePolicy"]["cheapPrimaryRoute"] = json!("codex-sol-low");
+    profiles::validate_document(&manifest).unwrap();
+    let selected = routing::select_with_manifest(
+        &manifest,
+        &SelectionRequest {
+            work_class: WorkClass::SimpleChecked,
+            cheap_route: None,
+            stated_untested_threat: false,
+        },
+    )
+    .unwrap();
+    assert_eq!(selected.executor, routing::Executor::Sol);
+    let low = LunaRoute::from_manifest(&manifest, "codex-sol-low").unwrap();
+    assert!(validate_route_packet(&low, &json!({"packet_id":"one"})).is_err());
+    assert!(
+        validate_route_packet(&low, &json!({"packet_id":"one","acceptance_oracles":[""]})).is_err()
+    );
+    validate_route_packet(
+        &low,
+        &json!({"packet_id":"one","acceptance_oracles":["Root checks behavior and all effects"]}),
+    )
+    .unwrap();
+    let review = LunaRoute::from_manifest(&manifest, "codex-sol-review-high").unwrap();
+    for author in ["sol", "luna", "unknown"] {
+        assert!(validate_route_packet(&review, &json!({"author_family":author})).is_err());
+    }
+    assert!(validate_route_packet(&review, &json!({})).is_err());
+    validate_route_packet(&review, &json!({"author_family":"opus"})).unwrap();
+    let mut unknown = manifest.clone();
+    unknown["modelFamilies"]["sol"]
+        .as_object_mut()
+        .unwrap()
+        .remove("laboratory");
+    let unknown = LunaRoute::from_manifest(&unknown, "codex-sol-review-high").unwrap();
+    assert!(validate_route_packet(&unknown, &json!({"author_family":"opus"})).is_err());
+}
+
+#[test]
+fn disabling_the_configured_cheap_branch_uses_the_substantive_primary() {
+    for route in [json!(null), json!("claude-code-opus-high")] {
+        let mut manifest = shipped_manifest();
+        manifest["workerRoutePolicy"]["cheapPrimaryRoute"] = route;
+        profiles::validate_document(&manifest).unwrap();
+        let selected = routing::select_with_manifest(
+            &manifest,
+            &SelectionRequest {
+                work_class: WorkClass::SimpleChecked,
+                cheap_route: None,
+                stated_untested_threat: false,
+            },
+        )
+        .unwrap();
+        assert_eq!(selected.executor, routing::Executor::Opus);
+        assert_eq!(selected.reasoning.as_deref(), Some("high"));
+    }
+}
+
+#[test]
+fn policy_preview_resolves_all_model_versions_from_the_supplied_manifest() {
+    let mut manifest = shipped_manifest();
+    manifest["modelFamilies"]["astra"]["latest"] = json!("gpt-9.9-astra");
+    manifest["modelFamilies"]["opus"]["latest"] = json!("claude-opus-9-9");
+    profiles::validate_document(&manifest).unwrap();
+    for (class, expected) in [
+        (WorkClass::Orchestration, "gpt-9.9-astra"),
+        (WorkClass::Substantive, "claude-opus-9-9"),
+        (WorkClass::Financial, "claude-opus-9-9"),
+        (WorkClass::Recovery, "claude-opus-9-9"),
+        (WorkClass::ComplexCode, "claude-opus-9-9"),
+    ] {
+        let selected = routing::select_with_manifest(
+            &manifest,
+            &SelectionRequest {
+                work_class: class,
+                cheap_route: None,
+                stated_untested_threat: false,
+            },
+        )
+        .unwrap();
+        assert_eq!(selected.model.as_deref(), Some(expected), "{class:?}");
+    }
+}
+
+#[test]
+fn policy_preview_rejects_an_offer_retired_in_the_supplied_manifest() {
+    let mut manifest = shipped_manifest();
+    let previous = models::latest(models::SOL);
+    manifest["modelFamilies"]["sol"]["latest"] = json!("gpt-9.9-sol");
+    manifest["modelFamilies"]["sol"]["retired"] = json!({previous: "retired_by_policy"});
+    // The candidate target moves with the policy; historical offers stay retired.
+    for target in ["openai-sol-low", "openai-sol-high", "openai-sol-xhigh"] {
+        manifest["modelTargets"][target]["model"] = json!("gpt-9.9-sol");
+    }
+    profiles::validate_document(&manifest).unwrap();
+    let selected = routing::select_with_manifest(
+        &manifest,
+        &SelectionRequest {
+            work_class: WorkClass::SimpleChecked,
+            cheap_route: Some(CheapRouteOffer {
+                route_id: "codex-sol-low".into(),
+                model: previous.into(),
+                reasoning: "low".into(),
+                preferred: true,
+                reason: "old_offer".into(),
+            }),
+            stated_untested_threat: false,
+        },
+    )
+    .unwrap();
+    assert_eq!(selected.executor, routing::Executor::Luna);
+    assert_eq!(selected.rejected.len(), 1);
+}
+
+#[test]
+fn reviewer_author_identity_comes_from_the_routes_own_manifest() {
+    use session_command_center_preview::worker::luna::{LunaRoute, validate_route_packet};
+    let check = |manifest: &Value, author: &str| {
+        let route = LunaRoute::from_manifest(manifest, "codex-sol-review-high").unwrap();
+        validate_route_packet(&route, &json!({"author_family": author}))
+    };
+    let mut manifest = shipped_manifest();
+    manifest["modelFamilies"]["trial-author"] = manifest["modelFamilies"]["opus"].clone();
+    manifest["modelFamilies"]["trial-author"]["latest"] = json!("claude-trial-author-1");
+    manifest["modelFamilies"]["trial-author"]["idPattern"] = json!("^claude-trial-author-[0-9]+$");
+    manifest["modelFamilies"]["trial-author"]["alias"] = json!("trialauthor");
+    check(&manifest, "trial-author").expect("manifest-declared independent author");
+    manifest["modelFamilies"]["opus"]["laboratory"] = json!("openai");
+    assert!(check(&manifest, "opus").is_err(), "same laboratory");
+    manifest["modelFamilies"]["opus"]
+        .as_object_mut()
+        .unwrap()
+        .remove("laboratory");
+    assert!(check(&manifest, "opus").is_err(), "unknown laboratory");
+}
+
+#[test]
+fn rejected_offers_fall_back_to_the_configured_default() {
+    for (class, field, configured, expected) in [
+        (
+            WorkClass::SimpleChecked,
+            "cheapPrimaryRoute",
+            json!(null),
+            routing::Executor::Opus,
+        ),
+        (
+            WorkClass::IndependentReview,
+            "reviewDefaultRoute",
+            json!("codex-sol-review-high"),
+            routing::Executor::Sol,
+        ),
+    ] {
+        let mut manifest = shipped_manifest();
+        manifest["workerRoutePolicy"][field] = configured;
+        profiles::validate_document(&manifest).unwrap();
+        let selected = routing::select_with_manifest(
+            &manifest,
+            &SelectionRequest {
+                work_class: class,
+                cheap_route: Some(CheapRouteOffer {
+                    route_id: "unknown".into(),
+                    model: "unknown".into(),
+                    reasoning: "low".into(),
+                    preferred: true,
+                    reason: "invalid_offer".into(),
+                }),
+                stated_untested_threat: false,
+            },
+        )
+        .unwrap();
+        assert_eq!(selected.executor, expected, "{class:?}");
+        assert_eq!(selected.rejected.len(), 1);
+    }
 }

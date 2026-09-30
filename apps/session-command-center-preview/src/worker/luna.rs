@@ -194,6 +194,8 @@ pub struct LunaRoute {
     pub native_preset: String,
     /// The registry family the route binds.
     pub family: models::Family,
+    /// One frozen registry owns both executor and review-author identity.
+    model_registry: Registry,
     /// The exact ID the route was qualified on (the target `model`), kept as
     /// evidence; it never selects what runs.
     pub qualified_model: String,
@@ -279,6 +281,7 @@ impl LunaRoute {
             model: family.latest().to_owned(),
             qualified_model: text(target, "model", &target_id)?,
             family,
+            model_registry: registry,
             reasoning,
         })
     }
@@ -443,6 +446,71 @@ struct RolloutEvidence {
 }
 
 pub fn dispatch(request: &DispatchRequest) -> Result<Value, LunaError> {
+    let started = std::time::Instant::now();
+    match fs::symlink_metadata(&request.receipt) {
+        Ok(_) => {
+            return Err(error(
+                "receipt path already exists; use a fresh dispatch path",
+            ));
+        }
+        Err(cause) if cause.kind() == std::io::ErrorKind::NotFound => {}
+        Err(cause) => return Err(error(format!("cannot inspect receipt path: {cause}"))),
+    }
+
+    let mut progress = Progress::default();
+    match run_read_only(request, &mut progress) {
+        Ok(mut receipt) => {
+            receipt["runner_wall_ms"] = json!(started.elapsed().as_millis() as u64);
+            write_json_new(&request.receipt, &receipt).map_err(error)?;
+            Ok(receipt)
+        }
+        Err(failure) => {
+            let receipt = json!({
+                "schema_version": 1,
+                "runner_version": RUNNER_VERSION,
+                "status": "failed",
+                "error": failure.to_string(),
+                "error_code": match &failure {
+                    LunaError::Harness(cause) => Some(cause.code()),
+                    _ => None,
+                },
+                "route": request.route.to_json(),
+                "harness_observed": progress.observation.as_ref().map(Observation::to_json),
+                "dispatch": {
+                    "model_family": request.route.family.name(),
+                    "model": progress.model.as_deref().unwrap_or(request.route.model.as_str()),
+                    "reasoning_effort": request.route.reasoning,
+                    "requested_cli_version": progress.observation.as_ref().map(|seen| seen.release.clone()),
+                    "thread_id": progress.thread_id,
+                    "worker_process_launched": progress.launched,
+                },
+                "bindings": progress.bindings,
+                "evidence": {
+                    "terminal_usage": progress.terminal_usage,
+                },
+                "runner_wall_ms": started.elapsed().as_millis() as u64,
+            });
+            match write_json_new(&request.receipt, &receipt) {
+                Ok(()) => Err(failure),
+                Err(lost) => Err(error(format!("{failure}; failure receipt lost: {lost}"))),
+            }
+        }
+    }
+}
+
+/// Evidence retained as each read-only dispatch stage completes.
+#[derive(Default)]
+struct Progress {
+    observation: Option<Observation>,
+    model: Option<String>,
+    bindings: Option<Value>,
+    /// The exec call was attempted; successful spawn and usage remain unproven.
+    launched: bool,
+    thread_id: Option<String>,
+    terminal_usage: Option<Value>,
+}
+
+fn run_read_only(request: &DispatchRequest, progress: &mut Progress) -> Result<Value, LunaError> {
     if request.skills.is_empty() {
         return Err(error("at least one frozen skill is required"));
     }
@@ -456,10 +524,16 @@ pub fn dispatch(request: &DispatchRequest) -> Result<Value, LunaError> {
         effective_prompt,
         bindings,
     } = load_inputs(request)?;
+    progress.bindings = Some(bindings.clone());
 
-    let observation = route.observe(&request.codex_binary, &request.harness_state)?;
+    progress.observation = Some(route.observe(&request.codex_binary, &request.harness_state)?);
+    let observation = progress
+        .observation
+        .as_ref()
+        .expect("observation just retained");
     attest_login(&request.codex_binary, request.timeout)?;
     let route = &route.resolved(&codex_catalog(&request.codex_binary, request.timeout)?)?;
+    progress.model = Some(route.model.clone());
 
     let workspace =
         tempdir().map_err(|cause| error(format!("cannot create Worker cell: {cause}")))?;
@@ -472,9 +546,10 @@ pub fn dispatch(request: &DispatchRequest) -> Result<Value, LunaError> {
         &bytes["output_schema"].0,
         &result_path,
         route,
-        Some(&observation),
+        Some(observation),
     );
     verify_codex_executable(&request.codex_binary, &observation.sha256)?;
+    progress.launched = true;
     let completed = checked_run(
         &request.codex_binary,
         &command,
@@ -482,6 +557,8 @@ pub fn dispatch(request: &DispatchRequest) -> Result<Value, LunaError> {
         request.timeout,
     )?;
     let exec = parse_exec_events(text(&completed.stdout, "Codex JSONL")?)?;
+    progress.thread_id = Some(exec.thread_id.clone());
+    progress.terminal_usage = Some(exec.usage.clone());
     let result_bytes =
         read_file(&result_path, MAX_INPUT, "structured final result").map_err(error)?;
     let result = require_json_object(&result_bytes, "structured final result")?;
@@ -530,7 +607,7 @@ pub fn dispatch(request: &DispatchRequest) -> Result<Value, LunaError> {
         "status": "attested",
         "route": route.to_json(),
         "harness_observed": observation.to_json(),
-        "harness_capabilities": capabilities_json(&observation),
+        "harness_capabilities": capabilities_json(observation),
         "dispatch": {
             "thread_id": exec.thread_id,
             "requested_model": route.model,
@@ -559,7 +636,6 @@ pub fn dispatch(request: &DispatchRequest) -> Result<Value, LunaError> {
         },
         "result": result,
     });
-    write_json_new(&request.receipt, &receipt).map_err(error)?;
     Ok(receipt)
 }
 
@@ -590,6 +666,9 @@ fn load_inputs(request: &DispatchRequest) -> Result<Inputs, LunaError> {
         }
         bytes.insert(name, (canonical, content));
     }
+    let packet: Value =
+        serde_json::from_slice(&bytes["packet"].1).map_err(|cause| error(cause.to_string()))?;
+    validate_route_packet(&request.route, &packet)?;
     let skills = request
         .skills
         .iter()
@@ -628,6 +707,37 @@ fn load_inputs(request: &DispatchRequest) -> Result<Inputs, LunaError> {
         effective_prompt,
         bindings,
     })
+}
+
+/// Root supplies the scope and author before any provider call. A named
+/// oracle is mandatory for low; its completeness remains Root's judgment.
+pub fn validate_route_packet(route: &LunaRoute, packet: &Value) -> Result<(), LunaError> {
+    if route.family.name() == models::SOL && route.reasoning == "low" {
+        let named = |v: &Value| v.as_str().is_some_and(|s| !s.trim().is_empty());
+        if !named(&packet["packet_id"])
+            || !packet["acceptance_oracles"]
+                .as_array()
+                .is_some_and(|items| !items.is_empty() && items.iter().all(named))
+        {
+            return Err(error(
+                "sol_low_requires_packet_id_and_named_acceptance_oracles",
+            ));
+        }
+        if route.native_preset != READ_ONLY_PRESET {
+            return Err(error("sol_low_candidate_is_response_only"));
+        }
+    }
+    if crate::routing::reviewer_identity(&route.route_id).is_some() {
+        let author = packet["author_family"]
+            .as_str()
+            .and_then(|name| route.model_registry.family(name))
+            .ok_or_else(|| error("review_author_family_unknown"))?;
+        match (author.laboratory(), route.family.laboratory()) {
+            (Some(a), Some(b)) if a != b && author.name() != route.family.name() => {}
+            _ => return Err(error("review_requires_different_family_and_laboratory")),
+        }
+    }
+    Ok(())
 }
 
 // ---------------------------------------------------------------------------
@@ -1924,17 +2034,18 @@ fn parse_exec_events(stdout: &str) -> Result<ExecReplay, LunaError> {
     })
 }
 
-/// The observed CLI's model catalog.  `codex debug models --bundled` spends no
-/// token and makes no network call: it reads only the catalog shipped inside
-/// the observed executable, so dispatch and `scalens models status` resolve
-/// the same latest model, and a newer model arrives with the next Codex
-/// release.  Output that is not JSON refuses the dispatch as unresolvable.
+/// The observed CLI's refreshed first-party catalog. This zero-token query
+/// may refresh native metadata; a stale bundled catalog must not downgrade a
+/// newly released family. Invalid or unavailable output refuses dispatch.
 fn codex_catalog(binary: &Path, timeout: Duration) -> Result<Value, LunaError> {
-    let args = [
-        OsString::from("debug"),
-        OsString::from("models"),
-        OsString::from("--bundled"),
-    ];
+    read_codex_catalog(binary, timeout, true)
+}
+
+fn read_codex_catalog(binary: &Path, timeout: Duration, refresh: bool) -> Result<Value, LunaError> {
+    let mut args = vec![OsString::from("debug"), OsString::from("models")];
+    if !refresh {
+        args.push(OsString::from("--bundled"));
+    }
     let listed = checked_run(binary, &args, &[], timeout)
         .map_err(|cause| error(format!("model_unresolved: codex debug models: {cause}")))?;
     serde_json::from_slice(&listed.stdout).map_err(|cause| {
@@ -1960,7 +2071,7 @@ pub fn observed_codex_catalog(
                 .observe(launcher, state, Recording::ReadOnly)
         })
         .map_err(|cause| cause.to_string())?;
-    codex_catalog(launcher, Duration::from_secs(60)).map_err(|cause| cause.to_string())
+    read_codex_catalog(launcher, Duration::from_secs(60), false).map_err(|cause| cause.to_string())
 }
 
 /// Prove the observed CLI authenticates through the subscription, before any
@@ -2425,6 +2536,7 @@ mod tests {
             native_preset: READ_ONLY_PRESET.to_owned(),
             qualified_model: family.latest().to_owned(),
             family,
+            model_registry: models::registry().clone(),
             model: MODEL.to_owned(),
             reasoning: effort.to_owned(),
         }

@@ -716,7 +716,16 @@ fn observe_luna(path: &Path) -> Result<Observed> {
                     .unwrap_or(UNKNOWN),
             )
         });
-    let mut refs = vec![format!("delivery:{status}")];
+    let mut refs = vec![match (status.as_str(), receipt["error_code"].as_str()) {
+        ("failed", Some(code)) if !code.is_empty() => format!("delivery:failed;code={code}"),
+        _ => format!("delivery:{status}"),
+    }];
+    if !attested && let Some(launched) = dispatch["worker_process_launched"].as_bool() {
+        refs.push(format!(
+            "worker-process:{}",
+            if launched { "launched" } else { "not-launched" }
+        ));
+    }
     if let Some(thread) = string(&dispatch["thread_id"]) {
         refs.push(format!("luna-thread:{thread}"));
     }
@@ -726,10 +735,13 @@ fn observe_luna(path: &Path) -> Result<Observed> {
     if let Some(drift) = &drift {
         refs.push(format!("model-drift:{drift}"));
     }
-    if let Some(telemetry) = telemetry(&[
-        ("usage", &receipt["evidence"]["usage"]),
-        ("credits", &receipt["evidence"]["credits"]),
-    ]) {
+    let evidence = &receipt["evidence"];
+    let usage = if evidence["usage"].is_null() {
+        ("terminal_usage", &evidence["terminal_usage"])
+    } else {
+        ("usage", &evidence["usage"])
+    };
+    if let Some(telemetry) = telemetry(&[usage, ("credits", &evidence["credits"])]) {
         refs.push(telemetry);
     }
     Ok(Observed {
@@ -753,7 +765,7 @@ fn observe_luna(path: &Path) -> Result<Observed> {
         task_contract_digest: contract_digest,
         brief_digest,
         digest_basis: basis.to_owned(),
-        wall_ms: None,
+        wall_ms: receipt["runner_wall_ms"].as_u64(),
         estimated_usd: None,
         task_tags: Vec::new(),
         self_check: None,

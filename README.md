@@ -1,5 +1,11 @@
 # Scalens
 
+Для знакомства с работающим продуктом начните с
+[возможностей, настроек и изоляции](docs/product/scalens-current-usage.md).
+Текущая очередь и проверки — в [continue.md](continue.md);
+[оценка DSPy/GEPA](docs/research/scalens-optimization-evaluation-20260930.md)
+помогает выбрать следующий опыт. Ниже сохранены также планы будущего продукта.
+
 **Root** — роль единственного корневого оркестратора и владельца приёмки.
 Её выполняет выбранная в хосте **Астра** на `high` или
 **актуальный Opus**, когда пользователь запускает Root в
@@ -28,8 +34,9 @@ Claude Code (решение пользователя 2026-09-22). Подробн
 — тот же Opus на `xhigh`;
 `max` включается только по явному запросу пользователя и никогда не
 повышается автоматически. Дешёвую объективно проверяемую работу по замыслу
-берёт актуальная Luna на `max`; независимую проверку без права записи по умолчанию выполняет
-Luna на `max`; Luna на `high`, Flash-ревьюеры и MiMo через OpenCode Go на `high`
+берёт актуальная Luna на `max`; для независимой проверки без права записи selector рекомендует
+Luna на `max`, но отдельный маршрут ревью ещё требует квалификации;
+Luna на `high`, Flash-ревьюеры и MiMo через OpenCode Go на `high`
 подключаются только по явному запросу. Muse/xhigh через OpenCode Zen
 разрешён только для явно публичных данных. Управляющий контур продукта собран
 в одном Rust-бинарнике
@@ -52,6 +59,14 @@ versioned Worker policy; будущая Worker Orchestration platform описа
 
 После чтения этой страницы новый участник должен уметь отличить уже работающий
 модуль от будущего продукта и выбрать правильный маршрут по документации.
+
+Быстрая смена моделей и effort опирается на
+[протокол адаптации](plugins/scalens/skills/scalens/references/model-adaptation.md):
+наблюдение → ограниченный кандидат → одинаковые проверки и полная стоимость →
+допуск только доказанной области. Sol/low добавлен как кандидат для малых
+объективно проверяемых заданий; Luna сохранена до достаточного сравнения качества
+и полной стоимости. Выбор кандидата
+не является правом записи или доказанной экономией.
 
 ## Продукт в одном абзаце
 
@@ -299,9 +314,9 @@ Modernized PDL Approach for Ada Software Development
 
 | Часть | Статус сегодня | Граница |
 | --- | --- | --- |
-| Scalens | Root — единственный root orchestrator и владелец финальной приёмки. Manifest назначает основным маршрутом изолированный актуальный Opus/high, для последствий — актуальный Opus/xhigh, публичным третьим — Muse/xhigh; простую проверяемую работу выполняет актуальная Luna/max, независимую read-only проверку по умолчанию выполняет Luna/max, а Luna/high, Flash-ревьюеры и MiMo/high через OpenCode Go подключаются только по явному запросу. Работают cache-friendly Brief compiler, adaptive UnderstandingReceipt с запечатанным `accept-understanding`, компилируемые preparation controls по `task_role`, per-actor AttemptReceipt и namespace-bound `record/select/prepare/settle/evaluate` loop | Это обязательный current skill-протокол, а не Rust scheduler hook. Смена Worker остаётся новым Root-решением, а не скрытым provider fallback. Запись опыта сама не активирует урок и не меняет routing/policy/prompt; `max` не повышается автоматически |
-| Scalens subscription bridge | Rust/MCP (протокол вызова инструментов) adapter; bounded последний Opus (`claude-opus-5` выведен из работы; Fable — только при явном выборе) и локальные durable-задания работают через `scalens opus mcp`, а незакрытые сбои видны через `scalens opus failures` | Локальные durable-задания не доказывают широкий H00/H1 transport; bridge не получает auto-merge/push/PR/deploy authority |
-| Worker route adapters | Read-only маршрут Luna повторно квалифицирован через Codex CLI `0.157.1` на `gpt-6-luna`/max с проверенным ограничением `--disable`; для изолированной записи остаются исторические доставки на `0.153.4`, а новая версия требует собственной exact-cell квалификации. OpenCode CLI `1.18.23` → Zen `muse-spark-1.2-contributor-free`/xhigh — отдельный датированный canary. Ox Alpha и всё поколение `deepseek-v4-` сохранены только как историческое evidence и отключены для новых задач | Каждая запись Luna дополнительно требует совпадающей exact-cell `WriteQualification` и именованного managed-профиля прав; blanket workspace-write нет. Flash как исполнитель не выбирается; Flash-ревьюеры подключаются только по явному запросу. Muse принимает только явно публичные данные, потому что prompts и completions могут обучать будущие модели Meta; цену проверяют перед каждым вызовом. Live calls не повторяются обычным repository gate |
+| Scalens | Root планирует и принимает результат; работают подготовка задания, подтверждение понимания, выполнение, квитанции попыток и обучение на проверенных наблюдениях. Настройки моделей и effort показаны в [текущем руководстве](docs/product/scalens-current-usage.md) | Выбор маршрута предлагает исполнителя; подготовка и адаптер отдельно проверяют допуск. Опыт сам не меняет политику |
+| Scalens subscription bridge | Rust/MCP adapter; Opus по подписке, Fable при явном выборе, локальные задания с устойчивым ID и сохранением результата; сбои видны через `scalens opus failures` | Финальная приёмка и интеграция принадлежат Root; широкая платформа H1 остаётся планом |
+| Worker route adapters | Квалифицированы response-only Luna/max, изолированный Opus и отдельный публичный Muse-маршрут. Изолированная запись Luna требует квалификации конкретной ячейки; dedicated reviewer и Sol-маршруты остаются кандидатами. Версии и история квалификации — в [route policy](plugins/scalens/skills/scalens/references/route-policy.md) и [development guide](docs/DEVELOPMENT.md) | CLI проверяется при запуске; допуск одной области не распространяется на другую. Muse получает только явно публичные данные. Live вызовы моделей не повторяются обычным repository gate |
 | Хранилище сборок и ячеек Worker | Общий Rust-контур admission: `scalens storage plan\|enforce` для кэшей Opus-заданий и `scalens storage cells plan\|enforce` для ячеек DSH/Luna. Store-owned `.orch-cells/<cell-name>` держит lease и запись жизненного цикла вне путей Worker, schema 2 связывает фактическую файловую инкарнацию, dispatch-lease исключительный, каталог target сохраняется для reopen | Бюджеты 8/12/1 GiB — это admission-checkpoint, а не непрерывная квота работающего процесса. Неизмеренный размер блокирует admission независимо от класса кэша, а неуправляемый dispatch аннулирует прежний допуск к очистке, сохраняя usage |
 | Worker Orchestration | Accepted v4 Product Alignment/IA-0001–0003; Session Command Center Preview; один accepted real P00 repeat с проверенным локальным commit и Closure; повторяемая Rust-команда `scalens p00`; Understanding/skill preflight, durable OpenCode success, typed incomplete-output и zero-delivery receipts, trusted local Git provenance и guarded offline Critic corpus | Разрешены только bounded P00 proof components. `scalens p00` связывает `plan → prepare → status → finalize`, но не выполняет Product Alignment, model dispatch, Worker/Critic work или Root adjudication. P00 полностью rust_native. H00/H1, полный Git Autopilot, deploy и GEPA promotion не реализованы; P00 не удовлетворяет H00/S00–S10 |
 
@@ -427,8 +442,9 @@ authority уже была отдельно выдана и использова�
 - Новой LLM: [LLM-INDEX.md](LLM-INDEX.md) — короткий маршрутизатор чтения; не
   загружайте весь архив сразу.
 - Текущий статус и следующий безопасный шаг: [continue.md](continue.md).
-- Что именно готово к локальному релизу, а что осталось дорожной картой:
-  [статус локального релиза](docs/product/scalens-release-status-20260909.md).
+- Текущий объём реализации и проверки — в `continue.md`; отдельный
+  [статус локального релиза](docs/product/scalens-release-status-20260909.md)
+  сохраняет датированный срез 9 сентября 2026 года.
   Прежние checkpoint'ы сохранены как датированное свидетельство в
   [истории handoff](docs/audits/scalens-wave-handoff-history-20260909.md) и не
   являются текущей инструкцией.

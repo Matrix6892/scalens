@@ -42,6 +42,8 @@ pub const FABLE: &str = "fable";
 pub const ASTRA: &str = "astra";
 /// The Codex Luna Worker and default independent reviewer.
 pub const LUNA: &str = "luna";
+/// Bounded checked tasks and review through native Codex.
+pub const SOL: &str = "sol";
 /// The opencode-go DeepSeek Flash reviewer.
 pub const DEEPSEEK_FLASH: &str = "deepseek-flash";
 /// The opencode-go GLM Flash reviewer.
@@ -118,6 +120,7 @@ pub struct Family {
     name: String,
     effort_tier: String,
     provider: String,
+    laboratory: Option<String>,
     latest: String,
     id_pattern: Regex,
     resolver: Resolver,
@@ -130,6 +133,7 @@ impl PartialEq for Family {
         self.name == other.name
             && self.effort_tier == other.effort_tier
             && self.provider == other.provider
+            && self.laboratory == other.laboratory
             && self.latest == other.latest
             && self.id_pattern.as_str() == other.id_pattern.as_str()
             && self.resolver == other.resolver
@@ -152,6 +156,12 @@ impl Family {
 
     pub fn provider(&self) -> &str {
         &self.provider
+    }
+
+    /// Model manufacturer, distinct from a gateway/billing provider.
+    /// Historical manifests may omit it; omission never proves independence.
+    pub fn laboratory(&self) -> Option<&str> {
+        self.laboratory.as_deref()
     }
 
     /// The newest exact ID the registry knows for this family.
@@ -247,7 +257,26 @@ impl Family {
                 "two listed slugs share the highest priority",
                 listed,
             )),
-            Some((_, slug)) => Ok(slug),
+            Some((_, slug)) => {
+                let version = |id: &str| -> Option<Vec<u64>> {
+                    id.strip_prefix("gpt-")?
+                        .split('-')
+                        .next()?
+                        .split('.')
+                        .map(str::parse::<u64>)
+                        .collect::<std::result::Result<Vec<_>, _>>()
+                        .ok()
+                };
+                if let (Some(observed), Some(expected)) = (version(&slug), version(&self.latest))
+                    && observed < expected
+                {
+                    return Err(unresolved(
+                        "catalog would downgrade the registry latest; refresh native metadata",
+                        listed,
+                    ));
+                }
+                Ok(slug)
+            }
             None => Err(unresolved(
                 "no listed slug without an upgrade matches the family",
                 listed,
@@ -356,8 +385,9 @@ pub struct Registry {
     effort_tiers: BTreeMap<String, EffortTier>,
 }
 
-const FAMILY_FIELDS: [&str; 8] = [
+const FAMILY_FIELDS: [&str; 9] = [
     "provider",
+    "laboratory",
     "effortTier",
     "latest",
     "idPattern",
@@ -556,6 +586,10 @@ impl Registry {
                 name: name.clone(),
                 effort_tier: effort_tier.to_owned(),
                 provider: normalized(entry, "provider", &owner)?.to_owned(),
+                laboratory: entry
+                    .get("laboratory")
+                    .map(|_| normalized(entry, "laboratory", &owner).map(str::to_owned))
+                    .transpose()?,
                 latest: normalized(entry, "latest", &owner)?.to_owned(),
                 id_pattern,
                 resolver,

@@ -101,6 +101,16 @@ pub fn validate_document(document: &Value) -> Result<(), ProfileError> {
     let catalog = string_list(field(root, "skillCatalog")?, "skillCatalog")?;
     validate_profiles(profiles, &catalog)?;
     validate_policy(policy, routes, targets, profiles)?;
+    if let Some(route_id) = policy.get("reviewDefaultRoute") {
+        let route_id = route_id
+            .as_str()
+            .ok_or_else(|| error("reviewDefaultRoute must name a route"))?;
+        if routing::reviewer_identity(route_id).is_none() || !routes.contains_key(route_id) {
+            return Err(error(
+                "reviewDefaultRoute must name a declared read-only reviewer identity",
+            ));
+        }
+    }
     if let Some(harnesses) = root.get("harnesses") {
         validate_harness_connectors(object(harnesses, "harnesses")?)?;
     }
@@ -395,7 +405,8 @@ fn validate_policy(
 ///
 /// `cheapPrimaryRoute` is the only cheap branch field and must be present.  It
 /// must resolve to a route whose target binds a family of
-/// [`routing::CHEAP_ROUTE_IDENTITIES`] at `max`.  The only other value it may
+/// [`routing::CHEAP_ROUTE_IDENTITIES`] at its exact checked effort. It may also
+/// be null to disable cheap dispatch. The only other route value it may
 /// hold is the substantive Opus primary itself, because raising the cheap slot
 /// to the approved primary costs money but never lowers quality, while pointing
 /// it at any other identity would silently invent another cheap route.  The
@@ -431,8 +442,8 @@ fn validate_cheap_branch(
     let family = string(target, "family")?;
     let cheap = routing::CHEAP_ROUTE_IDENTITIES
         .iter()
-        .any(|(_, cheap_family)| *cheap_family == family)
-        && string(target, "reasoning")? == routing::CHEAP_REASONING;
+        .any(|(id, cheap_family)| *id == route_id && *cheap_family == family)
+        && routing::checked_effort(route_id) == Some(string(target, "reasoning")?);
     let substantive = string(policy, "opusSubstantiveRoute")?;
     if !cheap && route_id != substantive {
         return Err(error(

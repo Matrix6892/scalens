@@ -30,3 +30,21 @@ pages will remain unchanged.
 setup and privacy costs. If a future integration is justified, first define a
 minimal public-safe projection, redaction, identity mapping and a reconciliation
 test from local authoritative state. Do not infer those from the two pages.
+
+## Root decision, 30 September 2026
+
+Retain the local authoritative queue. The stored API/webhook snapshots were
+rehashed and matched the recorded values. Both final reviewer findings were
+checked: the mixed-language fragment was corrected in a derived proposal;
+the unsourced claim about local access was verified against the local
+`cycle::status` and `opus::jobs` readers and restricted to local record access.
+It makes no claim about remote/shared visibility.
+
+No measured need for a second shared queue currently offsets authentication,
+projection, reconciliation and privacy work. Q08 is accepted with Root's two
+corrections as a **no-change product decision**, not approval of an integration.
+Reconsider when an actual shared/remote status lookup is failing, then freeze a
+minimal allowed projection and test its identity/schema and reconciliation.
+The draft's arbitrary 20-record/30-day/30-minute thresholds were not adopted.
+Raw receipts stay unchanged; Root's corrected proposal and judgment are under
+`~/.codex/state/scalens/adaptation-20260930/q08-root-*`.

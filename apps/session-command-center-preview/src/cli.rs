@@ -331,6 +331,7 @@ fn command_doctor(args: &[String]) -> Result<i32> {
     });
     let harnesses = doctor_harnesses(&root.join(ROUTE_MANIFEST_PATH), &launchers, &bridge_state);
     let models_line = doctor_models_line(&root.join(ROUTE_MANIFEST_PATH), &bridge_state);
+    let runtime = crate::runtime_status::report(&root, &bridge_state);
     let mut checks = harness_checks(&harnesses);
     // Retired connectors are not prerequisites for current Scalens work.
     if worker::deepseek::Route::default_for_dispatch().is_ok() {
@@ -363,6 +364,7 @@ fn command_doctor(args: &[String]) -> Result<i32> {
             "harnesses": harnesses,
             "models": models_line,
             "quota": quota_line,
+            "runtime": runtime,
         }))?;
     } else if ready {
         println!(
@@ -381,6 +383,19 @@ fn command_doctor(args: &[String]) -> Result<i32> {
         }
     }
     if json_count == 0 {
+        let processes = runtime["processes"]
+            .as_array()
+            .map(Vec::as_slice)
+            .unwrap_or_default();
+        for process in processes {
+            println!(
+                "runtime: pid {} {} started {}: {}",
+                process["pid"],
+                process["kind"].as_str().unwrap_or("unknown"),
+                process["started_at_local"].as_str().unwrap_or("unknown"),
+                process["loaded_identity"].as_str().unwrap_or("unknown")
+            );
+        }
         // One line per harness family, whatever its status.
         for check in checks.iter().filter(|check| check.name == "harnesses") {
             println!("harnesses: {}", check.detail);
@@ -1500,6 +1515,8 @@ fn command_route(args: &[String]) -> Result<i32> {
             admission: Option<worker::deepseek::AdmissionRequest>,
             harness: Option<worker::deepseek::HarnessRecord>,
             reviewer: Option<ReviewerRequest>,
+            candidate: Option<ReviewerRequest>,
+            author_family: Option<String>,
         }
         /// An explicit reviewer identity.  The selector checks it exactly and
         /// records anything else as rejected.
@@ -1512,7 +1529,13 @@ fn command_route(args: &[String]) -> Result<i32> {
         }
         let mut flags = parse_multi_flags(&args[1..])?;
         let request = take_one(&mut flags, "--request", true)?.expect("required");
+        let manifest = take_one(&mut flags, "--manifest", false)?
+            .map(PathBuf::from)
+            .map(Ok)
+            .unwrap_or_else(default_route_manifest)?;
         reject_unknown_multi(&flags)?;
+        let manifest = brief::read_json(&manifest)?;
+        profiles::validate_document(&manifest)?;
         let input: Input = serde_json::from_value(brief::read_json(Path::new(&request))?)?;
         let class = routing::WorkClass::parse(&input.work_class)?;
         let mut admission = input.admission;
@@ -1533,7 +1556,10 @@ fn command_route(args: &[String]) -> Result<i32> {
             });
         }
         ensure!(
-            input.reviewer.is_none() || admission.is_none(),
+            usize::from(input.reviewer.is_some())
+                + usize::from(input.candidate.is_some())
+                + usize::from(admission.is_some())
+                <= 1,
             "use one explicit cheap offer"
         );
         // Selection is current, even when its evidence was loaded from a file.
@@ -1544,7 +1570,11 @@ fn command_route(args: &[String]) -> Result<i32> {
         let harness = input
             .harness
             .unwrap_or_else(worker::deepseek::current_beta_harness);
-        let offer = match input.reviewer {
+        ensure!(
+            input.candidate.is_none() || class == routing::WorkClass::SimpleChecked,
+            "candidate is only for simple_checked"
+        );
+        let offer = match input.reviewer.or(input.candidate) {
             Some(reviewer) => Some(routing::CheapRouteOffer {
                 route_id: reviewer.route_id,
                 model: reviewer.model,
@@ -1556,19 +1586,37 @@ fn command_route(args: &[String]) -> Result<i32> {
                 .as_ref()
                 .map(|decision| worker::deepseek::cheap_route_offer(decision, &harness)),
         };
-        let selection = routing::select(&routing::SelectionRequest {
-            work_class: class,
-            cheap_route: offer,
-            stated_untested_threat: input.stated_untested_threat,
-        });
+        let selection = routing::select_with_manifest(
+            &manifest,
+            &routing::SelectionRequest {
+                work_class: class,
+                cheap_route: offer,
+                stated_untested_threat: input.stated_untested_threat,
+            },
+        )?;
+        let independence = if class == routing::WorkClass::IndependentReview {
+            Some(routing::reviewer_independence(
+                &manifest,
+                &selection,
+                input.author_family.as_deref(),
+            )?)
+        } else {
+            None
+        };
+        let route_status = selection
+            .route_id
+            .as_deref()
+            .map(|id| manifest["routes"][id]["status"].clone());
         print_json(
-            &serde_json::json!({"selection":selection,"pricing_admission":decision.as_ref().map(|decision|decision.to_json())}),
+            &serde_json::json!({"selection":selection,"pricing_admission":decision.as_ref().map(|decision|decision.to_json()),"route_status":route_status,"independence":independence,"dispatch_authorized":false}),
         )?;
         return Ok(0);
     }
     ensure!(
         args.first().map(String::as_str) == Some("fallback"),
-        usage_line("route select --request PATH | route fallback --request PATH --manifest PATH")
+        usage_line(
+            "route select --request PATH [--manifest PATH] | route fallback --request PATH --manifest PATH"
+        )
     );
     let mut flags = parse_multi_flags(&args[1..])?;
     let request = take_one(&mut flags, "--request", true)?.expect("required");

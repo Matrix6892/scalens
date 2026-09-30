@@ -55,7 +55,7 @@ pub const EXACT_BETA_MODEL: &str = "deepseek-v4.1-flash-expires-on-0910";
 pub const OPUS_SUBSTANTIVE_REASONING: &str = "high";
 /// Money, recovery and complex code.  This effort is never reduced for price.
 pub const OPUS_CONSEQUENTIAL_REASONING: &str = "xhigh";
-/// The one cheap identity.  `max` is explicit and applies only to it and to
+/// The qualified cheap default.  `max` is explicit and applies only to it and to
 /// the explicitly requested Flash reviewers below.
 pub const LUNA_ROUTE_ID: &str = "codex-luna-max";
 pub const LUNA_FAMILY: &str = models::LUNA;
@@ -63,8 +63,18 @@ pub const CHEAP_REASONING: &str = "max";
 
 /// Exactly the cheap identities a simple objectively checked packet may use,
 /// as (route id, model family).  A cheap offer that does not match one of
-/// these pairs is not dispatchable.
-pub const CHEAP_ROUTE_IDENTITIES: [(&str, &str); 1] = [(LUNA_ROUTE_ID, LUNA_FAMILY)];
+/// these pairs is rejected by selection. Matching does not grant qualification
+/// or dispatch authority.
+pub const CHEAP_ROUTE_IDENTITIES: [(&str, &str); 2] =
+    [(LUNA_ROUTE_ID, LUNA_FAMILY), ("codex-sol-low", models::SOL)];
+
+pub fn checked_effort(route_id: &str) -> Option<&'static str> {
+    match route_id {
+        LUNA_ROUTE_ID => Some(CHEAP_REASONING),
+        "codex-sol-low" => Some("low"),
+        _ => None,
+    }
+}
 
 /// The selectable non-default Luna reviewer, read-only, at `high`.
 pub const REVIEW_LUNA_ROUTE_ID: &str = "codex-luna-6-review-high";
@@ -90,7 +100,8 @@ pub const TERTIARY_REASONING: &str = "xhigh";
 /// effort). The new default Luna max route is checked separately by
 /// [`reviewer_identity`], so older catalog fixtures without it stay readable.
 /// Every listed route binds a read-only capability profile.
-pub const REVIEWER_ROUTE_IDENTITIES: [(&str, &str, &str); 4] = [
+pub const REVIEWER_ROUTE_IDENTITIES: [(&str, &str, &str); 5] = [
+    ("codex-sol-review-high", models::SOL, "high"),
     (
         REVIEW_LUNA_ROUTE_ID,
         REVIEW_LUNA_FAMILY,
@@ -115,7 +126,7 @@ pub const REVIEWER_ROUTE_IDENTITIES: [(&str, &str, &str); 4] = [
 
 /// Explicit reviewer routes a manifest may omit; when present they are bound
 /// like every other reviewer identity.
-pub const OPTIONAL_REVIEWER_ROUTE_IDS: [&str; 1] = [REVIEW_MIMO_ROUTE_ID];
+pub const OPTIONAL_REVIEWER_ROUTE_IDS: [&str; 2] = [REVIEW_MIMO_ROUTE_ID, "codex-sol-review-high"];
 
 /// The (model family, effort) a reviewer route id is bound to, if it is one.
 pub fn reviewer_identity(route_id: &str) -> Option<(&'static str, &'static str)> {
@@ -145,8 +156,8 @@ const OX_ALPHA: &str = "ox-alpha";
 
 /// Whether an offered model names `family`: the family name itself or a
 /// non-retired exact ID of that family.
-fn offers_family(model: &str, family: &str) -> bool {
-    model == family || models::registry().accepts(family, model)
+fn offers_family(registry: &models::Registry, model: &str, family: &str) -> bool {
+    registry.family(family).is_some() && (model == family || registry.accepts(family, model))
 }
 
 /// Fail closed for a new dispatch that names a retired identity.
@@ -228,6 +239,8 @@ pub enum Executor {
     /// A read-only Codex Luna Worker: the qualified cheap route or the default
     /// independent reviewer.
     Luna,
+    /// Native Codex Sol, under the existing Codex runner's containment.
+    Sol,
     /// A read-only Flash reviewer on OpenCode through opencode-go.
     OpencodeFlash,
 }
@@ -239,6 +252,7 @@ impl Executor {
             Self::RootRust => "root-rust",
             Self::Opus => "opus",
             Self::Luna => "luna",
+            Self::Sol => "sol",
             Self::OpencodeFlash => "opencode-flash",
         }
     }
@@ -308,11 +322,157 @@ pub struct Selection {
 /// to a read-only reviewer identity. An offer matches an
 /// identity when it names the route, the effort and either the family or a
 /// non-retired exact ID of it.  Error mode: an offer that is not one of
-/// [`CHEAP_ROUTE_IDENTITIES`] at `max` (or, for a review, one of the reviewer
+/// [`CHEAP_ROUTE_IDENTITIES`] at its exact checked effort (or, for a review, one of the reviewer
 /// identities) is recorded as rejected and the class default is used instead;
 /// an offer naming the retired exact beta is rejected as
 /// `exact_beta_flash_is_retired`.
 pub fn select(request: &SelectionRequest) -> Selection {
+    let manifest: Value = serde_json::from_str(models::SHIPPED_MANIFEST).expect("shipped manifest");
+    select_with_manifest(&manifest, request).expect("shipped selection policy")
+}
+
+/// Preview an on-disk policy without activation, dispatch or qualification.
+/// A rebuilt runtime's cycle uses the same shipped policy via `select`.
+pub fn select_with_manifest(manifest: &Value, request: &SelectionRequest) -> Result<Selection> {
+    let explicit_offer = request.cheap_route.is_some();
+    let registry =
+        models::Registry::from_manifest(manifest).map_err(|cause| error(cause.to_string()))?;
+    if request.work_class == WorkClass::SimpleChecked
+        && request.cheap_route.is_none()
+        && (manifest["workerRoutePolicy"]["cheapPrimaryRoute"].is_null()
+            || manifest["workerRoutePolicy"]["cheapPrimaryRoute"]
+                == manifest["workerRoutePolicy"]["opusSubstantiveRoute"])
+    {
+        let mut selection = select_legacy(
+            &registry,
+            &SelectionRequest {
+                work_class: WorkClass::Substantive,
+                cheap_route: None,
+                stated_untested_threat: request.stated_untested_threat,
+            },
+        );
+        selection.work_class = WorkClass::SimpleChecked;
+        selection.quality_floor = QualityFloor::SimpleChecked;
+        selection.reason = "checked_task_uses_substantive_primary";
+        selection.model = Some(
+            registry
+                .family(models::OPUS)
+                .ok_or_else(|| error("selected model family is unknown"))?
+                .latest()
+                .to_owned(),
+        );
+        return Ok(selection);
+    }
+    let mut request = request.clone();
+    if request.cheap_route.is_none() {
+        let field = match request.work_class {
+            WorkClass::SimpleChecked => Some("cheapPrimaryRoute"),
+            WorkClass::IndependentReview => Some("reviewDefaultRoute"),
+            _ => None,
+        };
+        if let Some(route_id) =
+            field.and_then(|field| manifest["workerRoutePolicy"][field].as_str())
+        {
+            let route = &manifest["routes"][route_id];
+            let target = &manifest["modelTargets"][route["modelTargetId"]
+                .as_str()
+                .ok_or_else(|| error("policy route target is missing"))?];
+            let family = target["family"]
+                .as_str()
+                .ok_or_else(|| error("policy family is missing"))?;
+            request.cheap_route = Some(CheapRouteOffer {
+                route_id: route_id.to_owned(),
+                model: family.to_owned(),
+                reasoning: target["reasoning"]
+                    .as_str()
+                    .ok_or_else(|| error("policy effort is missing"))?
+                    .to_owned(),
+                preferred: true,
+                reason: "manifest_policy".to_owned(),
+            });
+        }
+    }
+    let mut selection = select_legacy(&registry, &request);
+    if explicit_offer
+        && !selection.rejected.is_empty()
+        && matches!(
+            request.work_class,
+            WorkClass::SimpleChecked | WorkClass::IndependentReview
+        )
+    {
+        // Re-evaluate only the configured default, never an executable retry.
+        // Clearing the offer makes this at most one extra policy evaluation.
+        let mut fallback = select_with_manifest(
+            manifest,
+            &SelectionRequest {
+                cheap_route: None,
+                ..request
+            },
+        )?;
+        fallback.rejected.extend(selection.rejected);
+        return Ok(fallback);
+    }
+    let family_name = if let Some(route_id) = selection.route_id.as_deref() {
+        let target_id = manifest["routes"][route_id]["modelTargetId"]
+            .as_str()
+            .ok_or_else(|| error(format!("selected route {route_id} is missing")))?;
+        Some(
+            manifest["modelTargets"][target_id]["family"]
+                .as_str()
+                .ok_or_else(|| error("selected route family is missing"))?,
+        )
+    } else {
+        match selection.executor {
+            Executor::Root => Some(ROOT_FAMILY),
+            Executor::Opus => Some(OPUS_FAMILY),
+            _ => None,
+        }
+    };
+    if let Some(family_name) = family_name {
+        let family = registry
+            .family(family_name)
+            .ok_or_else(|| error("selected model family is unknown"))?;
+        selection.model = Some(family.latest().to_owned());
+    }
+    Ok(selection)
+}
+
+/// Unknown author or laboratory never proves an independent review.
+pub fn reviewer_independence(
+    manifest: &Value,
+    selection: &Selection,
+    author: Option<&str>,
+) -> Result<&'static str> {
+    let Some(author) = author else {
+        return Ok("unknown_author");
+    };
+    let registry =
+        models::Registry::from_manifest(manifest).map_err(|cause| error(cause.to_string()))?;
+    let author = registry
+        .family(author)
+        .ok_or_else(|| error("review author family is unknown"))?;
+    let route_id = selection
+        .route_id
+        .as_deref()
+        .ok_or_else(|| error("review route is missing"))?;
+    let target = manifest["routes"][route_id]["modelTargetId"]
+        .as_str()
+        .ok_or_else(|| error("review target is missing"))?;
+    let reviewer = manifest["modelTargets"][target]["family"]
+        .as_str()
+        .and_then(|name| registry.family(name))
+        .ok_or_else(|| error("review family is unknown"))?;
+    if author.name() == reviewer.name() {
+        return Err(error("reviewer must differ from author family"));
+    }
+    match (author.laboratory(), reviewer.laboratory()) {
+        (Some(a), Some(b)) if a == b => Err(error("reviewer must differ from author laboratory")),
+        (Some(_), Some(_)) => Ok("different_family_and_laboratory"),
+        _ => Ok("unknown_laboratory"),
+    }
+}
+
+fn select_legacy(registry: &models::Registry, request: &SelectionRequest) -> Selection {
     let peer_review_required = request.stated_untested_threat;
     let mut rejected = Vec::new();
     if let Some(offer) = &request.cheap_route
@@ -365,7 +525,25 @@ pub fn select(request: &SelectionRequest) -> Selection {
             "mechanical_work_runs_as_deterministic_rust",
         ),
         WorkClass::SimpleChecked => {
-            record_cheap_offer(request.cheap_route.as_ref(), &mut rejected);
+            record_cheap_offer(registry, request.cheap_route.as_ref(), &mut rejected);
+            if let Some(offer) = request.cheap_route.as_ref()
+                && offer.preferred
+                && offer.route_id == "codex-sol-low"
+                && offers_family(registry, &offer.model, models::SOL)
+                && offer.reasoning == "low"
+            {
+                return Selection {
+                    work_class: request.work_class,
+                    executor: Executor::Sol,
+                    route_id: Some(offer.route_id.clone()),
+                    model: Some(models::latest(models::SOL).to_owned()),
+                    reasoning: Some("low".to_owned()),
+                    quality_floor: QualityFloor::SimpleChecked,
+                    peer_review_required,
+                    reason: "requested_bounded_sol_low_candidate",
+                    rejected,
+                };
+            }
             (
                 Executor::Luna,
                 Some(LUNA_ROUTE_ID),
@@ -376,7 +554,7 @@ pub fn select(request: &SelectionRequest) -> Selection {
             )
         }
         WorkClass::IndependentReview => {
-            let reviewer = review_selection(request.cheap_route.as_ref(), &mut rejected);
+            let reviewer = review_selection(registry, request.cheap_route.as_ref(), &mut rejected);
             (
                 reviewer.0,
                 Some(reviewer.1),
@@ -400,11 +578,13 @@ pub fn select(request: &SelectionRequest) -> Selection {
     }
 }
 
-/// Record a cheap offer against the cheap branch, which always resolves to
-/// the latest Luna.  Only a preferred offer of the Luna route and family at
-/// `max` is used silently; the retired exact beta is rejected by name,
-/// whatever it claims.
-fn record_cheap_offer(offer: Option<&CheapRouteOffer>, rejected: &mut Vec<RejectedCandidate>) {
+/// Record an exact cheap offer against this policy's own family registry.
+/// A candidate suggestion does not grant qualification or dispatch authority.
+fn record_cheap_offer(
+    registry: &models::Registry,
+    offer: Option<&CheapRouteOffer>,
+    rejected: &mut Vec<RejectedCandidate>,
+) {
     let Some(offer) = offer else {
         return;
     };
@@ -413,9 +593,9 @@ fn record_cheap_offer(offer: Option<&CheapRouteOffer>, rejected: &mut Vec<Reject
     } else if !offer.preferred {
         offer.reason.clone()
     } else if CHEAP_ROUTE_IDENTITIES.iter().any(|(route_id, family)| {
-        *route_id == offer.route_id && offers_family(&offer.model, family)
-    }) && offer.reasoning == CHEAP_REASONING
-        && retired_model_identity(&offer.model).is_none()
+        *route_id == offer.route_id && offers_family(registry, &offer.model, family)
+    }) && checked_effort(&offer.route_id) == Some(offer.reasoning.as_str())
+        && registry.retirement(&offer.model).is_none()
     {
         return;
     } else {
@@ -431,6 +611,7 @@ fn record_cheap_offer(offer: Option<&CheapRouteOffer>, rejected: &mut Vec<Reject
 /// Resolve an exact reviewer offer, otherwise use Luna at `max`.
 /// No branch here can name Opus or a writer.
 fn review_selection(
+    registry: &models::Registry,
     offer: Option<&CheapRouteOffer>,
     rejected: &mut Vec<RejectedCandidate>,
 ) -> (
@@ -459,7 +640,7 @@ fn review_selection(
         return luna;
     }
     if offer.route_id == REVIEW_LUNA_MAX_ROUTE_ID
-        && offers_family(&offer.model, REVIEW_LUNA_FAMILY)
+        && offers_family(registry, &offer.model, REVIEW_LUNA_FAMILY)
         && offer.reasoning == CHEAP_REASONING
     {
         return luna;
@@ -469,7 +650,7 @@ fn review_selection(
             .iter()
             .find(|(route_id, family, reasoning)| {
                 *route_id == offer.route_id
-                    && offers_family(&offer.model, family)
+                    && offers_family(registry, &offer.model, family)
                     && *reasoning == offer.reasoning
             })
     else {
@@ -487,6 +668,15 @@ fn review_selection(
             models::latest(family),
             reasoning,
             "requested_exact_read_only_luna_reviewer",
+        );
+    }
+    if family == models::SOL {
+        return (
+            Executor::Sol,
+            route_id,
+            models::latest(family),
+            reasoning,
+            "requested_read_only_sol_reviewer",
         );
     }
     (

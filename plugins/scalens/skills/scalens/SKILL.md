@@ -1,11 +1,11 @@
 ---
 name: scalens
-description: "Prepare and run one bounded multi-agent packet through Scalens: freeze the meaning of every shared boundary, choose the exact Worker by task quality and full accepted-task cost, run understanding and execution in the same sealed envelope, and return the result for Root acceptance. Use for delegation, isolated Opus implementation, cheap checked Worker routing, independent review or durable job recovery."
+description: "Prepare and run one bounded multi-agent packet through Scalens: freeze shared boundaries, choose a Worker by quality and full accepted-task cost, keep understanding and execution in one sealed envelope, and return the result for Root acceptance. Use for delegation, isolated Opus implementation, checked Worker routing, independent review, durable job recovery, or retuning model and effort choices from user observations or benchmarks."
 ---
 
 # Scalens
 
-Scalens lowers the full cost of an accepted task without lowering the user's
+Scalens aims to lower the full cost of an accepted task without lowering the user's
 quality floor. The public orchestration entry is `scalens`. The internal `scalens-worker`
 skill is displayed as Scalens Worker and executes only its assigned packet;
 its runtime binding ID and staged path stay `orch-worker` for compatibility.
@@ -56,13 +56,25 @@ private acceptance oracle; a Worker runs only the public checks its Brief
 explicitly assigns, and a Root gate path named in a diagnostic is not a source
 grant.
 
+## Adapt model roles and effort
+
+When the user reports a new model/effort strength or asks to retune routes, read
+[model adaptation](references/model-adaptation.md). Translate a few sourced
+statements into bounded candidates, compare on frozen quality checks and full
+attempt cost, then promote only the supported scope. Sol/low is an explicit
+response-only checked-task candidate; Sol/high is a supervised reviewer of
+another laboratory's author. Luna remains qualified. Neither a user hypothesis
+nor a public benchmark grants write admission.
+
 ## Route by work class
 
-`scalens route select --request FILE` applies the Rust work-class policy using
-the build-time embedded model-family registry. It does not validate current
-on-disk route entries in `../../assets/capability-profiles.json`; preparation
-and the selected adapter handle exact-route admission. Rebuild the release
-binary after changing `modelFamilies`.
+`scalens route select --request FILE` previews the on-disk Rust work-class policy and validates the manifest
+(`--manifest FILE` may select a proposal). Cycles use the embedded policy;
+rebuild after changing it or `modelFamilies`. Preparation and the selected
+adapter handle exact-route admission; selection never dispatches or qualifies.
+Preview versions and retired offers use the supplied manifest's registry for
+every work class. A native Codex reviewer uses that same frozen registry for
+its author-family/laboratory check.
 
 | Work class | Executor | Model family (latest by default) | Effort |
 | --- | --- | --- | --- |
@@ -72,6 +84,11 @@ binary after changing `modelFamilies`.
 | `mechanical` | deterministic Rust or Root | none | none |
 | `simple_checked` | qualified Luna route | `luna` | `max` |
 | `independent_review` | read-only reviewer: Luna by default; Flash or MiMo on explicit request | `luna`; `deepseek-flash`, `glm-flash`, `mimo` (opencode-go) | `max` for default Luna and Flash; `high` for requested MiMo or Luna |
+
+The dedicated default reviewer is `codex-luna-review-max`, currently
+`declared_unproven`; the proven response-only `codex-luna-max` route serves
+`simple_checked`. Prepared reviewer dispatch requires its own qualification.
+Direct native reviewer calls remain supervised candidate trials.
 
 - **Latest by default.** The manifest's `modelFamilies` registry owns each
   family's current `latest` ID: each family has its `latest`, an anchored ID
@@ -111,14 +128,15 @@ binary after changing `modelFamilies`.
   default and `xhigh` for consequential code; `max` only on an explicit user
   request. Cheap families (`luna`, `deepseek-flash`, `glm-flash`, `mimo`,
   `mimo-openrouter`, `muse`) use
-  `high`, `xhigh` or `max`, with `max` the default. `low` is refused with
-  `effort_not_allowed` before any provider call, an explicit effort is exact,
-  while the tiers remain a temporary hand-set policy; benchmark-driven
-  selection is in the backlog. Separately, the Opus bridge’s `auto` heuristic
+  `high`, `xhigh` or `max`, with `max` the default. Sol uses the `adaptive` tier: low/medium/high/xhigh/max, low as a candidate
+  default. Its low route requires a packet ID and named oracles and remains
+  response-only. Other tiers and the Opus bridge still refuse low; an explicit
+  effort is exact. These defaults are scoped hypotheses; use the adaptation
+  reference for comparisons and promotion. Separately, the Opus bridge’s `auto` heuristic
   uses task hints, task/context size, acceptance-criteria count, workflow,
   fanout and learned advice to choose `medium`, `high` or `xhigh`, never `max`.
-- Cheap routing is for objectively checkable work only and resolves only to
-  qualified Luna. The exact beta Flash `deepseek-v4.1-flash-expires-on-0910`
+- Checked routing is for objectively checkable work. Qualified Luna remains
+  the default; an explicit Sol/low offer is a declared candidate. The exact beta Flash `deepseek-v4.1-flash-expires-on-0910`
   expired on 2026-09-10 without qualifying and is retired: `route select`
   records any DSH admission or pricing offer as rejected with
   `exact_beta_flash_is_retired`, and no cheap window or qualification is
@@ -135,8 +153,11 @@ binary after changing `modelFamilies`.
   ledger records and route IDs stay readable through `Route::parse_historical`
   and `retiredRouteEvidence`.
 - A reviewer comes from another model family and vendor than the author: Sol's
-  work is reviewed by DeepSeek/GLM Flash or MiMo, not by Luna (Luna may assist
-  Sol); Opus's work may be reviewed by Sol and Luna (user decision 2026-09-25).
+  work may receive a compact Opus opinion or an explicitly admitted other-lab
+  reviewer; Luna may assist Sol but cannot independently review it. Opus's work
+  may be reviewed by Sol or Luna. Reviewer packets name `author_family`;
+  Root refuses unknown author/laboratory or a matching laboratory before
+  dispatch; native Codex reviewer packets enforce this in Rust as well.
 - MiMo on OpenCode Go is an explicitly requested read-only `high` reviewer.
   Its effective OpenCode config must define `high` before dispatch. The
   OpenRouter MiMo declaration remains disabled after four stalled live runs.
@@ -180,23 +201,10 @@ hidden oracle the Worker never saw, integrates it itself and records the row wit
 `learning capture` (below). This is an observation, not a route: it never
 qualifies the model, grants a production write route or changes selection.
 
-**Temporary Space Bunny experiment (user-authorized 2026-09-26).** Follow the
-dated [verified CLI note](../../../../space-bunny.md) and the local experiment
-profile under `~/.codex/state/scalens/space-bunny-20260926/`. Root checks the
-current zero price and the exclusive cutoff (2026-09-29 00:00 Europe/Moscow)
-before every dispatch; this is a supervised admission rule, not a runtime
-expiry feature. Use the existing exact-model OpenCode adapter with an explicit
-four-hour timeout, a bounded packet and isolated worktree. Dispatch with explicit
-`max` by default (user decision 2026-09-26); another effort needs a
-concrete recorded exception reason before dispatch. Never omit the variant and
-assume the provider's `default` means `max`. Initial packets are
-response-only with all tools denied; Root applies their replacements. The user
-authorized Luna/max or DeepSeek Flash/max preliminary criticism before Root
-acceptance. Bunny's vendor is unknown, so do not claim cross-vendor independence.
-Keep receipts and adjudicated learning after retirement; associate a revealed
-identity only with evidence, never rewrite observed IDs or transfer qualification.
-Remove this temporary paragraph and local dispatch profile after the experiment;
-retain the dated note and learning. No production route or fallback is added.
+The temporary Space Bunny pilot closed at **2026-09-29 00:00 Europe/Moscow**.
+Root may inspect its stored results, reviews and learning; new dispatches are
+outside that expired admission. The [dated CLI note](../../../../space-bunny.md)
+preserves historical setup and evidence, not a current route or runtime expiry.
 
 **Learn after every Worker result, without carrying history.** Prefer a check
 over a card, and a card over brief text:
@@ -217,6 +225,11 @@ over a card, and a card over brief text:
   checkable, add `--rule-candidate` and turn the skeleton into a rule in
   `plugins/scalens/assets/brief-lint-rules.json`. That file is Root-owned and
   never Worker-writable.
+
+For a response-only Codex refusal, retain the failed `--receipt` and use the
+same capture path; an attempted exec never proves model identity or billing.
+See [failure receipts](references/learning-and-recovery.md#response-only-codex-failure-receipts)
+for no-write exceptions and measured versus unknown fields.
 
 See [learning after every result](references/learning-and-recovery.md#learning-after-every-worker-result).
 

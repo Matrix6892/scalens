@@ -153,13 +153,33 @@
   "defaultRoute": "claude-code-opus-high",
   "effortTiers": {
     "strong": {
-      "allowed": ["medium", "high", "xhigh", "max"],
+      "allowed": [
+        "medium",
+        "high",
+        "xhigh",
+        "max"
+      ],
       "default": "high",
       "maxRequiresExplicitUserRequest": true
     },
     "cheap": {
-      "allowed": ["high", "xhigh", "max"],
+      "allowed": [
+        "high",
+        "xhigh",
+        "max"
+      ],
       "default": "max"
+    },
+    "adaptive": {
+      "allowed": [
+        "low",
+        "medium",
+        "high",
+        "xhigh",
+        "max"
+      ],
+      "default": "low",
+      "maxRequiresExplicitUserRequest": true
     }
   },
   "harnessFamilies": {
@@ -645,7 +665,8 @@
       "idPattern": "^gpt-[0-9]+(\\.[0-9]+)*-astra$",
       "latest": "gpt-6-astra",
       "provider": "openai",
-      "resolver": "codex_catalog"
+      "resolver": "codex_catalog",
+      "laboratory": "openai"
     },
     "deepseek-flash": {
       "effortTier": "cheap",
@@ -660,7 +681,8 @@
       },
       "retiredPrefixes": {
         "deepseek-v4-": "deepseek_v4_generation_is_retired"
-      }
+      },
+      "laboratory": "deepseek"
     },
     "fable": {
       "alias": "fable",
@@ -668,28 +690,32 @@
       "idPattern": "^claude-fable-[0-9]+(-[0-9]+)*$",
       "latest": "claude-fable-5-1",
       "provider": "anthropic",
-      "resolver": "claude_alias"
+      "resolver": "claude_alias",
+      "laboratory": "anthropic"
     },
     "glm-flash": {
       "effortTier": "cheap",
       "idPattern": "^glm-[0-9]+(\\.[0-9]+)*-flash$",
       "latest": "glm-5.3-flash",
       "provider": "opencode-go",
-      "resolver": "opencode_catalog"
+      "resolver": "opencode_catalog",
+      "laboratory": "zhipu"
     },
     "luna": {
       "effortTier": "cheap",
       "idPattern": "^gpt-[0-9]+(\\.[0-9]+)*-luna$",
       "latest": "gpt-6-luna",
       "provider": "openai",
-      "resolver": "codex_catalog"
+      "resolver": "codex_catalog",
+      "laboratory": "openai"
     },
     "muse": {
       "effortTier": "cheap",
       "idPattern": "^muse-spark-[0-9]+(\\.[0-9]+)*-contributor-free$",
       "latest": "muse-spark-1.2-contributor-free",
       "provider": "opencode",
-      "resolver": "opencode_catalog"
+      "resolver": "opencode_catalog",
+      "laboratory": "meta"
     },
     "opus": {
       "alias": "opus",
@@ -700,21 +726,32 @@
       "resolver": "claude_alias",
       "retired": {
         "claude-opus-5": "opus_5_is_replaced_by_opus_5_5"
-      }
+      },
+      "laboratory": "anthropic"
     },
     "mimo": {
       "effortTier": "cheap",
       "idPattern": "^mimo-v[0-9]+(\\.[0-9]+)*-pro$",
       "latest": "mimo-v2.6-pro",
       "provider": "opencode-go",
-      "resolver": "opencode_catalog"
+      "resolver": "opencode_catalog",
+      "laboratory": "xiaomi"
     },
     "mimo-openrouter": {
       "effortTier": "cheap",
       "idPattern": "^xiaomi/mimo-v[0-9]+(\\.[0-9]+)*-pro$",
       "latest": "xiaomi/mimo-v2.6-pro",
       "provider": "openrouter",
-      "resolver": "opencode_catalog"
+      "resolver": "opencode_catalog",
+      "laboratory": "xiaomi"
+    },
+    "sol": {
+      "effortTier": "adaptive",
+      "idPattern": "^gpt-[0-9]+(\\.[0-9]+)*-sol$",
+      "latest": "gpt-6.1-sol",
+      "provider": "openai",
+      "resolver": "codex_catalog",
+      "laboratory": "openai"
     }
   },
   "modelTargets": {
@@ -813,6 +850,36 @@
       "provider": "openrouter",
       "reasoning": "high",
       "usageEvidence": "durable-session"
+    },
+    "openai-sol-low": {
+      "billingClass": "chatgpt-auth-invite-credits-recorded",
+      "cacheEvidence": "cachedInputTokens",
+      "contextCapacity": 272000,
+      "family": "sol",
+      "model": "gpt-6.1-sol",
+      "provider": "openai",
+      "reasoning": "low",
+      "usageEvidence": "durable-rollout"
+    },
+    "openai-sol-high": {
+      "billingClass": "chatgpt-auth-invite-credits-recorded",
+      "cacheEvidence": "cachedInputTokens",
+      "contextCapacity": 272000,
+      "family": "sol",
+      "model": "gpt-6.1-sol",
+      "provider": "openai",
+      "reasoning": "high",
+      "usageEvidence": "durable-rollout"
+    },
+    "openai-sol-xhigh": {
+      "billingClass": "chatgpt-auth-invite-credits-recorded",
+      "cacheEvidence": "cachedInputTokens",
+      "contextCapacity": 272000,
+      "family": "sol",
+      "model": "gpt-6.1-sol",
+      "provider": "openai",
+      "reasoning": "xhigh",
+      "usageEvidence": "durable-rollout"
     }
   },
   "retiredRouteEvidence": {
@@ -1202,6 +1269,54 @@
       },
       "selectionEnabled": false,
       "status": "declared_unproven"
+    },
+    "codex-sol-low": {
+      "agentModeId": "codex-cli-readonly",
+      "capabilityProfileId": "read-only-worker",
+      "harnessFamily": "codex-cli",
+      "modelTargetId": "openai-sol-low",
+      "selectionEnabled": false,
+      "status": "declared_unproven",
+      "observationEvidence": {
+        "source": "user-authorized candidate, 2026-09-30",
+        "scope": "bounded response-only trial; no write qualification or universal cost claim"
+      }
+    },
+    "codex-sol-high": {
+      "agentModeId": "codex-cli-readonly",
+      "capabilityProfileId": "read-only-worker",
+      "harnessFamily": "codex-cli",
+      "modelTargetId": "openai-sol-high",
+      "selectionEnabled": false,
+      "status": "declared_unproven",
+      "observationEvidence": {
+        "source": "user-authorized candidate, 2026-09-30",
+        "scope": "bounded response-only trial; no write qualification or universal cost claim"
+      }
+    },
+    "codex-sol-xhigh": {
+      "agentModeId": "codex-cli-readonly",
+      "capabilityProfileId": "read-only-worker",
+      "harnessFamily": "codex-cli",
+      "modelTargetId": "openai-sol-xhigh",
+      "selectionEnabled": false,
+      "status": "declared_unproven",
+      "observationEvidence": {
+        "source": "user-authorized candidate, 2026-09-30",
+        "scope": "bounded response-only trial; no write qualification or universal cost claim"
+      }
+    },
+    "codex-sol-review-high": {
+      "agentModeId": "codex-cli-readonly",
+      "capabilityProfileId": "read-only-worker",
+      "harnessFamily": "codex-cli",
+      "modelTargetId": "openai-sol-high",
+      "selectionEnabled": false,
+      "status": "declared_unproven",
+      "observationEvidence": {
+        "source": "user-authorized candidate, 2026-09-30",
+        "scope": "bounded response-only trial; no write qualification or universal cost claim"
+      }
     }
   },
   "schemaVersion": 2,

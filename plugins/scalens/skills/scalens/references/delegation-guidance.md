@@ -140,6 +140,18 @@ apply now without being reported as a learned model-performance result. Reuse
 Scalens' existing learning route when it owns the packet; add no parallel learning
 store, score or automatic policy promoter.
 
+## Opus plans for a response-only Sol implementer
+
+For this direction, consult the [dated refusal-receipt wave](../../../../../docs/experiments/opus-sol-failure-receipts-20260930.md)
+when choosing source coverage or a correction budget. It is one bounded trial,
+not model qualification or a measured cost ranking. Root turns the planner's
+read list into a supplied-source inventory: preserve complete relevant producer
+fixtures/helpers and the consumer's decision logic. A readable digest proves
+bytes, not completeness. In this trial an omitted consumer section caused a
+useful `needs_context` stop; supplying it enabled the accepted second attempt.
+Keep the refusal and its cost under Root/source attribution. Root checks the
+planner's contract and its own test inputs before judging the implementer.
+
 ## Implementation review reminders
 
 Apply these when the assigned component contains the corresponding boundary;

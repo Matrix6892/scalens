@@ -340,6 +340,11 @@ is a bound input when assigned to a packet. Its hash is checked after execution,
 so that packet cannot also edit it. For skill maintenance, assign a separate
 immutable authoring skill or let the Worker propose bytes in an allowed output;
 Root reviews and integrates them. The current canonical version is accepted.
+Keep this internal skill out of the user's global picker: it is loaded by its
+explicit packet binding. If a separate local registration exposes it, disable
+that canonical `SKILL.md` path with Codex `skills/config/write` or
+`[[skills.config]] enabled = false`; `allow_implicit_invocation: false` alone
+still permits `$` selection. Public activation registers only `scalens`.
 
 ## Development workflow
 
@@ -362,6 +367,19 @@ For a normal change:
 
 Compare against the last green gate of the current HEAD and quote your own
 fresh counts; an older number is never a substitute for a fresh run.
+
+For fast feedback before the full gate, run the affected module's existing
+tests. Documentation changes can start with:
+
+```bash
+taskpolicy -b nice -n 19 cargo test --manifest-path apps/session-command-center-preview/Cargo.toml --test docs_drift
+```
+
+Use temporary state and explicit fixture CLI paths when testing a diagnostic's
+logic. Keep installed-CLI checks in the host gate rather than making an ordinary
+regression depend on the developer's sessions or CLI release. The model-drift
+doctor case in `tests/model_registry.rs` is an example. These focused checks
+give feedback earlier; final acceptance still requires the full gate above.
 
 `check.sh` validates Scalens learning, guarded Critic corpus, Brief, Luna,
 OpenCode-receipt, P00 checkpoint/Git, identity and profile contracts; runs Rust
@@ -413,6 +431,11 @@ The release binary is the only Scalens runtime entry point. Use
 OpenCode recovery. `scalens worker deepseek` is the DSH runner; no DSH route is
 selectable for production today (see below).
 
+Read-only `scalens worker luna` dispatch failures leave a `status:"failed"`
+receipt with `runner_wall_ms` and `dispatch.worker_process_launched` when a
+fresh receipt path can be written. These receipts are capturable by
+`scalens learning capture`; the launch flag records whether exec was attempted.
+
 The shared Luna/OpenCode process runner uses one monotonic elapsed-time budget
 for sending stdin, waiting for process exit and draining stdout/stderr. Each
 stage consumes the same budget, including output pipes held open by a
@@ -438,8 +461,8 @@ native vendor executable behind `~/.local/bin/codex` (never the npm launcher
 script, which does not change between releases), hashes it, reads its
 `--version`, checks the required `exec` options in `codex exec --help` and
 records `harness_observed`. It takes the model family and reasoning from the
-route (`--route`), resolves the exact model from the observed CLI's bundled
-catalog (`codex debug models --bundled`), checks the digest again before the
+route (`--route`), resolves the exact model from the observed CLI's refreshed
+catalog (`codex debug models`), checks the digest again before the
 spawn and requires the rollout to record the observed release;
 `scalens doctor` prints a `harnesses` line per family and
 `scalens harness status` the full observation, so an update shows up as a first
@@ -463,9 +486,12 @@ as their writable cell.
 Independent review (`route select` class `independent_review`) selects a
 read-only reviewer: the latest Codex Luna at max by default, or on explicit
 request Luna at high, the latest opencode-go `deepseek-flash` or `glm-flash`
-at max, or the latest opencode-go `mimo` at high. The default `codex-luna-max`
-route is `proven`; the requested review routes are `declared_unproven` with
-ledger observation evidence. The OpenCode review routes use the
+at max, or the latest opencode-go `mimo` at high. The selected default review
+route is `codex-luna-review-max`, currently `declared_unproven`, as are the
+other dedicated review routes. The proven `codex-luna-max` response-only route
+serves `simple_checked`; it does not qualify a dedicated reviewer. Selection
+does not authorize dispatch: prepared review routes require qualification;
+direct native candidate calls remain supervised trials. The OpenCode review routes use the
 `read-only-worker` profile and refuse any `writable_paths`.
 
 ### Model families: latest by default
@@ -475,7 +501,7 @@ lives (`src/models.rs` embeds and reads it; the fields and resolvers are in
 [route policy](../plugins/scalens/skills/scalens/references/route-policy.md)).
 Routes, requests, code and current prose name a family; a model target's
 `model` is the ID its route was qualified on. The Claude bridge launches the
-family alias, the Luna runner reads the attested bundled `codex debug models`, and the
+family alias, the Luna runner refreshes the attested `codex debug models` catalog, and the
 OpenCode runner checks `opencode models`; each fails closed before spawn when
 the family cannot be resolved.
 
@@ -678,4 +704,19 @@ linked normative documents, not to this maintenance guide.
 
 ## Fable and long calls (2026-09-07)
 
-Explicit Fable requests select `claude-fable-5-1`; Opus remains the default. `start_claude_job` returns a durable ID, and `get_claude_job` retrieves the persisted result across MCP connections. Defaults: four hours of execution, maximum twelve. The worker is a separate `scalens opus job-run` process; short MCP disconnects do not kill it. State lives in the private bridge `jobs/` directory. Preserve subscription, credit, identity, quota and sandbox guards. This scoped local bridge extension is not acceptance of future H1 lifecycle features.
+The dated qualification used `claude-fable-5-1`. Current explicit Fable requests launch the `fable` family alias; Opus remains the default. `start_claude_job` returns a durable ID, and `get_claude_job` retrieves the persisted result across MCP connections. Defaults: four hours of execution, maximum twelve. The worker is a separate `scalens opus job-run` process; short MCP disconnects do not kill it. State lives in the private bridge `jobs/` directory. Preserve subscription, credit, identity, quota and sandbox guards. This scoped local bridge extension is not acceptance of future H1 lifecycle features.
+
+## Model/effort changes and process provenance
+
+For a few user statements or a new release, use the canonical
+[adaptation reference](../plugins/scalens/skills/scalens/references/model-adaptation.md).
+`route select --request FILE --manifest FILE` validates and previews a proposal
+without dispatch. After a policy change rebuild the embedded cycle policy.
+Sol candidates use the existing native `worker luna --route ID` command;
+read-only candidate evidence never grants a production write cell.
+
+`doctor --json` now includes `runtime`: PID/start time, loaded executable
+device/inode versus the current release file, open jobs and registered
+worktrees. Unknown observations remain unknown. `different_loaded_file` means
+a retained process still loaded other bytes; reconnect its owner after a build.
+This report stops nothing and never declares a worktree accepted or disposable.
