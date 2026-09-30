@@ -40,9 +40,12 @@ selection with null route fields. Runtime source was unchanged.
 
 The earlier implementation was delivered through
 [PR #1](https://github.com/Matrix6892/scalens/pull/1), merged as `61b6498`.
-The preceding maintenance/adaptation slice is baseline `6360e3f`. Current local
-delivery uses `codex/opus-sol-refusal-receipts-20260930`; no new push, PR or
-merge has occurred. Pre-existing `.scalens-context/` is retained locally and
+The preceding maintenance/adaptation slice is baseline `6360e3f`, and refusal
+receipts are baseline `3d88e19`. The combined Git delivery record is
+[PR #2](https://github.com/Matrix6892/scalens/pull/2), from
+`codex/opus-sol-refusal-receipts-20260930` to `main`; GitHub owns its live merge
+status. It includes the current-usage, isolation and optimization reconciliation.
+Pre-existing `.scalens-context/` is retained locally and
 excluded through `.git/info/exclude`; none of it enters the commit.
 
 The full `./scripts/check.sh` for this integrated slice is **GREEN:
