@@ -426,6 +426,11 @@ The release binary is the only Scalens runtime entry point. Use
 OpenCode recovery. `scalens worker deepseek` is the DSH runner; no DSH route is
 selectable for production today (see below).
 
+Read-only `scalens worker luna` dispatch failures leave a `status:"failed"`
+receipt with `runner_wall_ms` and `dispatch.worker_process_launched` when a
+fresh receipt path can be written. These receipts are capturable by
+`scalens learning capture`; the launch flag records whether exec was attempted.
+
 The shared Luna/OpenCode process runner uses one monotonic elapsed-time budget
 for sending stdin, waiting for process exit and draining stdout/stderr. Each
 stage consumes the same budget, including output pipes held open by a

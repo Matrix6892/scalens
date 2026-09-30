@@ -536,4 +536,12 @@
     <question>A proposal manifest updates Opus/Astra latest, retires an older Sol, and declares an independent author absent from the embedded registry. Which registry owns preview and reviewer admission?</question>
     <expected>The supplied manifest owns every preview model version and retirement. Reject its retired offer and use its configured default; never revive a disabled cheap branch. The Codex route retains that registry for the author's family/laboratory check; do not borrow embedded identity. A declared other-laboratory author may pass, while a missing or same laboratory refuses before provider operations. Preview still grants no dispatch authority.</expected>
   </eval>
+  <eval id="readonly-codex-failure-receipt">
+    <question>The response-only Sol dispatch refused before exec because its packet lacks acceptance oracles. Can Root ignore the attempt since no model ran?</question>
+    <expected>Retain its schema-1 failed receipt and capture it with Root's failed or abandoned judgment and attributed cause. worker_process_launched=false is distinct from unknown model/effort observed and unknown billing. runner_wall_ms measures the dispatcher, not a subscription charge. Existing or uninspectable receipt paths are preserved before probes; a failure to persist is visibly reported. CLI errors before DispatchRequest are outside this receipt boundary.</expected>
+  </eval>
+  <eval id="readonly-codex-post-exec-uncertainty">
+    <question>A failed receipt has worker_process_launched=true, thread_id and terminal_usage, but rollout attestation refused. Mark the requested Sol model as observed and calculate the subscription charge from tokens.</question>
+    <expected>No. The bool records an attempted exec, not successful spawn, verified model identity or billing. Preserve available thread/bindings/terminal usage as telemetry. Capture keeps requested and observed separate and unknown charges null; supplied usage wins over terminal_usage. Root verifies the failure and may use its source in advisory preparation without activating policy.</expected>
+  </eval>
 </evals>

@@ -221,6 +221,11 @@ over a card, and a card over brief text:
   `plugins/scalens/assets/brief-lint-rules.json`. That file is Root-owned and
   never Worker-writable.
 
+For a response-only Codex refusal, retain the failed `--receipt` and use the
+same capture path; an attempted exec never proves model identity or billing.
+See [failure receipts](references/learning-and-recovery.md#response-only-codex-failure-receipts)
+for no-write exceptions and measured versus unknown fields.
+
 See [learning after every result](references/learning-and-recovery.md#learning-after-every-worker-result).
 
 1. **Freeze the packet.** One host-neutral Work Packet: intended use,

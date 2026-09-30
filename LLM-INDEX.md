@@ -13,6 +13,8 @@ and [recent-session reconciliation](docs/audits/scalens-session-reconciliation-2
 The [dated finish line](docs/architecture/scalens-finish-line-20260922.md)
 preserves F1–F6 and risk-sized rituals R0/R1/R2; it is not a second active queue.
 The dated entries below preserve the scope and evidence of their own wave.
+Current response-only refusal work: [accepted specification](docs/product/scalens-readonly-failure-receipts-20260930.md)
+and [Opus → Sol evidence](docs/experiments/opus-sol-failure-receipts-20260930.md).
 **Latest accepted intent:** [IA-0005](docs/product/worker-orchestration-intent-amendment-0005-quality-throughput-and-rust.md)
 adds quality growth, throughput, full-cost learning and owned-workflow Rust.
 Read it before the older product route. The [2026-09-10 wave](docs/product/scalens-wave-quality-and-rust-20260910.md)

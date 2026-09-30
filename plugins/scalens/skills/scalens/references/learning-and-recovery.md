@@ -252,6 +252,28 @@ shipped file) leaves those cards out of the brief text. It lists them under
 as delivered by its check. When no card is covered, the result is byte-identical
 to before. An exclusion holds only if Root lints that brief before dispatch.
 
+### Response-only Codex failure receipts
+
+`scalens worker luna --route ID --receipt FILE ...` retains errors inside
+the response-only dispatcher as schema-1 `status: failed` receipts, including
+input/admission and post-exec attestation failures. CLI argument/route errors
+before a `DispatchRequest` exists are outside this boundary. An occupied or
+uninspectable receipt path refuses before probes and is preserved; if safe
+failure persistence is impossible, the error reports the original cause and
+`failure receipt lost`. Successful-receipt persistence errors are not retried.
+Always give each attempt a fresh path; the precheck does not reserve it, while
+atomic noclobber prevents overwriting a concurrent claimant.
+
+`runner_wall_ms` measures monotonic dispatcher time before receipt persistence,
+including preflight. Capture accepts only an integer u64; absent/invalid time
+is null. Failed receipts retain available bindings, thread and terminal usage.
+The bool `worker_process_launched` and its `worker-process:launched` ref mean
+**exec was attempted**, not that spawn/model execution succeeded or a charge
+occurred. A failed receipt's requested identity never becomes observed identity.
+Capture keeps billing unknown and uses terminal usage only when attested usage
+is absent or null. Root still assigns verdict/cause; neither receipt creation
+nor capture activates advice, qualifies a route or proves final acceptance.
+
 ### Existing prepared observations
 
 Every Root-adjudicated material attempt is settled before the next Brief.

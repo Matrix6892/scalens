@@ -300,6 +300,100 @@ fn dispatch_release(version: &str) -> (TempDir, FakeCodex, Value) {
     (root, fake, receipt)
 }
 
+fn read_only_failure_receipt(path: &Path, failure: &LunaError) -> Value {
+    let receipt: Value = serde_json::from_slice(&fs::read(path).expect("durable failure receipt"))
+        .expect("failure receipt JSON");
+    assert_eq!(receipt.as_object().expect("receipt object").len(), 11);
+    assert_eq!(receipt["schema_version"], 1);
+    assert_eq!(receipt["runner_version"], luna::RUNNER_VERSION);
+    assert_eq!(receipt["status"], "failed");
+    assert_eq!(receipt["error"], failure.to_string());
+    let expected_code = match failure {
+        LunaError::Harness(cause) => json!(cause.code()),
+        _ => Value::Null,
+    };
+    assert_eq!(receipt["error_code"], expected_code);
+    assert!(receipt["route"].is_object());
+    assert!(receipt["runner_wall_ms"].as_u64().is_some(), "{receipt}");
+    assert_eq!(receipt["dispatch"].as_object().expect("dispatch").len(), 6);
+    assert!(receipt["dispatch"]["worker_process_launched"].is_boolean());
+    assert_eq!(receipt["evidence"].as_object().expect("evidence").len(), 1);
+    assert!(receipt["evidence"].get("terminal_usage").is_some());
+    if !receipt["bindings"].is_null() {
+        let bindings = receipt["bindings"].as_object().expect("bindings");
+        assert_eq!(bindings.len(), 8);
+        for name in [
+            "packet_digest",
+            "context_digest",
+            "skill_digest",
+            "gate_bundle_digest",
+            "prompt_digest",
+            "effective_prompt_digest",
+            "output_schema_digest",
+            "parent_packet_digest",
+        ] {
+            assert!(
+                bindings
+                    .get(name)
+                    .and_then(Value::as_str)
+                    .is_some_and(|value| {
+                        value.len() == 64 && value.bytes().all(|byte| byte.is_ascii_hexdigit())
+                    }),
+                "missing or invalid {name}: {receipt}"
+            );
+        }
+    }
+    assert_eq!(
+        fs::metadata(path)
+            .expect("receipt metadata")
+            .permissions()
+            .mode()
+            & 0o777,
+        0o600
+    );
+    receipt
+}
+
+/// T1: packet validation keeps its original refusal even with no Codex executable.
+#[test]
+fn sol_low_without_acceptance_oracles_keeps_a_failure_receipt_before_any_codex_probe() {
+    let root = TempDir::new().expect("root");
+    let fake = FakeCodex::release(root.path(), RELEASE);
+    let mut dispatch_request = request(
+        root.path(),
+        &fake,
+        shipped_route("codex-sol-low"),
+        "receipt.json",
+        &root.path().join("state"),
+    );
+    dispatch_request.codex_binary = root.path().join("codex-does-not-exist");
+    assert!(!dispatch_request.codex_binary.exists());
+    let packet: Value =
+        serde_json::from_slice(&fs::read(&dispatch_request.packet).expect("packet"))
+            .expect("packet JSON");
+    assert!(packet.get("acceptance_oracles").is_none());
+
+    let failure = luna::dispatch(&dispatch_request).expect_err("missing acceptance oracles");
+    assert!(matches!(&failure, LunaError::Refused(_)), "{failure:?}");
+    assert_eq!(
+        failure.to_string(),
+        "sol_low_requires_packet_id_and_named_acceptance_oracles"
+    );
+    assert!(!fake.spawned(), "no probe may run: {}", fake.calls());
+    assert!(!dispatch_request.harness_state.exists());
+    let receipt = read_only_failure_receipt(&dispatch_request.receipt, &failure);
+    assert_eq!(receipt["route"]["route_id"], "codex-sol-low");
+    assert!(receipt["harness_observed"].is_null());
+    assert_eq!(receipt["dispatch"]["model_family"], models::SOL);
+    assert_eq!(receipt["dispatch"]["model"], dispatch_request.route.model);
+    assert_eq!(receipt["dispatch"]["reasoning_effort"], "low");
+    assert!(receipt["dispatch"]["requested_cli_version"].is_null());
+    assert_eq!(receipt["dispatch"]["worker_process_launched"], false);
+    assert!(receipt["dispatch"]["thread_id"].is_null());
+    assert!(receipt["bindings"].is_null());
+    assert!(receipt["evidence"]["terminal_usage"].is_null());
+}
+
 #[test]
 fn a_matching_vendor_digest_dispatches_and_the_route_decides_the_model() {
     // Both routes bind the Luna family; the catalog of the observed CLI names
@@ -317,14 +411,17 @@ fn a_matching_vendor_digest_dispatches_and_the_route_decides_the_model() {
         assert_eq!(route.model, model);
         assert_eq!(route.reasoning, "max");
 
-        let receipt = luna::dispatch(&request(
+        let dispatch_request = request(
             root.path(),
             &fake,
             route,
             "receipt.json",
             &root.path().join("state"),
-        ))
-        .unwrap_or_else(|failure| panic!("{route_id}: {failure}; calls: {}", fake.calls()));
+        );
+        let dispatch_started = std::time::Instant::now();
+        let receipt = luna::dispatch(&dispatch_request)
+            .unwrap_or_else(|failure| panic!("{route_id}: {failure}; calls: {}", fake.calls()));
+        let dispatch_elapsed_ms = dispatch_started.elapsed().as_millis() as u64;
         assert_eq!(receipt["status"], "attested");
         assert_eq!(receipt["route"]["route_id"], route_id);
         assert_eq!(receipt["route"]["harness_family"], "codex-cli");
@@ -344,6 +441,24 @@ fn a_matching_vendor_digest_dispatches_and_the_route_decides_the_model() {
             })
         );
         assert_eq!(receipt["result"], json!({"ok": true}));
+        // T4: success exposes an integer duration and persists the same receipt.
+        let runner_wall_ms = receipt["runner_wall_ms"]
+            .as_u64()
+            .expect("integer wall time");
+        assert!(runner_wall_ms <= dispatch_elapsed_ms, "{receipt}");
+        let persisted: Value = serde_json::from_slice(
+            &fs::read(&dispatch_request.receipt).expect("successful receipt"),
+        )
+        .expect("successful receipt JSON");
+        assert_eq!(persisted, receipt);
+        assert_eq!(
+            fs::metadata(&dispatch_request.receipt)
+                .expect("receipt metadata")
+                .permissions()
+                .mode()
+                & 0o777,
+            0o600
+        );
         // The model reached the CLI from the catalog, not from a constant.
         // The observation came first, then login, the catalog and the Worker.
         let calls = fake.calls();
@@ -364,6 +479,78 @@ fn a_matching_vendor_digest_dispatches_and_the_route_decides_the_model() {
         assert!(
             !calls.lines().any(|line| line == "debug models --bundled"),
             "{calls}"
+        );
+
+        // T5: occupied receipt paths refuse before even a version or help probe.
+        let original_bytes = fs::read(&dispatch_request.receipt).expect("original receipt");
+        let failure = luna::dispatch(&dispatch_request).expect_err("existing receipt");
+        assert!(matches!(&failure, LunaError::Refused(_)), "{failure:?}");
+        assert_eq!(
+            failure.to_string(),
+            "receipt path already exists; use a fresh dispatch path"
+        );
+        assert_eq!(fake.calls(), calls, "no new process may run");
+        assert_eq!(
+            fs::read(&dispatch_request.receipt).expect("preserved receipt"),
+            original_bytes
+        );
+
+        for kind in ["dangling-symlink", "directory"] {
+            let mut refused_request = dispatch_request.clone();
+            refused_request.receipt = root.path().join(format!("existing-{kind}"));
+            let missing_target = root.path().join("missing-receipt-target");
+            if kind == "directory" {
+                fs::create_dir(&refused_request.receipt).expect("existing directory");
+            } else {
+                std::os::unix::fs::symlink(&missing_target, &refused_request.receipt)
+                    .expect("dangling receipt symlink");
+            }
+            let failure = luna::dispatch(&refused_request).expect_err("occupied path");
+            assert!(matches!(&failure, LunaError::Refused(_)), "{failure:?}");
+            assert_eq!(
+                failure.to_string(),
+                "receipt path already exists; use a fresh dispatch path"
+            );
+            assert_eq!(fake.calls(), calls, "{kind}: no new process may run");
+            let metadata =
+                fs::symlink_metadata(&refused_request.receipt).expect("occupied path preserved");
+            if kind == "directory" {
+                assert!(metadata.is_dir());
+                assert!(
+                    fs::read_dir(&refused_request.receipt)
+                        .expect("preserved directory")
+                        .next()
+                        .is_none()
+                );
+            } else {
+                assert!(metadata.file_type().is_symlink());
+                assert_eq!(
+                    fs::read_link(&refused_request.receipt).expect("preserved symlink"),
+                    missing_target
+                );
+                assert!(!missing_target.exists());
+            }
+        }
+
+        // A regular file used as a parent gives an inspection error, not NotFound.
+        let mut uninspectable_request = dispatch_request.clone();
+        uninspectable_request.receipt = dispatch_request.receipt.join("child.json");
+        let failure = luna::dispatch(&uninspectable_request).expect_err("invalid receipt parent");
+        assert!(matches!(&failure, LunaError::Refused(_)), "{failure:?}");
+        assert!(
+            failure
+                .to_string()
+                .starts_with("cannot inspect receipt path: "),
+            "{failure}"
+        );
+        assert_eq!(
+            fake.calls(),
+            calls,
+            "inspection refusal must run no process"
+        );
+        assert_eq!(
+            fs::read(&dispatch_request.receipt).expect("preserved receipt"),
+            original_bytes
         );
     }
 }
@@ -525,7 +712,26 @@ fn an_unresolvable_luna_latest_refuses_before_the_worker_spawns() {
                 .any(|line| line.starts_with("exec") && line != "exec --help"),
             "{calls}"
         );
-        assert!(!root.path().join("receipt.json").exists());
+        // T2: catalog refusal retains observation and bindings without an exec attempt.
+        let receipt = read_only_failure_receipt(&root.path().join("receipt.json"), &failure);
+        assert_eq!(receipt["route"]["route_id"], "codex-luna-max");
+        assert_eq!(
+            receipt["harness_observed"],
+            json!({
+                "family": "codex-cli",
+                "release": RELEASE,
+                "sha256": fake.vendor_digest(),
+                "first_observation": true,
+            })
+        );
+        assert_eq!(receipt["dispatch"]["model_family"], models::LUNA);
+        assert_eq!(receipt["dispatch"]["model"], latest(models::LUNA));
+        assert_eq!(receipt["dispatch"]["reasoning_effort"], "max");
+        assert_eq!(receipt["dispatch"]["requested_cli_version"], RELEASE);
+        assert_eq!(receipt["dispatch"]["worker_process_launched"], false);
+        assert!(receipt["dispatch"]["thread_id"].is_null());
+        assert!(receipt["bindings"].is_object());
+        assert!(receipt["evidence"]["terminal_usage"].is_null());
     }
 }
 
@@ -567,7 +773,18 @@ fn a_cli_missing_a_required_flag_refuses_before_spawn_and_names_it() {
     assert!(message.contains("--output-schema"), "{message}");
     assert!(message.contains("codex exec --help"), "{message}");
     assert!(!fake.ran_beyond_probes(), "{}", fake.calls());
-    assert!(!root.path().join("receipt.json").exists());
+    // T2: a failed harness observation stays unknown, while input bindings survive.
+    let receipt = read_only_failure_receipt(&root.path().join("receipt.json"), &failure);
+    assert_eq!(receipt["route"]["route_id"], "codex-luna-max");
+    assert!(receipt["harness_observed"].is_null());
+    assert_eq!(receipt["dispatch"]["model_family"], models::LUNA);
+    assert_eq!(receipt["dispatch"]["model"], latest(models::LUNA));
+    assert_eq!(receipt["dispatch"]["reasoning_effort"], "max");
+    assert!(receipt["dispatch"]["requested_cli_version"].is_null());
+    assert_eq!(receipt["dispatch"]["worker_process_launched"], false);
+    assert!(receipt["dispatch"]["thread_id"].is_null());
+    assert!(receipt["bindings"].is_object());
+    assert!(receipt["evidence"]["terminal_usage"].is_null());
 }
 
 /// Design point 6: a script, or nothing, where the native vendor executable
@@ -633,6 +850,10 @@ fn an_update_after_the_observation_refuses_before_the_worker_spawns() {
     let root = TempDir::new().expect("root");
     let fake = FakeCodex::release(root.path(), RELEASE);
     let observed = fake.vendor_digest();
+    let resolved_model = "gpt-99-luna";
+    fake.set_catalog(&json!({"models": [
+        {"slug": resolved_model, "visibility": "list", "priority": 0, "upgrade": null},
+    ]}));
     fake.update_while_reading_the_catalog();
     let failure = luna::dispatch(&request(
         root.path(),
@@ -663,7 +884,26 @@ fn an_update_after_the_observation_refuses_before_the_worker_spawns() {
         "{}",
         fake.calls()
     );
-    assert!(!root.path().join("receipt.json").exists());
+    // T2: resolution completed, but the digest refusal still precedes exec.
+    let receipt = read_only_failure_receipt(&root.path().join("receipt.json"), &failure);
+    assert_eq!(receipt["route"]["route_id"], "codex-luna-max");
+    assert_eq!(
+        receipt["harness_observed"],
+        json!({
+            "family": "codex-cli",
+            "release": RELEASE,
+            "sha256": observed,
+            "first_observation": true,
+        })
+    );
+    assert_eq!(receipt["dispatch"]["model_family"], models::LUNA);
+    assert_eq!(receipt["dispatch"]["model"], resolved_model);
+    assert_eq!(receipt["dispatch"]["reasoning_effort"], "max");
+    assert_eq!(receipt["dispatch"]["requested_cli_version"], RELEASE);
+    assert_eq!(receipt["dispatch"]["worker_process_launched"], false);
+    assert!(receipt["dispatch"]["thread_id"].is_null());
+    assert!(receipt["bindings"].is_object());
+    assert!(receipt["evidence"]["terminal_usage"].is_null());
 }
 
 /// Design point 6: the rollout must report the release observed at this
@@ -685,7 +925,36 @@ fn a_rollout_reporting_another_release_refuses() {
     let message = failure.to_string();
     assert!(message.contains(&other), "{message}");
     assert!(message.contains("observed at this dispatch"), "{message}");
-    assert!(!root.path().join("receipt.json").exists());
+    // T3: a later attestation failure retains the parsed exec identity and usage.
+    let receipt = read_only_failure_receipt(&root.path().join("receipt.json"), &failure);
+    assert_eq!(receipt["route"]["route_id"], "codex-luna-max");
+    assert_eq!(
+        receipt["harness_observed"],
+        json!({
+            "family": "codex-cli",
+            "release": RELEASE,
+            "sha256": fake.vendor_digest(),
+            "first_observation": true,
+        })
+    );
+    assert_eq!(receipt["dispatch"]["model_family"], models::LUNA);
+    assert_eq!(receipt["dispatch"]["model"], latest(models::LUNA));
+    assert_eq!(receipt["dispatch"]["reasoning_effort"], "max");
+    assert_eq!(receipt["dispatch"]["requested_cli_version"], RELEASE);
+    assert_eq!(receipt["dispatch"]["worker_process_launched"], true);
+    assert_eq!(receipt["dispatch"]["thread_id"], "t-fake");
+    assert!(receipt["bindings"].is_object());
+    assert_eq!(
+        receipt["evidence"]["terminal_usage"],
+        json!({"input_tokens": 1, "output_tokens": 2})
+    );
+    assert!(
+        fake.calls()
+            .lines()
+            .any(|line| line.starts_with("exec ") && line != "exec --help"),
+        "{}",
+        fake.calls()
+    );
 }
 
 /// Design point 6: an optional capability the CLI offers changes the argv;

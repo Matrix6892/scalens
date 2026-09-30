@@ -4,14 +4,16 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::time::Duration;
 
 use serde_json::{Value, json};
 use session_command_center_preview::brief::lint::Rules;
 use session_command_center_preview::brief::sha256_bytes;
 use session_command_center_preview::learning::{
-    CaptureSource, CardRequest, Judgment, LearningCycle,
+    CARD_DEFAULT_BYTES, CaptureSource, CardRequest, Judgment, LearningCycle,
 };
 use session_command_center_preview::models;
+use session_command_center_preview::worker::luna::{self, DispatchRequest, LunaError, LunaRoute};
 
 const JOB: &str = "11111111-2222-4333-8444-555555555555";
 const OTHER_JOB: &str = "11111111-2222-4333-8444-666666666666";
@@ -151,6 +153,302 @@ fn strings(value: &Value) -> Vec<String> {
         .iter()
         .map(|item| item.as_str().unwrap().to_owned())
         .collect()
+}
+
+fn capture_luna_fixture(scratch: &Scratch, receipt: &Value, judged: &Judgment) -> Value {
+    let path = scratch.root.join("luna-fixture.json");
+    fs::write(&path, serde_json::to_vec(receipt).unwrap()).unwrap();
+    scratch
+        .cycle()
+        .capture_experience(&CaptureSource::LunaReceipt(path), judged)
+        .unwrap()["record"]
+        .clone()
+}
+
+/// T6: the P1 T1 pre-probe refusal reaches capture and the public routing card.
+#[test]
+fn a_real_sol_low_refusal_is_captured_and_counted_by_the_routing_card() {
+    let scratch = Scratch::new();
+    let inputs = scratch.root.join("inputs");
+    fs::create_dir_all(&inputs).unwrap();
+    for (name, body) in [
+        (
+            "packet.json",
+            "{\"packet_id\":\"luna-pin\",\"author_family\":\"opus\"}",
+        ),
+        ("gate.json", "{\"gate\":\"frozen\"}"),
+        ("schema.json", "{\"type\":\"object\"}"),
+        ("context.md", "frozen context"),
+        ("prompt.md", "frozen prompt"),
+        ("skill.md", "frozen skill"),
+    ] {
+        fs::write(inputs.join(name), body).unwrap();
+    }
+    let manifest: Value = serde_json::from_slice(include_bytes!(
+        "../../../plugins/scalens/assets/capability-profiles.json"
+    ))
+    .unwrap();
+    // P1 T1 replaces the configured launcher with this missing executable
+    // before dispatch; the fake install is never consulted on this path.
+    let dispatch_request = DispatchRequest {
+        packet: inputs.join("packet.json"),
+        context: inputs.join("context.md"),
+        skills: vec![inputs.join("skill.md")],
+        gate_bundle: inputs.join("gate.json"),
+        prompt: inputs.join("prompt.md"),
+        output_schema: inputs.join("schema.json"),
+        parent_packet_digest: "a".repeat(64),
+        receipt: scratch.root.join("receipt.json"),
+        route: LunaRoute::from_manifest(&manifest, "codex-sol-low").unwrap(),
+        timeout: Duration::from_secs(60),
+        sessions_root: scratch.root.join("sessions"),
+        codex_binary: scratch.root.join("codex-does-not-exist"),
+        harness_state: scratch.root.join("state"),
+    };
+    assert!(!dispatch_request.codex_binary.exists());
+    let packet: Value =
+        serde_json::from_slice(&fs::read(&dispatch_request.packet).unwrap()).unwrap();
+    assert!(packet.get("acceptance_oracles").is_none());
+    let failure = luna::dispatch(&dispatch_request).expect_err("missing acceptance oracles");
+    assert!(matches!(&failure, LunaError::Refused(_)), "{failure:?}");
+    assert_eq!(
+        failure.to_string(),
+        "sol_low_requires_packet_id_and_named_acceptance_oracles"
+    );
+    assert!(!dispatch_request.harness_state.exists());
+    assert!(!dispatch_request.sessions_root.exists());
+    let bytes = fs::read(&dispatch_request.receipt).unwrap();
+    let receipt: Value = serde_json::from_slice(&bytes).unwrap();
+    assert_eq!(receipt["status"], "failed");
+    assert_eq!(receipt["error"], failure.to_string());
+    assert_eq!(receipt["error_code"], Value::Null);
+    assert_eq!(receipt["dispatch"]["worker_process_launched"], false);
+    assert_eq!(receipt["harness_observed"], Value::Null);
+    assert_eq!(receipt["bindings"], Value::Null);
+    assert!(receipt["runner_wall_ms"].as_u64().is_some());
+
+    let cycle = scratch.cycle();
+    let captured = cycle
+        .capture_experience(
+            &CaptureSource::LunaReceipt(dispatch_request.receipt.clone()),
+            &judgment("failed", "unknown", "backlog-execution"),
+        )
+        .unwrap();
+    let record = &captured["record"];
+    let executor = &record["direction"]["executor"];
+    assert_eq!(executor["model_requested"], models::latest(models::SOL));
+    assert_eq!(executor["model_observed"], "unknown");
+    assert_eq!(executor["effort_requested"], "low");
+    assert_eq!(executor["effort_observed"], "unknown");
+    assert_eq!(executor["harness_version"], "unknown");
+    assert_eq!(executor["role"], "review");
+    assert_eq!(executor["provider"], "openai");
+    assert_eq!(record["outcome"]["status"], "failed");
+    assert_eq!(record["outcome"]["cause"], "unknown");
+    assert_eq!(record["cost"]["wall_ms"], receipt["runner_wall_ms"]);
+    assert_eq!(record["cost"]["reported_usd"], Value::Null);
+    assert_eq!(record["cost"]["estimated_usd"], Value::Null);
+    let sha = sha256_bytes(&bytes);
+    assert_eq!(captured["source_ref"], format!("source:luna-receipt:{sha}"));
+    assert_eq!(record["brief_digest"], sha);
+    assert_eq!(record["task_contract_digest"], sha);
+    let refs = strings(&record["evidence_refs"]);
+    for expected in [
+        "delivery:failed",
+        "worker-process:not-launched",
+        "digest-basis:source-record",
+    ] {
+        assert!(refs.iter().any(|item| item == expected), "{refs:?}");
+    }
+    assert!(!refs.iter().any(|item| item.starts_with("telemetry:")));
+    assert_eq!(query(&cycle, "backlog-execution"), vec![record.clone()]);
+    let card = cycle
+        .routing_card(&CardRequest {
+            project: Some("scalens".to_owned()),
+            task_family: None,
+            work_class: None,
+            max_bytes: CARD_DEFAULT_BYTES,
+        })
+        .unwrap();
+    assert!(
+        card.contains("sol n=1 cur=0: acc 0 rev 0 fail 1 aband 0"),
+        "{card}"
+    );
+    assert!(card.contains("low? 0/1"), "{card}");
+    assert!(card.contains("causes: unknown 1"), "{card}");
+}
+
+/// T7: terminal usage survives failure without becoming identity or billing.
+#[test]
+fn a_failed_luna_receipt_keeps_exec_attempt_thread_code_and_terminal_usage() {
+    for explicit_null in [false, true] {
+        let scratch = Scratch::new();
+        let mut receipt = json!({
+            "schema_version": 1,
+            "runner_version": luna::RUNNER_VERSION,
+            "status": "failed",
+            "error": "synthetic failure",
+            "error_code": "harness_capability_missing",
+            "route": {"route_id": "codex-luna-max"},
+            "harness_observed": null,
+            "dispatch": {
+                "model_family": models::LUNA,
+                "model": models::latest(models::LUNA),
+                "reasoning_effort": "max",
+                "requested_cli_version": null,
+                "thread_id": "t-fake",
+                "worker_process_launched": true
+            },
+            "bindings": {
+                "packet_digest": "d".repeat(64),
+                "effective_prompt_digest": "e".repeat(64)
+            },
+            "evidence": {"terminal_usage": {"input_tokens": 1, "output_tokens": 2}},
+            "runner_wall_ms": 123
+        });
+        if explicit_null {
+            receipt["evidence"]["usage"] = Value::Null;
+        }
+        let record = capture_luna_fixture(
+            &scratch,
+            &receipt,
+            &judgment("failed", "unknown", "docs-edit"),
+        );
+        let refs = strings(&record["evidence_refs"]);
+        for expected in [
+            "worker-process:launched",
+            "luna-thread:t-fake",
+            "delivery:failed;code=harness_capability_missing",
+        ] {
+            assert!(refs.iter().any(|item| item == expected), "{refs:?}");
+        }
+        let telemetry: Value = serde_json::from_str(
+            refs.iter()
+                .find_map(|item| item.strip_prefix("telemetry:"))
+                .unwrap(),
+        )
+        .unwrap();
+        assert_eq!(
+            telemetry,
+            json!({
+                "kind": "telemetry_not_billing",
+                "terminal_usage": {"input_tokens": 1, "output_tokens": 2}
+            })
+        );
+        assert_eq!(
+            record["brief_digest"],
+            receipt["bindings"]["effective_prompt_digest"]
+        );
+        assert_eq!(
+            record["task_contract_digest"],
+            receipt["bindings"]["packet_digest"]
+        );
+        assert_eq!(record["cost"]["wall_ms"], 123);
+        assert_eq!(record["cost"]["reported_usd"], Value::Null);
+        assert_eq!(record["cost"]["estimated_usd"], Value::Null);
+        let executor = &record["direction"]["executor"];
+        assert_eq!(executor["model_requested"], models::latest(models::LUNA));
+        assert_eq!(executor["model_observed"], "unknown");
+        assert_eq!(executor["effort_observed"], "unknown");
+        assert_eq!(executor["harness_version"], "unknown");
+        assert_eq!(executor["role"], "review");
+    }
+}
+
+/// T8: both statuses accept only unsigned integer runner durations.
+#[test]
+fn luna_runner_wall_time_is_never_rounded_or_coerced() {
+    for status in ["failed", "attested"] {
+        for (duration, expected) in [
+            (json!(1.5), Value::Null),
+            (json!("12"), Value::Null),
+            (json!(-1), Value::Null),
+            (Value::Null, Value::Null),
+            (json!(0), json!(0)),
+            (json!(123), json!(123)),
+        ] {
+            let scratch = Scratch::new();
+            let receipt = json!({
+                "schema_version": 1,
+                "status": status,
+                "error_code": "",
+                "dispatch": {
+                    "requested_model": models::latest(models::LUNA),
+                    "model": models::latest(models::LUNA),
+                    "requested_reasoning_effort": "max",
+                    "reasoning_effort": "max",
+                    "cli_version": "test",
+                    "worker_process_launched": false
+                },
+                "runner_wall_ms": duration
+            });
+            let record = capture_luna_fixture(
+                &scratch,
+                &receipt,
+                &judgment("failed", "unknown", "docs-edit"),
+            );
+            assert_eq!(record["cost"]["wall_ms"], expected, "{receipt}");
+            let refs = strings(&record["evidence_refs"]);
+            assert!(refs.contains(&format!("delivery:{status}")), "{refs:?}");
+            assert!(!refs.iter().any(|item| item.contains(";code=")), "{refs:?}");
+            if status == "failed" {
+                assert!(refs.contains(&"worker-process:not-launched".to_owned()));
+            } else {
+                assert!(!refs.iter().any(|item| item.starts_with("worker-process:")));
+            }
+        }
+    }
+}
+
+/// T9: supplied usage wins, including a supplied empty usage object.
+#[test]
+fn an_attested_luna_receipt_does_not_duplicate_terminal_usage() {
+    for usage in [json!({"total_tokens": 33}), json!({})] {
+        let scratch = Scratch::new();
+        let receipt = json!({
+            "schema_version": 1,
+            "status": "attested",
+            "error_code": "synthetic-ignored-code",
+            "dispatch": {
+                "requested_model": models::latest(models::LUNA),
+                "model": models::latest(models::LUNA),
+                "requested_reasoning_effort": "max",
+                "reasoning_effort": "max",
+                "cli_version": "test",
+                "worker_process_launched": true
+            },
+            "evidence": {
+                "usage": usage,
+                "terminal_usage": {"total_tokens": 999},
+                "credits": {"has_credits": false}
+            },
+            "runner_wall_ms": 42
+        });
+        let record = capture_luna_fixture(
+            &scratch,
+            &receipt,
+            &judgment("accepted", "worker", "docs-edit"),
+        );
+        let refs = strings(&record["evidence_refs"]);
+        let telemetry_refs: Vec<&str> = refs
+            .iter()
+            .filter_map(|item| item.strip_prefix("telemetry:"))
+            .collect();
+        assert_eq!(telemetry_refs.len(), 1, "{refs:?}");
+        let telemetry: Value = serde_json::from_str(telemetry_refs[0]).unwrap();
+        assert_eq!(telemetry["kind"], "telemetry_not_billing");
+        assert!(telemetry.get("terminal_usage").is_none(), "{telemetry}");
+        if receipt["evidence"]["usage"].as_object().unwrap().is_empty() {
+            assert!(telemetry.get("usage").is_none(), "{telemetry}");
+        } else {
+            assert_eq!(telemetry["usage"], receipt["evidence"]["usage"]);
+        }
+        assert!(refs.contains(&"delivery:attested".to_owned()));
+        assert!(!refs.iter().any(|item| item.contains(";code=")));
+        assert!(!refs.iter().any(|item| item.starts_with("worker-process:")));
+        assert_eq!(record["cost"]["reported_usd"], Value::Null);
+        assert_eq!(record["cost"]["estimated_usd"], Value::Null);
+    }
 }
 
 fn query(cycle: &LearningCycle, family: &str) -> Vec<Value> {

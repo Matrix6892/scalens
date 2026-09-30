@@ -446,6 +446,71 @@ struct RolloutEvidence {
 }
 
 pub fn dispatch(request: &DispatchRequest) -> Result<Value, LunaError> {
+    let started = std::time::Instant::now();
+    match fs::symlink_metadata(&request.receipt) {
+        Ok(_) => {
+            return Err(error(
+                "receipt path already exists; use a fresh dispatch path",
+            ));
+        }
+        Err(cause) if cause.kind() == std::io::ErrorKind::NotFound => {}
+        Err(cause) => return Err(error(format!("cannot inspect receipt path: {cause}"))),
+    }
+
+    let mut progress = Progress::default();
+    match run_read_only(request, &mut progress) {
+        Ok(mut receipt) => {
+            receipt["runner_wall_ms"] = json!(started.elapsed().as_millis() as u64);
+            write_json_new(&request.receipt, &receipt).map_err(error)?;
+            Ok(receipt)
+        }
+        Err(failure) => {
+            let receipt = json!({
+                "schema_version": 1,
+                "runner_version": RUNNER_VERSION,
+                "status": "failed",
+                "error": failure.to_string(),
+                "error_code": match &failure {
+                    LunaError::Harness(cause) => Some(cause.code()),
+                    _ => None,
+                },
+                "route": request.route.to_json(),
+                "harness_observed": progress.observation.as_ref().map(Observation::to_json),
+                "dispatch": {
+                    "model_family": request.route.family.name(),
+                    "model": progress.model.as_deref().unwrap_or(request.route.model.as_str()),
+                    "reasoning_effort": request.route.reasoning,
+                    "requested_cli_version": progress.observation.as_ref().map(|seen| seen.release.clone()),
+                    "thread_id": progress.thread_id,
+                    "worker_process_launched": progress.launched,
+                },
+                "bindings": progress.bindings,
+                "evidence": {
+                    "terminal_usage": progress.terminal_usage,
+                },
+                "runner_wall_ms": started.elapsed().as_millis() as u64,
+            });
+            match write_json_new(&request.receipt, &receipt) {
+                Ok(()) => Err(failure),
+                Err(lost) => Err(error(format!("{failure}; failure receipt lost: {lost}"))),
+            }
+        }
+    }
+}
+
+/// Evidence retained as each read-only dispatch stage completes.
+#[derive(Default)]
+struct Progress {
+    observation: Option<Observation>,
+    model: Option<String>,
+    bindings: Option<Value>,
+    /// The exec call was attempted; successful spawn and usage remain unproven.
+    launched: bool,
+    thread_id: Option<String>,
+    terminal_usage: Option<Value>,
+}
+
+fn run_read_only(request: &DispatchRequest, progress: &mut Progress) -> Result<Value, LunaError> {
     if request.skills.is_empty() {
         return Err(error("at least one frozen skill is required"));
     }
@@ -459,10 +524,16 @@ pub fn dispatch(request: &DispatchRequest) -> Result<Value, LunaError> {
         effective_prompt,
         bindings,
     } = load_inputs(request)?;
+    progress.bindings = Some(bindings.clone());
 
-    let observation = route.observe(&request.codex_binary, &request.harness_state)?;
+    progress.observation = Some(route.observe(&request.codex_binary, &request.harness_state)?);
+    let observation = progress
+        .observation
+        .as_ref()
+        .expect("observation just retained");
     attest_login(&request.codex_binary, request.timeout)?;
     let route = &route.resolved(&codex_catalog(&request.codex_binary, request.timeout)?)?;
+    progress.model = Some(route.model.clone());
 
     let workspace =
         tempdir().map_err(|cause| error(format!("cannot create Worker cell: {cause}")))?;
@@ -475,9 +546,10 @@ pub fn dispatch(request: &DispatchRequest) -> Result<Value, LunaError> {
         &bytes["output_schema"].0,
         &result_path,
         route,
-        Some(&observation),
+        Some(observation),
     );
     verify_codex_executable(&request.codex_binary, &observation.sha256)?;
+    progress.launched = true;
     let completed = checked_run(
         &request.codex_binary,
         &command,
@@ -485,6 +557,8 @@ pub fn dispatch(request: &DispatchRequest) -> Result<Value, LunaError> {
         request.timeout,
     )?;
     let exec = parse_exec_events(text(&completed.stdout, "Codex JSONL")?)?;
+    progress.thread_id = Some(exec.thread_id.clone());
+    progress.terminal_usage = Some(exec.usage.clone());
     let result_bytes =
         read_file(&result_path, MAX_INPUT, "structured final result").map_err(error)?;
     let result = require_json_object(&result_bytes, "structured final result")?;
@@ -533,7 +607,7 @@ pub fn dispatch(request: &DispatchRequest) -> Result<Value, LunaError> {
         "status": "attested",
         "route": route.to_json(),
         "harness_observed": observation.to_json(),
-        "harness_capabilities": capabilities_json(&observation),
+        "harness_capabilities": capabilities_json(observation),
         "dispatch": {
             "thread_id": exec.thread_id,
             "requested_model": route.model,
@@ -562,7 +636,6 @@ pub fn dispatch(request: &DispatchRequest) -> Result<Value, LunaError> {
         },
         "result": result,
     });
-    write_json_new(&request.receipt, &receipt).map_err(error)?;
     Ok(receipt)
 }
 

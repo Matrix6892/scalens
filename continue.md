@@ -1,7 +1,8 @@
-# Current: model adaptation and maintenance, 2026-09-30
+# Current: Opus → Sol refusal receipts, 2026-09-30
 
-Root retains the host-selected authority from `AGENTS.md`. This slice maintains
-current Scalens and adds bounded model/effort candidates; H1 remains planning.
+Root retains the host-selected authority from `AGENTS.md`. The current slice
+adds response-only Codex refusal receipts and their existing learning consumer;
+H1 remains planning. Model candidates retain their previous admission.
 The user authorized the remaining backlog and a 15-day B01 retention period.
 B04/B05 (icons/menu) were withdrawn on 2026-09-29 and remain withdrawn.
 
@@ -9,30 +10,62 @@ B04/B05 (icons/menu) were withdrawn on 2026-09-29 and remain withdrawn.
 
 The earlier implementation was delivered through
 [PR #1](https://github.com/Matrix6892/scalens/pull/1), merged as `61b6498`.
-This verified slice is committed locally on
-`codex/maintenance-model-adaptation-20260930`; no new push, PR or merge has occurred.
-Pre-existing `.scalens-context/` is retained locally and excluded through
-`.git/info/exclude`; none of it enters the commit.
+The preceding maintenance/adaptation slice is baseline `6360e3f`. Current local
+delivery uses `codex/opus-sol-refusal-receipts-20260930`; no new push, PR or
+merge has occurred. Pre-existing `.scalens-context/` is retained locally and
+excluded through `.git/info/exclude`; none of it enters the commit.
 
-The final full `./scripts/check.sh` after session reconciliation is **GREEN:
-888 passed, 1 ignored, 138 unique evals**, including Clippy, release, profiles,
-skill, repository and activation checks. Evals were checked for XML structure
-and unique IDs, not run as model calls. Evidence: `maintenance-20260930/check-final.log`
-and `final-gate.json`. A final handoff-only edit also passed all three `docs_drift` tests.
+The full `./scripts/check.sh` for this integrated slice is **GREEN:
+896 passed, 1 ignored, 140 unique evals**, including Clippy, release, profiles,
+skill, repository and activation. Evals were checked for XML structure and
+unique IDs, not run as model calls. Evidence:
+`opus-sol-wave-20260930/check-full.log` and `final-gate.json` under local state.
+The release CLI also passed early refusal → receipt 0600 → capture → card →
+required next-task advice with the failed source ID and `policy_effect: none`,
+without any provider call (`cli-smoke/result.json`).
 
-Before this audit, maintenance passed **879 tests, 1 ignored, 134 unique evals**;
+The preceding session-reconciliation gate passed **888 tests, 1 ignored,
+138 unique evals**; its evidence remains in `maintenance-20260930/`.
+
+Earlier maintenance checkpoints passed **879 tests, 1 ignored, 134 unique evals**;
 model adaptation passed **884 tests, 1 ignored, 137 unique evals**.
 Its retained evidence is `adaptation-20260930/final-gate.json` and
 `check-final-v4.log`; the three earlier failed runs remain for provenance.
-The first current run exposed an outdated cheap-route assertion and the old
+The first adaptation run exposed an outdated cheap-route assertion and the old
 exact CLI envelope assertion. The reviewer tests also needed to include Sol
 while preserving its disabled production selection and lack of qualification. The tests now preserve Luna's default and the
 existing selection fields while checking candidate status and no dispatch
 authority. The native Codex fixture now distinguishes refreshed dispatch from
-bundled diagnosis and checks stale-model refusal; all 16 fixture tests pass.
+bundled diagnosis and checks stale-model refusal; all 16 fixture tests passed
+at that checkpoint.
 The old 250 ms UI assertion was load-sensitive: a channel now proves return
 before database unlock. Its focused check passed. `skill-creator` quick
 validation passed in an isolated environment.
+
+## Opus → Sol implementation
+
+The [accepted specification](docs/product/scalens-readonly-failure-receipts-20260930.md)
+starts from reconciled S04. Opus/high planned; Sol/high returned response-only
+patches for two sequential packets; Root checked/applied them in an isolated
+acceptance copy. P1 and the completed P2 required no semantic code repair.
+P2's first attempt returned `needs_context` because Root omitted the consumer's
+counting logic and the complete producer fixture. Its cost and source
+attribution remain separate. [The experiment](docs/experiments/opus-sol-failure-receipts-20260930.md)
+records each attempt, verified identity and uncertainty.
+
+The read-only dispatcher preserves its error and a fresh failure receipt,
+including measured `runner_wall_ms`, available bindings/thread/usage and an
+exec-attempt flag. Occupied/uninspectable paths refuse before probes; failure
+to persist is visible. Capture keeps requested versus observed identity and
+billing separate. All 36 public focused checks passed, then all three private
+Root cases passed after repairing Root's advice fixture. The latter regressions
+are now retained in `tests/readonly_failure_root.rs`. Skill, MCP description,
+DEVELOPMENT and eval cases follow the same boundary. Sol write qualification,
+route defaults and schemas are unchanged; learning advice has `policy_effect: none`.
+
+The full gate and release CLI scenario passed as recorded above. Evidence
+lives outside Git in `~/.codex/state/scalens/opus-sol-wave-20260930/`. The learning
+card retains two accepted Sol deliveries and one source-attributed context stop.
 
 ## Model and effort adaptation
 
@@ -151,5 +184,7 @@ extend model qualification using the adaptation reference; one small success
 does not grant write authority or a permanent role. Muse/GLM historical drift
 and `bridge-job-no-commit`'s absent denial evidence remain visible, without new
 dispatch or automatic synchronization. No new Bunny calls are authorized.
-For fresh wishes start with the reconciled S01–S04 cases instead of redispatching
-finished F/B work from dated plans. B01 remains scheduled for 15 October.
+For fresh wishes use the remaining S01–S04 boundaries; response-only refusal
+receipts are now implemented. Before investigating Opus’s separate `capture --prior`
+finding, reproduce it against the current store; it is an unverified candidate.
+Do not redispatch finished F/B work. B01 remains scheduled for 15 October.
