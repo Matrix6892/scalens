@@ -649,7 +649,8 @@ fn a_compile_error_is_reported_as_failed_without_a_correction_turn() {
 /// Case 2: the same kind of error, loud enough that the full output exceeds
 /// the inline tail. One call; the complete output is kept in a private log
 /// outside the worktree while the result carries a bounded tail, later steps
-/// are not run and the per-invocation build cache and scratch are gone.
+/// are not run and the per-invocation scratch is gone. Only the proven ignored
+/// controller Cargo cache remains; the delivered source is unchanged.
 #[test]
 fn a_failed_step_keeps_its_full_output_outside_the_worktree() {
     if !sandbox_exec_present("case 2") {
@@ -721,10 +722,42 @@ fn a_failed_step_keeps_its_full_output_outside_the_worktree() {
     );
     assert!(!evidence.join("scratch").exists(), "the scratch was kept");
     assert!(evidence.join("sandbox.sb").is_file());
-    assert!(
-        !worktree.join("target").exists(),
-        "the build wrote into the worktree"
+    let cache = worktree.join("target");
+    let metadata = fs::symlink_metadata(&cache).expect("retained controller cache");
+    assert!(metadata.is_dir() && !metadata.file_type().is_symlink());
+    let marker = cache.join("CACHEDIR.TAG");
+    let metadata = fs::symlink_metadata(&marker).expect("Cargo cache marker");
+    assert!(metadata.is_file() && !metadata.file_type().is_symlink());
+    assert_eq!(
+        fs::read_to_string(marker)
+            .expect("Cargo marker")
+            .lines()
+            .next(),
+        Some("Signature: 8a477f597d28d172789f06886806bc55")
     );
+    git(&worktree, &["check-ignore", "--quiet", "--", "target/"]);
+    let status = Command::new("git")
+        .arg("-C")
+        .arg(&worktree)
+        .args(["status", "--porcelain", "--untracked-files=all"])
+        .env("GIT_CONFIG_GLOBAL", "/dev/null")
+        .env("GIT_CONFIG_NOSYSTEM", "1")
+        .output()
+        .expect("inspect delivered tree");
+    assert!(status.status.success());
+    assert_eq!(
+        String::from_utf8(status.stdout).expect("status"),
+        " M src/lib.rs\n"
+    );
+    assert_eq!(
+        fs::read_to_string(worktree.join(LIBRARY)).expect("delivery"),
+        loudly_broken_library()
+    );
+    assert_eq!(
+        fs::read_to_string(source.join(LIBRARY)).expect("source"),
+        COMMITTED_LIBRARY
+    );
+    assert_eq!(report["worktree_unchanged"], true);
 }
 
 /// Case 3: a test in the fixture opens a connection to a live local listener

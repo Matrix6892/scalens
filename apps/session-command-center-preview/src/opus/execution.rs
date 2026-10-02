@@ -10,6 +10,7 @@ use std::path::{Path, PathBuf};
 use serde_json::{Map, Value, json};
 use uuid::Uuid;
 
+use super::admission_refusal::{self, Stage};
 use super::claude::{
     self, ClaudePreflight, ClaudeRequest, ClaudeResponse, SubscriptionUsageSnapshot,
 };
@@ -611,6 +612,7 @@ impl ExecutionService {
         // Keep the stable lease alive until all provider/worktree work returns.
         let _execution_lease = crate::storage::execution_lease(&self.profile_store.state_dir)?;
         let result = self.delegate_inner(
+            args,
             &model,
             named_model.is_some(),
             &task,
@@ -667,6 +669,7 @@ impl ExecutionService {
     #[allow(clippy::too_many_arguments)]
     fn delegate_inner(
         &mut self,
+        args: &Map<String, Value>,
         requested_model: &str,
         named_model: bool,
         task: &str,
@@ -1069,14 +1072,34 @@ impl ExecutionService {
             ));
         }
         let source_cwd = claude::resolve_working_directory(source_cwd_candidate.as_deref())?;
+        // Durable execution already owns its failed job. Only a synchronous
+        // invocation publishes a separate receipt at these proven early sites.
+        let refuse = |stage, error| {
+            if job_id.is_none() {
+                admission_refusal::record(
+                    &self.profile_store.state_dir,
+                    invocation_id,
+                    stage,
+                    args,
+                    None,
+                    model,
+                    error,
+                )
+            } else {
+                error
+            }
+        };
         // The original primary source epoch is checked once, before the first
         // snapshot. A resumed phase keeps that recorded epoch and verifies its
         // retained snapshot instead, because the primary checkout may
         // legitimately have advanced since the binding was accepted.
         let bound_source_epoch = match (phase_request, previous.worktree.as_ref()) {
             (Some(request), None) => {
-                let observed = capture_git_source_epoch(Path::new(&source_cwd))?;
-                request.assert_source_epoch(&observed)?;
+                let observed = capture_git_source_epoch(Path::new(&source_cwd))
+                    .map_err(|error| refuse(Stage::ExecutionSourceEpoch, error))?;
+                request
+                    .assert_source_epoch(&observed)
+                    .map_err(|error| refuse(Stage::ExecutionSourceEpoch, error))?;
                 Some(observed)
             }
             (Some(request), Some(_)) => Some(request.source_epoch.clone()),
@@ -1084,25 +1107,36 @@ impl ExecutionService {
         };
         // A shared pause after a 429 refuses before any provider operation,
         // including the usage preflight that would itself be rate limited.
-        assert_no_provider_cooldown(&self.profile_store.state_dir)?;
+        assert_no_provider_cooldown(&self.profile_store.state_dir)
+            .map_err(|error| refuse(Stage::ProviderCooldown, error))?;
         let pinned = match (phase_request, self.provider.harness_versions_dir()) {
-            (Some(request), Some(versions_dir)) => request.pinned_harness(&versions_dir)?,
+            (Some(request), Some(versions_dir)) => request
+                .pinned_harness(&versions_dir)
+                .map_err(|error| refuse(Stage::HarnessPin, error))?,
             _ => None,
         };
         let checked_status = match &pinned {
             Some(executable) => self.provider.preflight_pinned(executable),
             None => self.provider.preflight(),
         }
-        .map_err(|error| observe_rate_limit(&self.profile_store.state_dir, error))?;
-        claude::assert_quota_available(&checked_status.subscription_usage, heavy_execution)?;
+        .map_err(|error| {
+            refuse(
+                Stage::SubscriptionPreflight,
+                observe_rate_limit(&self.profile_store.state_dir, error),
+            )
+        })?;
+        claude::assert_quota_available(&checked_status.subscription_usage, heavy_execution)
+            .map_err(|error| refuse(Stage::QuotaPreflight, error))?;
         // The observed harness is only known after preflight, which spends
         // no model quota. A release or digest other than the sealed one is
         // refused here, before any task or context text is sent to the model.
         if let Some(request) = phase_request {
-            request.assert_harness_unchanged(
-                &checked_status.claude_version,
-                checked_status.harness.as_ref(),
-            )?;
+            request
+                .assert_harness_unchanged(
+                    &checked_status.claude_version,
+                    checked_status.harness.as_ref(),
+                )
+                .map_err(|error| refuse(Stage::HarnessBinding, error))?;
         }
         // Recorded in every receipt, job record and failure of this turn.
         let harness_observed = checked_status

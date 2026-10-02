@@ -77,6 +77,135 @@ fn acceptance_seals_the_existing_envelope_and_is_idempotent() {
 }
 
 #[test]
+fn incomplete_understanding_mapping_cannot_be_sealed() {
+    let root = temporary();
+    let original = prepared_value(root.path(), valid_binding(), None);
+    let complete = reviewed_understanding();
+    let sealed = prepared::accept_understanding(original.clone(), &complete, 0)
+        .expect("the complete mapping can be accepted");
+    phase_request("execution", sealed);
+
+    // Keep a plausible restatement and first action: generic assent is not
+    // enough when the only deliverable has no verification mapping.
+    let mut incomplete = complete;
+    incomplete["verification_plan"] = json!([]);
+    let error = prepared::accept_understanding(original, &incomplete, 0)
+        .expect_err("an unmapped deliverable cannot authorize execution");
+    assert_eq!(error.code, "execution_binding_invalid");
+    assert!(error.message.contains("cover every deliverable"));
+}
+
+// Root's variants were fixed after the Worker's public pairs. They exercise
+// additional deliverables and reordered mixed paths, outside its worktree.
+#[test]
+fn root_holdout_repeated_mapping_cannot_stand_in_for_a_second_deliverable() {
+    let mut contract = packet(valid_binding());
+    contract["deliverables"] = json!(["Frozen dispatch", "Preserved refusal evidence"]);
+    contract["acceptance_oracles"] =
+        json!(["Dispatch preserves identity", "Refusal remains readable"]);
+    let mut receipt = reviewed_understanding();
+    receipt["deliverables"] = contract["deliverables"].clone();
+    receipt["verification_plan"] = json!([
+        "deliverables[1] -> acceptance_oracles[1]: refusal evidence stays readable",
+        "deliverables[0] -> acceptance_oracles[0]: dispatch preserves identity"
+    ]);
+    assert!(brief::validate_understanding(&receipt, &contract, 0).is_ok());
+    receipt["verification_plan"][0] =
+        json!("deliverables[0] -> acceptance_oracles[1]: refusal evidence stays readable");
+    assert!(brief::validate_understanding(&receipt, &contract, 0).is_err());
+}
+
+#[test]
+fn root_holdout_sealed_receipt_rejects_changed_verification_text() {
+    let root = temporary();
+    let receipt = reviewed_understanding();
+    let sealed = prepared::accept_understanding(
+        prepared_value(root.path(), valid_binding(), None),
+        &receipt,
+        0,
+    )
+    .unwrap();
+    assert!(prepared::accept_understanding(sealed.clone(), &receipt, 0).is_ok());
+    let mut revised = receipt;
+    revised["verification_plan"][0] = json!(
+        "deliverables[0] -> acceptance_oracles[0]: a different verification now appears sufficient"
+    );
+    assert!(prepared::accept_understanding(sealed, &revised, 0).is_err());
+}
+
+#[test]
+fn root_holdout_reordering_changes_never_hides_a_forbidden_sibling() {
+    let root = temporary();
+    let request = phase_request(
+        "execution",
+        prepared_value(root.path(), valid_binding(), Some(ACCEPTED_DIGEST)),
+    );
+    let allowed = format!("{WRITABLE_PATH}/execution.rs");
+    let sibling = format!("{WRITABLE_PATH}-archive/execution.rs");
+    assert!(
+        request
+            .assert_allowed_changes(std::slice::from_ref(&allowed))
+            .is_ok()
+    );
+    for changes in [
+        vec![sibling.clone(), allowed.clone()],
+        vec![allowed.clone(), sibling.clone()],
+    ] {
+        let refusal = request.assert_allowed_changes(&changes).unwrap_err();
+        assert_eq!(refusal.code, "worktree_change_outside_contract");
+        assert_eq!(refusal.details.unwrap()["rejected_paths"], json!([sibling]));
+    }
+}
+
+#[test]
+fn understanding_requires_the_frozen_oracle_for_every_boundary() {
+    let mut packet = packet(valid_binding());
+    packet["acceptance_oracles"] = json!([
+        "The bound phase is refused when identity changes",
+        "The consumer receives the accepted receipt identity"
+    ]);
+    packet["boundary_contracts"] = json!([{
+        "contract_id": "accepted-receipt-consumer",
+        "relation": "provides",
+        "evidence": "The execution consumer reads the sealed receipt identity",
+        "oracle_index": 1
+    }]);
+    let mut complete = reviewed_understanding();
+    complete["verification_plan"] = json!([
+        "deliverables[0] -> acceptance_oracles[0]: changed identity is refused before a provider call",
+        "boundary_contracts[0] -> acceptance_oracles[1]: execution receives the sealed receipt identity"
+    ]);
+    assert_eq!(
+        brief::validate_understanding(&complete, &packet, 0)
+            .expect("every boundary uses its frozen oracle")["execute"],
+        true
+    );
+
+    let mut missing = complete.clone();
+    missing["verification_plan"] = json!([
+        "deliverables[0] -> acceptance_oracles[0]: changed identity is refused before a provider call",
+        "deliverables[0] -> acceptance_oracles[1]: execution receives the sealed receipt identity"
+    ]);
+    assert!(
+        brief::validate_understanding(&missing, &packet, 0)
+            .expect_err("covering an oracle does not cover a producer/consumer boundary")
+            .to_string()
+            .contains("cover every deliverable")
+    );
+
+    let mut wrong = complete;
+    wrong["verification_plan"][1] = json!(
+        "boundary_contracts[0] -> acceptance_oracles[0]: execution receives the sealed receipt identity"
+    );
+    assert!(
+        brief::validate_understanding(&wrong, &packet, 0)
+            .expect_err("a present boundary cannot borrow another oracle")
+            .to_string()
+            .contains("frozen acceptance oracle")
+    );
+}
+
+#[test]
 fn cli_accepts_understanding_without_reselecting_lessons() {
     let root = temporary();
     let original = prepared_value(root.path(), valid_binding(), None);
@@ -1259,6 +1388,30 @@ fn produced_changes_must_stay_inside_the_frozen_contract() {
             .expect_err("understanding wrote")
             .code,
         "understanding_wrote_to_worktree"
+    );
+}
+
+#[test]
+fn an_allowed_change_does_not_hide_forbidden_changes_in_the_same_delivery() {
+    let base = temporary();
+    let execution = phase_request(
+        "execution",
+        prepared_value(base.path(), valid_binding(), Some(ACCEPTED_DIGEST)),
+    );
+    let allowed = format!("{WRITABLE_PATH}/mcp.rs");
+    execution
+        .assert_allowed_changes(std::slice::from_ref(&allowed))
+        .expect("the declared product change is permitted");
+
+    let forbidden = "docs/product/ungranted.md".to_owned();
+    let protected = skill_path("ponytail");
+    let error = execution
+        .assert_allowed_changes(&[allowed, forbidden.clone(), protected.clone()])
+        .expect_err("one allowed file cannot make the whole delivery admissible");
+    assert_eq!(error.code, "worktree_change_outside_contract");
+    assert_eq!(
+        error.details.as_ref().expect("details")["rejected_paths"],
+        json!([forbidden, protected])
     );
 }
 

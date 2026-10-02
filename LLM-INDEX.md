@@ -7,9 +7,16 @@ host-selected final authority (user decision 2026-09-22).
 Sol-exclusive model wording in older authority documents; historical evidence
 keeps its original author.
 
-**Snapshot:** 2026-09-30. **Current work and open obligations:**
+**Snapshot:** 2026-10-02. **Current work and open obligations:**
 [continue.md](continue.md), [maintenance backlog](docs/audits/scalens-maintenance-backlog-20260929.md)
 and [recent-session reconciliation](docs/audits/scalens-session-reconciliation-20260930.md).
+The [backlog execution inventory](docs/audits/scalens-backlog-execution-20261002.md)
+records the October corrections and external prerequisites. Opus is temporarily
+paused by the owner; initial seven Sol/high Workers were authorized for this
+pass only, later capped at five concurrently.
+The [quality matrix](docs/research/scalens-quality-holdouts-20261002.md) and
+[Q02 primary-source evidence](docs/research/q02-public-benchmark-evidence-20261002.md)
+separate executable checks from model/public-benchmark claims.
 The [dated finish line](docs/architecture/scalens-finish-line-20260922.md)
 preserves F1–F6 and risk-sized rituals R0/R1/R2; it is not a second active queue.
 For a user-facing explanation of current capabilities, defaults, options and

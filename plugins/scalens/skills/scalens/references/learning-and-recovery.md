@@ -61,7 +61,7 @@ until the mechanical correction turn exists; use `none`.
 After an execution or correction turn passes every post-output check and is
 journaled, the controller runs the steps in order in the retained worktree,
 each under `/usr/bin/sandbox-exec`: network denied; writes only to the
-worktree, the invocation's own `CARGO_TARGET_DIR`, the step's scratch `TMPDIR`,
+worktree, the controller-selected `CARGO_TARGET_DIR`, the step's scratch `TMPDIR`,
 its short private `HOME` under `/tmp` (at most 24 bytes, so a provider scratch
 created there fits the native temp budget) and per-user macOS temporary
 directories; no reads of protected
@@ -74,8 +74,16 @@ The result's `self_check` is null without a recipe. Otherwise `status` is
 `not_run`) or `not_run` (for example `sandbox_unavailable` when the profile
 cannot be applied). Each step reports `argv`, `exit_code`, `duration_ms`,
 `truncated`, a 16 KiB `output_tail` and `evidence_path`, its full 0600 log under
-`<state>/self-check/<invocation_id>/`; the per-invocation target and scratch are
-removed afterwards. A recipe that changes the delivered diff reports
+`<state>/self-check/<invocation_id>/`. Scratch, step homes and an ephemeral
+target are removed afterwards. The controller may retain the ignored root
+`target` of a durably attributed bridge worktree, with matching actual Git
+ownership, an exact Cargo marker and sufficient storage budget. Controller and
+worktree leases protect collection; a separate nonblocking build lease lives
+under `<state>/leases/`, outside target. Unknown ownership, protected paths,
+unsafe markers or contention use the fresh invocation target and preserve the
+existing path. Normal storage admission owns later collection. Worker Bash
+scratch and source permissions are unchanged; reuse does not establish a
+production speedup. A recipe that changes the delivered diff reports
 `recipe_changed_worktree`. A failed recipe keeps `ok: true`, the output and its
 usage, and Root decides. `passed` means only that the recipe built and its tests
 passed: it is never acceptance, and Root's private gate never enters it.
@@ -188,7 +196,9 @@ brief check, a line of a small routing card, and only as a last resort budgeted
 brief text.
 
 **Capture.** After every accepted or rejected Worker result run `scalens
-learning capture (--job ID | --luna-receipt FILE | --opencode-receipt FILE)
+learning capture (--job ID | --luna-receipt FILE | --opencode-receipt FILE |
+--cycle-refusal DIR --refusal-index N | --cycle-blocked DIR |
+--bridge-refusal FILE)
 --verdict accepted|revised|failed|abandoned --cause
 worker|brief|source|validator|environment|unknown --task-family F [--lesson
 TEXT]... [--hidden-oracle passed|failed|none] [--root-minutes N] [--commit SHA]
@@ -203,8 +213,12 @@ unobserved cost stays `null`: a missing intent leaves the harness release
 unknown, and two exact IDs of the requested family leave the observed model
 unknown. Root's own identity is not in the record, so the setter stays unknown.
 The row cites its source as `source:<kind>:<id>`. Capturing the same source
-again is refused unless `--prior` names one of its rows; that correction is
-tagged `corrects-prior`, and the card and ledger count only the latest judgment.
+again is refused unless `--prior` names one of its same-project rows; a first
+capture with any prior refuses. That correction is tagged `corrects-prior`.
+Card and ledger count one current judgment per machine source by generated
+numeric revision, including sibling corrections and r9/r10. Historical foreign
+correction edges cannot hide another source; every stored row remains readable.
+Arbitrary manually authored IDs do not inherit capture supersession semantics.
 Captured facts live in tags (`capture:`, `hidden-oracle:`, `self-check:`,
 `work-class:`) and evidence references, and lessons are `lesson:` lines of the
 summary. There is no schema migration: older rows stay readable and simply lack
@@ -252,6 +266,15 @@ shipped file) leaves those cards out of the brief text. It lists them under
 as delivered by its check. When no card is covered, the result is byte-identical
 to before. An exclusion holds only if Root lints that brief before dispatch.
 
+### Codex receipt path admission
+
+Response-only and isolated-write dispatch both inspect the result path before
+CLI/input probes or cell lifecycle admission. An occupied regular file, directory
+or symlink, including a dangling link, refuses unchanged; an uninspectable path
+also refuses. The final create-new write prevents later races from overwriting
+existing output. Initial inspection is not an exclusive reservation and does
+not prove that a later persistence failure happened before execution.
+
 ### Response-only Codex failure receipts
 
 `scalens worker luna --route ID --receipt FILE ...` retains errors inside
@@ -273,6 +296,77 @@ occurred. A failed receipt's requested identity never becomes observed identity.
 Capture keeps billing unknown and uses terminal usage only when attested usage
 is absent or null. Root still assigns verdict/cause; neither receipt creation
 nor capture activates advice, qualifies a route or proves final acceptance.
+
+### Blocked preparation and direct bridge refusals
+
+`learning capture --cycle-blocked DIR` reads an existing `Blocked` cycle with
+one of its three known reasons: route-selection mismatch, preparation block or
+brief-lint findings. The UUID, immutable packet/route and block bind the source;
+no cycle is resumed, mutated or finished. Requested axes remain distinct from
+unknown observed identity and costs. Same-source corrections follow the normal
+numeric-revision rules and a blocked source may support Root-required advice.
+
+`learning capture --bridge-refusal FILE` reads the bridge's strict private
+`scalens.bridge-admission-refusal.v1` receipt. The UUID filename and canonical
+request digest bind one real refused attempt; identical requests retried have
+distinct UUIDs. A copied receipt with the same UUID is the same source.
+Producer stages establish that the task-provider call was not attempted; they
+do not claim that account/local probes were absent or free. Parse/unsafe-state,
+replay and post-reservation failures remain outside the producer boundary.
+Durable execution already has its failed job; capture one canonical view when
+a cycle also retains its wrapper event. Persistence loss preserves the original
+typed BridgeError and adds `admission_refusal_persistence_error` without a
+pretend durable handle. This receipt contains no task/context/credential text,
+observed-model assertion or inferred charge.
+
+The [current boundary contract](../../../../../docs/product/scalens-admission-refusal-contract-20261002.md)
+records owners, site placement and the independent producer/consumer checks.
+These source flags are mutually exclusive with all other capture sources;
+`--refusal-index` applies only to `--cycle-refusal` and `--bridge-state` only to
+`--job`. Invalid schema/identity/state/source refuses before SQLite creation.
+
+### Cycle admission refusals
+
+The existing cycle owner keeps `admission_refusals` in `cycle.json` for the
+proven pre-reservation codes `phase_source_epoch_mismatch` and
+`cache_budget_exceeded`. Older records omit it and load with an empty list.
+These refusals precede a job, request-key reservation, Worker and provider call;
+cache admission may have collected separately eligible terminal caches.
+Other submission errors can happen after reservation and are not labelled
+no-launch admission events. Unsafe or occupied cycle destinations create no
+refusal artifact. A failed journal write preserves the original typed refusal
+and reports `cycle_refusal_persistence_error`; persistence is not claimed.
+
+Root reads an event with `learning capture --cycle-refusal DIR --refusal-index N
+--verdict failed --cause source --task-family F` (N is a positive, 1-based
+ordinal). Source identity is cycle UUID plus ordinal, bound to the immutable
+packet/route and the particular event. Retrying may clear `last_error` but
+retains the events and their capture identity. Rerouting creates another cycle.
+Requested model, effort and harness name come from the frozen route; observed
+identity, release and all unmeasured cost stay unknown/null. Invalid schema,
+code, action, timestamp, index or symlink refuses before the experience store
+is created. Capture is a Root judgment, never route qualification.
+
+Tests: `cycle_admission_capture`, `scalens_cycle` and the cycle persistence-loss
+unit test. These synthetic checks make no live provider call.
+
+### OpenCode recovery refusal receipts
+
+`worker opencode ... --failure-receipt FILE` records errors after safe receipt
+path checks, including missing database, harness/configuration and recovery
+refusals. Both success and optional failure paths must be fresh and inspectable
+before database reads or CLI probes. Existing recovered/rejected forms remain
+readable; early refusals use schema-1 `status: failed` with the original error,
+available error code, monotonic `runner_wall_ms` and requested dispatch facts.
+`worker_process_launched` means the run call was attempted. Failed persistence
+retains the original typed cause and exit code plus `failure receipt lost`.
+Successful-receipt persistence does not retry a failure write.
+
+Use `learning capture --opencode-receipt FILE` with Root's verdict and cause.
+For failed recovery, terminal model/provider/effort and charges remain unknown;
+requested fields and a measured u64 time remain available. Occupied paths,
+errors before RecoveryRequest construction and an absent optional failure path
+do not produce a new receipt. Receipt creation alone qualifies no route.
 
 ### Existing prepared observations
 

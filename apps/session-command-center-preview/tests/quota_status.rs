@@ -288,3 +288,99 @@ fn only_the_three_newest_day_directories_are_searched() {
     let report = quota::from_readings(instant(), Ok(usage(12.0)), dir.path());
     assert_eq!(codex(&report, "five_hour").used_percent, Some(12.0));
 }
+
+fn headroom_row(subscription: &str, window: &str, used: Option<f64>, status: Status) -> quota::Row {
+    quota::Row {
+        subscription: subscription.to_owned(),
+        window: window.to_owned(),
+        used_percent: used,
+        resets_at: None,
+        observed_at: None,
+        source: "fixture",
+        status,
+        reason: None,
+        credits_available: None,
+    }
+}
+
+fn headroom_report(rows: Vec<quota::Row>) -> quota::Report {
+    quota::Report {
+        schema_version: 1,
+        generated_at: instant().to_rfc3339(),
+        rows,
+    }
+}
+
+#[test]
+fn unknown_window_disqualifies_the_subscription_in_either_row_order() {
+    let known = headroom_row("partial", "five_hour", Some(1.0), Status::Ok);
+    let unknown = headroom_row("partial", "weekly", None, Status::Unknown);
+    for mut rows in [vec![known.clone(), unknown.clone()], vec![unknown, known]] {
+        rows.extend([
+            headroom_row("complete", "five_hour", Some(20.0), Status::Ok),
+            headroom_row("complete", "weekly", Some(30.0), Status::Ok),
+        ]);
+        let report = headroom_report(rows);
+        assert_eq!(quota::most_headroom(&report), Some("complete"));
+        assert_eq!(
+            quota::text(&report).lines().last(),
+            Some("most headroom: complete")
+        );
+    }
+}
+
+#[test]
+fn no_complete_subscription_has_no_headroom_recommendation() {
+    let report = headroom_report(vec![
+        headroom_row("unknown", "weekly", None, Status::Unknown),
+        headroom_row("partial", "five_hour", Some(1.0), Status::Ok),
+        headroom_row("partial", "weekly", None, Status::Unknown),
+    ]);
+    assert_eq!(quota::most_headroom(&report), None);
+    assert_eq!(quota::most_headroom(&headroom_report(vec![])), None);
+}
+
+#[test]
+fn inconsistent_or_invalid_public_rows_cannot_win_headroom() {
+    for (used, status) in [
+        (None, Status::Ok),
+        (Some(1.0), Status::Unknown),
+        (Some(1.0), Status::Low),
+        (Some(f64::NAN), Status::Ok),
+        (Some(f64::INFINITY), Status::Exhausted),
+        (Some(f64::NEG_INFINITY), Status::Ok),
+        (Some(-1.0), Status::Ok),
+        (Some(101.0), Status::Exhausted),
+    ] {
+        let report = headroom_report(vec![
+            headroom_row("invalid", "five_hour", Some(0.0), Status::Ok),
+            headroom_row("invalid", "weekly", used, status),
+            headroom_row("complete", "five_hour", Some(30.0), Status::Ok),
+        ]);
+        assert_eq!(
+            quota::most_headroom(&report),
+            Some("complete"),
+            "{used:?}/{status:?}"
+        );
+    }
+}
+
+#[test]
+fn complete_subscriptions_compare_their_most_used_window() {
+    let report = headroom_report(vec![
+        headroom_row("bursty", "five_hour", Some(0.0), Status::Ok),
+        headroom_row("bursty", "weekly", Some(100.0), Status::Exhausted),
+        headroom_row("steady", "five_hour", Some(30.0), Status::Ok),
+        headroom_row("steady", "weekly", Some(20.0), Status::Ok),
+    ]);
+    assert_eq!(quota::most_headroom(&report), Some("steady"));
+    assert_eq!(
+        quota::most_headroom(&headroom_report(vec![headroom_row(
+            "empty",
+            "weekly",
+            Some(0.0),
+            Status::Ok
+        ),])),
+        Some("empty")
+    );
+}

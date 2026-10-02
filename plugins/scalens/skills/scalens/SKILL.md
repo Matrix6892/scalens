@@ -231,6 +231,19 @@ same capture path; an attempted exec never proves model identity or billing.
 See [failure receipts](references/learning-and-recovery.md#response-only-codex-failure-receipts)
 for no-write exceptions and measured versus unknown fields.
 
+OpenCode recovery also retains early refusals when a fresh
+`--failure-receipt` is supplied; use `learning capture --opencode-receipt`.
+Capture corrections are restricted to the same machine source and project;
+numeric revision order determines the one current judgment while history stays
+readable. Cycles retain proven pre-job source/cache refusals by stable ordinal;
+use `learning capture --cycle-refusal DIR --refusal-index N` (N starts at 1).
+Retry does not erase this history, and no model execution or charge is inferred.
+Saved preparation blocks use `--cycle-blocked DIR`; direct bridge refusals use
+`--bridge-refusal FILE`. Their source identity stays separate from requested
+routing and any account/local preflight activity.
+Controller self-check may reuse only a recognized retained-worktree
+Cargo target under stable leases; Worker scratch and permissions are unchanged.
+
 See [learning after every result](references/learning-and-recovery.md#learning-after-every-worker-result).
 
 1. **Freeze the packet.** One host-neutral Work Packet: intended use,
@@ -522,11 +535,14 @@ and a reason. It makes no model call: Claude comes from the bridge's zero-token
 usage reading (skipped during a bridge cooldown), Codex from the newest rollout
 file (stale after six hours), and OpenCode Go and OpenRouter stay unknown until
 a zero-token source exists. `scalens cost root --session FILE --from --to`
-sums Root's own tokens from one Claude Code transcript (each message ID once),
-and `scalens cost codex --from --to` reports the Codex limit delta (`null` with
-`window_reset` across a reset) and the tokens of that interval. Use them to
-record what a delegation cost in limits; they never pick a route or spend
-credits.
+sums Root's observed tokens from one Claude Code transcript (each message ID
+once), and `scalens cost codex --from --to` reports scanned-session token usage
+and account-wide quota observations. Missing/malformed/overflowing token fields
+remain null. Cumulative rollout counters contribute differences without
+recounting repeated snapshots. A quota delta requires a real pre-interval
+baseline and known unchanged reset/duration; otherwise its reason is visible.
+Neither view attributes account usage to this task, infers subscription charges,
+picks a route or spends credits.
 
 For a delegated Worker result prefer `learning capture`, which builds the row
 from the job record or receipt. `learning card` and `learning ledger --format md`

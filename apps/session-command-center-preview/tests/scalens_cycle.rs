@@ -955,6 +955,50 @@ fn a_prepared_delegation_runs_through_every_state_as_one_sequence() {
     assert_eq!(job_ids(&fixture.bridge).len(), 2);
 }
 
+/// Read the real saved block into experience without changing its owner.
+fn capture_saved_block(fixture: &Fixture, dir: &Path) -> Value {
+    let before = read(&dir.join(cycle::RECORD_FILE));
+    let record = cycle::load(dir).expect("blocked record");
+    let capture = LearningCycle::new(&fixture.learning)
+        .capture_experience(
+            &CaptureSource::CycleBlocked {
+                cycle_dir: dir.to_path_buf(),
+            },
+            &Judgment {
+                verdict: "failed".into(),
+                cause: "source".into(),
+                project: "scalens".into(),
+                task_family: "cycle-blocked".into(),
+                ..Judgment::default()
+            },
+        )
+        .expect("capture saved block");
+    assert_eq!(
+        capture["source_ref"],
+        format!("source:cycle-blocked:{}", record.cycle_id)
+    );
+    assert_eq!(
+        capture["experience_id"],
+        format!("capture-cycle-blocked-{}", record.cycle_id)
+    );
+    assert_eq!(
+        read(&dir.join(cycle::RECORD_FILE)),
+        before,
+        "capture modified the cycle"
+    );
+    let refs = capture["record"]["evidence_refs"].as_array().expect("refs");
+    assert!(!refs.iter().any(|value| value.as_str().is_some_and(|text| {
+        text.starts_with("telemetry:")
+            || text.starts_with("worker-process:")
+            || text.starts_with("source:bridge-job:")
+    })));
+    assert!(
+        job_ids(&fixture.bridge).is_empty(),
+        "capture dispatched a job"
+    );
+    capture
+}
+
 /// Brief lint findings stop `start` with exit 1 before any job exists; the
 /// Brief and the report are kept for Root.
 #[test]
@@ -978,6 +1022,7 @@ fn lint_findings_block_start_before_any_dispatch() {
     assert!(outcome.record.understanding.is_none());
     assert!(job_ids(&fixture.bridge).is_empty(), "a job was dispatched");
     assert!(cycle::next_action(&outcome).contains("start a new one"));
+    capture_saved_block(&fixture, &outcome.dir);
 
     let cli_dir = fixture.root.join("cli-cycle");
     let output = scalens(&fixture.start_args(&cli_dir));
@@ -1011,6 +1056,59 @@ fn a_blocked_preparation_exits_3_and_records_blocked() {
     assert!(record.prepared.is_none());
     assert!(job_ids(&fixture.bridge).is_empty(), "a job was dispatched");
 
+    let captured = capture_saved_block(&fixture, &cli_dir);
+    let learning = LearningCycle::new(&fixture.learning);
+    let id = captured["experience_id"].as_str().expect("experience id");
+    let before = read(&cli_dir.join(cycle::RECORD_FILE));
+    let corrected = learning
+        .capture_experience(
+            &CaptureSource::CycleBlocked {
+                cycle_dir: cli_dir.clone(),
+            },
+            &Judgment {
+                verdict: "failed".into(),
+                cause: "source".into(),
+                project: "scalens".into(),
+                task_family: "cycle-blocked".into(),
+                prior: Some(id.to_owned()),
+                lessons: vec![
+                    "Если уроки не помещаются, то сократи обязательный набор перед подготовкой."
+                        .into(),
+                ],
+                ..Judgment::default()
+            },
+        )
+        .expect("correct block judgment");
+    let corrected_id = corrected["experience_id"].as_str().expect("corrected id");
+    assert_eq!(corrected_id, format!("{id}-r2"));
+    assert_eq!(corrected["source_ref"], captured["source_ref"]);
+    let advice = json!({"card_id":"card-cycle-preparation-blocked","card_version":1,"project":"scalens","task_family":"cycle-blocked",
+        "scope":"transferable_hypothesis","direction_source_experience_id":null,"when":"Before cycle preparation",
+        "instruction":"Если уроки не помещаются, то сократи обязательный набор перед подготовкой.",
+        "failure_prevented":"Repeated lesson capacity conflict","evidence_ids":[corrected_id],
+        "evidence_strength":"not_tested_hypothesis","uncertainty":"гипотеза: One lesson capacity block is observed",
+        "tags":["advisory-capsule","cycle-blocked"]});
+    let prepared = learning.prepare_experience(
+        &json!({"schema_version":1,"target":{"project":"scalens","task_family":"cycle-blocked","direction":null},"byte_budget":2048}),
+        &json!({"schema_version":2,"candidates":[advice],"required_cards":[{"card_id":"card-cycle-preparation-blocked","card_version":1}]}))
+        .expect("required advice from a real block");
+    assert!(
+        prepared["brief_text"]
+            .as_str()
+            .expect("brief text")
+            .contains("уроки не помещаются")
+    );
+    assert_eq!(prepared["policy_effect"], "none");
+    assert_eq!(
+        prepared["capsule"]["history_basis"]["non_accepted_experience_ids"],
+        json!([corrected_id])
+    );
+    assert_eq!(read(&cli_dir.join(cycle::RECORD_FILE)), before);
+    assert!(
+        job_ids(&fixture.bridge).is_empty(),
+        "advice dispatched a job"
+    );
+
     // A work class that selects no Opus Worker at the route's effort is the
     // same typed block, before preparation.
     let mut request = fixture.request();
@@ -1021,6 +1119,7 @@ fn a_blocked_preparation_exits_3_and_records_blocked() {
         mismatch.record.blocked.as_ref().expect("blocked").kind,
         BlockKind::RouteSelectionMismatch
     );
+    capture_saved_block(&fixture, &mismatch.dir);
     assert!(job_ids(&fixture.bridge).is_empty(), "a job was dispatched");
 }
 
@@ -1231,9 +1330,49 @@ fn a_rejected_understanding_is_abandoned_and_captured() {
     assert_eq!(job_ids(&fixture.bridge).len(), 1);
 }
 
-/// A dispatch the bridge refuses leaves the cycle `prepared` with the typed
-/// error, and `status` names `resume`. After the cause is fixed, `resume`
-/// dispatches the same turn once.
+/// Unsafe output paths and unclassified submission failures do not create
+/// admission events or provider work.
+#[test]
+fn occupied_cycle_directory_and_busy_submission_do_not_invent_admission_events() {
+    use fs2::FileExt;
+    let fixture = Fixture::clean();
+    let dir = fixture.root.join("occupied-cycle");
+    fs::create_dir(&dir).unwrap();
+    let keep = dir.join("keep");
+    fs::write(&keep, b"keep original bytes").unwrap();
+    let mut request = fixture.request();
+    request.cycle_dir = Some(dir.clone());
+    let error = cycle::start(&request, &rules()).expect_err("occupied cycle directory");
+    assert!(error.to_string().contains("already exists"));
+    assert_eq!(fs::read(&keep).unwrap(), b"keep original bytes");
+    assert!(!dir.join(cycle::RECORD_FILE).exists());
+    assert!(job_ids(&fixture.bridge).is_empty());
+
+    let jobs_dir = fixture.bridge.join("jobs");
+    fs::create_dir_all(&jobs_dir).unwrap();
+    let held = fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .create(true)
+        .truncate(false)
+        .open(jobs_dir.join("submit.lock"))
+        .unwrap();
+    held.try_lock_exclusive().unwrap();
+    let busy_dir = fixture.root.join("busy-cycle");
+    request.cycle_dir = Some(busy_dir.clone());
+    let error = cycle::start(&request, &rules()).expect_err("busy submission");
+    match error {
+        CycleError::Dispatch { error, .. } => assert_eq!(error.code, "job_busy"),
+        other => panic!("wrong refusal: {other}"),
+    }
+    let record = cycle::load(&busy_dir).unwrap();
+    assert_eq!(record.last_error.unwrap().code, "job_busy");
+    assert!(record.admission_refusals.is_empty());
+    assert!(job_ids(&fixture.bridge).is_empty());
+}
+
+/// A typed source refusal stays prepared, remains capturable after retry,
+/// and resumes the same turn once after the source is restored.
 #[test]
 fn a_refused_dispatch_stays_prepared_and_resume_dispatches_it() {
     let fixture = Fixture::clean();
@@ -1277,12 +1416,69 @@ fn a_refused_dispatch_stays_prepared_and_resume_dispatches_it() {
         cycle::next_action(&prepared).contains(&format!("scalens cycle resume {}", dir.display()))
     );
     assert!(job_ids(&fixture.bridge).is_empty());
+    assert_eq!(prepared.record.admission_refusals.len(), 1);
+    let first_refusal = prepared.record.admission_refusals[0].clone();
+    let learning = LearningCycle::new(fixture.root.join("refusal-learning"));
+    let source = CaptureSource::CycleAdmissionRefusal {
+        cycle_dir: dir.clone(),
+        ordinal: 1,
+    };
+    let judged = Judgment {
+        verdict: "failed".into(),
+        cause: "source".into(),
+        task_family: TASK_FAMILY.into(),
+        project: "scalens".into(),
+        ..Judgment::default()
+    };
+    let captured = learning
+        .capture_experience(&source, &judged)
+        .expect("capture real admission refusal");
+    assert_eq!(
+        captured["source_ref"],
+        format!("source:cycle-refusal:{}:1", prepared.record.cycle_id)
+    );
+    assert!(matches!(
+        cycle::resume(&dir),
+        Err(CycleError::Dispatch { .. })
+    ));
+    let repeated = cycle::load(&dir).expect("repeated refusal");
+    assert_eq!(repeated.admission_refusals.len(), 2);
+    assert_eq!(repeated.admission_refusals[0], first_refusal);
+    assert!(job_ids(&fixture.bridge).is_empty());
+    let second = learning
+        .capture_experience(
+            &CaptureSource::CycleAdmissionRefusal {
+                cycle_dir: dir.clone(),
+                ordinal: 2,
+            },
+            &judged,
+        )
+        .expect("distinct refused admission");
+    assert_ne!(captured["experience_id"], second["experience_id"]);
     let before_dispatch = read(&dir.join(cycle::RECORD_FILE));
 
     fs::remove_file(&stray).expect("restore the source");
     let resumed = cycle::resume(&dir).expect("resume");
     assert_eq!(resumed.record.state, State::UnderstandingRunning);
     assert!(resumed.record.last_error.is_none());
+    assert_eq!(
+        resumed.record.admission_refusals,
+        repeated.admission_refusals
+    );
+    let mut correction = judged.clone();
+    correction.prior = Some(captured["experience_id"].as_str().unwrap().to_owned());
+    let corrected = learning
+        .capture_experience(&source, &correction)
+        .expect("capture after resume");
+    assert_eq!(
+        corrected["record"]["task_contract_digest"],
+        captured["record"]["task_contract_digest"]
+    );
+    assert_eq!(
+        corrected["record"]["brief_digest"],
+        captured["record"]["brief_digest"]
+    );
+    assert_eq!(corrected["source_ref"], captured["source_ref"]);
     let job = understanding_job(&resumed);
     assert_eq!(job_ids(&fixture.bridge), vec![job.clone()]);
     let error = cycle::resume(&dir).expect_err("a second resume");

@@ -366,6 +366,10 @@ pub struct CycleRecord {
     pub capture: Option<CaptureRef>,
     /// The last dispatch the bridge refused. Cleared by the next dispatch.
     pub last_error: Option<ErrorRef>,
+    /// Proven pre-job refusals, in admission order. Retrying clears last_error
+    /// but never removes these events. Packet and route remain fixed at start.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub admission_refusals: Vec<ErrorRef>,
     pub history: Vec<Transition>,
 }
 
@@ -654,6 +658,25 @@ impl CycleRecord {
         }
         Uuid::parse_str(&self.cycle_id)
             .map_err(|_| contract(format!("{RECORD_FILE} names no cycle UUID")))?;
+        for refusal in &self.admission_refusals {
+            if !matches!(
+                refusal.action.as_str(),
+                "dispatch understanding" | "dispatch execution"
+            ) || !admission_refusal_code(&refusal.code)
+                || DateTime::parse_from_rfc3339(&refusal.at).is_err()
+                || self.prepared.is_none()
+                || self.lint.as_ref().is_none_or(|lint| !lint.clean)
+                || (refusal.action == "dispatch execution"
+                    && !self
+                        .history
+                        .iter()
+                        .any(|step| step.event == Event::Accepted))
+            {
+                return Err(contract(format!(
+                    "{RECORD_FILE} contains an invalid admission refusal"
+                )));
+            }
+        }
         let mut current = None;
         for step in &self.history {
             if step.from != current || State::after(step.from, step.event) != Some(step.to) {
@@ -1047,6 +1070,7 @@ fn start_inner(
         abandoned: None,
         capture: None,
         last_error: None,
+        admission_refusals: Vec::new(),
         history: vec![Transition {
             from: None,
             to: state,
@@ -2139,18 +2163,47 @@ fn start_job(
             observe(&mut job_ref, &job);
             Ok(job_ref)
         }
-        Err(error) => {
-            record.last_error = Some(refusal(phase, &error));
-            save(dir, record)?;
-            Err(CycleError::Dispatch {
-                cycle_id: record.cycle_id.clone(),
-                state: record.state,
-                phase,
-                command,
-                error: Box::new(error),
-            })
-        }
+        Err(error) => Err(save_dispatch_refusal(dir, record, phase, command, error)),
     }
+}
+
+fn save_dispatch_refusal(
+    dir: &Path,
+    record: &mut CycleRecord,
+    phase: Phase,
+    command: &'static str,
+    mut error: BridgeError,
+) -> CycleError {
+    let refused = refusal(phase, &error);
+    if admission_refusal_code(&error.code) {
+        record.admission_refusals.push(refused.clone());
+    }
+    record.last_error = Some(refused);
+    if let Err(persistence) = save(dir, record) {
+        // Keep the original bridge refusal and expose the failed journal
+        // write; durable admission history is not proven.
+        error.details.get_or_insert_with(Map::new).insert(
+            "cycle_refusal_persistence_error".into(),
+            json!(crate::opus::redact::provider_text(&persistence.to_string())),
+        );
+        error.next_action.push_str(" The cycle refusal could not be saved; inspect cycle_refusal_persistence_error before retrying.");
+    }
+    CycleError::Dispatch {
+        cycle_id: record.cycle_id.clone(),
+        state: record.state,
+        phase,
+        command,
+        error: Box::new(error),
+    }
+}
+
+/// Only these existing jobs::start branches prove refusal before reservation.
+/// Other submission errors may follow publication and cannot claim admission.
+fn admission_refusal_code(code: &str) -> bool {
+    matches!(
+        code,
+        "phase_source_epoch_mismatch" | "cache_budget_exceeded"
+    )
 }
 
 /// The last error a dispatch the bridge refused leaves on the cycle.
@@ -2577,6 +2630,7 @@ mod tests {
             abandoned: None,
             capture: None,
             last_error: None,
+            admission_refusals: Vec::new(),
             history: vec![Transition {
                 from: None,
                 to: State::Blocked,
@@ -2584,6 +2638,57 @@ mod tests {
                 at,
             }],
         }
+    }
+
+    #[test]
+    fn refused_dispatch_keeps_its_original_cause_when_the_cycle_cannot_be_saved() {
+        let temporary = tempfile::tempdir().unwrap();
+        let mut record = blocked_record();
+        record.state = State::Prepared;
+        record.history[0].event = Event::Prepared;
+        record.history[0].to = State::Prepared;
+        record.blocked = None;
+        record.prepared = Some(PreparedRef {
+            file: PREPARED_FILE.into(),
+            sha256: "a".repeat(64),
+            prepared_delegation_digest: "b".repeat(64),
+            compiled_brief_digest: "c".repeat(64),
+        });
+        record.lint = Some(LintRef {
+            file: LINT_FILE.into(),
+            clean: true,
+            findings: 0,
+            fired_rules: Vec::new(),
+            rules_version: 1,
+            rules_digest: "d".repeat(64),
+        });
+        let original = BridgeError::new(
+            "phase_source_epoch_mismatch",
+            "Source changed before admission.",
+            "Prepare again.",
+        );
+        let error = save_dispatch_refusal(
+            &temporary.path().join("absent-cycle"),
+            &mut record,
+            Phase::Understanding,
+            "resume",
+            original.clone(),
+        );
+        match error {
+            CycleError::Dispatch { error, .. } => {
+                assert_eq!(error.code, original.code);
+                assert_eq!(error.message, original.message);
+                assert!(error.next_action.contains("could not be saved"));
+                assert!(
+                    error.details.unwrap()["cycle_refusal_persistence_error"]
+                        .as_str()
+                        .unwrap()
+                        .contains("absent-cycle")
+                );
+            }
+            other => panic!("original refusal lost: {other}"),
+        }
+        assert!(!temporary.path().join("absent-cycle").exists());
     }
 
     #[test]

@@ -17,8 +17,8 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs::{self, File, OpenOptions};
-use std::io::{BufRead, BufReader, Read};
-use std::os::unix::fs::OpenOptionsExt;
+use std::io::{BufRead, BufReader, Read, Write};
+use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
 use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
@@ -43,7 +43,8 @@ pub const DEFAULT_JOB_HEADROOM_BYTES: u64 = 1024 * 1024 * 1024;
 /// Exactly Cargo's cache directory tag signature.
 ///
 /// A directory whose `CACHEDIR.TAG` is missing or different is not a Cargo
-/// cache as far as this module is concerned. The marker is only ever read.
+/// cache as far as this module is concerned. Existing markers are only read;
+/// controller self-check may initialize one in a newly created empty target.
 const CARGO_MARKER: &str = "Signature: 8a477f597d28d172789f06886806bc55";
 
 /// The only relative locations a Scalens Cargo cache is looked for.
@@ -294,6 +295,122 @@ pub fn worktree_collector_lease(state_dir: &Path, worktree: &Path) -> Result<Hel
         )
     })?;
     Ok(HeldLock::new(file))
+}
+
+/// A controller-only self-check target. Its leases outlive the whole recipe;
+/// the exclusive build lease is separate from Cargo's own locks inside target.
+pub(crate) struct SelfCheckCache {
+    pub(crate) target: PathBuf,
+    _controller: HeldLock,
+    _worktree: HeldLock,
+    _build: HeldLock,
+}
+
+/// Reuse only an ignored target of a durably attributed bridge worktree.
+/// Uncertain ownership, unsafe paths, budget pressure or contention preserves
+/// everything and lets the caller use its existing fresh invocation target.
+pub(crate) fn self_check_cache(state_dir: &Path, worktree: &Path) -> Option<SelfCheckCache> {
+    let state = fs::canonicalize(state_dir).ok()?;
+    let canonical = fs::canonicalize(worktree).ok()?;
+    if canonical != worktree || !bridge_worktrees(&state).contains(&canonical) {
+        return None;
+    }
+    let Attribution::Known(source) = ownership(&state).ok()?.of(&canonical) else {
+        return None;
+    };
+    if source == canonical {
+        return None;
+    }
+    let root = crate::trusted_git::command(&canonical)
+        .ok()?
+        .args(["rev-parse", "--show-toplevel"])
+        .output()
+        .ok()?;
+    if !root.status.success()
+        || fs::canonicalize(String::from_utf8(root.stdout).ok()?.trim()).ok()? != canonical
+    {
+        return None;
+    }
+    // Journal attribution alone must not adopt a directory from another Git
+    // owner that happens to be placed under the bridge's worktree parent.
+    let common = |root: &Path| {
+        let output = crate::trusted_git::command(root)
+            .ok()?
+            .args(["rev-parse", "--path-format=absolute", "--git-common-dir"])
+            .output()
+            .ok()?;
+        output.status.success().then_some(())?;
+        fs::canonicalize(String::from_utf8(output.stdout).ok()?.trim()).ok()
+    };
+    if common(&source)? != common(&canonical)? {
+        return None;
+    }
+    // A target that is source content would change the delivered diff. Never
+    // add an ignore rule or use a source/acceptance checkout's own cache here.
+    let ignored = crate::trusted_git::command(&canonical)
+        .ok()?
+        .args(["check-ignore", "--quiet", "--", "target/"])
+        .output()
+        .ok()?;
+    if !ignored.status.success() {
+        return None;
+    }
+    let controller = execution_lease(&state).ok()?;
+    let worktree_lease = worktree_execution_lease(&state, &canonical).ok()?;
+    let build_path = worktree_lease_path(&state, &canonical)
+        .ok()?
+        .with_extension("self-check.lease");
+    let build = OpenOptions::new()
+        .read(true)
+        .write(true)
+        .create(true)
+        .truncate(false)
+        .mode(0o600)
+        .custom_flags(libc::O_NOFOLLOW)
+        .open(build_path)
+        .ok()?;
+    FileExt::try_lock_exclusive(&build).ok()?;
+    let build = HeldLock::new(build);
+    // No enforcement or deletion here: normal job admission owns collection.
+    if plan(&state, Some(&source), CacheBudget::default())
+        .ok()?
+        .decision
+        != Admission::Admit
+    {
+        return None;
+    }
+    let target = canonical.join(TARGET_LOCATIONS[0]);
+    match fs::symlink_metadata(&target) {
+        Ok(metadata) if metadata.is_dir() && !metadata.file_type().is_symlink() => {
+            let marker = fs::symlink_metadata(target.join("CACHEDIR.TAG")).ok()?;
+            if !marker.is_file() || marker.file_type().is_symlink() || !has_cargo_marker(&target) {
+                return None;
+            }
+        }
+        Err(cause) if cause.kind() == std::io::ErrorKind::NotFound => {
+            fs::DirBuilder::new().mode(0o700).create(&target).ok()?;
+            let mut marker = OpenOptions::new()
+                .write(true)
+                .create_new(true)
+                .mode(0o600)
+                .custom_flags(libc::O_NOFOLLOW)
+                .open(target.join("CACHEDIR.TAG"))
+                .ok()?;
+            writeln!(
+                marker,
+                "{CARGO_MARKER}\n# controller self-check Cargo cache"
+            )
+            .ok()?;
+            marker.sync_all().ok()?;
+        }
+        _ => return None,
+    }
+    Some(SelfCheckCache {
+        target,
+        _controller: controller,
+        _worktree: worktree_lease,
+        _build: build,
+    })
 }
 
 fn worktree_lease_path(state_dir: &Path, worktree: &Path) -> Result<PathBuf> {

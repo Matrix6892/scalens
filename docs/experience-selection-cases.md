@@ -1,13 +1,42 @@
-Статус Root: проверенный по источникам проект корпуса, НЕ исполнимые тесты. Полные валидные fixture records ещё нужно построить и прогнать через текущий CLI. Три недоставленных пакета завершились max-tokens; повтор с теми же параметрами не рекомендован.
-
 # Различающий корпус кейсов отбора карточек опыта (срез 2026-09-20)
+
+**Текущее уточнение, 2026-10-02.** Ожидания `[сейчас]` относятся к действующему
+Rust-компилятору; наличие описания кейса само по себе не означает его запуск.
+Исполнимые примеры находятся в `tests/experience_capsule_root.rs` и
+`tests/experience_preparation_root.rs` под `apps/session-command-center-preview/`.
+Четыре дополнительных примера E2-B/C, порядка цепочки и первой причины пропуска
+добавлены в первый файл. Root выполнил все 13 его тестов: 13 passed, 0 failed;
+журнал `backlog-sweep-20261002/check-integrated-focused-v3.log` хранится вне Git.
+Jev (E2-D) не имеет текущего Rust-потребителя и остаётся предложением.
 
 ## Статус пакета
 
+- Этот раздел сохраняет результат исходной партии 2026-09-20; он не описывает
+  покрытие добавленных позднее Rust-тестов.
 - Отправлено 5 заданий. Артефакт вернули два (experience-selection-2, -3), три (-1, -4, -5) вернули 0 байт со status=failed за 331–378 с.
 - Оба вернувшихся артефакта включены **только после правок**: ни один не был исполним как есть (недопустимые значения scope, несуществующие поля карточки, бюджеты ниже реального размера карточки). Статус провайдера «completed» здесь не означает приёмку.
 - Покрыто 8 кейсов из 20 запланированных. Темы «exact_direction и порядок постановщика», «невалидные карточки и свидетельства», «бюджет/детерминизм/пустой выбор» остались непокрытыми; для них ниже даны заготовки с привязкой к разделам, а не готовые фикстуры.
 - Ни один кейс не запускался. Все ожидания выведены из контракта, а не наблюдались.
+
+### Связь с исполнимыми примерами
+
+Имена ниже относятся к тестовым функциям, а не к новым runtime-интерфейсам.
+Команда Root для добавленных примеров:
+`cargo test --locked --manifest-path apps/session-command-center-preview/Cargo.toml --test experience_capsule_root -j4`.
+Результат полного исходного корпуса из этой таблицы не следует.
+
+| Кейс или тема | Пример в текущих тестах |
+| --- | --- |
+| E2-A: другой effort | `changed_effort_is_not_exact_and_malformed_or_truncated_history_is_refused` |
+| E2-B: два unknown, неизменная strength, отказ без «гипотеза» | `unknown_pair_keeps_single_trial_strength_and_transfer_uncertainty` — добавлен 2026-10-02 |
+| E2-C: исполнитель → reviewer, transfer против exact | `role_transfer_remains_advisory_while_exact_direction_is_omitted` — добавлен 2026-10-02 |
+| Exact раньше transfer; null direction; порядок setters/reviewers; источник вне evidence | `exact_scope_precedes_transfer_and_requires_ordered_setters_and_reviewers` — добавлен 2026-10-02 |
+| E3-D: одна первая причина и одинаковый полный результат при перестановке | `multiple_mismatches_have_one_order_independent_omission_per_card` — добавлен 2026-10-02 |
+| Версии и одинаковые дубли | `version_duplicates_are_order_independent_and_never_silently_lost` |
+| Бюджет UTF-8, целый пропуск и продолжение | `utf8_budget_skips_whole_middle_card_and_keeps_later_small_card` |
+| E3-B: источник другого семейства, но того же проекта | `stored_operational_failure_becomes_task_advice_without_caller_history` в `experience_preparation_root.rs`; отрицательную пару по семейству самой карточки не следует считать выполненной этим одним тестом |
+| E3-C: чужой проект источника и отсутствие изменений DB | `foreign_project_cannot_supply_evidence_and_store_is_not_mutated` в `experience_preparation_root.rs` |
+| Отсутствующий store/пустой каталог | `missing_state_produces_visible_omission_without_creating_it`, `existing_empty_directory_stays_empty` в `experience_preparation_root.rs` |
 
 ## 0. Общая форма фикстур (обязательна для всех кейсов)
 
@@ -17,11 +46,11 @@
 
 **request** (capsule-путь): только `schema_version:1`, `target:{project, task_family, direction}`, `byte_budget` (целое 256..65536), `candidates` (1..32 карточки).
 
-**request** (prepare-путь): только `schema_version:1`, `target`, `byte_budget`. Каталог — отдельный файл `{schema_version:1, candidates:[CARD,…]}`.
+**request** (prepare-путь): только `schema_version:1`, `target`, `byte_budget`. Каталог — отдельный файл `{schema_version:1, candidates:[CARD,…]}`. Реализован также каталог schema 2 с явно заявленными `required_cards`; его контракт и отказ при недоставке описаны в [prepare CLI](architecture-experience-prepare-cli.md). Эти требования не могут исчезнуть из-за будущего рейтинга.
 
 **CARD** — закрытая схема ровно из этих полей: `card_id` (`^card-[a-z0-9-]{3,80}$`), `card_version` (u64>0), `project`, `task_family` (непустые, до 200 **байт**), `scope` (`exact_direction` | `transferable_hypothesis`), `direction_source_experience_id` (для exact — один из `evidence_ids`, для transfer — `null`), `when` (≤140 байт), `instruction` (≤260 байт, начинается с «Если», содержит «то»), `failure_prevented` (≤140 байт), `evidence_ids` (1..6 уникальных, ≤200 байт), `evidence_strength` (`observed_single_trial` | `observed_repeated` | `not_tested_hypothesis`), `uncertainty` (≤260 байт; у transfer содержит «гипотеза» и объясняет отличия цели), `tags` (2..5 уникальных, включая `advisory-capsule`). Вся карточка ≤1024 канонических UTF-8 байт.
 
-**Чего в схеме карточки нет** (частая ошибка обоих исполнителей): `direction`, `byte_budget`, `remaining_budget`. Цепочка у exact-карточки берётся не из её полей, а из записи, названной в `direction_source_experience_id` (чтение подтверждается строкой рендера «(направление из: …)»; см. открытое решение №3).
+**Чего в схеме карточки нет** (частая ошибка обоих исполнителей): `direction`, `byte_budget`, `remaining_budget`. Цепочка у exact-карточки берётся из записи, названной в `direction_source_experience_id`: `cap_skip` сравнивает digest полной цепочки источника с digest `target.direction`. Этот ID обязан входить в `evidence_ids`; иначе `cap_card` возвращает структурную ошибку до отбора.
 
 **Выбор бюджета.** В живом проходе 5 карточек заняли 3338 канонических байт при бюджете 4096, то есть ≈668 байт на карточку. Поэтому во всех кейсах, **не** посвящённых бюджету, ставится `byte_budget: 4096`; бюджеты 256–700 превратили бы такие кейсы в проверку причины 5.
 
@@ -44,7 +73,7 @@
 **Источник.** capsule § Входы; § Ответственность и данные; prepare § Контракт («Совпавшие unknown не доказывают фактическую identity»).
 
 ### E2-C [сейчас] Та же модель, смена роли исполнитель→ревьюер
-**Дано.** Карточка `card-role-transfer-c` v1: project `proj-c`, task_family `planning`, scope `transferable_hypothesis`, `direction_source_experience_id=null`, `evidence_ids=["wave-20260920-planner"]`, `uncertainty`: «гипотеза: наблюдение у исполнителя, цель — ревьюер». История: запись `wave-20260920-planner`, project `proj-c` (наблюдение у `executor:model-r`). Запрос: target `{proj-c, planning, direction=[reviewer:model-r/effort-medium]}`, `byte_budget=4096`.
+**Дано.** Карточка `card-role-transfer-c` v1: project `proj-c`, task_family `planning`, scope `transferable_hypothesis`, `direction_source_experience_id=null`, `evidence_ids=["ev-role-transfer-c"]`, `uncertainty`: «гипотеза: наблюдение у исполнителя, цель — ревьюер». История: синтетическая запись `ev-role-transfer-c`, project `proj-c` (наблюдение у `executor:model-r`). Реальный `wave-20260920-planner` относится к scalens и не переименовывается в другой проект для фикстуры. Запрос: target `{proj-c, planning, direction={setters:[ACTOR], executor:OTHER_ACTOR, reviewers:[model-r/effort-medium]}}`, `byte_budget=4096`: все ACTOR содержат полную закрытую схему. Краткая цепочка из одного reviewer не является валидным direction.
 **Действие.** Компилятор, затем рендер.
 **Ожидание.** `selected=[card-role-transfer-c]`: причина 4 применяется только к `exact_direction`, поэтому непустое направление цели не отсеивает transfer. В тексте строка источника печатается как «(направление из: none)», печатается ограничение применимости `match_basis=relevant_history_not_comparable_evidence`, `policy_effect=none`. Карточка остаётся гипотезой — смена роли не подтверждена.
 **Наивный выборщик.** Применяет `direction_mismatch_exact_scope` к transfer-карточке или, наоборот, трактует «почти совпавшую» цепочку как exact-подтверждение.
@@ -65,16 +94,17 @@
 ### E3-A [сейчас] project="generic" — не подстановка
 **Дано.** `card-generic-project-a` v1: project `generic`, task_family `backlog-execution`, `evidence_ids=["ev-generic-1"]`. История: `ev-generic-1`, project `scalens`. Цель: `{scalens, backlog-execution}`.
 **Действие.** CLI `experience-capsule` (json).
-**Ожидание.** `selected=[]`; ровно одно вхождение в `omitted` с `reason=project_mismatch`, detail поясняет `card.project=generic != target.project=scalens`; `bytes_used=0`.
+**Ожидание.** `selected=[]`; ровно одно вхождение в `omitted` с `reason=project_mismatch`, текущий detail — `project generic is not the target project`; `bytes_used=0`.
 **Наивный выборщик.** Трактует «generic» как общий/подстановочный проект и выбирает карточку.
-**Источник.** capsule § Входы («любой проект»; подстановки в контракте не определены); § Отбор и объяснение (причина 1); § Проверка (публичная проверка «generic project»). *Допущение:* семантика самой фиксированной проверки «generic project» в поданных разделах не описана — см. открытое решение №2.
+**Источник.** capsule § Входы («любой проект»); § Отбор и объяснение (причина 1); `cap_skip` сравнивает project строковым равенством, wildcard-семантики нет. Проверка с именем `generic_projects_failed_evidence_and_unknown_identity_survive_to_consumer` подтверждает поддержку произвольного совпадающего проекта; отдельный Root CLI-прогон ниже подтверждает несовпадение литерала `generic`.
 
 ### E3-B [сейчас] Семейство карточки против семейства источника
-**Дано (отрицательный подслучай).** `card-runtime-to-backlog-b` v1: project `scalens`, task_family `runtime-preflight`, `evidence_ids=["ev-runtime-preflight-1"]`. Предусловие: существующая read-only SQLite под `--state-root`, содержащая `ev-runtime-preflight-1` (project `scalens`, семейство `runtime-preflight`). Базы нет — prepare её не создаёт и завершается ошибкой, поэтому предусловие обязательно. Цель: `{scalens, backlog-execution}`.
+**Дано (отрицательный подслучай).** `card-runtime-to-backlog-b` v1: project `scalens`, task_family `runtime-preflight`, `evidence_ids=["ev-runtime-preflight-1"]`. Для парной проверки используется существующая SQLite под `--state-root`, содержащая `ev-runtime-preflight-1` (project `scalens`, семейство `runtime-preflight`); prepare читает её read-only. Цель: `{scalens, backlog-execution}`.
 **Действие.** `scalens learning experience-prepare --request … --catalog … --state-root … --format json`.
 **Ожидание.** `selected=[]`; `omitted` с `reason=task_family_mismatch` (семейство самой карточки проверяет прежний compiler). Чужое семейство источника само по себе `evidence_not_in_history` не даёт.
 **Дано (парный положительный подслучай, обязателен).** Та же БД и тот же источник, но у карточки `task_family="backlog-execution"`.
 **Ожидание.** Карточка выбрана: сбой `runtime-preflight` законно обосновывает карточку для `backlog-execution`; в выходе есть `request_digest`, `catalog_digest`, `history_digest`, `capsule`, `brief_text`; DB, права и наблюдения не меняются (служебный coordination lock может быть создан).
+**Отдельный случай отсутствующей DB.** Prepare её не создаёт. У подходящей по project/family advisory-карточки получается `evidence_not_in_history`; операция успешна с пустым выбором. Для schema 2 отсутствие evidence явно требуемой карточки вызывает отказ недоставки — это другой контракт, а не поведение всех missing-store запросов.
 **Наивный выборщик.** Фильтрует по семейству источника; либо принимает карточку чужого семейства «раз источник релевантен». Без парного подслучая кейс эти две ошибки не различает.
 **Источник.** prepare § Контракт; § Проверка; capsule § Отбор и объяснение.
 
@@ -93,9 +123,9 @@
 **Наивный выборщик.** Перечисляет все причины сразу, дублирует вхождение, выбирает «более содержательную» причину `evidence_not_in_history` или меняет порядок вывода вслед за порядком входа.
 **Источник.** capsule § Отбор и объяснение; § Выход.
 
-## 3. Непокрытые темы — заготовки для переиздания
+## 3. Дополнительные темы и покрытие
 
-Ниже — **заготовки координатора**, а не результат исполнителей: даны исход и раздел, фикстуры не расписаны.
+Ниже — исходные **заготовки координатора**, а не результат исполнителей. Их требования существуют в текущем компиляторе; таблица выше указывает конкретные исполнимые примеры. Там, где указан только исход, отдельный вариант корпуса ещё не означает выполненную проверку.
 
 **Тема 1. exact_direction и порядок постановщика** (capsule § Входы, § Отбор и объяснение, § Выход)
 1. Цепочка карточки полностью совпадает с `target.direction` → выбрана; exact идёт в `selected` раньше transfer-карточки с лексикографически меньшим `card_id`.
@@ -121,18 +151,27 @@
 
 **Сейчас реализовано:** чистые `compile_experience_capsule` / `render_capsule_text`; CLI `experience-capsule`; `LearningCycle::prepare_experience` и CLI `experience-prepare`, читающая источники из read-only SQLite; карточки заранее проверены человеком или ответственным оркестратором; компилятор не оценивает смысл совета и не делает причинного вывода из содержания источника.
 
-**Предлагается, не реализовано:** Jev как выборщик среди проверенных карточек (единственный кейс E2-D), автоматическое сохранение outcome из receipts, квалифицированный Rust-адаптер провайдера, сравнение заданий с подсказкой и без неё. Ни один кейс не превращает это в текущее поведение.
+**Предлагается, не реализовано:** Jev как выборщик среди проверенных карточек (единственный кейс E2-D), общий автоматический импорт DSH/OpenRouter receipts и сравнение заданий с подсказкой и без неё. Текущий `learning capture` уже переносит факты bridge/Luna/OpenCode и сохранённых отказов допуска cycle вместе с явным вердиктом Root; это не автоматическая приёмка и не общий DSH-маппер (см. [границы импорта](experience-receipt-ingestion-cases.md)). Ни один кейс не включает нового провайдера или H1.
 
 **Не доказано ничем в этом корпусе:** экономия или выигрыш качества от подсказок. Наличие карточки, успешный рендер и валидные digests передачу подсказки подтверждают, полезность — нет.
 
-## 5. Открытые решения (должен закрыть постановщик или владелец learning)
+## 5. Решённые вопросы и оставшийся контракт
 
-1. Форма записи `records` в history в поданных разделах не приведена. Принятое решение для кейсов: брать сохранённый вывод `experience-query` целиком как фикстуру; заглушки не изобретать.
-2. Семантика фиксированной публичной проверки «generic project» не описана. Кейс E3-A исходит из строкового равенства, так как подстановочных проектов в контракте нет.
-3. Как exact-карточка получает цепочку: чтение — через `direction_source_experience_id` → запись-источник, косвенно подтверждается строкой рендера «(направление из: …)». Подтвердить у владельца до включения темы 1 в тесты.
-4. Имя класса отказа будущего Jev-выборщика при ID вне каталога в источниках не зафиксировано. Выбрать при реализации; в кейсах имён не выдумывать.
-5. Граница 200/201 байт для кириллических `project`/`task_family` и то, какое поле попадёт в `LearningError::Contract`, не зафиксированы.
-6. Значения `reason` и имена полей взяты из документов; расхождение со строковыми константами реализации возможно и должно быть сверено при переносе кейсов в тесты.
+Форма history проверяется `cap_history` и прежним `validate_record`: для CLI
+подходит полный сохранённый `experience-query`, для изолированных тестов — полные
+синтетические записи той же схемы, как в `history()` публичного тестового файла.
+Project сравнивается строковым равенством; exact читает direction по source ID;
+первая причина задаётся `cap_skip`, а структурные ошибки остаются
+`LearningError::Contract`. Для project/task_family предел — 200 UTF-8 байт:
+100 букв «я» укладываются, 101 — нет; сообщение называет проверяемое поле.
+Это проверенные определения исходника, а не утверждение о запуске каждой
+возможной пограничной фикстуры.
+
+Остаётся только контракт будущего потребителя Jev: wire-форма выбора,
+версионирование ID, отказ на объект вне переданного каталога и измерение пользы.
+Класс отказа выбирает Root при появлении конкретного потребителя. Отдельный
+неиспользуемый validator и новый provider-вызов этот корпус не создают.
+
 ## Фактические пробы Root
 
 Настоящий `experience-prepare` отверг scope=transfer и неизвестное поле

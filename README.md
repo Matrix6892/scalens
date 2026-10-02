@@ -3,6 +3,8 @@
 Для знакомства с работающим продуктом начните с
 [возможностей, настроек и изоляции](docs/product/scalens-current-usage.md).
 Текущая очередь и проверки — в [continue.md](continue.md);
+результаты прохода по долгу и внешние препятствия — в
+[плане выполнения](docs/audits/scalens-backlog-execution-20261002.md);
 [оценка DSPy/GEPA](docs/research/scalens-optimization-evaluation-20260930.md)
 помогает выбрать следующий опыт. Ниже сохранены также планы будущего продукта.
 

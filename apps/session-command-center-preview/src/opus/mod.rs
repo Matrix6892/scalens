@@ -3,6 +3,7 @@
 //! This module keeps the existing MCP and local-state contracts while moving
 //! their implementation into the same Rust runtime as the rest of Scalens.
 
+pub mod admission_refusal;
 pub mod claude;
 pub mod cooldown;
 pub mod e3;

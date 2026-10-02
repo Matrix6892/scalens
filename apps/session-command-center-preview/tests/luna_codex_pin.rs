@@ -1041,6 +1041,114 @@ fn an_offered_disable_option_narrows_the_argv_and_its_absence_falls_back() {
     assert_eq!(receipt["harness_capabilities"]["optional_used"], json!([]));
 }
 
+/// A receipt conflict refuses before lifecycle admission, input reads or CLI
+/// observation, preserving the existing path instead of replacing its bytes.
+#[test]
+fn isolated_write_receipt_conflicts_refuse_before_cell_or_cli_effects() {
+    use session_command_center_preview::storage::cells::CELL_ANCHOR_DIR;
+
+    for kind in ["file", "directory", "dangling-symlink", "uninspectable"] {
+        let root = TempDir::new().expect("root");
+        let fake = FakeCodex::release(&root.path().join("codex"), RELEASE);
+        let cell = WritableCell::create_bridge_cell(root.path(), "cell").expect("bridge cell");
+        let state = root.path().join("state");
+        let mut dispatch = request(
+            root.path(),
+            &fake,
+            shipped_route("codex-luna-isolated-write"),
+            "unused.json",
+            &state,
+        );
+        dispatch.receipt = cell.scratch().join("receipt.json");
+        let original = b"existing receipt bytes";
+        let missing_target = root.path().join("missing-target");
+        let blocked_parent = cell.scratch().join("blocked-parent");
+        match kind {
+            "file" => fs::write(&dispatch.receipt, original).expect("occupied file"),
+            "directory" => {
+                fs::create_dir(&dispatch.receipt).expect("occupied directory");
+                fs::write(dispatch.receipt.join("kept"), original).expect("directory content");
+            }
+            "dangling-symlink" => {
+                std::os::unix::fs::symlink(&missing_target, &dispatch.receipt)
+                    .expect("dangling symlink");
+            }
+            "uninspectable" => {
+                fs::write(&blocked_parent, original).expect("non-directory parent");
+                dispatch.receipt = blocked_parent.join("receipt.json");
+                // Receipt inspection must win even over an unreadable input.
+                dispatch.packet = root.path().join("missing-packet.json");
+            }
+            _ => unreachable!(),
+        }
+        let write = IsolatedWriteRequest {
+            dispatch,
+            qualification: Some(WriteQualification {
+                observed_at: "2026-09-23T18:00:00Z".to_owned(),
+                codex_version: RELEASE.to_owned(),
+                probe_receipt_sha256: "b".repeat(64),
+                exec_permission_selector: luna::exec_permission_selector(PROFILE),
+                expected_sandbox_policy: Some(cell.expected_containment()),
+            }),
+            cell,
+            permission_profile: PROFILE.to_owned(),
+        };
+        assert!(!root.path().join(CELL_ANCHOR_DIR).exists());
+        let failure = luna::dispatch_isolated_write(&write).expect_err("receipt refusal");
+        let message = failure.to_string();
+        if kind == "uninspectable" {
+            assert!(
+                message.starts_with("cannot inspect receipt path: "),
+                "{message}"
+            );
+            assert_eq!(fs::read(&blocked_parent).unwrap(), original);
+        } else {
+            assert_eq!(
+                message,
+                "receipt path already exists; use a fresh dispatch path"
+            );
+            match kind {
+                "file" => assert_eq!(fs::read(&write.dispatch.receipt).unwrap(), original),
+                "directory" => {
+                    assert!(
+                        fs::symlink_metadata(&write.dispatch.receipt)
+                            .unwrap()
+                            .is_dir()
+                    );
+                    assert_eq!(
+                        fs::read(write.dispatch.receipt.join("kept")).unwrap(),
+                        original
+                    );
+                    assert_eq!(fs::read_dir(&write.dispatch.receipt).unwrap().count(), 1);
+                }
+                "dangling-symlink" => {
+                    assert_eq!(
+                        fs::read_link(&write.dispatch.receipt).unwrap(),
+                        missing_target
+                    );
+                    assert!(!missing_target.exists());
+                }
+                _ => unreachable!(),
+            }
+        }
+        assert!(
+            !root.path().join(CELL_ANCHOR_DIR).exists(),
+            "{kind}: lifecycle never began"
+        );
+        assert!(
+            !write.cell.build().join("CACHEDIR.TAG").exists(),
+            "{kind}: no cache adoption"
+        );
+        assert!(!state.exists(), "{kind}: no harness observation");
+        assert!(
+            !fake.spawned(),
+            "{kind}: no CLI invocation: {}",
+            fake.calls()
+        );
+        assert!(!fake.sessions.exists(), "{kind}: no provider rollout");
+    }
+}
+
 /// A write qualification recorded on another release than the observed one
 /// is refused after the observation and before login, catalog or Worker; the
 /// failure receipt names what was observed.

@@ -47,10 +47,16 @@ const RECEIPT_SCHEMA: u64 = 1;
 pub enum CaptureSource {
     /// `<state_dir>/jobs/<job_id>.json` and its invocation intent.
     BridgeJob { state_dir: PathBuf, job_id: String },
+    /// A validated private pre-task refusal from the bridge.
+    BridgeAdmissionRefusal(PathBuf),
     /// A `scalens worker luna` receipt.
     LunaReceipt(PathBuf),
     /// A `scalens worker opencode` recovery receipt.
     OpenCodeReceipt(PathBuf),
+    /// One proven pre-job refusal in a cycle's append-only admission history.
+    CycleAdmissionRefusal { cycle_dir: PathBuf, ordinal: u64 },
+    /// An existing cycle blocked before any dispatch.
+    CycleBlocked { cycle_dir: PathBuf },
 }
 
 /// What only Root knows about one attempt.
@@ -73,13 +79,12 @@ pub struct Judgment {
 
 /// What a machine record says about one attempt.
 struct Observed {
-    /// `bridge-job`, `luna` or `opencode`: the capture tag.
+    /// The machine source's kind, used as the capture tag.
     kind: &'static str,
     /// The brief kind of this source, for a proposed lint rule.
     lint_kind: &'static str,
     label: String,
     source_ref: String,
-    stem: String,
     delivery: String,
     executor: Value,
     task_contract_digest: String,
@@ -105,8 +110,13 @@ impl LearningCycle {
             CaptureSource::BridgeJob { state_dir, job_id } => {
                 observe_bridge_job(state_dir, job_id)?
             }
+            CaptureSource::BridgeAdmissionRefusal(path) => observe_bridge_refusal(path)?,
             CaptureSource::LunaReceipt(path) => observe_luna(path)?,
             CaptureSource::OpenCodeReceipt(path) => observe_opencode(path)?,
+            CaptureSource::CycleAdmissionRefusal { cycle_dir, ordinal } => {
+                observe_cycle_refusal(cycle_dir, *ordinal)?
+            }
+            CaptureSource::CycleBlocked { cycle_dir } => observe_cycle_blocked(cycle_dir)?,
         };
         let recorded_at = match &judgment.recorded_at {
             Some(value) => value.clone(),
@@ -575,7 +585,6 @@ fn observe_bridge_job(state_dir: &Path, job_id: &str) -> Result<Observed> {
         lint_kind: "bridge-job",
         label: format!("bridge job {job_id}"),
         source_ref: format!("{SOURCE_PREFIX}bridge-job:{job_id}"),
-        stem: format!("bridge-job-{job_id}"),
         delivery: status,
         executor: executor(
             role,
@@ -749,7 +758,6 @@ fn observe_luna(path: &Path) -> Result<Observed> {
         lint_kind: "codex-cell",
         label: format!("Luna receipt {}", &sha[..16]),
         source_ref: format!("{SOURCE_PREFIX}luna-receipt:{sha}"),
-        stem: format!("luna-{}", &sha[..16]),
         delivery: status,
         executor: executor(
             role,
@@ -784,29 +792,51 @@ fn observe_opencode(path: &Path) -> Result<Observed> {
     let info = match status.as_str() {
         "recovered" => &receipt["recovery"],
         "rejected" => &receipt["terminal"],
+        "failed" => &receipt["dispatch"],
         _ => &Value::Null,
     };
     if receipt["schema_version"].as_u64() != Some(RECEIPT_SCHEMA) || !info.is_object() {
         return Err(contract(format!(
-            "{} is not a schema {RECEIPT_SCHEMA} OpenCode receipt (recovered or rejected)",
+            "{} is not a schema {RECEIPT_SCHEMA} OpenCode receipt (recovered, rejected or failed)",
             path.display()
         )));
     }
     let sha = sha256_bytes(&bytes);
-    let model_observed = string(&info["model_id"]).unwrap_or(UNKNOWN);
-    let model_requested = string(&receipt["model_resolution"]["family"]).unwrap_or(UNKNOWN);
-    let provider = string(&info["provider_id"]).unwrap_or(UNKNOWN);
-    let effort_observed = string(&info["variant"]).unwrap_or(UNKNOWN);
+    // A failed recovery has no attested terminal identity. Requested axes
+    // remain useful, but must never masquerade as the model that ran.
+    let terminal = if status == "failed" {
+        &Value::Null
+    } else {
+        info
+    };
+    let model_observed = string(&terminal["model_id"]).unwrap_or(UNKNOWN);
+    let model_requested = string(&receipt["model_resolution"]["family"])
+        .or_else(|| string(&receipt["dispatch"]["model_requested"]))
+        .unwrap_or(UNKNOWN);
+    let effort_requested = string(&receipt["dispatch"]["reasoning_effort"]).unwrap_or(UNKNOWN);
+    let provider = string(&terminal["provider_id"]).unwrap_or(UNKNOWN);
+    let effort_observed = string(&terminal["variant"]).unwrap_or(UNKNOWN);
     let mut refs = vec![match string(&receipt["classification"]) {
         Some(classification) => format!("delivery:{status};classification={classification}"),
         None => format!("delivery:{status}"),
     }];
+    if status == "failed"
+        && let Some(code) = string(&receipt["error_code"])
+    {
+        refs.push(format!("refusal-code:{code}"));
+    }
+    if let Some(launched) = receipt["dispatch"]["worker_process_launched"].as_bool() {
+        refs.push(format!(
+            "worker-process:{}",
+            if launched { "launched" } else { "not-launched" }
+        ));
+    }
     if let Some(session) = string(&receipt["session_id"]) {
         refs.push(format!("opencode-session:{session}"));
     }
     if let Some(telemetry) = telemetry(&[
-        ("tokens", &info["tokens"]),
-        ("opencode_cost_field", &info["cost"]),
+        ("tokens", &terminal["tokens"]),
+        ("opencode_cost_field", &terminal["cost"]),
     ]) {
         refs.push(telemetry);
     }
@@ -815,7 +845,6 @@ fn observe_opencode(path: &Path) -> Result<Observed> {
         lint_kind: "opencode-cell",
         label: format!("OpenCode receipt {}", &sha[..16]),
         source_ref: format!("{SOURCE_PREFIX}opencode-receipt:{sha}"),
-        stem: format!("opencode-{}", &sha[..16]),
         delivery: status,
         executor: executor(
             UNKNOWN,
@@ -823,7 +852,7 @@ fn observe_opencode(path: &Path) -> Result<Observed> {
             provider,
             model_requested,
             model_observed,
-            UNKNOWN,
+            effort_requested,
             effort_observed,
             "opencode",
             UNKNOWN,
@@ -831,7 +860,7 @@ fn observe_opencode(path: &Path) -> Result<Observed> {
         task_contract_digest: sha.clone(),
         brief_digest: sha.clone(),
         digest_basis: "digest-basis:source-record".to_owned(),
-        wall_ms: None,
+        wall_ms: receipt["runner_wall_ms"].as_u64(),
         estimated_usd: None,
         task_tags: Vec::new(),
         self_check: None,
@@ -840,6 +869,151 @@ fn observe_opencode(path: &Path) -> Result<Observed> {
         intervention: format!(
             "Recovered through the Scalens OpenCode runner; receipt sha256 {sha}."
         ),
+    })
+}
+
+fn observe_bridge_refusal(path: &Path) -> Result<Observed> {
+    // The producer owns closed-schema, private-file, size, UUID, stage and
+    // no-task-call validation. Do not weaken it with the generic JSON reader.
+    let receipt =
+        crate::opus::admission_refusal::read(path).map_err(|cause| contract(cause.to_string()))?;
+    let immutable = serde_json::to_value(&receipt).map_err(|cause| contract(cause.to_string()))?;
+    let source_digest = digest(&immutable)?;
+    let stage = serde_json::to_value(receipt.stage).map_err(|cause| contract(cause.to_string()))?;
+    let stage = stage
+        .as_str()
+        .expect("typed refusal stage serializes as text");
+    let mut refs = vec![
+        format!(
+            "bridge-refusal:stage={stage};code={};request_sha256={};task_provider_call_attempted=false;at={}",
+            receipt.refusal.code, receipt.request_sha256, receipt.recorded_at
+        ),
+        format!("refusal-reason:{}", receipt.refusal.message),
+    ];
+    if let Some(retry_after) = &receipt.refusal.retry_after {
+        refs.push(format!("refusal-retry-after:{retry_after}"));
+    }
+    Ok(Observed {
+        kind: "bridge-refusal",
+        lint_kind: "bridge-job",
+        label: format!("bridge admission refusal {}", receipt.attempt_id),
+        source_ref: format!("{SOURCE_PREFIX}bridge-refusal:{}", receipt.attempt_id),
+        delivery: "refused".to_owned(),
+        executor: executor(
+            UNKNOWN, UNKNOWN, UNKNOWN,
+            receipt.requested.model_requested.as_deref().unwrap_or(&receipt.requested.model_selected),
+            UNKNOWN, receipt.requested.effort_requested.as_deref().unwrap_or(UNKNOWN),
+            UNKNOWN, &receipt.requested.harness_requested, UNKNOWN,
+        ),
+        task_contract_digest: receipt.request_sha256,
+        // No brief text is retained. This field binds the complete immutable
+        // validated receipt, independent of its filesystem location or layout.
+        brief_digest: source_digest,
+        digest_basis: "digest-basis:contract=request_sha256;brief=sha256(canonical bridge-admission-refusal receipt)".to_owned(),
+        wall_ms: None,
+        estimated_usd: None,
+        task_tags: Vec::new(),
+        self_check: None,
+        drift: None,
+        refs,
+        intervention: "Captured a bridge admission refusal before its task-provider call; local/account probes and costs remain unobserved.".to_owned(),
+    })
+}
+
+fn observe_cycle_refusal(cycle_dir: &Path, ordinal: u64) -> Result<Observed> {
+    let index = ordinal
+        .checked_sub(1)
+        .and_then(|index| usize::try_from(index).ok())
+        .ok_or_else(|| contract("cycle refusal index must be a positive integer"))?;
+    // load reads the bounded regular cycle file and validates the same record
+    // as its controller. It does not recover jobs, create locks or dispatch.
+    let cycle = crate::cycle::load(cycle_dir).map_err(|cause| contract(cause.to_string()))?;
+    let refusal = cycle.admission_refusals.get(index).ok_or_else(|| {
+        contract(format!(
+            "cycle {} has no admission refusal {ordinal}",
+            cycle.cycle_id
+        ))
+    })?;
+    // Packet/route are fixed at start; rerouting creates another cycle. Bind
+    // only those immutable facts and this event, never mutable state or errors.
+    let binding = digest(&json!({
+        "cycle_id": cycle.cycle_id,
+        "ordinal": ordinal,
+        "refusal": refusal,
+        "packet": cycle.packet,
+        "route": cycle.route,
+    }))?;
+    let cycle_id = uuid::Uuid::parse_str(&cycle.cycle_id)
+        .expect("cycle load checked the UUID")
+        .to_string();
+    Ok(Observed {
+        kind: "cycle-refusal",
+        lint_kind: "bridge-job",
+        label: format!("cycle {cycle_id} admission refusal {ordinal}"),
+        source_ref: format!("{SOURCE_PREFIX}cycle-refusal:{cycle_id}:{ordinal}"),
+        delivery: "refused".to_owned(),
+        executor: executor(UNKNOWN, UNKNOWN, UNKNOWN, &cycle.route.model, UNKNOWN,
+            &cycle.route.reasoning, UNKNOWN, &cycle.route.harness, UNKNOWN),
+        task_contract_digest: binding.clone(),
+        brief_digest: cycle.packet.digest.clone(),
+        digest_basis: "digest-basis:cycle-refusal=sha256(cycle,ordinal,error,packet,route)".to_owned(),
+        wall_ms: None,
+        estimated_usd: None,
+        task_tags: Vec::new(),
+        self_check: None,
+        drift: None,
+        refs: vec![format!("admission-refusal:code={};action={};at={}", refusal.code, refusal.action, refusal.at),
+            format!("refusal-reason:{}", crate::opus::redact::provider_text(&refusal.message)),
+            format!("cycle-refusal-binding:{binding}")],
+        intervention: "Captured a pre-job admission refusal from its existing cycle owner; no model execution or charge is asserted.".to_owned(),
+    })
+}
+
+fn observe_cycle_blocked(cycle_dir: &Path) -> Result<Observed> {
+    // Reuse the controller's bounded regular-file read and schema validation;
+    // observing a saved block does not recover jobs or modify the cycle.
+    let cycle = crate::cycle::load(cycle_dir).map_err(|cause| contract(cause.to_string()))?;
+    if cycle.state != crate::cycle::State::Blocked {
+        return Err(contract("cycle blocked capture needs the blocked state"));
+    }
+    let block = cycle
+        .blocked
+        .as_ref()
+        .ok_or_else(|| contract("blocked cycle has no block"))?;
+    let kind = match block.kind {
+        crate::cycle::BlockKind::RouteSelectionMismatch => "route_selection_mismatch",
+        crate::cycle::BlockKind::PreparationBlocked => "preparation_blocked",
+        crate::cycle::BlockKind::BriefLintFindings => "brief_lint_findings",
+    };
+    let binding = digest(&json!({
+        "cycle_id": cycle.cycle_id,
+        "packet": cycle.packet,
+        "route": cycle.route,
+        "block": block,
+    }))?;
+    let cycle_id = uuid::Uuid::parse_str(&cycle.cycle_id)
+        .expect("cycle load checked the UUID")
+        .to_string();
+    Ok(Observed {
+        kind: "cycle-blocked",
+        lint_kind: "bridge-job",
+        label: format!("blocked cycle {cycle_id}"),
+        source_ref: format!("{SOURCE_PREFIX}cycle-blocked:{cycle_id}"),
+        delivery: "blocked".to_owned(),
+        executor: executor(UNKNOWN, UNKNOWN, UNKNOWN, &cycle.route.model, UNKNOWN,
+            &cycle.route.reasoning, UNKNOWN, &cycle.route.harness, UNKNOWN),
+        task_contract_digest: binding.clone(),
+        brief_digest: cycle.packet.digest.clone(),
+        digest_basis: "digest-basis:cycle-blocked=sha256(cycle,packet,route,block)".to_owned(),
+        wall_ms: None,
+        estimated_usd: None,
+        task_tags: Vec::new(),
+        self_check: None,
+        drift: None,
+        refs: vec![format!("cycle-block:kind={kind}"),
+            format!("block-reason:{}", crate::opus::redact::provider_text(&block.reason)),
+            format!("cycle-blocked-binding:{binding}")],
+        intervention: "Captured a saved pre-dispatch block from its existing cycle owner; no model execution or charge is asserted.".to_owned(),
     })
 }
 
@@ -858,16 +1032,77 @@ fn bounded(reference: String) -> String {
     reference[..cut].to_owned()
 }
 
+/// The identity used by capture IDs, derived only from a supported machine source.
+fn captured_stem(source_ref: &str) -> Option<String> {
+    if let Some(attempt_id) = source_ref.strip_prefix("source:bridge-refusal:") {
+        let parsed = uuid::Uuid::parse_str(attempt_id).ok()?;
+        if parsed.to_string() != attempt_id {
+            return None;
+        }
+        return Some(format!("bridge-refusal-{attempt_id}"));
+    }
+    if let Some(cycle_id) = source_ref.strip_prefix("source:cycle-blocked:") {
+        let parsed = uuid::Uuid::parse_str(cycle_id).ok()?;
+        if parsed.to_string() != cycle_id {
+            return None;
+        }
+        return Some(format!("cycle-blocked-{cycle_id}"));
+    }
+    if let Some(identity) = source_ref.strip_prefix("source:cycle-refusal:") {
+        let (cycle_id, digits) = identity.split_once(':')?;
+        let parsed = uuid::Uuid::parse_str(cycle_id).ok()?;
+        let ordinal = digits.parse::<u64>().ok()?;
+        if parsed.to_string() != cycle_id || ordinal == 0 || ordinal.to_string() != digits {
+            return None;
+        }
+        return Some(format!("cycle-refusal-{cycle_id}-{ordinal}"));
+    }
+    if let Some(job_id) = source_ref.strip_prefix("source:bridge-job:") {
+        uuid::Uuid::parse_str(job_id).ok()?;
+        return Some(format!("bridge-job-{job_id}"));
+    }
+    for (prefix, kind) in [
+        ("source:luna-receipt:", "luna"),
+        ("source:opencode-receipt:", "opencode"),
+    ] {
+        if let Some(sha) = source_ref.strip_prefix(prefix) {
+            if sha.len() != 64
+                || !sha
+                    .bytes()
+                    .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
+            {
+                return None;
+            }
+            return Some(format!("{kind}-{}", &sha[..16]));
+        }
+    }
+    None
+}
+
+/// Capture order is the generated revision number, not the caller's timestamp
+/// or lexicographic ID order. Arbitrary/manual IDs have no capture revision.
+pub(super) fn capture_revision(source_ref: &str, experience_id: &str) -> Option<u64> {
+    let initial = format!("capture-{}", captured_stem(source_ref)?);
+    if experience_id == initial {
+        return Some(1);
+    }
+    let digits = experience_id.strip_prefix(&format!("{initial}-r"))?;
+    let revision = digits.parse::<u64>().ok()?;
+    (revision >= 2 && revision.to_string() == digits).then_some(revision)
+}
+
 fn build_event(
     observed: &Observed,
     judgment: &Judgment,
     existing: &[String],
     recorded_at: &str,
 ) -> Result<Value> {
+    let stem = captured_stem(&observed.source_ref)
+        .ok_or_else(|| contract("capture source has no supported machine identity"))?;
     let experience_id = if existing.is_empty() {
-        format!("capture-{}", observed.stem)
+        format!("capture-{stem}")
     } else {
-        format!("capture-{}-r{}", observed.stem, existing.len() + 1)
+        format!("capture-{stem}-r{}", existing.len() + 1)
     };
     let oracle = judgment.hidden_oracle.as_deref().unwrap_or(UNKNOWN);
 
@@ -954,4 +1189,98 @@ fn build_event(
         "evidence_refs": refs,
         "tags": tags,
     }))
+}
+
+#[cfg(test)]
+mod cycle_refusal_identity_tests {
+    use super::capture_revision;
+
+    #[test]
+    fn bridge_refusal_identity_and_revision_have_one_exact_spelling() {
+        let id = "a1111111-2222-4333-8444-555555555555";
+        let source = format!("source:bridge-refusal:{id}");
+        let initial = format!("capture-bridge-refusal-{id}");
+        assert_eq!(capture_revision(&source, &initial), Some(1));
+        assert_eq!(capture_revision(&source, &format!("{initial}-r2")), Some(2));
+        for suffix in ["-r1", "-r02", "-r+2", "-r2-tail", "-r18446744073709551616"] {
+            assert_eq!(
+                capture_revision(&source, &format!("{initial}{suffix}")),
+                None
+            );
+        }
+        for identity in [
+            id.to_uppercase(),
+            format!("{id}:1"),
+            "not-a-uuid".to_owned(),
+        ] {
+            assert_eq!(
+                capture_revision(&format!("source:bridge-refusal:{identity}"), &initial),
+                None
+            );
+        }
+    }
+
+    #[test]
+    fn blocked_cycle_identity_and_revision_have_one_exact_spelling() {
+        let id = "a1111111-2222-4333-8444-555555555555";
+        let source = format!("source:cycle-blocked:{id}");
+        let initial = format!("capture-cycle-blocked-{id}");
+        assert_eq!(capture_revision(&source, &initial), Some(1));
+        assert_eq!(capture_revision(&source, &format!("{initial}-r2")), Some(2));
+        for suffix in ["-r1", "-r02", "-r+2", "-r2-tail", "-r18446744073709551616"] {
+            assert_eq!(
+                capture_revision(&source, &format!("{initial}{suffix}")),
+                None
+            );
+        }
+        for identity in [
+            id.to_uppercase(),
+            format!("{id}:1"),
+            "not-a-uuid".to_owned(),
+        ] {
+            assert_eq!(
+                capture_revision(&format!("source:cycle-blocked:{identity}"), &initial),
+                None
+            );
+        }
+        assert_eq!(
+            capture_revision(
+                &format!("source:cycle-blocked:{id}"),
+                &format!("{initial}-1")
+            ),
+            None
+        );
+    }
+
+    #[test]
+    fn cycle_ordinal_and_revision_have_one_exact_spelling() {
+        let id = "a1111111-2222-4333-8444-555555555555";
+        let source = format!("source:cycle-refusal:{id}:1");
+        let initial = format!("capture-cycle-refusal-{id}-1");
+        assert_eq!(capture_revision(&source, &initial), Some(1));
+        assert_eq!(capture_revision(&source, &format!("{initial}-r2")), Some(2));
+        for suffix in ["-r1", "-r02", "-r+2", "-r2-tail", "-r18446744073709551616"] {
+            assert_eq!(
+                capture_revision(&source, &format!("{initial}{suffix}")),
+                None
+            );
+        }
+        for ordinal in ["0", "01", "+1", "1:2"] {
+            assert_eq!(
+                capture_revision(&format!("source:cycle-refusal:{id}:{ordinal}"), &initial),
+                None
+            );
+        }
+        assert_eq!(
+            capture_revision(
+                &format!("source:cycle-refusal:{}:1", id.to_uppercase()),
+                &initial
+            ),
+            None
+        );
+        assert_eq!(
+            capture_revision(&format!("source:cycle-refusal:{id}:2"), &initial),
+            None
+        );
+    }
 }

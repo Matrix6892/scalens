@@ -9,6 +9,7 @@
 mod state;
 
 use super::{
+    admission_refusal::{self, Stage},
     error::BridgeError,
     evidence,
     execution::ExecutionService,
@@ -1012,7 +1013,8 @@ pub fn start(state: &Path, key: &str, arguments: Value) -> Result<Value> {
     if serde_json::to_vec(&arguments).map_err(io)?.len() > 800_000 {
         return Err(io("Delegation exceeds byte budget"));
     }
-    super::claude::selected_model(arguments.get("model").and_then(Value::as_str))?;
+    let selected_model =
+        super::claude::selected_model(arguments.get("model").and_then(Value::as_str))?;
     // A malformed phase or prepared binding fails here, before a worker,
     // credential preflight or provider call exists.
     let request_identity = super::prepared::request_identity(&arguments)?;
@@ -1028,6 +1030,18 @@ pub fn start(state: &Path, key: &str, arguments: Value) -> Result<Value> {
         // as plain JSON. The job it names is read as a job.
         return replay(state, &index, &digest, request_identity, arguments);
     }
+    let attempt_id = Uuid::new_v4();
+    let refuse = |stage, error| {
+        admission_refusal::record(
+            state,
+            attempt_id,
+            stage,
+            arguments.as_object().expect("checked object"),
+            Some(key),
+            &selected_model,
+            error,
+        )
+    };
     // Admission observes the prepared source before consuming a new request key.
     // Execution repeats this check when it creates the frozen snapshot. Replays
     // return above; resumed sessions keep their already pinned worktree.
@@ -1036,9 +1050,13 @@ pub fn start(state: &Path, key: &str, arguments: Value) -> Result<Value> {
         && let Some(cwd) = args.get("cwd").and_then(Value::as_str)
         && let Some(request) = super::prepared::parse(args)?
     {
-        let source = super::claude::resolve_working_directory(Some(cwd))?;
-        let observed = super::worktree::capture_git_source_epoch(Path::new(&source))?;
-        request.assert_source_epoch(&observed)?;
+        let source = super::claude::resolve_working_directory(Some(cwd))
+            .map_err(|error| refuse(Stage::JobSourceAdmission, error))?;
+        let observed = super::worktree::capture_git_source_epoch(Path::new(&source))
+            .map_err(|error| refuse(Stage::JobSourceAdmission, error))?;
+        request
+            .assert_source_epoch(&observed)
+            .map_err(|error| refuse(Stage::JobSourceAdmission, error))?;
     }
     // Only genuinely new work reaches admission: the idempotent branch above
     // returned the existing job without cleanup, billing or a second dispatch.
@@ -1046,7 +1064,9 @@ pub fn start(state: &Path, key: &str, arguments: Value) -> Result<Value> {
     // file, the key index and the worker exist, so the provider is never
     // initiated and no pretend completed job is created. The submission lock is
     // already held here, which is why the seam must not take it again.
-    let cache_admission = crate::storage::admit_new_job(state, &arguments)?.to_json();
+    let cache_admission = crate::storage::admit_new_job(state, &arguments)
+        .map_err(|error| refuse(Stage::JobCacheAdmission, error))?
+        .to_json();
     let reservation = Reservation {
         job_id: Uuid::new_v4().to_string(),
         request_digest: digest,

@@ -2,7 +2,7 @@
 use serde_json::{Value, json};
 use session_command_center_preview::{
     brief::canonical_json,
-    learning::{compile_experience_capsule, render_capsule_text},
+    learning::{LearningError, compile_experience_capsule, render_capsule_text},
 };
 
 fn direction() -> Value {
@@ -55,6 +55,176 @@ fn generic_projects_failed_evidence_and_unknown_identity_survive_to_consumer() {
     assert!(rendered.contains("root-fixture"));
     assert_eq!(h, history());
     assert_eq!(q, request(vec![card("card-abc")], 2048));
+}
+
+#[test]
+fn unknown_pair_keeps_single_trial_strength_and_transfer_uncertainty() {
+    let mut h = history();
+    for actor in ["setters/0", "executor"] {
+        for field in [
+            "manufacturer",
+            "provider",
+            "model_requested",
+            "model_observed",
+            "harness",
+            "harness_version",
+        ] {
+            *h.pointer_mut(&format!("/records/0/direction/{actor}/{field}"))
+                .unwrap() = json!("unknown");
+        }
+    }
+    let mut second = h["records"][0].clone();
+    second["experience_id"] = json!("root-fixture-second");
+    h["records"].as_array_mut().unwrap().push(second);
+    let mut c = card("card-unknown-pair");
+    c["evidence_ids"] = json!(["root-fixture", "root-fixture-second"]);
+    c["evidence_strength"] = json!("observed_single_trial");
+    let q = request(vec![c.clone()], 4096);
+    let original_history = h.clone();
+    let original_request = q.clone();
+    let capsule = compile_experience_capsule(&h, &q).unwrap();
+    assert_eq!(
+        canonical_json(&capsule["selected"]).unwrap(),
+        canonical_json(&json!([c.clone()])).unwrap()
+    );
+    assert_eq!(
+        capsule["selected"][0]["evidence_strength"],
+        "observed_single_trial"
+    );
+    assert_eq!(capsule["selected"][0]["uncertainty"], c["uncertainty"]);
+    assert_eq!(
+        capsule["match_basis"],
+        "relevant_history_not_comparable_evidence"
+    );
+    assert_eq!(capsule["policy_effect"], "none");
+    let rendered = render_capsule_text(&capsule).unwrap();
+    assert!(rendered.contains("evidence_strength=observed_single_trial"));
+    assert!(!rendered.contains("observed_repeated"));
+    assert!(rendered.contains(c["uncertainty"].as_str().unwrap()));
+    assert_eq!(h, original_history);
+    assert_eq!(q, original_request);
+
+    c["uncertainty"] = json!("другой исполнитель");
+    match compile_experience_capsule(&h, &request(vec![c], 4096)) {
+        Err(LearningError::Contract(message)) => {
+            assert!(message.contains("card-unknown-pair") && message.contains("uncertainty"));
+        }
+        result => panic!("expected named uncertainty refusal, got {result:?}"),
+    }
+}
+
+#[test]
+fn role_transfer_remains_advisory_while_exact_direction_is_omitted() {
+    let h = history();
+    let mut transfer = card("card-role-transfer");
+    transfer["uncertainty"] = json!("гипотеза: исполнитель стал проверяющим");
+    let mut exact = transfer.clone();
+    exact["card_id"] = json!("card-role-exact");
+    exact["scope"] = json!("exact_direction");
+    exact["direction_source_experience_id"] = json!("root-fixture");
+    let mut target = direction();
+    let mut reviewer = h["records"][0]["direction"]["executor"].clone();
+    reviewer["role"] = json!("review");
+    target["reviewers"] = json!([reviewer]);
+    target["executor"]["model_requested"] = json!("another-fixture");
+    let mut q = request(vec![exact, transfer.clone()], 4096);
+    q["target"]["direction"] = target;
+    let capsule = compile_experience_capsule(&h, &q).unwrap();
+    assert_eq!(capsule["selected"], json!([transfer]));
+    assert_eq!(capsule["omitted"].as_array().unwrap().len(), 1);
+    assert_eq!(capsule["omitted"][0]["card_id"], "card-role-exact");
+    assert_eq!(
+        capsule["omitted"][0]["reason"],
+        "direction_mismatch_exact_scope"
+    );
+    let rendered = render_capsule_text(&capsule).unwrap();
+    assert!(rendered.contains("(направление из: none)"));
+    assert!(rendered.contains("гипотеза: исполнитель стал проверяющим"));
+    assert!(rendered.contains("match_basis=relevant_history_not_comparable_evidence"));
+    assert!(rendered.contains("policy_effect=none"));
+}
+
+#[test]
+fn exact_scope_precedes_transfer_and_requires_ordered_setters_and_reviewers() {
+    let mut chain = direction();
+    let mut setter = chain["setters"][0].clone();
+    setter["role"] = json!("edit_brief");
+    setter["model_requested"] = json!("second-setter");
+    chain["setters"].as_array_mut().unwrap().push(setter);
+    let mut first_reviewer = chain["executor"].clone();
+    first_reviewer["role"] = json!("review");
+    let mut second_reviewer = first_reviewer.clone();
+    second_reviewer["model_requested"] = json!("second-reviewer");
+    chain["reviewers"] = json!([first_reviewer, second_reviewer]);
+    let mut h = history();
+    h["records"][0]["direction"] = chain.clone();
+    let transfer = card("card-aaa");
+    let mut exact = card("card-zzz");
+    exact["scope"] = json!("exact_direction");
+    exact["direction_source_experience_id"] = json!("root-fixture");
+    let mut q = request(vec![transfer.clone(), exact.clone()], 4096);
+    q["target"]["direction"] = chain.clone();
+    assert_eq!(
+        compile_experience_capsule(&h, &q).unwrap()["selected"],
+        json!([exact.clone(), transfer.clone()])
+    );
+    let mut reversed_setters = chain.clone();
+    reversed_setters["setters"]
+        .as_array_mut()
+        .unwrap()
+        .reverse();
+    let mut reversed_reviewers = chain;
+    reversed_reviewers["reviewers"]
+        .as_array_mut()
+        .unwrap()
+        .reverse();
+    for target in [Value::Null, reversed_setters, reversed_reviewers] {
+        q["target"]["direction"] = target;
+        let capsule = compile_experience_capsule(&h, &q).unwrap();
+        assert_eq!(capsule["selected"], json!([transfer.clone()]));
+        assert_eq!(capsule["omitted"].as_array().unwrap().len(), 1);
+        assert_eq!(capsule["omitted"][0]["card_id"], "card-zzz");
+        assert_eq!(
+            capsule["omitted"][0]["reason"],
+            "direction_mismatch_exact_scope"
+        );
+    }
+    exact["direction_source_experience_id"] = json!("outside-evidence");
+    match compile_experience_capsule(&h, &request(vec![exact], 4096)) {
+        Err(LearningError::Contract(message)) => {
+            assert!(
+                message.contains("card-zzz") && message.contains("direction_source_experience_id")
+            );
+        }
+        result => panic!("expected named source refusal, got {result:?}"),
+    }
+}
+
+#[test]
+fn multiple_mismatches_have_one_order_independent_omission_per_card() {
+    let mut candidates = vec![card("card-triple-b"), card("card-triple-a")];
+    for c in &mut candidates {
+        c["project"] = json!("foreign-project");
+        c["task_family"] = json!("foreign-family");
+        c["evidence_ids"] = json!(["missing-source"]);
+    }
+    let forward =
+        compile_experience_capsule(&history(), &request(candidates.clone(), 256)).unwrap();
+    candidates.reverse();
+    let reverse = compile_experience_capsule(&history(), &request(candidates, 256)).unwrap();
+    assert_eq!(
+        canonical_json(&forward).unwrap(),
+        canonical_json(&reverse).unwrap()
+    );
+    assert_eq!(forward["selected"], json!([]));
+    assert_eq!(forward["bytes_used"], 0);
+    let omitted = forward["omitted"].as_array().unwrap();
+    assert_eq!(omitted.len(), 2);
+    assert_eq!(omitted[0]["card_id"], "card-triple-a");
+    assert_eq!(omitted[1]["card_id"], "card-triple-b");
+    for omission in omitted {
+        assert_eq!(omission["reason"], "project_mismatch");
+    }
 }
 
 #[test]

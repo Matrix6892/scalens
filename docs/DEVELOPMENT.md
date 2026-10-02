@@ -1,5 +1,26 @@
 # Development guide
 
+**2026-10-02 backlog corrections.** Capture refuses a first source with a foreign
+`--prior`; same-source corrections preserve history and card/ledger count the
+highest generated numeric revision. OpenCode recovery with a fresh optional
+failure path now persists early refusals, preserves typed errors and measures
+runner time; capture retains requested identity while observed identity and
+billing stay unknown. Cycle-owned admission refusals retain stable event
+ordinals across retry for the proven pre-reservation source/cache codes;
+`learning capture --cycle-refusal DIR --refusal-index N` reads them without
+dispatch. Other submission failures do not receive a no-launch claim. Saved blocked
+preparation uses `--cycle-blocked DIR`; direct bridge source/cache and synchronous
+preflight receipts use `--bridge-refusal FILE` under the additive
+`scalens.bridge-admission-refusal.v1` contract. Task-call absence does not imply
+zero account/local probes or measured charge.
+`cost root|codex` keeps missing token dimensions null,
+uses cumulative differences and labels quota as account-wide with explicit
+comparability reasons. `quota status` excludes incomplete subscriptions from
+headroom advice. Runtime inventory observes surviving bridge processes even
+without the current release and binds alias/PATH launches through loaded paths;
+command-path fallback carries unknown identity and establishes no acceptance.
+See [execution inventory](audits/scalens-backlog-execution-20261002.md).
+
 **2026-09-22 shared execution slice.** `opus::execution::ExecutionService` now
 owns the delegation scenario. MCP, durable jobs and `opus execute --state-dir
 DIR --request FILE` call it directly. Parsing/wire errors and old public MCP
@@ -30,7 +51,8 @@ Tests: `cargo test --test scalens_cycle` and `cargo test --lib cycle::tests`. Se
 
 **2026-09-23 learning-after-delegation slice.** `learning capture` builds an
 experience row from a bridge job record (with its invocation intent), a Luna
-receipt or an OpenCode receipt (`learning/experience/capture.rs`). Root types
+receipt, an OpenCode receipt or a retained cycle admission refusal
+(`learning/experience/capture.rs`). Root types
 only the verdict, cause, family and lessons, and unknown facts stay `unknown`.
 The row goes through the existing append-only store with no schema migration:
 captured facts are tags and evidence references, and `source:<kind>:<id>`
@@ -389,6 +411,12 @@ It does not run a dependency vulnerability audit. Before tests, it runs
 prerequisites stop the gate early with repair guidance. Always use fresh gate
 output rather than copying old test counts into a completion claim.
 
+Both response-only and isolated-write Codex dispatch require an initially fresh,
+inspectable receipt path before probes or cell lifecycle admission. Existing
+files, directories and symlinks are preserved; final `write_json_new` still
+refuses a path created later without overwriting it. This precheck does not
+reserve the path or qualify a write route.
+
 The release binary owns success and failure receipts. A terminal incomplete
 output is recorded as a rejected attempt with identity, usage, launch and
 partial-text digest/byte-count evidence; the partial text itself and any retry
@@ -405,6 +433,15 @@ must fit Claude Code's 44-byte native temp budget. A controller that cannot
 create the home reports `not_run` with `evidence_unavailable`. The same cause
 makes the `self_check` bench unit tests fail in a Worker sandbox that denies
 writes to `/tmp`: that failure comes from the environment, not the code.
+
+The self-check controller may reuse the ignored root target of a proven bridge
+worktree under controller/worktree leases and a separate exclusive build lease
+outside target. Existing storage accounting and terminal-cache collection own
+its lifecycle. Unknown/foreign/unmarked/symlink/protected targets or contention
+fall back to per-invocation output; scratch and step homes stay fresh and are
+removed. The Worker receives no extra capability. A real fixture verifies Cargo
+`Fresh` on repeat and rejection of a later type error; production latency gains
+remain unmeasured. Focused checks: `cargo test --lib opus::self_check::tests`.
 
 ## Live testing
 

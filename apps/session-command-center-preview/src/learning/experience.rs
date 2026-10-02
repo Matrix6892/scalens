@@ -150,7 +150,8 @@ impl LearningCycle {
     /// found and handed to `build`, which returns the event to record. A source
     /// that already has a row is refused unless `prior` names one of those rows:
     /// a second capture of the same record is a correction, never a silent
-    /// duplicate. Returns the receipt and the recorded event.
+    /// duplicate. A first capture cannot correct a row of another source.
+    /// Returns the receipt and the recorded event.
     fn record_captured(
         &self,
         source_ref: &str,
@@ -166,7 +167,13 @@ impl LearningCycle {
         let transaction = connection.transaction()?;
         let existing = citing(&transaction, source_ref)?;
         match (existing.last(), prior) {
-            (None, _) => {}
+            (None, None) => {}
+            (None, Some(prior)) => {
+                return Err(contract(format!(
+                    "{source_ref} has no captured rows; --prior {prior} must name a row of \
+                     the same source"
+                )));
+            }
             (Some(latest), None) => {
                 return Err(contract(format!(
                     "{source_ref} is already captured as {}; record a correction with \

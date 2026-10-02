@@ -18,7 +18,7 @@ use chrono::FixedOffset;
 
 use super::capture::{
     CAPTURE_PREFIX, CORRECTS_PRIOR, HIDDEN_ORACLE_PREFIX, LESSON_PREFIX, SELF_CHECK_PREFIX,
-    UNKNOWN, WORK_CLASS_PREFIX, family_name,
+    UNKNOWN, WORK_CLASS_PREFIX, capture_revision, family_name,
 };
 use super::*;
 use crate::models;
@@ -72,6 +72,8 @@ struct Row {
     lessons: Vec<String>,
     prior: Option<String>,
     corrects_prior: bool,
+    source_ref: Option<String>,
+    capture_revision: Option<u64>,
 }
 
 fn field(value: &Value, pointer: &str) -> String {
@@ -124,6 +126,19 @@ fn rows(records: &[Value]) -> Result<Vec<Row>> {
                 .map(str::to_owned)
         };
         let captured = tags.iter().any(|tag| tag.starts_with(CAPTURE_PREFIX));
+        let id = field(record, "/experience_id");
+        let mut sources = record["evidence_refs"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(Value::as_str)
+            .filter_map(|reference| {
+                captured
+                    .then(|| capture_revision(reference, &id))
+                    .flatten()
+                    .map(|revision| (reference.to_owned(), revision))
+            });
+        let source = sources.next().filter(|_| sources.next().is_none());
         let summary = field(record, "/outcome/summary");
         let lessons = if captured {
             summary
@@ -137,7 +152,7 @@ fn rows(records: &[Value]) -> Result<Vec<Row>> {
         let model_observed = strip_provider(&field(record, "/direction/executor/model_observed"));
         let model_requested = strip_provider(&field(record, "/direction/executor/model_requested"));
         rows.push(Row {
-            id: field(record, "/experience_id"),
+            id,
             at,
             date: at.format("%Y-%m-%d").to_string(),
             project: field(record, "/project"),
@@ -171,6 +186,8 @@ fn rows(records: &[Value]) -> Result<Vec<Row>> {
                 .cloned()
                 .collect(),
             corrects_prior: tags.iter().any(|tag| tag == CORRECTS_PRIOR),
+            source_ref: source.as_ref().map(|(reference, _)| reference.clone()),
+            capture_revision: source.map(|(_, revision)| revision),
             lessons,
             prior: record["prior_experience_id"].as_str().map(str::to_owned),
             summary,
@@ -180,11 +197,47 @@ fn rows(records: &[Value]) -> Result<Vec<Row>> {
     Ok(rows)
 }
 
-/// Rows a later capture corrected.
-fn superseded(rows: &[Row]) -> BTreeSet<String> {
-    rows.iter()
-        .filter(|row| row.corrects_prior)
-        .filter_map(|row| row.prior.clone())
+/// Only a correction of the same machine source can replace an observation.
+/// Sibling corrections still describe one attempt: the highest generated
+/// revision is current, even with equal/backdated timestamps or IDs r9/r10.
+/// Manual rows and malformed historical correction edges stay independent.
+fn replacements(rows: &[Row]) -> BTreeMap<String, String> {
+    let by_id: BTreeMap<&str, &Row> = rows.iter().map(|row| (row.id.as_str(), row)).collect();
+    let mut eligible = Vec::new();
+    let mut latest: BTreeMap<&str, (&Row, u64)> = BTreeMap::new();
+    for row in rows {
+        let (Some(source), Some(revision)) = (&row.source_ref, row.capture_revision) else {
+            continue;
+        };
+        let valid = revision == 1
+            || (row.corrects_prior
+                && row
+                    .prior
+                    .as_deref()
+                    .and_then(|prior| by_id.get(prior))
+                    .is_some_and(|prior| {
+                        prior.source_ref.as_ref() == Some(source)
+                            && prior.capture_revision.is_some_and(|prior| prior < revision)
+                    }));
+        if !valid {
+            continue;
+        }
+        eligible.push(row);
+        latest
+            .entry(source)
+            .and_modify(|current| {
+                if revision > current.1 {
+                    *current = (row, revision);
+                }
+            })
+            .or_insert((row, revision));
+    }
+    eligible
+        .into_iter()
+        .filter_map(|row| {
+            let (current, _) = latest.get(row.source_ref.as_deref()?)?;
+            (row.id != current.id).then(|| (row.id.clone(), current.id.clone()))
+        })
         .collect()
 }
 
@@ -492,10 +545,10 @@ impl LearningCycle {
                 .map_err(|error| contract(format!("--work-class: {error}")))?;
         }
         let all = rows(&load_all(&self.root)?)?;
-        let replaced = superseded(&all);
+        let replaced = replacements(&all);
         let live: Vec<&Row> = all
             .iter()
-            .filter(|row| !replaced.contains(&row.id))
+            .filter(|row| !replaced.contains_key(&row.id))
             .collect();
         let starts = epoch_starts(&live);
         let selected: Vec<&Row> = live
@@ -574,25 +627,20 @@ impl LearningCycle {
     /// conclusions, in Markdown.
     pub fn ledger_markdown(&self, project: Option<&str>) -> Result<String> {
         let all = rows(&load_all(&self.root)?)?;
-        let replaced = superseded(&all);
-        let replacement: BTreeMap<&str, &str> = all
-            .iter()
-            .filter(|row| row.corrects_prior)
-            .filter_map(|row| row.prior.as_deref().map(|prior| (prior, row.id.as_str())))
-            .collect();
+        let replacement = replacements(&all);
         let shown: Vec<&Row> = all
             .iter()
             .filter(|row| project.is_none_or(|project| row.project == project))
             .collect();
         let live: Vec<&Row> = all
             .iter()
-            .filter(|row| !replaced.contains(&row.id))
+            .filter(|row| !replacement.contains_key(&row.id))
             .collect();
         let starts = epoch_starts(&live);
         let counted: Vec<&Row> = shown
             .iter()
             .copied()
-            .filter(|row| !replaced.contains(&row.id))
+            .filter(|row| !replacement.contains_key(&row.id))
             .collect();
 
         let mut out = String::new();

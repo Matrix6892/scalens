@@ -758,23 +758,67 @@ fn command_learning(args: &[String]) -> Result<i32> {
             let job = take_one(&mut flags, "--job", false)?;
             let luna = take_one(&mut flags, "--luna-receipt", false)?;
             let opencode = take_one(&mut flags, "--opencode-receipt", false)?;
+            let cycle_refusal = take_one(&mut flags, "--cycle-refusal", false)?;
+            let cycle_blocked = take_one(&mut flags, "--cycle-blocked", false)?;
+            let bridge_refusal = take_one(&mut flags, "--bridge-refusal", false)?;
+            let refusal_index = take_one(&mut flags, "--refusal-index", false)?;
+            ensure!(
+                cycle_refusal.is_some() == refusal_index.is_some(),
+                "--cycle-refusal and --refusal-index must be supplied together"
+            );
+            let refusal_index = refusal_index
+                .map(|value| -> Result<u64> {
+                    let index = value
+                        .parse::<u64>()
+                        .context("--refusal-index must be a positive integer")?;
+                    ensure!(index > 0, "--refusal-index must be a positive integer");
+                    Ok(index)
+                })
+                .transpose()?;
             let bridge_state = take_one(&mut flags, "--bridge-state", false)?;
             ensure!(
                 bridge_state.is_none() || job.is_some(),
                 "--bridge-state applies only to --job"
             );
-            let source = match (job, luna, opencode) {
-                (Some(job_id), None, None) => learning::CaptureSource::BridgeJob {
-                    state_dir: bridge_state.map_or_else(
-                        || opus::profile::ProfileStore::default_local().state_dir,
-                        PathBuf::from,
-                    ),
-                    job_id,
-                },
-                (None, Some(path), None) => learning::CaptureSource::LunaReceipt(path.into()),
-                (None, None, Some(path)) => learning::CaptureSource::OpenCodeReceipt(path.into()),
+            let source = match (
+                job,
+                luna,
+                opencode,
+                cycle_refusal,
+                cycle_blocked,
+                bridge_refusal,
+            ) {
+                (Some(job_id), None, None, None, None, None) => {
+                    learning::CaptureSource::BridgeJob {
+                        state_dir: bridge_state.map_or_else(
+                            || opus::profile::ProfileStore::default_local().state_dir,
+                            PathBuf::from,
+                        ),
+                        job_id,
+                    }
+                }
+                (None, Some(path), None, None, None, None) => {
+                    learning::CaptureSource::LunaReceipt(path.into())
+                }
+                (None, None, Some(path), None, None, None) => {
+                    learning::CaptureSource::OpenCodeReceipt(path.into())
+                }
+                (None, None, None, Some(path), None, None) => {
+                    learning::CaptureSource::CycleAdmissionRefusal {
+                        cycle_dir: path.into(),
+                        ordinal: refusal_index.expect("paired flag checked"),
+                    }
+                }
+                (None, None, None, None, Some(path), None) => {
+                    learning::CaptureSource::CycleBlocked {
+                        cycle_dir: path.into(),
+                    }
+                }
+                (None, None, None, None, None, Some(path)) => {
+                    learning::CaptureSource::BridgeAdmissionRefusal(path.into())
+                }
                 _ => bail!(
-                    "capture needs exactly one of --job, --luna-receipt or --opencode-receipt"
+                    "capture needs exactly one of --job, --luna-receipt, --opencode-receipt, --cycle-refusal, --cycle-blocked or --bridge-refusal"
                 ),
             };
             let root_minutes = take_one(&mut flags, "--root-minutes", false)?

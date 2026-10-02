@@ -4,7 +4,7 @@
 //! `execution_binding.self_check`. After a turn's output passed every
 //! post-output check, the controller runs that recipe in the retained worktree
 //! under `sandbox-exec`: no network, writes only to the worktree, the
-//! invocation's own target directory and scratch and each step's short
+//! recognized retained-worktree target (or a fresh invocation target), scratch and each step's short
 //! `HOME`, and no reads of protected or credential paths. The model never
 //! chooses or runs the recipe and gets no Bash through it.
 //!
@@ -414,7 +414,7 @@ fn sbpl_string(path: &Path) -> Result<String, String> {
 
 /// The environment of one step: the sanitized probe environment with a
 /// minimal `PATH`, the step's short `HOME`, `TMPDIR` in the step scratch, the
-/// invocation's own target directory and offline Cargo. `CARGO_HOME` and
+/// controller-selected target directory and offline Cargo. `CARGO_HOME` and
 /// `RUSTUP_HOME` keep pointing at the bridge's toolchain, which the sandbox
 /// leaves read-only.
 pub fn step_environment(
@@ -693,7 +693,13 @@ fn run_with_launcher(
             );
         }
     };
-    let layout = match Layout::create(placement.state_dir, placement.invocation_id, &spec.steps) {
+    let layout = match Layout::create(
+        placement.state_dir,
+        placement.invocation_id,
+        &spec.steps,
+        &worktree,
+        placement.read_denied_paths,
+    ) {
         Ok(layout) => layout,
         Err(cause) => return Report::not_run(spec, "evidence_unavailable", cause),
     };
@@ -1001,13 +1007,15 @@ fn tail(text: &str, limit: usize) -> &str {
 }
 
 /// `STATE/self-check/<invocation>/`: the private evidence of one recipe run.
-/// The target and scratch directories are per invocation and never reused.
+/// Evidence and scratch are per invocation. Only a controller-owned target of
+/// a recognized bridge worktree may be reused, under its stable build lease.
 struct Layout {
     root: PathBuf,
     target: PathBuf,
     scratch: PathBuf,
     /// One fresh short `HOME` per step ID, outside the evidence tree.
     homes: Vec<(String, tempfile::TempDir)>,
+    cache: Option<crate::storage::SelfCheckCache>,
 }
 
 impl Layout {
@@ -1015,6 +1023,8 @@ impl Layout {
         state_dir: &Path,
         invocation_id: Uuid,
         steps: &[SelfCheckStep],
+        worktree: &Path,
+        read_denied_paths: &[String],
     ) -> Result<Self, String> {
         let unavailable =
             |cause: String| format!("The self-check evidence directory is unavailable: {cause}");
@@ -1043,15 +1053,35 @@ impl Layout {
         let root = root
             .canonicalize()
             .map_err(|cause| unavailable(cause.to_string()))?;
-        let target = root.join("target");
+        let managed_target = worktree.join("target");
+        // Controller setup must not touch a protected path before the sandbox
+        // runs. A protected descendant also prevents adoption of its parent.
+        let protected = read_denied_paths
+            .iter()
+            .cloned()
+            .chain(claude::credential_paths())
+            .map(PathBuf::from)
+            .map(|path| path.canonicalize().unwrap_or(path))
+            .any(|path| managed_target.starts_with(&path) || path.starts_with(&managed_target));
+        let cache = if protected {
+            None
+        } else {
+            crate::storage::self_check_cache(state_dir, worktree)
+        };
+        let target = cache
+            .as_ref()
+            .map_or_else(|| root.join("target"), |cache| cache.target.clone());
         let scratch = root.join("scratch");
-        private_directory(&target).map_err(unavailable)?;
+        if cache.is_none() {
+            private_directory(&target).map_err(unavailable)?;
+        }
         private_directory(&scratch).map_err(unavailable)?;
         Ok(Self {
             root,
             target,
             scratch,
             homes,
+            cache,
         })
     }
 
@@ -1070,12 +1100,16 @@ impl Layout {
         Ok((home, tmp))
     }
 
-    /// The build cache, scratch and step homes are never reused, so they go
-    /// once the recipe finished. The logs and the profile stay as evidence.
+    /// Scratch and step homes are never reused. The managed target remains for
+    /// normal storage admission; ephemeral targets go with this invocation.
     fn cleanup(self) -> Result<(), String> {
         let homes = self.homes.iter().map(|(_, home)| home.path());
-        for directory in [self.target.as_path(), self.scratch.as_path()]
+        for directory in self
+            .cache
+            .is_none()
+            .then_some(self.target.as_path())
             .into_iter()
+            .chain([self.scratch.as_path()])
             .chain(homes)
         {
             match fs::remove_dir_all(directory) {
@@ -1448,6 +1482,317 @@ mod tests {
             &environment,
         )
         .to_json()
+    }
+
+    /// A real isolated Git worktree and its existing controller journal link.
+    /// The ordinary Bench deliberately remains an arbitrary Placement and
+    /// continues exercising the ephemeral fallback.
+    fn managed_bench() -> Bench {
+        let mut bench = bench(PASS_THROUGH, "pub fn answer() -> u32 { 42 }\n");
+        let source = bench.worktree.clone();
+        fs::write(source.join(".gitignore"), "target/\n").expect("ignore cache");
+        for args in [
+            vec!["init", "--quiet"],
+            vec!["add", "."],
+            vec![
+                "-c",
+                "user.name=Test",
+                "-c",
+                "user.email=test@example.com",
+                "commit",
+                "--quiet",
+                "-m",
+                "fixture",
+            ],
+        ] {
+            let output = std::process::Command::new("git")
+                .arg("-C")
+                .arg(&source)
+                .args(args)
+                .output()
+                .expect("fixture Git");
+            assert!(output.status.success(), "{output:?}");
+        }
+        let id = Uuid::new_v4().to_string();
+        let isolated = crate::opus::worktree::create_isolated_worktree(&source, &bench.state, &id)
+            .expect("isolated fixture");
+        let event = json!({
+            "event": "worktree_created", "delegationId": id, "sessionId": "cache-fixture",
+            "timestamp": "2026-10-02T10:00:00Z", "path": isolated.path, "cwd": isolated.cwd,
+            "sourceRoot": isolated.source_root, "sourceCwd": isolated.source_cwd,
+            "baselineCommit": isolated.baseline_commit, "gitCommonDir": isolated.git_common_dir,
+        });
+        fs::write(bench.state.join("events.jsonl"), format!("{event}\n")).expect("provenance");
+        bench.worktree = PathBuf::from(isolated.path);
+        bench
+    }
+
+    #[test]
+    fn managed_cache_reuses_artifacts_and_cargo_invalidates_changed_source() {
+        let bench = managed_bench();
+        let before =
+            crate::opus::worktree::capture_git_source_epoch(&bench.worktree).expect("epoch");
+        let first = run_bench(
+            &bench,
+            vec![step("check", "check", json!(["-v"]))],
+            Uuid::new_v4(),
+        );
+        assert_eq!(first["status"], "passed", "{first:#}");
+        let target = bench.worktree.join("target");
+        assert!(crate::storage::has_cargo_marker(&target));
+        let second = run_bench(
+            &bench,
+            vec![step("check", "check", json!(["-v"]))],
+            Uuid::new_v4(),
+        );
+        assert_eq!(second["status"], "passed", "{second:#}");
+        assert!(
+            second["steps"][0]["output_tail"]
+                .as_str()
+                .expect("output")
+                .contains("Fresh self-check-unit"),
+            "{second:#}"
+        );
+        assert_ne!(first["evidence_dir"], second["evidence_dir"]);
+        assert_eq!(
+            before,
+            crate::opus::worktree::capture_git_source_epoch(&bench.worktree).expect("epoch")
+        );
+        for report in [&first, &second] {
+            let evidence = PathBuf::from(report["evidence_dir"].as_str().expect("evidence"));
+            assert!(!evidence.join("scratch").exists());
+            assert!(!evidence.join("target").exists());
+            assert!(evidence.join("sandbox.sb").is_file());
+        }
+        fs::write(
+            bench.worktree.join("src/lib.rs"),
+            "pub fn answer() -> u32 { \"wrong type\" }\n",
+        )
+        .expect("changed source");
+        let changed = run_bench(
+            &bench,
+            vec![step("check", "check", json!([]))],
+            Uuid::new_v4(),
+        );
+        assert_eq!(changed["status"], "failed", "{changed:#}");
+        assert!(
+            changed["steps"][0]["output_tail"]
+                .as_str()
+                .expect("output")
+                .contains("E0308")
+        );
+        assert!(
+            target.is_dir(),
+            "a failed check discarded the managed cache"
+        );
+
+        let source = bench
+            ._root
+            .path()
+            .join("worktree")
+            .canonicalize()
+            .expect("source");
+        let budget = crate::storage::CacheBudget {
+            cache_bytes: u64::MAX,
+            disk_reserve_bytes: 0,
+            job_headroom_bytes: 0,
+        };
+        let plan = crate::storage::plan(&bench.state, Some(&source), budget).expect("accounting");
+        assert!(
+            plan.entries.iter().any(|entry| entry.path == target
+                && entry.in_scope
+                && entry.measured_bytes.is_some_and(|bytes| bytes > 0)),
+            "{plan:?}"
+        );
+        assert!(
+            crate::storage::enforce(&bench.state, Some(&source), budget)
+                .expect("warm retention")
+                .removed
+                .is_empty()
+        );
+        assert!(target.is_dir());
+    }
+
+    #[test]
+    fn busy_managed_cache_falls_back_without_writing_or_releasing_the_holder() {
+        let bench = managed_bench();
+        let held =
+            crate::storage::self_check_cache(&bench.state, &bench.worktree).expect("managed cache");
+        let sentinel = held.target.join("sentinel");
+        fs::write(&sentinel, "keep").expect("sentinel");
+        let report = run_bench(
+            &bench,
+            vec![step("check", "check", json!([]))],
+            Uuid::new_v4(),
+        );
+        assert_eq!(report["status"], "passed", "{report:#}");
+        assert!(
+            !held.target.join("debug").exists(),
+            "contending recipe used the busy target"
+        );
+        assert_eq!(fs::read_to_string(&sentinel).expect("preserved"), "keep");
+        assert!(crate::storage::self_check_cache(&bench.state, &bench.worktree).is_none());
+        assert!(crate::storage::worktree_collector_lease(&bench.state, &bench.worktree).is_err());
+        drop(held);
+        assert!(crate::storage::self_check_cache(&bench.state, &bench.worktree).is_some());
+    }
+
+    #[test]
+    fn unsafe_or_unattributed_targets_are_preserved_and_use_fresh_output() {
+        let bench = managed_bench();
+        let target = bench.worktree.join("target");
+        fs::create_dir(&target).expect("unknown target");
+        fs::write(target.join("keep"), "unknown bytes").expect("unknown bytes");
+        assert!(crate::storage::self_check_cache(&bench.state, &bench.worktree).is_none());
+        let report = run_bench(
+            &bench,
+            vec![step("check", "check", json!([]))],
+            Uuid::new_v4(),
+        );
+        assert_eq!(report["status"], "passed", "{report:#}");
+        assert_eq!(
+            fs::read_to_string(target.join("keep")).expect("preserved"),
+            "unknown bytes"
+        );
+        assert!(
+            !target.join("CACHEDIR.TAG").exists(),
+            "unknown directory was adopted"
+        );
+
+        // A symlink is never followed, even when its destination is tagged.
+        let foreign = bench._root.path().join("foreign-target");
+        fs::rename(&target, &foreign).expect("move fixture unknown target");
+        fs::write(
+            foreign.join("CACHEDIR.TAG"),
+            "Signature: 8a477f597d28d172789f06886806bc55\n",
+        )
+        .expect("foreign marker");
+        std::os::unix::fs::symlink(&foreign, &target).expect("symlink");
+        assert!(crate::storage::self_check_cache(&bench.state, &bench.worktree).is_none());
+        fs::remove_file(&target).expect("fixture symlink");
+        fs::remove_file(bench.state.join("events.jsonl")).expect("remove fixture provenance");
+        assert!(crate::storage::self_check_cache(&bench.state, &bench.worktree).is_none());
+        assert!(!target.exists(), "missing provenance initialized a cache");
+        let source = bench._root.path().join("worktree");
+        assert!(
+            crate::storage::self_check_cache(&bench.state, &source).is_none(),
+            "source checkout became a managed cache"
+        );
+    }
+
+    #[test]
+    fn conflicting_or_foreign_git_ownership_cannot_initialize_a_cache() {
+        let bench = managed_bench();
+        let event_path = bench.state.join("events.jsonl");
+        let mut event: Value =
+            serde_json::from_str(fs::read_to_string(&event_path).expect("event").trim())
+                .expect("event JSON");
+        let foreign = bench._root.path().join("foreign-source");
+        fs::create_dir(&foreign).expect("foreign source");
+        let output = std::process::Command::new("git")
+            .arg("-C")
+            .arg(&foreign)
+            .args(["init", "--quiet"])
+            .output()
+            .expect("foreign Git");
+        assert!(output.status.success());
+        event["sourceRoot"] = json!(foreign);
+        event["sourceCwd"] = json!(foreign);
+        fs::write(&event_path, format!("{event}\n")).expect("foreign attribution");
+        assert!(crate::storage::self_check_cache(&bench.state, &bench.worktree).is_none());
+        assert!(!bench.worktree.join("target").exists());
+        fs::write(&event_path, "{not complete JSON\n").expect("corrupt provenance");
+        assert!(crate::storage::self_check_cache(&bench.state, &bench.worktree).is_none());
+        assert!(!bench.worktree.join("target").exists());
+    }
+
+    #[test]
+    fn protected_target_or_descendant_uses_ephemeral_output_and_preserves_private_bytes() {
+        let bench = managed_bench();
+        let cache =
+            crate::storage::self_check_cache(&bench.state, &bench.worktree).expect("managed cache");
+        let target = cache.target.clone();
+        drop(cache);
+        let private = target.join("private");
+        fs::write(&private, "Root-only").expect("protected bytes");
+        let environment = workplace::probe_environment();
+        let spec = SelfCheckSpec::parse(
+            &recipe(vec![step("check", "check", json!([]))], "none"),
+            &[],
+        )
+        .expect("recipe");
+        for protected in [&target, &private] {
+            let report = run_with_launcher(
+                &bench.launcher,
+                &spec,
+                &Placement {
+                    state_dir: &bench.state,
+                    invocation_id: Uuid::new_v4(),
+                    worktree: &bench.worktree,
+                    read_denied_paths: &[protected.display().to_string()],
+                },
+                &environment,
+            )
+            .to_json();
+            assert_eq!(report["status"], "passed", "{report:#}");
+            assert_eq!(
+                fs::read_to_string(&private).expect("preserved bytes"),
+                "Root-only"
+            );
+            assert!(
+                !target.join("debug").exists(),
+                "recipe wrote under a protected target"
+            );
+        }
+    }
+
+    #[test]
+    fn managed_cache_is_counted_and_only_normal_terminal_collection_removes_it() {
+        let bench = managed_bench();
+        let cache =
+            crate::storage::self_check_cache(&bench.state, &bench.worktree).expect("managed cache");
+        fs::write(cache.target.join("artifact"), [7u8; 512]).expect("cache payload");
+        let id = "11111111-1111-4111-8111-111111111111";
+        fs::create_dir(bench.state.join("jobs")).expect("jobs");
+        fs::write(
+            bench.state.join("jobs").join(format!("{id}.json")),
+            json!({
+                "schema": 1, "job_id": id, "request_digest": format!("digest-{id}"),
+                "status": "completed", "created_at": "2026-10-02T10:00:00Z",
+                "result": { "worktree": { "path": bench.worktree } },
+            })
+            .to_string(),
+        )
+        .expect("terminal job");
+        let source = bench._root.path().join("worktree");
+        let pressure = crate::storage::CacheBudget {
+            cache_bytes: 0,
+            disk_reserve_bytes: 0,
+            job_headroom_bytes: 0,
+        };
+        let active =
+            crate::storage::enforce(&bench.state, Some(&source), pressure).expect("active plan");
+        assert!(
+            active.removed.is_empty(),
+            "collection bypassed the live lease"
+        );
+        assert!(
+            active.entries.iter().any(|entry| entry.path == cache.target
+                && entry.class == crate::storage::CacheClass::ActiveExecution
+                && entry.measured_bytes.is_some_and(|bytes| bytes >= 512)),
+            "{active:?}"
+        );
+        let target = cache.target.clone();
+        drop(cache);
+        let collected = crate::storage::enforce(&bench.state, Some(&source), pressure)
+            .expect("terminal collection");
+        assert!(
+            collected.removed.iter().any(|entry| entry.path == target),
+            "{collected:?}"
+        );
+        assert!(!target.exists());
+        assert!(bench.worktree.join("src/lib.rs").is_file());
+        assert!(source.join("src/lib.rs").is_file());
     }
 
     /// A compile error fails the first step, keeps its full output in a
