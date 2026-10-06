@@ -1584,6 +1584,8 @@ fn finish_adopts_a_capture_that_landed_before_a_crash() {
                 task_family: TASK_FAMILY.to_owned(),
                 project: "scalens".to_owned(),
                 work_class: Some("complex_code".to_owned()),
+                hidden_oracle: Some("none".to_owned()),
+                root_minutes: Some(4),
                 ..Judgment::default()
             },
         )
@@ -1599,6 +1601,200 @@ fn finish_adopts_a_capture_that_landed_before_a_crash() {
         1,
         "a second row was recorded"
     );
+}
+
+/// A replay compares every meaningful Root field and leaves both persisted
+/// owners unchanged on conflict. Explicit capture correction stays available.
+#[test]
+fn finish_crash_replay_refuses_each_changed_judgment_without_writes() {
+    let fixture = Fixture::clean();
+    let calls = Rc::new(Cell::new(0));
+    let ready = understood(&fixture, Reply::Text(understanding_text()), &calls);
+    let accepted = cycle::accept(&ready.dir, 0).expect("accept");
+    let execution = execution_job(&accepted);
+    drive(
+        &fixture.bridge,
+        &execution,
+        Reply::Text(EXECUTION_TEXT.to_owned()),
+        &calls,
+    );
+    cycle::status(&ready.dir).expect("status");
+    let record_path = ready.dir.join(cycle::RECORD_FILE);
+    let before_capture = read(&record_path);
+    let mut original = finish_request("failed", "worker");
+    original.lessons = vec![
+        "private lesson first".into(),
+        "private lesson second".into(),
+    ];
+    original.hidden_oracle = Some("passed".into());
+    original.commit = Some("abcdef1".into());
+    let captured = cycle::finish(&ready.dir, &original).expect("initial finish");
+    let experience_id = captured
+        .record
+        .capture
+        .as_ref()
+        .unwrap()
+        .experience_id
+        .clone();
+    fs::write(&record_path, &before_capture).expect("crash before cycle save");
+    let db = fixture.learning.join("experience.sqlite3");
+    let db_before = read(&db);
+    let receipt_before = read(&ready.dir.join(cycle::CAPTURE_FILE));
+    let db_modified = fs::metadata(&db).unwrap().modified().unwrap();
+    let record_modified = fs::metadata(&record_path).unwrap().modified().unwrap();
+    for field in [
+        "verdict",
+        "cause",
+        "task_family",
+        "lessons",
+        "lesson_order",
+        "hidden_oracle",
+        "root_minutes",
+        "commit",
+    ] {
+        let mut changed = original.clone();
+        match field {
+            "verdict" => changed.verdict = "accepted".into(),
+            "cause" => changed.cause = "brief".into(),
+            "task_family" => changed.task_family = "another-family".into(),
+            "lessons" => changed.lessons[0] = "different private lesson".into(),
+            "lesson_order" => changed.lessons.reverse(),
+            "hidden_oracle" => changed.hidden_oracle = None,
+            "root_minutes" => changed.root_minutes = Some(0),
+            "commit" => changed.commit = None,
+            _ => unreachable!(),
+        }
+        let error = cycle::finish(&ready.dir, &changed)
+            .expect_err(field)
+            .to_string();
+        assert!(
+            error.contains("finish_judgment_conflict"),
+            "{field}: {error}"
+        );
+        assert!(
+            error.contains(if field == "lesson_order" {
+                "lessons"
+            } else {
+                field
+            }),
+            "{error}"
+        );
+        assert!(error.contains(&experience_id), "{error}");
+        assert!(
+            !error.contains("private lesson"),
+            "private payload leaked: {error}"
+        );
+        assert_eq!(read(&record_path), before_capture, "{field}: cycle changed");
+        assert_eq!(read(&db), db_before, "{field}: DB changed");
+        assert_eq!(fs::metadata(&db).unwrap().modified().unwrap(), db_modified);
+        assert_eq!(
+            fs::metadata(&record_path).unwrap().modified().unwrap(),
+            record_modified
+        );
+        assert_eq!(read(&ready.dir.join(cycle::CAPTURE_FILE)), receipt_before);
+    }
+    let replay = cycle::finish(&ready.dir, &original).expect("identical repeat");
+    assert_eq!(replay.record.state, State::Captured);
+    assert!(replay.record.capture.as_ref().unwrap().adopted_existing);
+    let learning = LearningCycle::new(&fixture.learning);
+    assert_eq!(
+        learning.bridge_job_rows(&execution).unwrap(),
+        vec![experience_id.clone()]
+    );
+    assert_eq!(read(&db), db_before);
+    let corrected = learning
+        .capture_experience(
+            &CaptureSource::BridgeJob {
+                state_dir: fixture.bridge.clone(),
+                job_id: execution.clone(),
+            },
+            &Judgment {
+                verdict: "accepted".into(),
+                cause: "worker".into(),
+                task_family: TASK_FAMILY.into(),
+                project: "scalens".into(),
+                prior: Some(experience_id.clone()),
+                work_class: Some("complex_code".into()),
+                ..Judgment::default()
+            },
+        )
+        .expect("explicit prior correction");
+    assert_eq!(corrected["record"]["prior_experience_id"], experience_id);
+    assert_eq!(corrected["record"]["outcome"]["status"], "accepted");
+    assert_eq!(learning.bridge_job_rows(&execution).unwrap().len(), 2);
+    assert_eq!(calls.get(), 2, "finish called a provider");
+}
+
+/// Missing or ambiguous legacy capture fields do not invent a matching
+/// judgment, including task-tag collisions with reserved judgment tags.
+#[test]
+fn finish_refuses_unknown_or_ambiguous_legacy_judgment() {
+    for field in [
+        "hidden_oracle",
+        "work_class",
+        "capture_kind",
+        "ambiguous_oracle",
+        "ambiguous_class",
+        "project",
+        "source_job",
+    ] {
+        let fixture = Fixture::clean();
+        let calls = Rc::new(Cell::new(0));
+        let ready = understood(&fixture, Reply::Text(understanding_text()), &calls);
+        cycle::reject(&ready.dir, "Root rejects the plan").unwrap();
+        let job = understanding_job(&ready);
+        let template = LearningCycle::new(fixture.root.join("template-learning"));
+        let captured = template
+            .capture_experience(
+                &CaptureSource::BridgeJob {
+                    state_dir: fixture.bridge.clone(),
+                    job_id: job.clone(),
+                },
+                &Judgment {
+                    verdict: "abandoned".into(),
+                    cause: "brief".into(),
+                    task_family: TASK_FAMILY.into(),
+                    project: "scalens".into(),
+                    work_class: Some("complex_code".into()),
+                    hidden_oracle: Some("none".into()),
+                    root_minutes: Some(4),
+                    ..Judgment::default()
+                },
+            )
+            .unwrap();
+        let mut legacy = captured["record"].clone();
+        let tags = legacy["tags"].as_array_mut().unwrap();
+        match field {
+            "hidden_oracle" => {
+                tags.retain(|tag| !tag.as_str().unwrap().starts_with("hidden-oracle:"))
+            }
+            "work_class" => tags.retain(|tag| !tag.as_str().unwrap().starts_with("work-class:")),
+            "capture_kind" => tags.retain(|tag| tag != "capture:bridge-job"),
+            "ambiguous_oracle" => tags.push(json!("hidden-oracle:passed")),
+            "ambiguous_class" => tags.push(json!("work-class:financial")),
+            "project" => legacy["project"] = json!("another-project"),
+            "source_job" => legacy["evidence_refs"]
+                .as_array_mut()
+                .unwrap()
+                .push(json!(format!("source:bridge-job:{}", uuid::Uuid::new_v4()))),
+            _ => unreachable!(),
+        }
+        let learning = LearningCycle::new(&fixture.learning);
+        learning.record_experience(&legacy).expect("legacy row");
+        let record = read(&ready.dir.join(cycle::RECORD_FILE));
+        let db = fixture.learning.join("experience.sqlite3");
+        let db_before = read(&db);
+        let error =
+            cycle::finish(&ready.dir, &finish_request("abandoned", "brief")).expect_err(field);
+        assert!(
+            error.to_string().contains("finish_judgment_conflict"),
+            "{field}: {error}"
+        );
+        assert_eq!(read(&ready.dir.join(cycle::RECORD_FILE)), record);
+        assert_eq!(read(&db), db_before);
+        assert!(!ready.dir.join(cycle::CAPTURE_FILE).exists());
+        assert_eq!(learning.bridge_job_rows(&job).unwrap().len(), 1);
+    }
 }
 
 /// A cycle that runs no job is ready at the first read: `wait` never pauses,

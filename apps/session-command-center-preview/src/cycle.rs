@@ -1611,8 +1611,9 @@ fn redispatch_unmet(record: &CycleRecord) -> Option<String> {
 
 /// Record Root's judgment through `learning capture` for the execution job,
 /// or for the understanding job when there was no execution, and close the
-/// cycle. A job that already has exactly one row is adopted, so a crash
-/// between the capture and this record never produces a second row.
+/// cycle. A single existing row is adopted only when its meaningful judgment
+/// matches, so a crash between capture and this record never changes a
+/// judgment or produces a second row.
 pub fn finish(dir: &Path, request: &FinishRequest) -> Result<Outcome> {
     let _lock = lock_cycle(dir)?;
     let mut record = load(dir)?;
@@ -1632,22 +1633,22 @@ pub fn finish(dir: &Path, request: &FinishRequest) -> Result<Outcome> {
         .expect("checked record")
         .clone();
     let learning = LearningCycle::new(&record.learning_state);
+    let judgment = Judgment {
+        verdict: request.verdict.clone(),
+        cause: request.cause.clone(),
+        task_family: request.task_family.clone(),
+        project: CAPTURE_PROJECT.to_owned(),
+        lessons: request.lessons.clone(),
+        hidden_oracle: request.hidden_oracle.clone(),
+        root_minutes: request.root_minutes,
+        commit: request.commit.clone(),
+        prior: None,
+        work_class: Some(record.work_class.clone()),
+        recorded_at: None,
+    };
     let existing = learning.bridge_job_rows(&job.job_id)?;
     let (experience_id, adopted_existing, file) = match existing.as_slice() {
         [] => {
-            let judgment = Judgment {
-                verdict: request.verdict.clone(),
-                cause: request.cause.clone(),
-                task_family: request.task_family.clone(),
-                project: CAPTURE_PROJECT.to_owned(),
-                lessons: request.lessons.clone(),
-                hidden_oracle: request.hidden_oracle.clone(),
-                root_minutes: request.root_minutes,
-                commit: request.commit.clone(),
-                prior: None,
-                work_class: Some(record.work_class.clone()),
-                recorded_at: None,
-            };
             let receipt = learning.capture_experience(
                 &CaptureSource::BridgeJob {
                     state_dir: PathBuf::from(&record.bridge_state),
@@ -1662,7 +1663,23 @@ pub fn finish(dir: &Path, request: &FinishRequest) -> Result<Outcome> {
                 Some(CAPTURE_FILE.to_owned()),
             )
         }
-        [one] => (one.clone(), true, None),
+        [one] => {
+            let conflicts = learning.bridge_job_replay_conflicts(
+                Path::new(&record.bridge_state),
+                &job.job_id,
+                &judgment,
+            )?;
+            if !conflicts.is_empty() {
+                return Err(contract(format!(
+                    "finish_judgment_conflict: job {} is already captured as {one}; differing or unknown fields: {}. \
+                     Correct it explicitly with `scalens learning capture --job {} --prior {one}`",
+                    job.job_id,
+                    conflicts.join(", "),
+                    job.job_id,
+                )));
+            }
+            (one.clone(), true, None)
+        }
         many => {
             return Err(contract(format!(
                 "job {} is already captured as {}; the cycle records no further judgment. \
