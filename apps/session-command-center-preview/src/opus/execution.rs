@@ -2145,8 +2145,9 @@ fn assert_session_history_complete(
         Err(cause) if cause.kind() == std::io::ErrorKind::NotFound => return Ok(()),
         Ok(metadata) if metadata.file_type().is_dir() => {}
         _ => {
-            return Err(session_unresolved(
-                "invocation ownership directory is unreadable",
+            return Err(super::evidence::unavailable(
+                &root,
+                "invocation ownership directory is not readable as a plain directory",
             ));
         }
     }

@@ -539,7 +539,7 @@ fn check_identity(path: &Path, value: &Value, invocation_id: &str) -> Result<(),
     ))
 }
 
-fn unavailable(path: &Path, cause: impl Display) -> BridgeError {
+pub(crate) fn unavailable(path: &Path, cause: impl Display) -> BridgeError {
     BridgeError::with_detail_values(
         "invocation_evidence_unavailable",
         format!(
