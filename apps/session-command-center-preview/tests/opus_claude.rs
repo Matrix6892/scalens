@@ -366,6 +366,89 @@ fn terminal_result_replays_use_one_executor_and_keep_received_evidence() {
     }
 }
 
+#[test]
+fn late_foreign_model_replay_never_delivers_an_earlier_success() {
+    let fixture: Value = serde_json::from_str(include_str!(
+        "fixtures/claude_protocol/late_foreign_model.json"
+    ))
+    .unwrap();
+    assert_eq!(fixture["metadata"]["kind"], "synthetic");
+    let stream = fixture["events"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|event| format!("{event}\n"))
+        .collect::<String>();
+    let _lock = claude_environment_lock();
+    let root = tempfile::tempdir().unwrap();
+    let cwd = root.path().join("late-identity-cell");
+    fs::create_dir(&cwd).unwrap();
+    fs::write(cwd.join("terminal-replay.jsonl"), &stream).unwrap();
+    let executable = compile_claude_fixture(root.path());
+    let request = request(|r| {
+        r.cwd = cwd.display().to_string();
+        r.filesystem_access = FilesystemAccess::None;
+        r.worktree_root = None;
+        r.workflow = ClaudeWorkflow::None;
+        r.prompt = "terminal-replay".into();
+    });
+    let evidence = TaskEvidence::create(
+        root.path(),
+        uuid::Uuid::new_v4(),
+        json!({"fixture_metadata":fixture["metadata"]})
+            .as_object()
+            .unwrap()
+            .clone(),
+    )
+    .unwrap();
+    let error =
+        call_claude_with_evidence_at(&executable, &request, Some(&fresh_preflight()), &evidence)
+            .expect_err("late model identity must refuse the earlier success");
+    assert_eq!(error.code, fixture["metadata"]["expected_failure"]);
+    let details = error.details.as_ref().unwrap();
+    assert_eq!(details["requested_model"], models::OPUS);
+    assert_eq!(details["actual_model"], "claude-sonnet-5");
+    // Cost is unobserved on this refused delivery, never inferred from the
+    // success-shaped prefix or replaced by zero.
+    assert!(!details.contains_key("observed_cost"));
+    evidence.publish_outcome(Some(&error)).unwrap();
+    let handle = evidence.handle();
+    let recorded: Value =
+        serde_json::from_slice(&fs::read(handle["outcome"].as_str().unwrap()).unwrap()).unwrap();
+    assert_eq!(recorded["parsed_delivery"], false);
+    assert_eq!(recorded["first_failure"]["code"], "model_mismatch");
+    assert_eq!(
+        fs::read_to_string(handle["stdout"].as_str().unwrap()).unwrap(),
+        stream
+    );
+    assert_eq!(
+        fs::read_to_string(cwd.join("provider-calls.txt")).unwrap(),
+        "call\n"
+    );
+    let args = fs::read_to_string(cwd.join("provider-args.txt")).unwrap();
+    let args = args.lines().collect::<Vec<_>>();
+    let after = |flag| args[args.iter().position(|arg| *arg == flag).unwrap() + 1];
+    assert_eq!(after("--model"), models::OPUS);
+    assert_eq!(after("--session-id"), request.session_id);
+    assert_eq!(after("--tools"), "");
+    assert_eq!(after("--permission-mode"), "dontAsk");
+    let settings: Value = serde_json::from_str(after("--settings")).unwrap();
+    assert_eq!(settings["sandbox"]["allowUnsandboxedCommands"], false);
+    // Retrieval uses the same identity and neither mutates nor redispatches.
+    assert_eq!(
+        session_command_center_preview::opus::evidence::inspect(
+            root.path(),
+            evidence.invocation_id()
+        )
+        .unwrap(),
+        handle
+    );
+    assert_eq!(
+        fs::read_to_string(cwd.join("provider-calls.txt")).unwrap(),
+        "call\n"
+    );
+}
+
 fn fresh_preflight() -> ClaudePreflight {
     ClaudePreflight {
         ok: true,
