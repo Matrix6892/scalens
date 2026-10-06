@@ -1,6 +1,7 @@
 //! Raw immutable history fixtures. Expected contents are literal byte arrays,
 //! independent of the capture hashes. No provider participates.
 use std::fs;
+use std::os::fd::AsRawFd;
 use std::os::unix::fs::{MetadataExt, PermissionsExt, symlink};
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -962,5 +963,69 @@ fn tiny_and_empty_blobs_cannot_hide_allocated_side_storage_from_quota() {
             .as_u64()
             .unwrap()
             > delta["capture_cost"]["stored_bytes"].as_u64().unwrap()
+    );
+}
+
+#[test]
+fn many_empty_blobs_exhaust_the_fixed_entry_allowance() {
+    let fixture = Fixture::new();
+    let descriptor = fs::File::open(fixture.tree()).unwrap();
+    let mut facts = std::mem::MaybeUninit::<libc::statvfs>::uninit();
+    assert_eq!(
+        unsafe { libc::fstatvfs(descriptor.as_raw_fd(), facts.as_mut_ptr()) },
+        0
+    );
+    let unit = unsafe { facts.assume_init() }.f_frsize as u64;
+    assert!(unit > 0);
+    // Literal empty contents are a distinct counterexample from one-byte blobs.
+    const EMPTY_COUNT: usize = 3000;
+    assert!(EMPTY_COUNT as u64 * unit > 8 * 1024 * 1024 + 64);
+    for index in 0..EMPTY_COUNT {
+        fs::write(fixture.tree().join(format!("empty-{index:05}")), []).unwrap();
+    }
+    let empty = fs::metadata(fixture.tree().join("empty-00000")).unwrap();
+    assert_eq!(empty.len(), 0);
+    eprintln!(
+        "empty-entry fixture: count={EMPTY_COUNT}, native_unit={unit}, len={}, blocks={}",
+        empty.len(),
+        empty.blocks()
+    );
+    let (mut capture, binding) = fixture.begin("execution", policy(64));
+    capture.capture_before();
+    let refused = capture.finish_after();
+    assert_eq!(refused["state"], "unavailable");
+    assert_eq!(refused["error"]["code"], "workspace_history_quota");
+    assert!(
+        !fixture
+            .directory(&binding)
+            .join("before/manifest.json")
+            .exists()
+    );
+    assert_eq!(
+        read_delta(&fixture.state, &binding).unwrap_err().code,
+        "workspace_history_unavailable"
+    );
+
+    // Keep one literal empty blob as a control under the identical raw cap.
+    for index in 1..EMPTY_COUNT {
+        fs::remove_file(fixture.tree().join(format!("empty-{index:05}"))).unwrap();
+    }
+    let (mut control, control_binding) = fixture.begin("correction", policy(64));
+    control.capture_before();
+    fs::remove_file(fixture.tree().join("empty-00000")).unwrap();
+    assert_eq!(control.finish_after()["state"], "ready");
+    let delta = read_delta(&fixture.state, &control_binding).unwrap();
+    assert_eq!(
+        content(&change(&delta, "empty-00000")["before"]),
+        Vec::<u8>::new()
+    );
+    assert!(change(&delta, "empty-00000")["after"].is_null());
+    let quota = delta["capture_cost"]["quota_storage_bytes"]
+        .as_u64()
+        .unwrap();
+    let logical = delta["capture_cost"]["stored_bytes"].as_u64().unwrap();
+    assert!(quota > logical);
+    eprintln!(
+        "empty-entry control: stored_bytes={logical}, quota_storage_bytes={quota}, native_unit={unit}"
     );
 }

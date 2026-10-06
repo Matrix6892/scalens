@@ -490,7 +490,10 @@ impl HistoryCapture {
                     .and_then(|()| file.sync_all())
                     .map_err(io_failure)?;
                 blob_allocation = blob_allocation
-                    .checked_add(charged_metadata(&file.metadata().map_err(io_failure)?)?)
+                    .checked_add(rounded_allocation(
+                        charged_metadata(&file.metadata().map_err(io_failure)?)?,
+                        unit,
+                    )?)
                     .ok_or_else(quota_overflow)?;
                 let charged = blob_allocation
                     .checked_add(charged_metadata(&output.metadata().map_err(io_failure)?)?)
@@ -1295,6 +1298,7 @@ fn directory_costs_at(directory: &File, depth: usize, count: &mut usize) -> Resu
         ));
     }
     let mut logical = 0u64;
+    let unit = allocation_unit(directory)?;
     let mut charged = charged_metadata(&directory.metadata().map_err(io_failure)?)?;
     for name in directory_names(directory, 2 * MAX_FILES + 10)? {
         *count += 1;
@@ -1306,7 +1310,9 @@ fn directory_costs_at(directory: &File, depth: usize, count: &mut usize) -> Resu
         }
         let kind = metadata_at(directory, &name)?.ok_or_else(torn)?;
         let (bytes, allocation) = if kind.is_file() {
-            (kind.len(), kind.charged()?)
+            // Keep the same per-file allocation floor as capture, including
+            // empty files whose native length and allocated blocks are both zero.
+            (kind.len(), rounded_allocation(kind.charged()?, unit)?)
         } else if kind.is_dir() {
             directory_costs_at(
                 &open_at(
@@ -1355,6 +1361,12 @@ fn allocation_unit(directory: &File) -> Result<u64> {
 }
 
 fn rounded_allocation(bytes: u64, unit: u64) -> Result<u64> {
+    if unit == 0 {
+        return Err(failure(
+            "workspace_history_quota",
+            "native filesystem allocation unit is unknown",
+        ));
+    }
     bytes
         .max(1)
         .checked_add(unit - 1)
@@ -1510,6 +1522,38 @@ mod tests {
         assert_eq!(rounded_allocation(1, unit).unwrap(), unit);
         assert!(check_side_allocation(u64::MAX, 1, 64).is_err());
         assert!(rounded_allocation(u64::MAX, unit).is_err());
+        assert!(rounded_allocation(0, 0).is_err());
+    }
+
+    #[test]
+    fn saved_empty_entry_retains_the_native_floor_and_exact_boundary() {
+        let temp = tempfile::tempdir().unwrap();
+        let path = temp.path().canonicalize().unwrap();
+        let directory = open_directory(&path).unwrap();
+        let unit = allocation_unit(&directory).unwrap();
+        let mut file = create_file_at(&directory, "empty").unwrap();
+        file.write_all(&[]).unwrap();
+        file.sync_all().unwrap();
+        directory.sync_all().unwrap();
+        let (logical, charged) = directory_costs(&path).unwrap();
+        assert_eq!(logical, 0);
+        let directory_bytes = charged_metadata(&directory.metadata().unwrap()).unwrap();
+        assert!(charged >= directory_bytes + unit);
+        assert_eq!(
+            charged,
+            directory_bytes
+                + rounded_allocation(charged_metadata(&file.metadata().unwrap()).unwrap(), unit)
+                    .unwrap()
+        );
+        // The saved-file floor must survive exactly at the existing side bound.
+        let limit = MANIFEST_CAP + 64;
+        assert!(check_side_allocation(limit - unit, charged - directory_bytes, 64).is_ok());
+        assert_eq!(
+            check_side_allocation(limit - unit + 1, charged - directory_bytes, 64)
+                .unwrap_err()
+                .code,
+            "workspace_history_quota"
+        );
     }
 
     fn git(root: &Path, args: &[&str]) {
