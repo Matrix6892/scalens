@@ -1,4 +1,75 @@
-# Current: backlog sweep delivered, 2026-10-02
+# Current: accepted bounded T3-derived upgrade, 2026-10-07
+
+The owner authorized the mandatory five-point Worker decision frame, five
+packages from the T3 research plan, isolated Git work and host compatibility.
+Opus stays paused. Native Sol/high or xhigh authoring and Astra/xhigh advisory
+critique are scoped execution overrides; production routes and vendor-review
+policy remain unchanged. At most five Workers and three writers, no descendants;
+Root owns final acceptance.
+
+Root integrates on `codex/t3-upgrade-20261006`, in the retained isolated checkout
+`~/.codex/worktrees/scalens-t3-upgrade-root/scalens`. The dirty primary input was
+frozen at `3743ab7`; all 426 original source digests matched before transfer.
+Decision framing and all five bounded packages are integrated and accepted:
+same-session ownership, first-result/finish replay integrity, truthful
+launch/duration, sealed finite workspace history and discriminating transport
+replay tests. Astra re-reviewed the P1 legacy corrections and P4 empty-file quota
+repair without remaining substantive findings. Root also repaired two process
+fixture races and equivalent Clippy forms; guards and assertions were preserved.
+
+Full local Mac `./scripts/check.sh` passed: **1048 tests, 2 ignored, 167 unique XML
+evals**, Clippy, release build, profile/skill/repository validation and activation.
+The ignored cases are the existing real Codex sandbox test and a process helper
+invoked by active tests. Fresh rebuilt release smoke passed route selection,
+seven production MCP tools and the same fixture job across three connections
+with one spawn. Model/network/credential calls: zero. Release SHA-256:
+`160c0e8cfc86f6445ce9ed9265b98699e719570c4e1883c1f510b124e2f429f6`.
+Source-gate checkpoint: `ccc07a3`; subsequent completion edits are documentation.
+The review branch is delivered in [draft PR #3](https://github.com/Matrix6892/scalens/pull/3).
+
+[Execution record](docs/audits/t3-scalens-upgrade-execution-20261006.md) owns packet
+commits, tests and limitations. [T3 compatibility](docs/audits/t3code-cross-provider-compatibility-20261006.md)
+confirms existing Claude/Codex public skill discovery and provider-free CLI/MCP
+smoke. Installed Alpha and new upstream V2 differ. Live T3 invocation, OpenCode2
+discovery and provider authorization remain unverified; no app patch/reinstall.
+P3b batch reporting is deferred without a present saved-cycle consumer.
+
+Next safe action: owners reload/reconnect live MCP clients and perform the live
+T3 scenario when provider invocation is available; Opus remains paused until the
+owner re-enables it. The earlier human prerequisites below remain explicit.
+No autonomous packet is pending in this bounded pass. Default-branch merge,
+live provider qualification and H1 are not inferred from the draft PR.
+Preserve worktrees and telemetry outside Git. Evidence lives under
+`~/.codex/state/scalens/t3-upgrade-20261006/`.
+
+# Previous: admitted WebSearch native permission fixed, 2026-10-03
+
+Partner's owner explicitly asked to unblock native WebSearch. The shared
+Claude settings now grant that tool only for admitted public-web requests,
+excluding edit_only_v1. dontAsk, filesystem/sandbox, closed shell network,
+model identity and subscription guards remain unchanged. A launch-argv
+regression failed before and passed after the fix. The full Mac gate passed:
+980 passed, 1 ignored, 154 unique XML evals, Clippy and release/activation checks.
+[Evidence](docs/audits/websearch-native-permission-20261003.md). These additional
+changes preserve the uncommitted Pro admission work below; no combined commit
+was made. Partner uses the newly attested release through a fresh stdio MCP,
+not persistent app handles. Live retry/search evidence is still pending.
+
+# Previous: Claude.ai Pro admission verified, 2026-10-02
+
+## Delivered: Claude.ai Pro admission
+
+The owner resumed after reboot with «Дожимай». The local full gate passed:
+**979 tests, 1 ignored, 153 unique XML evals**, Clippy and Mac release build.
+`activate --check` passed. A fresh production stdio MCP loaded the new binary
+(SHA-256 `107f722143e7e6625815442c6eb2b018cdef538e9d24d68b4c29a765669dd5a1`)
+and returned successful guarded zero-token status with actual **Pro**, first-party
+Claude.ai subscription billing and extra usage disabled. At 22:57 Moscow:
+five-hour 13%, weekly 10%; both reserve classes allowed. Old persistent clients
+still need a fresh process. [Readiness record](docs/audits/claude-pro-admission-20261002.md)
+retains the observed resets, evidence and source-chat handoff. No task/model
+request was sent; the source chat owns its one independent packet. The two
+unrelated research drafts are byte-for-byte unchanged. Changes are uncommitted.
 
 The owner initially authorized seven native Sol/high Workers, then capped
 concurrent Workers at five. Opus remains temporarily paused

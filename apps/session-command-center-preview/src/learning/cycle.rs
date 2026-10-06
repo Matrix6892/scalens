@@ -180,11 +180,10 @@ impl LearningCycle {
                 "selection request understanding_policy does not match the Brief",
             ));
         }
-        if let Some(digest) = accepted_understanding_receipt_digest {
-            digest_text(
-                &Value::String(digest.to_owned()),
-                "accepted_understanding_receipt_digest",
-            )?;
+        if accepted_understanding_receipt_digest.is_some() {
+            return Err(contract(
+                "new preparations refuse digest-only understanding acceptance: prepare without an accepted digest, then use accept-understanding with the actual Root-reviewed receipt",
+            ));
         }
         let selection = self.select(&request, now)?;
         validate_selection(&selection)?;
@@ -919,6 +918,7 @@ fn validate_compiled(compiled: &Value, packet: &Value, route: &RouteIdentity) ->
     if compiled["markdown"].as_str().is_none_or(str::is_empty) {
         return Err(contract("compiled Brief markdown is empty"));
     }
+    brief::requires_decision_frame(compiled)?;
     let policy = object(
         &compiled["understanding_policy"],
         "compiled Brief understanding policy",
@@ -955,6 +955,15 @@ fn validate_prepared(value: &Value) -> Result<()> {
     )?;
     let packet = &prepared["resolved_packet"];
     brief::validate_packet(packet)?;
+    if let Some(policy) = packet["execution_binding"].get("workspace_history") {
+        crate::opus::workspace_history::HistoryPolicy::parse(
+            policy,
+            prepared["prepared_at"]
+                .as_str()
+                .expect("validated timestamp"),
+        )
+        .map_err(|cause| contract(format!("bound workspace history policy: {cause}")))?;
+    }
     if prepared["resolved_packet_digest"] != brief::digest(packet)? {
         return Err(contract(
             "PreparedDelegation resolved packet digest mismatch",

@@ -124,6 +124,12 @@ fn lists_only_production_tools_when_fixture_is_disabled() {
         .iter()
         .find(|tool| tool["name"] == "opus_status")
         .unwrap();
+    assert!(
+        status["description"]
+            .as_str()
+            .unwrap()
+            .contains("Pro or Max")
+    );
     // Root can see which weekly model window is close to its limit.
     assert!(
         status["description"]
@@ -138,6 +144,7 @@ fn lists_only_production_tools_when_fixture_is_disabled() {
         .find(|tool| tool["name"] == "run_claude_task")
         .unwrap();
     let description = delegate["description"].as_str().unwrap();
+    assert!(description.contains("Claude.ai Pro or Max only"));
     assert!(!description.contains("gpt-5.6-sol"));
     assert!(
         description.contains(

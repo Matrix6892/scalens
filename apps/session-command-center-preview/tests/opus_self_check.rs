@@ -22,6 +22,8 @@ use std::process::Command;
 use std::rc::Rc;
 
 use serde_json::{Map, Value, json};
+#[path = "fixtures/decision_frame.rs"]
+mod decision_frame;
 use session_command_center_preview::brief;
 use session_command_center_preview::harness::Seal;
 use session_command_center_preview::learning::{LearningCycle, PrepareOutcome};
@@ -487,7 +489,8 @@ fn seal(prepared: Value) -> Value {
         "verification_plan": ["deliverables[0] -> acceptance_oracles[0]: a compile error is reported as failed"],
         "first_action": "Inspect the bound recipe",
     });
-    prepared::accept_understanding(prepared, &understanding, 0).expect("seal")
+    prepared::accept_understanding(prepared, &decision_frame::with_frame(understanding), 0)
+        .expect("seal")
 }
 
 fn arguments(
@@ -1047,4 +1050,87 @@ fn a_clean_delivery_passes_the_frozen_recipe() {
             .contains("test tests::adds ... ok")
     );
     assert_eq!(delivered["worktree"]["changed_files"], json!([LIBRARY]));
+}
+
+#[test]
+fn a_published_fresh_session_stays_owned_until_self_check_returns() {
+    if !sandbox_exec_present("fresh-session ownership") {
+        return;
+    }
+    let fixture = temporary();
+    let state = temporary();
+    let source = checkout(fixture.path());
+    write(
+        &source.join("build.rs"),
+        br#"
+fn main() {
+    let target = std::path::PathBuf::from(std::env::var_os("CARGO_TARGET_DIR").unwrap());
+    std::fs::write(target.join("self-check-entered"), b"running").unwrap();
+    let until = std::time::Instant::now() + std::time::Duration::from_secs(15);
+    while !target.join("self-check-release").exists() {
+        assert!(std::time::Instant::now() < until, "self-check barrier timed out");
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+}
+"#,
+    );
+    git(&source, &["add", "build.rs"]);
+    git(&source, &["commit", "-q", "-m", "self-check barrier"]);
+    let args = execution(
+        fixture.path(),
+        &source,
+        Some(recipe(vec![step("check", "check")], "none")),
+    );
+    let mut resume_args = args.clone();
+    let worker_state = state.path().to_owned();
+    let owner = std::thread::spawn(move || execute(&worker_state, &Calls::default(), &[], &args));
+    let until = std::time::Instant::now() + std::time::Duration::from_secs(15);
+    let (session, target) = loop {
+        let observed = ProfileStore::new(state.path())
+            .read_events()
+            .unwrap_or_default();
+        if let Some((session, target)) = observed.iter().find_map(|event| match event {
+            StoredEvent::Delegation(event) => event.worktree.as_ref().map(|worktree| {
+                (
+                    event.session_id.clone(),
+                    Path::new(&worktree.path).join("target"),
+                )
+            }),
+            _ => None,
+        }) && target.join("self-check-entered").exists()
+        {
+            break (session, target);
+        }
+        assert!(
+            std::time::Instant::now() < until,
+            "fresh session did not reach its self-check"
+        );
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    };
+    let calls = Calls::default();
+    let contender = execute(
+        state.path(),
+        &calls,
+        &[],
+        &json!({
+            "task": "attempt to resume the newly published session", "session_id": session,
+        })
+        .as_object()
+        .unwrap()
+        .clone(),
+    );
+    // Release before assertions, including the failure path, so the fixture's
+    // live self-check process always finishes within its controller ownership.
+    write(&target.join("self-check-release"), b"finish");
+    let delivered = owner.join().unwrap().unwrap();
+    assert_eq!(contender.unwrap_err().code, "session_execution_in_progress");
+    assert_eq!(calls.observed(), (0, 0));
+    assert_eq!(delivered["session_id"], session);
+    assert_eq!(delivered["self_check"]["status"], "passed");
+    assert!(delivered["session_execution_error"].is_null());
+    resume_args.insert("session_id".into(), json!(session));
+    resume_args.insert("phase".into(), json!("correction"));
+    let resumed = execute(state.path(), &Calls::default(), &[], &resume_args).unwrap();
+    assert_eq!(resumed["self_check"]["status"], "passed");
+    assert!(resumed["session_execution_error"].is_null());
 }

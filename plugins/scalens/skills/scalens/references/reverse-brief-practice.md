@@ -33,9 +33,10 @@ Selection rules:
 
 ## Where each item goes in the existing receipt
 
-`validate_understanding` compares the field set exactly, so the receipt keeps its
-nine fields. Never add `term_prediction`, `assumed_consumer` or any other
-top-level key.
+The base receipt keeps its nine exact fields. New marked preparations also
+require the compiler's versioned `decision_frame` extension, validated through
+the prepared-aware entry point. Term predictions still use the fields below;
+never add `term_prediction`, `assumed_consumer` or another unbound key.
 
 | Reverse-brief item | Existing field |
 | --- | --- |

@@ -1,5 +1,25 @@
 # Development guide
 
+**2026-10-06 session ownership.** `ExecutionService` assigns a validated session
+UUID and takes its exclusive stable lease before reading history. The shared
+MCP/CLI/durable-job path holds ownership through provider cleanup, publication
+and self-check. A durable marker excludes unknown owner loss; immutable
+`session-complete.json` precedes marker removal after proven completion. Legacy
+admission checks the intent-bound job even for fresh sessions and permits a
+completed ordinary failed recipe only with proven cleanup. Refused pre-execution
+contenders clear only their own marker. Tests: `opus_execution_service`,
+`opus_execution`, `opus_recovery`, `opus_jobs_fsm` and `scalens_cycle`.
+See [session ownership](../plugins/scalens/skills/scalens/references/claude-code-playbook.md#session-ownership).
+
+**2026-10-06 workspace history pilot.** A strictly parsed optional policy in the
+sealed execution binding enables raw before/after observations per execution or
+correction under existing leases. `opus::workspace_history` owns bounded private
+invocation evidence and the pure `opus workspace-history --state-dir DIR
+--request FILE` reader. Missing or damaged history cannot fall back to the live
+worktree. Provider errors still reach after-capture before self-check; existing
+outcome, cost and cumulative diff stay authoritative. No restore or Git state
+mutation is added. See [pilot contract](../plugins/scalens/skills/scalens/references/workspace-history.md).
+
 **2026-10-02 backlog corrections.** Capture refuses a first source with a foreign
 `--prior`; same-source corrections preserve history and card/ledger count the
 highest generated numeric revision. OpenCode recovery with a fresh optional
@@ -115,7 +135,7 @@ turn planned Worker behavior into current bridge behavior by implication.
 
 The Scalens subscription bridge lets Root obtain one bounded pass from the
 latest Claude Opus (Fable only when explicitly selected; retired IDs such as
-`claude-opus-5` refused), through the user's Claude.ai Max subscription. Root retains planning,
+`claude-opus-5` refused), through the user's Claude.ai Pro or Max subscription. Root retains planning,
 validation, FUSE reduction, integration and final authority.
 
 ## Source and activation
@@ -193,7 +213,13 @@ The anchor name `current-orch-worker-flow` is kept for existing links.
    repeat may skip it. A prepared understanding call runs in
    `isolated-worktree` mode as a no-edit phase the runtime enforces; the bridge
    rejects `filesystem_access: read-only` for a prepared call and rejects an
-   understanding turn that wrote to the worktree. Every supplied boundary maps
+   understanding turn that wrote to the worktree. New compiled Briefs also bind
+   the five-point decision frame: premises/problem, solution requirements,
+   candidates, justified choice and expected observable result. Root supplies
+   concrete premises and search constraints; use the prepared-aware skeleton
+   and validation for the frame extension, preserving old unmarked envelopes.
+   A matching frame never replaces oracle coverage or Root acceptance.
+   Every supplied boundary maps
    to its Root-frozen oracle; an unknown or contradictory boundary blocks
    execution instead of being guessed by the Worker. Root seals its verdict with
    `scalens learning accept-understanding --prepared FILE --receipt FILE
@@ -294,7 +320,7 @@ worktree therefore fails before its helper can execute.
    pass: `PRODUCE`, candidate-visible `CHALLENGE`, or blind `INDEPENDENT`.
 2. Root freezes an independent validation method: deterministic gate, source
    verification or Root-owned rubric.
-3. The bridge proves Claude.ai Max subscription routing, disabled extra usage,
+3. The bridge proves Claude.ai Pro or Max subscription routing, disabled extra usage,
    quota reserve and an allowed model family or exact ID before spend.
 4. The bridge maps only allowlisted workflows, effort, web, fan-out and
    filesystem boundaries. Unknown or silently degraded authority fails closed.
@@ -310,7 +336,7 @@ domain-specific adaptive notes.
 
 ## Invariants that code must enforce
 
-- Claude access is Claude.ai Max subscription only, the latest Opus by
+- Claude access is Claude.ai Pro or Max subscription only, the latest Opus by
   default; Fable is accepted only when explicitly selected and retired IDs
   such as `claude-opus-5` are refused, with no Anthropic API billing, usage
   credits or provider fallback.

@@ -10,6 +10,8 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use serde_json::{Map, Value, json};
+#[path = "fixtures/decision_frame.rs"]
+mod decision_frame;
 use session_command_center_preview::brief;
 use session_command_center_preview::harness::{Observation, Seal};
 use session_command_center_preview::learning::{LearningCycle, PrepareOutcome};
@@ -24,7 +26,7 @@ use session_command_center_preview::opus::profile::{StoredEvent, StoredPreparedB
 
 const ROUTE: &str = "claude-code-opus-5-xhigh";
 const NOW: &str = "2026-09-09T10:00:00Z";
-const ACCEPTED_DIGEST: &str = "ff676dff2cea27f1c3de0ffc447321e63c966d5b698dc009a4980ad685cdddf3";
+const ACCEPTED_DIGEST: &str = "a88946eba6cc4832deba21299c442dc8341ff64ccd8d554759efe9bac4d89c7e";
 const OTHER_DIGEST: &str = "aaaabbbbccccddddeeeeffff00001111222233334444555566667777888899990";
 const SOURCE_EPOCH: &str =
     "sha256:c2a7eb5a9654a097b07e9cbaf4c45d2fe93f1ecec184f5e4eae1e19728bc8ac2";
@@ -34,6 +36,10 @@ const WRITABLE_PATH: &str = "apps/session-command-center-preview/src/opus";
 const PACKET_ID: &str = "scalens-b-fixture";
 
 fn reviewed_understanding() -> Value {
+    decision_frame::with_frame(legacy_understanding())
+}
+
+fn legacy_understanding() -> Value {
     json!({
         "status":"aligned",
         "restated_outcome":"Execution must use the exact preparation Root reviewed before provider dispatch.",
@@ -44,6 +50,268 @@ fn reviewed_understanding() -> Value {
         "verification_plan":["deliverables[0] -> acceptance_oracles[0]: changed identity is refused before a provider call"],
         "first_action":"Inspect the bound phase contract"
     })
+}
+
+#[test]
+fn frozen_unmarked_preparations_and_receipts_keep_their_saved_acceptance() {
+    // Saved before this change and validated/sealed by the baseline binary.
+    // This never calls the current compiler or regenerates historical hashes.
+    let fixture: Value =
+        serde_json::from_str(include_str!("fixtures/prepared-decision-frame-legacy.json")).unwrap();
+    let original = fixture["prepared"].clone();
+    let saved = fixture["sealed"].clone();
+    session_command_center_preview::learning::PreparedDelegation::parse(original.clone()).unwrap();
+    session_command_center_preview::learning::PreparedDelegation::parse(saved.clone()).unwrap();
+    assert!(!brief::requires_decision_frame(&original["compiled_brief"]).unwrap());
+    assert_eq!(fixture["receipt"].as_object().unwrap().len(), 9);
+    assert_eq!(
+        prepared::accept_understanding(original, &fixture["receipt"], 0).unwrap(),
+        saved
+    );
+    assert_eq!(
+        prepared::accept_understanding(saved.clone(), &fixture["receipt"], 0).unwrap(),
+        saved
+    );
+    let decorated = decision_frame::with_frame(fixture["receipt"].clone());
+    assert!(prepared::accept_understanding(saved, &decorated, 0).is_err());
+}
+
+#[test]
+fn every_new_compiler_call_binds_the_frame_without_changing_mechanical_skip() {
+    let root = temporary();
+    let source = packet(valid_binding());
+    for role in [None, Some("implementation"), Some("review")] {
+        for signals in [
+            json!({}),
+            json!({"mechanical_change": true, "exact_verification": true}),
+        ] {
+            let compiled = brief::compile_brief_for_role(
+                &source,
+                &manifest(),
+                ROUTE,
+                &SKILL_NAMES.map(str::to_owned),
+                &signals,
+                &staged_skills(root.path()),
+                role,
+                &observed(&selection_request()),
+            )
+            .unwrap();
+            assert!(brief::requires_decision_frame(&compiled).unwrap());
+            assert_eq!(
+                compiled["understanding_policy"]["policy"],
+                if signals.as_object().unwrap().is_empty() {
+                    "required"
+                } else {
+                    "skip"
+                }
+            );
+            assert!(
+                compiled["markdown"]
+                    .as_str()
+                    .unwrap()
+                    .contains("decision summary, not private chain-of-thought")
+            );
+            assert!(
+                brief::understanding_skeleton_for_compiled(&source, &compiled)
+                    .unwrap()
+                    .get("decision_frame")
+                    .is_some()
+            );
+        }
+    }
+    let direct = brief::compile_brief(
+        &source,
+        &manifest(),
+        ROUTE,
+        &SKILL_NAMES.map(str::to_owned),
+        &json!({}),
+        &staged_skills(root.path()),
+        &observed(&selection_request()),
+    )
+    .unwrap();
+    assert!(brief::requires_decision_frame(&direct).unwrap());
+    assert!(
+        brief::understanding_skeleton(&source)
+            .unwrap()
+            .get("decision_frame")
+            .is_none()
+    );
+}
+
+#[test]
+fn marked_understanding_requires_complete_bound_decision_summaries() {
+    let root = temporary();
+    let original = prepared_value(root.path(), valid_binding(), None);
+    let complete = reviewed_understanding();
+    let missing =
+        prepared::accept_understanding(original.clone(), &legacy_understanding(), 0).unwrap_err();
+    assert!(missing.message.contains("requires decision_frame"));
+    let mut cases = Vec::new();
+    for field in [
+        "problem_and_premises",
+        "solution_requirements",
+        "expected_observable_result",
+    ] {
+        let mut frame = decision_frame::frame();
+        frame[field] = json!(" ");
+        cases.push(frame);
+    }
+    for (pointer, value) in [
+        ("/schema_version", json!(2)),
+        ("/problem_and_premises", json!("x".repeat(4097))),
+        ("/choice/candidate_id", json!("missing")),
+        ("/choice/rationale", json!("")),
+        ("/candidates/0/feasibility", json!("")),
+        ("/candidates/0/approach", json!("")),
+        ("/candidates/0/id", json!("")),
+        ("/choice", Value::Null),
+        ("/solution_requirements", json!([])),
+    ] {
+        let mut frame = decision_frame::frame();
+        *frame.pointer_mut(pointer).unwrap() = value;
+        cases.push(frame);
+    }
+    let mut duplicate = decision_frame::frame();
+    let first = duplicate["candidates"][0].clone();
+    duplicate["candidates"].as_array_mut().unwrap().push(first);
+    cases.push(duplicate);
+    let mut unknown = decision_frame::frame();
+    unknown["choice"]["extra"] = json!("not admitted");
+    cases.push(unknown);
+    let mut empty = decision_frame::frame();
+    empty["candidates"] = json!([]);
+    empty["choice"] = Value::Null;
+    cases.push(empty);
+    for frame in cases {
+        let mut receipt = complete.clone();
+        receipt["decision_frame"] = frame.clone();
+        assert!(
+            prepared::accept_understanding(original.clone(), &receipt, 0).is_err(),
+            "{frame}"
+        );
+    }
+    prepared::accept_understanding(original, &complete, 0)
+        .expect("a sole justified candidate is admitted");
+    let mut alternatives = decision_frame::frame();
+    alternatives["candidates"].as_array_mut().unwrap().push(json!({
+        "id": "other-bounded-path", "approach": "Use another admitted helper", "feasibility": "It also preserves the frozen contract",
+    }));
+    brief::validate_decision_frame(&alternatives, "aligned").unwrap();
+}
+
+#[test]
+fn blocked_frames_preserve_existing_conflict_and_stop_policies() {
+    let root = temporary();
+    let original = prepared_value(root.path(), valid_binding(), None);
+    let mut receipt = reviewed_understanding();
+    receipt["decision_frame"]["candidates"] = json!([]);
+    receipt["decision_frame"]["choice"] = Value::Null;
+    receipt["decision_frame"]["expected_observable_result"] = json!(
+        "The missing consumer definition prevents a feasible choice; request it before code."
+    );
+    for status in ["needs_context", "conflict"] {
+        receipt["status"] = json!(status);
+        receipt["conflicts"] = json!(["The consumer definition is missing"]);
+        let result = brief::validate_understanding_for_compiled(
+            &receipt,
+            &original["resolved_packet"],
+            &original["compiled_brief"],
+            1,
+        )
+        .unwrap();
+        assert_eq!(result["execute"], false);
+        assert_eq!(result["stop_branch"], true);
+        assert!(prepared::accept_understanding(original.clone(), &receipt, 1).is_err());
+    }
+    receipt["conflicts"] = json!([]);
+    assert!(
+        brief::validate_understanding_for_compiled(
+            &receipt,
+            &original["resolved_packet"],
+            &original["compiled_brief"],
+            0
+        )
+        .is_err()
+    );
+}
+
+#[test]
+fn frame_changes_the_whole_receipt_digest_and_cannot_replace_acceptance() {
+    let root = temporary();
+    let original = prepared_value(root.path(), valid_binding(), None);
+    let receipt = reviewed_understanding();
+    let sealed = prepared::accept_understanding(original.clone(), &receipt, 0).unwrap();
+    assert_eq!(
+        sealed["accepted_understanding_receipt_digest"],
+        brief::digest(&json!({"packet_id": PACKET_ID, "receipt": receipt})).unwrap()
+    );
+    let mut changed = receipt.clone();
+    changed["decision_frame"]["choice"]["rationale"] = json!(
+        "The frozen boundary still permits only the existing contract, with a different explanation."
+    );
+    let other = brief::validate_understanding_for_compiled(
+        &changed,
+        &original["resolved_packet"],
+        &original["compiled_brief"],
+        0,
+    )
+    .unwrap();
+    assert_ne!(
+        other["receipt_digest"],
+        sealed["accepted_understanding_receipt_digest"]
+    );
+    assert!(prepared::accept_understanding(sealed, &changed, 0).is_err());
+    assert!(
+        brief::validate_understanding(&receipt, &original["resolved_packet"], 0).is_err(),
+        "legacy exact-field validation is unchanged"
+    );
+}
+
+#[test]
+fn invalid_or_decorative_frame_markers_are_not_prepared_bindings() {
+    let root = temporary();
+    let original = prepared_value(root.path(), valid_binding(), None);
+    for marker in [
+        json!({"schema_version": 2, "required": true, "answer_field": "decision_frame"}),
+        json!({"schema_version": 1, "required": false, "answer_field": "decision_frame"}),
+        Value::Null,
+    ] {
+        let mut changed = original.clone();
+        let mut stable: Value =
+            serde_json::from_str(changed["compiled_brief"]["stable_prefix"].as_str().unwrap())
+                .unwrap();
+        stable["decision_frame_contract"] = marker;
+        let text = brief::canonical_json(&stable).unwrap();
+        changed["compiled_brief"]["stable_prefix_digest"] =
+            json!(brief::sha256_bytes(text.as_bytes()));
+        changed["compiled_brief"]["stable_prefix"] = json!(text);
+        changed["compiled_brief_digest"] =
+            json!(brief::digest(&changed["compiled_brief"]).unwrap());
+        assert!(
+            session_command_center_preview::learning::PreparedDelegation::parse(reseal(changed))
+                .is_err()
+        );
+    }
+    // Removing a bound marker cannot masquerade as history under its existing
+    // frozen hash. Root may create new artifacts, but this is not that identity.
+    let mut missing = original.clone();
+    let mut stable: Value =
+        serde_json::from_str(missing["compiled_brief"]["stable_prefix"].as_str().unwrap()).unwrap();
+    stable
+        .as_object_mut()
+        .unwrap()
+        .remove("decision_frame_contract");
+    missing["compiled_brief"]["stable_prefix"] = json!(brief::canonical_json(&stable).unwrap());
+    assert!(session_command_center_preview::learning::PreparedDelegation::parse(missing).is_err());
+    let mut decorative = original;
+    decorative["compiled_brief"]["markdown"] =
+        json!("A plausible brief that omits the actual decision frame instruction.");
+    decorative["compiled_brief_digest"] =
+        json!(brief::digest(&decorative["compiled_brief"]).unwrap());
+    assert!(
+        session_command_center_preview::learning::PreparedDelegation::parse(reseal(decorative))
+            .is_err()
+    );
 }
 
 #[test]
@@ -103,7 +371,7 @@ fn root_holdout_repeated_mapping_cannot_stand_in_for_a_second_deliverable() {
     contract["deliverables"] = json!(["Frozen dispatch", "Preserved refusal evidence"]);
     contract["acceptance_oracles"] =
         json!(["Dispatch preserves identity", "Refusal remains readable"]);
-    let mut receipt = reviewed_understanding();
+    let mut receipt = legacy_understanding();
     receipt["deliverables"] = contract["deliverables"].clone();
     receipt["verification_plan"] = json!([
         "deliverables[1] -> acceptance_oracles[1]: refusal evidence stays readable",
@@ -170,7 +438,7 @@ fn understanding_requires_the_frozen_oracle_for_every_boundary() {
         "evidence": "The execution consumer reads the sealed receipt identity",
         "oracle_index": 1
     }]);
-    let mut complete = reviewed_understanding();
+    let mut complete = legacy_understanding();
     complete["verification_plan"] = json!([
         "deliverables[0] -> acceptance_oracles[0]: changed identity is refused before a provider call",
         "boundary_contracts[0] -> acceptance_oracles[1]: execution receives the sealed receipt identity"
@@ -236,6 +504,75 @@ fn cli_accepts_understanding_without_reselecting_lessons() {
     assert!(
         !root.path().join("unused-state").exists(),
         "acceptance touched the lesson store"
+    );
+}
+
+#[test]
+fn cli_uses_prepared_framing_and_offers_a_native_delivery_check() {
+    let root = temporary();
+    let original = prepared_value(root.path(), valid_binding(), None);
+    let input = root.path().join("prepared.json");
+    let receipt_path = root.path().join("receipt.json");
+    let frame_path = root.path().join("frame.json");
+    fs::write(&input, original.to_string()).unwrap();
+    fs::write(&receipt_path, reviewed_understanding().to_string()).unwrap();
+    fs::write(&frame_path, decision_frame::frame().to_string()).unwrap();
+    let call = |args: &[&str]| {
+        std::process::Command::new(env!("CARGO_BIN_EXE_scalens"))
+            .args(args)
+            .output()
+            .unwrap()
+    };
+    let skeleton = call(&["brief", "skeleton", "--prepared", input.to_str().unwrap()]);
+    assert!(
+        skeleton.status.success(),
+        "{}",
+        String::from_utf8_lossy(&skeleton.stderr)
+    );
+    let skeleton: Value = serde_json::from_slice(&skeleton.stdout).unwrap();
+    assert_eq!(skeleton["decision_frame"], brief::decision_frame_skeleton());
+    let checked = call(&[
+        "brief",
+        "validate-understanding",
+        "--prepared",
+        input.to_str().unwrap(),
+        "--receipt",
+        receipt_path.to_str().unwrap(),
+    ]);
+    assert!(
+        checked.status.success(),
+        "{}",
+        String::from_utf8_lossy(&checked.stderr)
+    );
+    let checked: Value = serde_json::from_slice(&checked.stdout).unwrap();
+    assert_eq!(checked["receipt_digest"], ACCEPTED_DIGEST);
+    let delivery = call(&[
+        "brief",
+        "validate-decision-frame",
+        "--frame",
+        frame_path.to_str().unwrap(),
+    ]);
+    assert!(
+        delivery.status.success(),
+        "{}",
+        String::from_utf8_lossy(&delivery.stderr)
+    );
+    assert_eq!(
+        serde_json::from_slice::<Value>(&delivery.stdout).unwrap()["valid"],
+        true
+    );
+    fs::write(&receipt_path, legacy_understanding().to_string()).unwrap();
+    assert!(
+        !call(&[
+            "brief",
+            "validate-understanding",
+            "--prepared",
+            input.to_str().unwrap(),
+            "--receipt",
+            receipt_path.to_str().unwrap()
+        ])
+        .status
+        .success()
     );
 }
 
@@ -534,13 +871,23 @@ fn prepare(
             &["ponytail".to_owned(), "orch-worker".to_owned()],
             &json!({}),
             &staged_skills(base),
-            accepted,
+            None,
             Some(NOW),
             &observed(&request),
         )
         .expect("prepare delegation");
     match outcome {
-        PrepareOutcome::Ready(prepared) => prepared.into_value(),
+        PrepareOutcome::Ready(prepared) => {
+            let prepared = prepared.into_value();
+            if let Some(expected) = accepted {
+                let sealed = prepared::accept_understanding(prepared, &reviewed_understanding(), 0)
+                    .expect("seal actual fixture understanding");
+                assert_eq!(sealed["accepted_understanding_receipt_digest"], expected);
+                sealed
+            } else {
+                prepared
+            }
+        }
         PrepareOutcome::Blocked(_) => panic!("unexpected preparation block"),
     }
 }
@@ -1432,6 +1779,8 @@ fn durable_job_refuses_a_bad_binding_before_starting_a_worker() {
     )
     .expect_err("execution without accepted understanding");
     assert_eq!(error.code, "understanding_acceptance_required");
+    assert!(error.next_action.contains("learning accept-understanding"));
+    assert!(error.next_action.contains("this prepared object"));
     assert!(
         !state.path().join("jobs").exists(),
         "no durable job directory is created for a refused request"

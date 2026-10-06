@@ -38,7 +38,7 @@ The versioned `plugins/scalens/assets/capability-profiles.json` owns route confi
 ## Non-negotiable invariants
 
 - Root stays the only final authority. A delegated coordinator may narrow its frozen packet but never widen intent, quality contract, gates, routes, surfaces, budget or authority. A model claiming Root identity is still a Worker.
-- Claude access is Claude.ai Max subscription only: latest Opus by default, Fable only on explicit request. No API billing, fallback provider or usage credits.
+- Claude access is Claude.ai Pro or Max subscription only: latest Opus by default, Fable only on explicit request. No API billing, fallback provider or usage credits.
 - Unknown billing, quota, credential or sandbox state fails closed. A model outside the requested family, a retired ID or an unresolvable latest fails closed.
 - Model versions live only in the `modelFamilies` registry. Code, tests and current-state prose name a family; dated history and qualification evidence keep exact IDs.
 - Muse only with explicitly public data; private or implicit classification fails closed because the provider may train on inputs.

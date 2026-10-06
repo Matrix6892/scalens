@@ -137,16 +137,128 @@ impl LearningCycle {
     /// The rows that already cite bridge job `job_id` as their machine record,
     /// in experience-ID order. Read only: nothing is created or written.
     pub fn bridge_job_rows(&self, job_id: &str) -> Result<Vec<String>> {
+        Ok(self
+            .bridge_job_records(job_id)?
+            .iter()
+            .filter_map(|row| row["experience_id"].as_str().map(str::to_owned))
+            .collect())
+    }
+
+    fn bridge_job_records(&self, job_id: &str) -> Result<Vec<Value>> {
         let source_ref = format!("{SOURCE_PREFIX}bridge-job:{job_id}");
         Ok(load_all(&self.root)?
-            .iter()
+            .into_iter()
             .filter(|row| {
                 row["evidence_refs"]
                     .as_array()
                     .is_some_and(|refs| refs.iter().any(|item| item.as_str() == Some(&source_ref)))
             })
-            .filter_map(|row| row["experience_id"].as_str().map(str::to_owned))
             .collect())
+    }
+
+    /// Compare a crash replay with the single saved capture. Only field names
+    /// escape this read-only check; generated IDs and recording time do not
+    /// change the meaning of a judgment.
+    pub(crate) fn bridge_job_replay_conflicts(
+        &self,
+        state_dir: &Path,
+        job_id: &str,
+        judgment: &Judgment,
+    ) -> Result<Vec<&'static str>> {
+        validate_judgment(judgment)?;
+        let rows = self.bridge_job_records(job_id)?;
+        let [row] = rows.as_slice() else {
+            return Err(contract(
+                "judgment replay requires exactly one saved bridge job row",
+            ));
+        };
+        let observed = observe_bridge_job(state_dir, job_id)?;
+        let expected = build_event(
+            &observed,
+            judgment,
+            &[],
+            row["recorded_at"]
+                .as_str()
+                .expect("validated recording time"),
+        )?;
+        let mut conflicts = Vec::new();
+        for (field, saved, proposed) in [
+            (
+                "verdict",
+                &row["outcome"]["status"],
+                &expected["outcome"]["status"],
+            ),
+            (
+                "cause",
+                &row["outcome"]["cause"],
+                &expected["outcome"]["cause"],
+            ),
+            ("task_family", &row["task_family"], &expected["task_family"]),
+            ("project", &row["project"], &expected["project"]),
+            // Capture forbids CR/LF in lessons, so exact summary equality
+            // preserves every lesson and its order without a lossy parser.
+            (
+                "lessons",
+                &row["outcome"]["summary"],
+                &expected["outcome"]["summary"],
+            ),
+            (
+                "root_minutes",
+                &row["cost"]["root_review_ms"],
+                &expected["cost"]["root_review_ms"],
+            ),
+            (
+                "prior",
+                &row["prior_experience_id"],
+                &expected["prior_experience_id"],
+            ),
+            (
+                "source_contract",
+                &row["task_contract_digest"],
+                &expected["task_contract_digest"],
+            ),
+            (
+                "source_brief",
+                &row["brief_digest"],
+                &expected["brief_digest"],
+            ),
+        ] {
+            if saved != proposed {
+                conflicts.push(field);
+            }
+        }
+        let prefixed = |row: &Value, field: &str, prefix: &str| {
+            strings(&row[field])
+                .into_iter()
+                .filter(|text| text.starts_with(prefix))
+                .collect::<Vec<_>>()
+        };
+        for (field, container, prefix, required) in [
+            ("hidden_oracle", "tags", HIDDEN_ORACLE_PREFIX, true),
+            (
+                "work_class",
+                "tags",
+                WORK_CLASS_PREFIX,
+                judgment.work_class.is_some(),
+            ),
+            ("commit", "evidence_refs", "commit:", false),
+            ("source_job", "evidence_refs", SOURCE_PREFIX, true),
+        ] {
+            let saved = prefixed(row, container, prefix);
+            let proposed = prefixed(&expected, container, prefix);
+            // Task tags can collide with judgment tags. Ambiguous legacy
+            // encoding and absent mandatory fields never establish equality.
+            if saved != proposed || saved.len() > 1 || (required && saved.len() != 1) {
+                conflicts.push(field);
+            }
+        }
+        if !strings(&row["tags"])
+            .iter()
+            .any(|tag| tag == "capture:bridge-job")
+        {
+            conflicts.push("capture_kind");
+        }
+        Ok(conflicts)
     }
 }
 
@@ -1189,6 +1301,73 @@ fn build_event(
         "evidence_refs": refs,
         "tags": tags,
     }))
+}
+
+#[cfg(test)]
+mod replay_tests {
+    use super::*;
+
+    #[test]
+    fn replay_preserves_optional_unknowns_and_reads_without_writing() {
+        let temporary = tempfile::tempdir().unwrap();
+        let root = temporary.path().canonicalize().unwrap();
+        let learning = LearningCycle::new(root.join("learning"));
+        let bridge = root.join("bridge");
+        let job_id = uuid::Uuid::new_v4().to_string();
+        let judgment = Judgment {
+            verdict: "failed".into(),
+            cause: "worker".into(),
+            task_family: "rust".into(),
+            project: "scalens".into(),
+            work_class: Some("complex_code".into()),
+            ..Judgment::default()
+        };
+        assert!(learning.bridge_job_rows(&job_id).unwrap().is_empty());
+        assert!(
+            learning
+                .bridge_job_replay_conflicts(&bridge, &job_id, &judgment)
+                .is_err()
+        );
+        assert!(!learning.root.exists(), "read created the store");
+        fs::create_dir_all(bridge.join("jobs")).unwrap();
+        fs::write(bridge.join("jobs").join(format!("{job_id}.json")),
+            serde_json::to_vec(&json!({"schema": 1, "job_id": job_id, "status": "failed",
+                "arguments": {"task": "Implement arithmetic"}, "error": {"code": "fixture_failed"}})).unwrap()).unwrap();
+        learning
+            .capture_experience(
+                &CaptureSource::BridgeJob {
+                    state_dir: bridge.clone(),
+                    job_id: job_id.clone(),
+                },
+                &judgment,
+            )
+            .unwrap();
+        let db = learning.root.join("experience.sqlite3");
+        let before = fs::read(&db).unwrap();
+        assert!(
+            learning
+                .bridge_job_replay_conflicts(&bridge, &job_id, &judgment)
+                .unwrap()
+                .is_empty()
+        );
+        let mut changed = judgment.clone();
+        changed.root_minutes = Some(0);
+        assert_eq!(
+            learning
+                .bridge_job_replay_conflicts(&bridge, &job_id, &changed)
+                .unwrap(),
+            vec!["root_minutes"]
+        );
+        changed = judgment;
+        changed.hidden_oracle = Some("none".into());
+        assert_eq!(
+            learning
+                .bridge_job_replay_conflicts(&bridge, &job_id, &changed)
+                .unwrap(),
+            vec!["lessons", "hidden_oracle"]
+        );
+        assert_eq!(fs::read(&db).unwrap(), before, "read changed the DB");
+    }
 }
 
 #[cfg(test)]

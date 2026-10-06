@@ -57,6 +57,21 @@ Mapping syntax is mechanical, and getting it wrong costs a whole turn:
   decorative trailing summary or a mapping named after a preparation control;
   put that evidence inside a mapped entry or in `constraints`.
 
+New Briefs bind `decision_frame_contract` in their stable prefix. For those
+Briefs add the exact `decision_frame` extension from the prepared-aware
+skeleton: problem/premises, solution requirements, candidate IDs with approach
+and feasibility, choice with rationale, and expected observable result. Answer
+all five as concise decisions and source-backed facts, not private reasoning.
+One candidate is enough when its rationale explains why alternatives are
+excluded or add no value. Choose only within the frozen requirements; a missing
+decision-changing fact requires `needs_context`, not a fabricated candidate.
+Root checks meaning independently; structural validity is not acceptance.
+
+Unmarked historical Briefs keep the nine fields shown above. For freeform work
+or a proven mechanical skip, return the frame in the existing turn and include
+it in delivery for Root's check; no extra model turn is required. A final frame
+in an edit-capable turn cannot itself prove pre-write ordering.
+
 Do not add a confidence score, copy the Brief, answer with generic assent or
 propose a shell command as an oracle. Use `aligned` only when the observable
 effect, intended use, boundaries and frozen oracle coverage agree with the
@@ -83,8 +98,9 @@ discriminating scenario, answer inside the fields the receipt already has:
 - a real boundary mapping observation may state the predicted consumer-visible
   result.
 
-Never add `term_prediction`, `assumed_consumer` or any other key: the field set
-is exact. A definition holds for the project and contract that supplied it and is
+Never add `term_prediction`, `assumed_consumer` or an unbound key: the field set
+is exact, except for the decision-frame extension required by a marked Brief.
+A definition holds for the project and contract that supplied it and is
 never reused because the word matches, and a simple internal slice can need no
 term at all. Agreement is not understanding: Root froze the expected answer
 before reading your receipt and compares it against the source contract.

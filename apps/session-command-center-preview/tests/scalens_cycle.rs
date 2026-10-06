@@ -24,6 +24,8 @@ mod fake_harness;
 
 use fake_harness::{ClaudeExtras, NativeCli, claude_responses, claude_version};
 use serde_json::{Map, Value, json};
+#[path = "fixtures/decision_frame.rs"]
+mod decision_frame;
 use session_command_center_preview::brief::{self, lint};
 use session_command_center_preview::cycle::{
     self, BlockKind, CycleError, Event, FinishRequest, Phase, StartRequest, State,
@@ -35,6 +37,7 @@ use session_command_center_preview::opus::claude::{
     SubscriptionUsageSnapshot, UsageWindow,
 };
 use session_command_center_preview::opus::error::BridgeError;
+use session_command_center_preview::opus::evidence::TaskEvidence;
 use session_command_center_preview::opus::execution::{ExecutionProvider, ExecutionService};
 use session_command_center_preview::opus::jobs;
 use session_command_center_preview::opus::profile::ProfileStore;
@@ -449,7 +452,7 @@ fn seed_lessons(learning: &Path, count: usize) {
 }
 
 fn receipt() -> Value {
-    json!({
+    decision_frame::with_frame(json!({
         "status": "aligned",
         "restated_outcome": "Edit one bounded file and hand the worktree to Root.",
         "deliverables": ["One edited file"],
@@ -459,7 +462,7 @@ fn receipt() -> Value {
         "conflicts": [],
         "verification_plan": ["deliverables[0] -> acceptance_oracles[0]: Root runs the private gate on the retained worktree"],
         "first_action": "Read src/edited.rs",
-    })
+    }))
 }
 
 /// An understanding turn as a model writes it: prose around one fenced
@@ -1211,6 +1214,36 @@ fn an_unreadable_receipt_is_a_failed_understanding() {
     assert_eq!(finished.record.state, State::Captured);
 }
 
+#[test]
+fn status_and_accept_both_reject_missing_or_invalid_decision_frames() {
+    let mut missing = receipt();
+    missing.as_object_mut().unwrap().remove("decision_frame");
+    let mut invalid = receipt();
+    invalid["decision_frame"]["choice"]["candidate_id"] = json!("not-a-candidate");
+    for receipt in [missing, invalid] {
+        let fixture = Fixture::clean();
+        let calls = Rc::new(Cell::new(0));
+        let ready = understood(&fixture, Reply::Text(receipt.to_string()), &calls);
+        let evidence = ready.record.receipt.as_ref().unwrap();
+        assert!(!evidence.valid);
+        assert!(
+            evidence
+                .problem
+                .as_ref()
+                .unwrap()
+                .contains("decision_frame")
+        );
+        assert!(cycle::accept(&ready.dir, 0).is_err());
+        assert!(!ready.dir.join(cycle::SEALED_FILE).exists());
+        assert_eq!(
+            job_ids(&fixture.bridge).len(),
+            1,
+            "invalid framing dispatched execution"
+        );
+        assert_eq!(calls.get(), 1);
+    }
+}
+
 /// `status` reads job records only: repeated calls change no file, create no
 /// job and reach no provider, while the job waits and after it delivered.
 #[test]
@@ -1552,6 +1585,8 @@ fn finish_adopts_a_capture_that_landed_before_a_crash() {
                 task_family: TASK_FAMILY.to_owned(),
                 project: "scalens".to_owned(),
                 work_class: Some("complex_code".to_owned()),
+                hidden_oracle: Some("none".to_owned()),
+                root_minutes: Some(4),
                 ..Judgment::default()
             },
         )
@@ -1567,6 +1602,200 @@ fn finish_adopts_a_capture_that_landed_before_a_crash() {
         1,
         "a second row was recorded"
     );
+}
+
+/// A replay compares every meaningful Root field and leaves both persisted
+/// owners unchanged on conflict. Explicit capture correction stays available.
+#[test]
+fn finish_crash_replay_refuses_each_changed_judgment_without_writes() {
+    let fixture = Fixture::clean();
+    let calls = Rc::new(Cell::new(0));
+    let ready = understood(&fixture, Reply::Text(understanding_text()), &calls);
+    let accepted = cycle::accept(&ready.dir, 0).expect("accept");
+    let execution = execution_job(&accepted);
+    drive(
+        &fixture.bridge,
+        &execution,
+        Reply::Text(EXECUTION_TEXT.to_owned()),
+        &calls,
+    );
+    cycle::status(&ready.dir).expect("status");
+    let record_path = ready.dir.join(cycle::RECORD_FILE);
+    let before_capture = read(&record_path);
+    let mut original = finish_request("failed", "worker");
+    original.lessons = vec![
+        "private lesson first".into(),
+        "private lesson second".into(),
+    ];
+    original.hidden_oracle = Some("passed".into());
+    original.commit = Some("abcdef1".into());
+    let captured = cycle::finish(&ready.dir, &original).expect("initial finish");
+    let experience_id = captured
+        .record
+        .capture
+        .as_ref()
+        .unwrap()
+        .experience_id
+        .clone();
+    fs::write(&record_path, &before_capture).expect("crash before cycle save");
+    let db = fixture.learning.join("experience.sqlite3");
+    let db_before = read(&db);
+    let receipt_before = read(&ready.dir.join(cycle::CAPTURE_FILE));
+    let db_modified = fs::metadata(&db).unwrap().modified().unwrap();
+    let record_modified = fs::metadata(&record_path).unwrap().modified().unwrap();
+    for field in [
+        "verdict",
+        "cause",
+        "task_family",
+        "lessons",
+        "lesson_order",
+        "hidden_oracle",
+        "root_minutes",
+        "commit",
+    ] {
+        let mut changed = original.clone();
+        match field {
+            "verdict" => changed.verdict = "accepted".into(),
+            "cause" => changed.cause = "brief".into(),
+            "task_family" => changed.task_family = "another-family".into(),
+            "lessons" => changed.lessons[0] = "different private lesson".into(),
+            "lesson_order" => changed.lessons.reverse(),
+            "hidden_oracle" => changed.hidden_oracle = None,
+            "root_minutes" => changed.root_minutes = Some(0),
+            "commit" => changed.commit = None,
+            _ => unreachable!(),
+        }
+        let error = cycle::finish(&ready.dir, &changed)
+            .expect_err(field)
+            .to_string();
+        assert!(
+            error.contains("finish_judgment_conflict"),
+            "{field}: {error}"
+        );
+        assert!(
+            error.contains(if field == "lesson_order" {
+                "lessons"
+            } else {
+                field
+            }),
+            "{error}"
+        );
+        assert!(error.contains(&experience_id), "{error}");
+        assert!(
+            !error.contains("private lesson"),
+            "private payload leaked: {error}"
+        );
+        assert_eq!(read(&record_path), before_capture, "{field}: cycle changed");
+        assert_eq!(read(&db), db_before, "{field}: DB changed");
+        assert_eq!(fs::metadata(&db).unwrap().modified().unwrap(), db_modified);
+        assert_eq!(
+            fs::metadata(&record_path).unwrap().modified().unwrap(),
+            record_modified
+        );
+        assert_eq!(read(&ready.dir.join(cycle::CAPTURE_FILE)), receipt_before);
+    }
+    let replay = cycle::finish(&ready.dir, &original).expect("identical repeat");
+    assert_eq!(replay.record.state, State::Captured);
+    assert!(replay.record.capture.as_ref().unwrap().adopted_existing);
+    let learning = LearningCycle::new(&fixture.learning);
+    assert_eq!(
+        learning.bridge_job_rows(&execution).unwrap(),
+        vec![experience_id.clone()]
+    );
+    assert_eq!(read(&db), db_before);
+    let corrected = learning
+        .capture_experience(
+            &CaptureSource::BridgeJob {
+                state_dir: fixture.bridge.clone(),
+                job_id: execution.clone(),
+            },
+            &Judgment {
+                verdict: "accepted".into(),
+                cause: "worker".into(),
+                task_family: TASK_FAMILY.into(),
+                project: "scalens".into(),
+                prior: Some(experience_id.clone()),
+                work_class: Some("complex_code".into()),
+                ..Judgment::default()
+            },
+        )
+        .expect("explicit prior correction");
+    assert_eq!(corrected["record"]["prior_experience_id"], experience_id);
+    assert_eq!(corrected["record"]["outcome"]["status"], "accepted");
+    assert_eq!(learning.bridge_job_rows(&execution).unwrap().len(), 2);
+    assert_eq!(calls.get(), 2, "finish called a provider");
+}
+
+/// Missing or ambiguous legacy capture fields do not invent a matching
+/// judgment, including task-tag collisions with reserved judgment tags.
+#[test]
+fn finish_refuses_unknown_or_ambiguous_legacy_judgment() {
+    for field in [
+        "hidden_oracle",
+        "work_class",
+        "capture_kind",
+        "ambiguous_oracle",
+        "ambiguous_class",
+        "project",
+        "source_job",
+    ] {
+        let fixture = Fixture::clean();
+        let calls = Rc::new(Cell::new(0));
+        let ready = understood(&fixture, Reply::Text(understanding_text()), &calls);
+        cycle::reject(&ready.dir, "Root rejects the plan").unwrap();
+        let job = understanding_job(&ready);
+        let template = LearningCycle::new(fixture.root.join("template-learning"));
+        let captured = template
+            .capture_experience(
+                &CaptureSource::BridgeJob {
+                    state_dir: fixture.bridge.clone(),
+                    job_id: job.clone(),
+                },
+                &Judgment {
+                    verdict: "abandoned".into(),
+                    cause: "brief".into(),
+                    task_family: TASK_FAMILY.into(),
+                    project: "scalens".into(),
+                    work_class: Some("complex_code".into()),
+                    hidden_oracle: Some("none".into()),
+                    root_minutes: Some(4),
+                    ..Judgment::default()
+                },
+            )
+            .unwrap();
+        let mut legacy = captured["record"].clone();
+        let tags = legacy["tags"].as_array_mut().unwrap();
+        match field {
+            "hidden_oracle" => {
+                tags.retain(|tag| !tag.as_str().unwrap().starts_with("hidden-oracle:"))
+            }
+            "work_class" => tags.retain(|tag| !tag.as_str().unwrap().starts_with("work-class:")),
+            "capture_kind" => tags.retain(|tag| tag != "capture:bridge-job"),
+            "ambiguous_oracle" => tags.push(json!("hidden-oracle:passed")),
+            "ambiguous_class" => tags.push(json!("work-class:financial")),
+            "project" => legacy["project"] = json!("another-project"),
+            "source_job" => legacy["evidence_refs"]
+                .as_array_mut()
+                .unwrap()
+                .push(json!(format!("source:bridge-job:{}", uuid::Uuid::new_v4()))),
+            _ => unreachable!(),
+        }
+        let learning = LearningCycle::new(&fixture.learning);
+        learning.record_experience(&legacy).expect("legacy row");
+        let record = read(&ready.dir.join(cycle::RECORD_FILE));
+        let db = fixture.learning.join("experience.sqlite3");
+        let db_before = read(&db);
+        let error =
+            cycle::finish(&ready.dir, &finish_request("abandoned", "brief")).expect_err(field);
+        assert!(
+            error.to_string().contains("finish_judgment_conflict"),
+            "{field}: {error}"
+        );
+        assert_eq!(read(&ready.dir.join(cycle::RECORD_FILE)), record);
+        assert_eq!(read(&db), db_before);
+        assert!(!ready.dir.join(cycle::CAPTURE_FILE).exists());
+        assert_eq!(learning.bridge_job_rows(&job).unwrap().len(), 1);
+    }
 }
 
 /// A cycle that runs no job is ready at the first read: `wait` never pauses,
@@ -1884,6 +2113,24 @@ fn status_recovers_an_unowned_understanding_without_offering_continue() {
         "job_interrupted"
     );
     assert_eq!(job_record(&fixture.bridge, &job)["status"], "interrupted");
+    let interrupted = cycle::status(&started.dir).expect("repeated status");
+    let persisted = read(&started.dir.join(cycle::RECORD_FILE));
+    let text = cycle::render(&interrupted);
+    assert!(!text.contains("running for"), "{text}");
+    assert!(text.contains("duration unknown"), "{text}");
+    assert!(
+        interrupted
+            .record
+            .understanding
+            .as_ref()
+            .unwrap()
+            .finished_at
+            .is_none()
+    );
+    let output = cycle_cli("status", &started.dir, &[]);
+    assert_eq!(output.status.code(), Some(0), "{output:?}");
+    assert!(!String::from_utf8_lossy(&output.stdout).contains("running for"));
+    assert_eq!(read(&started.dir.join(cycle::RECORD_FILE)), persisted);
     let next = report["next_action"].as_str().expect("next action");
     assert!(
         next.starts_with(&format!("scalens cycle finish {id} --verdict failed")),
@@ -2665,6 +2912,184 @@ fn a_refused_dispatch_records_redacted_provider_text() {
     let message = &recorded.last_error.expect("refusal").message;
     assert!(message.contains("[REDACTED]"), "{message}");
     assert!(!message.contains("abc.def"), "{message}");
+}
+
+/// Even an observed failed/absent native launch cannot turn an existing
+/// intent into redispatch permission. Intent-only remains conservative.
+#[test]
+fn launch_diagnostics_never_allow_redispatch_of_an_existing_intent() {
+    for launch in [
+        None,
+        Some("launch_failed"),
+        Some("not_launched"),
+        Some("not_observed"),
+        Some("launched"),
+    ] {
+        let fixture = Fixture::clean();
+        let calls = Rc::new(Cell::new(0));
+        let ready = understood(&fixture, Reply::Text(understanding_text()), &calls);
+        let pending = cycle::accept(&ready.dir, 0).expect("accept");
+        let job = pending.record.execution.as_ref().unwrap();
+        drive(
+            &fixture.bridge,
+            &job.job_id,
+            stopped("subscription_quota_reserve", None),
+            &calls,
+        );
+        let outcome_path = fixture
+            .bridge
+            .join("invocations")
+            .join(&job.job_id)
+            .join("outcome.json");
+        match launch {
+            None => fs::remove_file(&outcome_path).unwrap(),
+            Some(launch) => {
+                let mut outcome: Value = serde_json::from_slice(&read(&outcome_path)).unwrap();
+                outcome["process"]["launch"] = json!(launch);
+                write_json(&outcome_path, &outcome);
+            }
+        }
+        let refreshed = cycle::status(&pending.dir).expect("first terminal status");
+        let current = refreshed.record.execution.as_ref().unwrap();
+        assert_eq!(current.model_invoked, Some(true));
+        assert_eq!(
+            current.launch_observation.as_str(),
+            launch.unwrap_or("unknown")
+        );
+        let next = cycle::next_action(&refreshed);
+        assert!(!next.contains("cycle redispatch"), "{next}");
+        assert!(!next.contains("cycle reroute"), "{next}");
+        let record = read(&pending.dir.join(cycle::RECORD_FILE));
+        let jobs_before = job_ids(&fixture.bridge);
+        redispatch_refused(&fixture, &pending.dir, "records an invocation intent");
+        assert_eq!(read(&pending.dir.join(cycle::RECORD_FILE)), record);
+        assert_eq!(job_ids(&fixture.bridge), jobs_before);
+        assert_eq!(calls.get(), 2, "diagnostic permitted another model call");
+    }
+}
+
+/// Malformed launch evidence keeps the bridge's typed refusal and writes
+/// neither the cycle nor its terminal job or immutable evidence.
+#[test]
+fn malformed_launch_evidence_refuses_status_without_saving_the_cycle() {
+    let fixture = Fixture::clean();
+    let calls = Rc::new(Cell::new(0));
+    let ready = understood(&fixture, Reply::Text(understanding_text()), &calls);
+    let pending = cycle::accept(&ready.dir, 0).unwrap();
+    let job = pending.record.execution.as_ref().unwrap();
+    drive(&fixture.bridge, &job.job_id, Reply::Fail, &calls);
+    let outcome_path = fixture
+        .bridge
+        .join("invocations")
+        .join(&job.job_id)
+        .join("outcome.json");
+    let mut outcome: Value = serde_json::from_slice(&read(&outcome_path)).unwrap();
+    let record = read(&pending.dir.join(cycle::RECORD_FILE));
+    let stored_job = job_record(&fixture.bridge, &job.job_id);
+    for malformed in [
+        json!(null),
+        json!(false),
+        json!("unknown"),
+        json!("private raw payload"),
+    ] {
+        outcome["process"]["launch"] = malformed;
+        write_json(&outcome_path, &outcome);
+        let evidence_before = read(&outcome_path);
+        let error = cycle::status(&pending.dir).expect_err("malformed evidence");
+        match error {
+            CycleError::Bridge { error, .. } => {
+                assert_eq!(error.code, "invocation_evidence_invalid");
+                assert!(!error.message.contains("private raw payload"));
+            }
+            other => panic!("wrong typed refusal: {other}"),
+        }
+        assert_eq!(read(&pending.dir.join(cycle::RECORD_FILE)), record);
+        assert_eq!(job_record(&fixture.bridge, &job.job_id), stored_job);
+        assert_eq!(read(&outcome_path), evidence_before);
+        assert_eq!(calls.get(), 2);
+    }
+}
+
+/// C-P3-malformed-no-write: owner-loss recovery must validate existing
+/// evidence before rewriting a Running job. Ordinary owner loss still recovers.
+#[test]
+fn malformed_launch_evidence_refuses_owner_loss_before_job_or_cycle_writes() {
+    use fs2::FileExt;
+
+    let control = Fixture::clean();
+    let started = cycle::start(&control.request(), &rules()).expect("control start");
+    let job_id = understanding_job(&started);
+    forge_unowned_running_job(&control.bridge, &job_id);
+    let recovered = cycle::status(&started.dir).expect("normal owner-loss recovery");
+    assert_eq!(recovered.record.state, State::UnderstandingFailed);
+    assert_eq!(
+        job_record(&control.bridge, &job_id)["status"],
+        "interrupted"
+    );
+
+    let fixture = Fixture::clean();
+    let started = cycle::start(&fixture.request(), &rules()).expect("start");
+    let job_id = understanding_job(&started);
+    forge_unowned_running_job(&fixture.bridge, &job_id);
+    let job_path = fixture.bridge.join("jobs").join(format!("{job_id}.json"));
+    let lease = fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .create(true)
+        .truncate(false)
+        .open(job_path.with_extension("worker.lock"))
+        .unwrap();
+    lease
+        .try_lock_exclusive()
+        .expect("the Running job has no owner lease");
+    FileExt::unlock(&lease).unwrap();
+    let invocation = TaskEvidence::create(
+        &fixture.bridge,
+        Uuid::parse_str(&job_id).unwrap(),
+        Map::new(),
+    )
+    .unwrap();
+    invocation.publish_outcome(None).unwrap();
+    let handle = invocation.handle();
+    let outcome_path = Path::new(handle["outcome"].as_str().unwrap());
+    let mut outcome: Value = serde_json::from_slice(&read(outcome_path)).unwrap();
+    outcome["process"]["launch"] = json!("unknown");
+    write_json(outcome_path, &outcome);
+    let evidence_paths: Vec<_> = ["intent", "outcome", "stdout", "stderr"]
+        .into_iter()
+        .map(|field| PathBuf::from(handle[field].as_str().unwrap()))
+        .collect();
+    let evidence_before: Vec<_> = evidence_paths.iter().map(|path| read(path)).collect();
+    let cycle_path = started.dir.join(cycle::RECORD_FILE);
+    let cycle_before = read(&cycle_path);
+    let job_before = read(&job_path);
+    assert_eq!(job_record(&fixture.bridge, &job_id)["status"], "running");
+
+    let error = cycle::status(&started.dir)
+        .expect_err("malformed evidence must refuse owner-loss recovery");
+    match error {
+        CycleError::Bridge { error, .. } => assert_eq!(error.code, "invocation_evidence_invalid"),
+        other => panic!("wrong typed refusal: {other}"),
+    }
+    assert_eq!(read(&cycle_path), cycle_before, "refusal wrote the cycle");
+    assert_eq!(
+        evidence_paths
+            .iter()
+            .map(|path| read(path))
+            .collect::<Vec<_>>(),
+        evidence_before,
+        "refusal wrote invocation evidence"
+    );
+    assert_eq!(
+        job_ids(&fixture.bridge),
+        vec![job_id.clone()],
+        "refusal dispatched another job"
+    );
+    assert!(
+        read(&job_path) == job_before,
+        "C-P3-malformed-no-write: refusal rewrote Running job as {}",
+        job_record(&fixture.bridge, &job_id)["status"]
+    );
 }
 
 /// Only a failed turn a subscription preflight refused before any model

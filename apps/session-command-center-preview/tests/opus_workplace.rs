@@ -22,6 +22,8 @@ use std::process::Command;
 use std::rc::Rc;
 
 use serde_json::{Map, Value, json};
+#[path = "fixtures/decision_frame.rs"]
+mod decision_frame;
 use session_command_center_preview::brief;
 use session_command_center_preview::harness::{Observation, Seal};
 use session_command_center_preview::learning::{LearningCycle, PrepareOutcome};
@@ -538,7 +540,7 @@ fn prepare(base: &Path, binding: Value) -> Value {
 }
 
 fn reviewed_understanding() -> Value {
-    json!({
+    decision_frame::with_frame(json!({
         "status": "aligned",
         "restated_outcome": "The worker is dispatched only into a mechanically ready snapshot.",
         "deliverables": ["A dispatch refused before the model when a prerequisite is missing"],
@@ -548,7 +550,7 @@ fn reviewed_understanding() -> Value {
         "conflicts": [],
         "verification_plan": ["deliverables[0] -> acceptance_oracles[0]: a missing file is refused with zero provider calls"],
         "first_action": "Inspect the bound workplace contract",
-    })
+    }))
 }
 
 fn seal(prepared: Value) -> Value {
