@@ -14,6 +14,15 @@ key. Keep long work on `start_claude_job` and retrieve its original ID after a
 lost response. A common execution owner preserves the guards; it does not make
 delivery into acceptance or establish the full reliable cycle by itself.
 
+One text-input Claude invocation keeps its first valid terminal result and full
+JSON. A value-equal duplicate is a no-op; a different result refuses with
+`claude_result_conflict`, and an unreadable typed result with
+`claude_result_unreadable`. Invalid JSON keeps the existing
+`claude_stream_unreadable` error. Received evidence and the first failure are
+preserved. Later system messages do not end identity/fan-out validation, and
+delivery still requires the existing exit, session, model, permission, timeout
+and drain checks. Nothing retries automatically.
+
 ## Bound workplace
 
 Optional `execution_binding.execution_policy: "edit_only_v1"` limits the actual
@@ -807,8 +816,13 @@ still running. The other commands exit 0, or 2 on a refusal or an error.
   arguments and the raw private invocation evidence are unchanged.
 - **One judgment per job.** `finish` captures the execution job, or the
   understanding job when nothing executed. If a crash hit after the capture, the
-  job already has exactly one row, and `finish` adopts that row instead of
-  recording a second. A second `finish` is refused. To correct a row, use
+  job already has exactly one row, and `finish` adopts it only when its validated
+  judgment and source binding match the requested verdict, cause, family,
+  ordered lessons, oracle, Root minutes and commit. Differences or missing or
+  ambiguous mandatory legacy facts refuse with `finish_judgment_conflict`,
+  naming safe field names and the existing ID without exposing private payload
+  or changing cycle/capture/database bytes. Optional null remains unknown, never
+  zero. A second `finish` is refused. To correct a row, use
   `learning capture --job ID --prior ID`.
 - **Root keeps the effects.** The cycle prints the retained worktree. It never
   merges, commits, pushes or removes it, and never changes the route, model or

@@ -354,7 +354,9 @@ See [learning after every result](references/learning-and-recovery.md#learning-a
    Close the cycle with `scalens cycle finish CYCLE --verdict
    accepted|revised|failed|abandoned --cause C --task-family F`. It captures the
    execution job, or the understanding job when nothing executed. A second
-   `finish` is refused. The cycle never merges, commits, pushes or removes the
+   `finish` is refused. Crash replay adopts an existing capture only when its
+   judgment and source binding match; a conflict changes no persisted judgment.
+   The cycle never merges, commits, pushes or removes the
    printed worktree.
 
 `scalens cycle` never changes the route, model or effort bound at `start`.
@@ -507,6 +509,9 @@ Stop on `model_mismatch`, `model_not_allowed`, `auth_not_subscription`, `billing
 unknown usage, enabled extra usage or a quota reserve error; on
 `subscription_auth_expired` ask the user to run `claude auth login --claudeai`.
 Never repair one of these by weakening a guard.
+Conflicting or unreadable terminal results also stop the invocation; preserve
+the first result and evidence, and let Root investigate before any new call
+([shared execution](references/learning-and-recovery.md#shared-execution-entry-points)).
 Admitted public web grants native `WebSearch` in per-call permissions, including
 filesystem `none`; web-off and `edit_only_v1` do not. Keep `dontAsk`, the sandbox
 and all identity/billing gates. Tool availability alone is not a permission grant.

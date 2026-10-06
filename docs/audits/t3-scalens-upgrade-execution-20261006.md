@@ -10,10 +10,10 @@ Private source digests, original patch and logs live under `~/.codex/state/scale
 
 | Packet | Writer / bounded surface | Acceptance target | Current result |
 | --- | --- | --- | --- |
-| Decision frame | Sol/high; Brief compiler, understanding validation and public fixtures | Five answers required on new Briefs, whole receipt bound, unchanged frozen legacy preparation and mechanical skip | Integrated `65bc537`; author 125 targeted passed, Root reran four frame cases and frozen legacy acceptance; advisory review pending |
+| Decision frame | Sol/high; Brief compiler, understanding validation and public fixtures | Five answers required on new Briefs, whole receipt bound, unchanged frozen legacy preparation and mechanical skip | Integrated `65bc537`; author 125 targeted passed, Root reran four frame cases and frozen legacy acceptance; Astra found a stale recovery action, fixed in `0a8b276` and re-reviewed |
 | P1 | Sol/xhigh; execution, stable leases and lifecycle fixtures | One same-session executor across processes; unknown owner loss does not permit unsafe resume | In progress |
-| P2a + P3 | Sol/xhigh; cycle, learning read owner and diagnostic evidence | Finish replay compares judgment; terminal status and launch observation remain truthful | In progress |
-| P2b + P5 | Sol/high; Claude parser and existing transport fixtures | Preserve first terminal result, refuse conflicting/unreadable repeat; discriminating process check | In progress |
+| P2a + P3 | Sol/xhigh; cycle, learning read owner and diagnostic evidence | Finish replay compares judgment; terminal status and launch observation remain truthful | P2a integrated `8e1f6b2`; capture 22, replay 1 and finish 3 targeted tests passed; P3a in progress, P3b deferred without a demonstrated saved-cycle consumer |
+| P2b + P5 | Sol/high; Claude parser and existing transport fixtures | Preserve first terminal result, refuse conflicting/unreadable repeat; discriminating process check | Integrated `61123cd` / `0f7bbdb`; 32 targeted tests passed; Astra source review found no material defects |
 | P4 | P1 author after acceptance; existing worktree evidence | Immutable per-invocation before/after history, explicit unavailable/binding refusal, no live-files fallback | Pending P1 |
 | Git workflow | Root; existing reference and actual isolated commits/integration | Separate source owners, scoped local commits, reviewed integration and authorized delivery | Protocol drafted |
 | T3 host | Sol/high research, Root smoke and instructions | Verify actual native discovery and existing guarded cross-provider entry points | Provider-free checks passed; live invocation unverified |
@@ -27,5 +27,20 @@ The [pinned host audit](t3code-cross-provider-compatibility-20261006.md) disting
 Root's local smoke called no model: route selection, production MCP initialization/tool discovery, and a synthetic durable job retrieved over three connections with one spawn. This establishes local protocol/storage behavior, not live T3 skill loading, provider authorization or subscription availability.
 
 ## Completion evidence
+
+P2b's selected text-input CLI protocol was checked against the installed native
+CLI `2.1.291`, SHA-256 `9a1d2ed6bb4421e8fc80c892c0413f293be3ee50ae3d7dda1a7622197a056690`.
+Its embedded SDK schema describes one result per turn and informational system
+messages after it; streaming-input multi-turn mode is a different path not used
+here. The P5 fixture is explicitly synthetic. Temporarily skipping stream
+validation after the first result caused its late foreign-model check to fail
+with exit 101; restoring the guard returned the suite to green. No paid trace or
+real incident reachability is claimed.
+
+One P2a integration run was refused by the unchanged disk-reserve prerequisite
+before exercising behavior. Root preserved the finished frame author's log and
+removed only that newly created worktree's debug build cache with
+`cargo clean --profile dev` (1.4 GiB), after acceptance and with no active build.
+The retry passed. No old worktree, primary cache or reserve guard was altered.
 
 Pending integrated acceptance and fresh full Mac gate. Do not infer delivered behavior or performance savings from the research specification, Worker self-report or the baseline counts above. H1, remote Git automation, automatic retry/fallback, restore and provider qualification remain outside this pass.
