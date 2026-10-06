@@ -37,6 +37,10 @@ they keep their exact bytes. Never rename them:
 
 ## Authority
 
+When Root runs in T3 Code, use the existing native skill registration and
+[T3 host reference](references/t3-code.md). External cross-provider Workers use
+the same Scalens CLI/MCP and admission; T3 hosting grants no new route or role.
+
 **Root** is the host-selected latest Astra at `high`, or the latest Opus when
 the user runs Root in Claude Code (user decision 2026-09-22); GPT-5.6 Sol is
 historical. Exactly one Root owns planning, integration, policy and final
@@ -249,7 +253,12 @@ See [learning after every result](references/learning-and-recovery.md#learning-a
 1. **Freeze the packet.** One host-neutral Work Packet: intended use,
    deliverables, non-goals, constraints, acceptance oracles, bounded context,
    authority and stop conditions. Done when every deliverable has an oracle and
-   no product decision is hidden inside the packet. For implementation, name the
+   no product decision is hidden inside the packet. Supply concrete premises and
+   solution requirements; every Worker returns the
+   [five-point decision frame](references/delegation-guidance.md#prompt-shape):
+   problem, requirements, candidates, choice with rationale, expected result.
+   New compiled Briefs bind this obligation; historical prepared bytes stay
+   unchanged. For implementation, name the
    permitted build/check recipe, its readable output and the owner of checks
    unavailable inside the Worker cell; use existing constraints and oracles.
 2. **Freeze shared meaning.** For every real producer/consumer boundary add a
@@ -364,6 +373,8 @@ and `redispatch` refuse before the latest one and nothing retries on its own
 ([cycle](references/learning-and-recovery.md#one-command-sequence-scalens-cycle)).
 Steps 6–7 describe prepared Opus. For selected Luna/Flash work use its qualified
 adapter with the same assigned packet, skills and Root checks ([routes](references/route-policy.md)).
+For writing packets and delivery across several authors, use
+[isolated Git work and Root integration](references/git-workflow.md).
 
 **Preparation controls.** `task_role` decides them mechanically:
 `implementation` binds `boundary-contract`, `independent-oracle`,

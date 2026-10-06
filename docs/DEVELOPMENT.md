@@ -193,7 +193,13 @@ The anchor name `current-orch-worker-flow` is kept for existing links.
    repeat may skip it. A prepared understanding call runs in
    `isolated-worktree` mode as a no-edit phase the runtime enforces; the bridge
    rejects `filesystem_access: read-only` for a prepared call and rejects an
-   understanding turn that wrote to the worktree. Every supplied boundary maps
+   understanding turn that wrote to the worktree. New compiled Briefs also bind
+   the five-point decision frame: premises/problem, solution requirements,
+   candidates, justified choice and expected observable result. Root supplies
+   concrete premises and search constraints; use the prepared-aware skeleton
+   and validation for the frame extension, preserving old unmarked envelopes.
+   A matching frame never replaces oracle coverage or Root acceptance.
+   Every supplied boundary maps
    to its Root-frozen oracle; an unknown or contradictory boundary blocks
    execution instead of being guessed by the Worker. Root seals its verdict with
    `scalens learning accept-understanding --prepared FILE --receipt FILE

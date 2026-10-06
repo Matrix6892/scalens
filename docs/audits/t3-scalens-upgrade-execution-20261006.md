@@ -1,0 +1,31 @@
+# T3-derived Scalens improvements — execution, 6 October 2026
+
+The owner authorized the five packages in the [research plan](../research/t3code-scalens-upgrade-plan-20261002.md), preceded by a mandatory five-point Worker decision frame, isolated Git work and T3 host compatibility. Opus remains paused. Native Sol Workers use high or xhigh; Astra may critique critical components at xhigh. This bounded override does not qualify a production route or alter the review-vendor policy. Root retains final acceptance.
+
+## Frozen input and ownership
+
+Primary HEAD: `169e8e97e2bf1f87ec57456745f73901c52dbd8f`. Existing Pro/WebSearch changes and four research/audit files were independently checked before implementation: **980 passed, 1 ignored, 154 unique XML evals**, Clippy, release and activation green. Root preserved this input in isolated commit `3743ab77fc245e19235b949ef203e093b3f51bdb`. The primary checkout was left intact during authoring.
+
+Private source digests, original patch and logs live under `~/.codex/state/scalens/t3-upgrade-20261006/`; runtime telemetry is not committed. Root integrates on `codex/t3-upgrade-20261006`. At most five Workers and three writers run concurrently, without descendants; shared files have sequential owners.
+
+| Packet | Writer / bounded surface | Acceptance target | Current result |
+| --- | --- | --- | --- |
+| Decision frame | Sol/high; Brief compiler, understanding validation and public fixtures | Five answers required on new Briefs, whole receipt bound, unchanged frozen legacy preparation and mechanical skip | Integrated `65bc537`; author 125 targeted passed, Root reran four frame cases and frozen legacy acceptance; advisory review pending |
+| P1 | Sol/xhigh; execution, stable leases and lifecycle fixtures | One same-session executor across processes; unknown owner loss does not permit unsafe resume | In progress |
+| P2a + P3 | Sol/xhigh; cycle, learning read owner and diagnostic evidence | Finish replay compares judgment; terminal status and launch observation remain truthful | In progress |
+| P2b + P5 | Sol/high; Claude parser and existing transport fixtures | Preserve first terminal result, refuse conflicting/unreadable repeat; discriminating process check | In progress |
+| P4 | P1 author after acceptance; existing worktree evidence | Immutable per-invocation before/after history, explicit unavailable/binding refusal, no live-files fallback | Pending P1 |
+| Git workflow | Root; existing reference and actual isolated commits/integration | Separate source owners, scoped local commits, reviewed integration and authorized delivery | Protocol drafted |
+| T3 host | Sol/high research, Root smoke and instructions | Verify actual native discovery and existing guarded cross-provider entry points | Provider-free checks passed; live invocation unverified |
+
+The five-point frame is a concise decision summary: premises/problem, requirements restricting possible solutions, feasible candidates, selected candidate with rationale and expected observable result. It is not a request for private reasoning. A sole candidate is allowed when alternatives add no value or violate the frozen requirements. Structural validation does not replace Root's semantic check. An execution-turn frame cannot by itself prove it preceded writes.
+
+## T3 compatibility evidence
+
+The [pinned host audit](t3code-cross-provider-compatibility-20261006.md) distinguishes installed Alpha `0.0.45` from upstream `main`, which now contains V2. Both native providers discover Scalens already; no reinstall, signed application edit or new transport was needed. Existing CLI/MCP provides the cross-provider path under Scalens admission. External bridge jobs do not automatically become T3 sidebar children, and native T3 delegation does not automatically pass Scalens gates.
+
+Root's local smoke called no model: route selection, production MCP initialization/tool discovery, and a synthetic durable job retrieved over three connections with one spawn. This establishes local protocol/storage behavior, not live T3 skill loading, provider authorization or subscription availability.
+
+## Completion evidence
+
+Pending integrated acceptance and fresh full Mac gate. Do not infer delivered behavior or performance savings from the research specification, Worker self-report or the baseline counts above. H1, remote Git automation, automatic retry/fallback, restore and provider qualification remain outside this pass.

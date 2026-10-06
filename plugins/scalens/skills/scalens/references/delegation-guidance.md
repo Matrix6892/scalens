@@ -22,17 +22,60 @@ Use these as initial priors, not permanent claims. The local feedback profile ou
 
 ## Prompt shape
 
-Write the control layer in English and prefer this compact order:
+Write the control layer in English. Root supplies the problem and solution
+requirements first; every Worker answers all five questions as a short decision
+summary. This is the common frame for implementation, research and review:
 
-1. **Objective:** one outcome, expressed as a verb.
-2. **Audience/use:** who consumes the result and what decision or action it enables.
-3. **Source boundary:** supplied facts and what must not be invented.
-4. **Deliverable:** exact artifact, structure, language, and approximate size.
-5. **Constraints:** technical, tonal, visual, accessibility, and scope limits.
-6. **Acceptance criteria:** observable checks Root will perform.
-7. **Uncertainty rule:** label assumptions; return a named Context Request when a missing fact changes correctness, scope, authority or a required check. Resolve incidental details from the permitted source without unnecessary questions.
+1. **Problem and premises:** what is wrong or costly, the supplied facts, who
+   uses the result, and the observable effect sought. Separate facts from
+   assumptions; give exact source boundaries.
+2. **Solution requirements:** what an admissible solution must preserve or
+   achieve. Include interfaces, allowed files/tools/effects, non-goals, budget,
+   failure behavior and Root's acceptance checks. These constrain the search;
+   the Worker cannot relax them to favor a candidate.
+3. **Candidates:** feasible approaches inside those requirements, starting with
+   reuse or no change when suitable. Give each a stable ID and concise
+   feasibility statement. Do not invent alternatives to meet a count.
+4. **Choice and rationale:** choose the strongest admissible candidate and
+   explain the relevant tradeoff. A sole candidate is valid when the rationale
+   explains why alternatives are excluded or add no value. Independent reviewers
+   receive the problem and requirements without Root's preferred candidate.
+5. **Expected observable result:** describe what the actual consumer will see
+   after the change and how Root can distinguish it from a plausible wrong
+   result. An expected benefit is a hypothesis until measured.
 
-Keep quoted source material in its original language. Tell Opus to plan privately in English without revealing chain-of-thought and to return only the requested artifact plus concise assumptions or evidence. Default the artifact to idiomatic Russian unless Root explicitly requires another language.
+For example: an interrupted job displays as running; status must reflect saved
+state without relaxing retry admission; candidates are fixing the shared
+formatter or every caller; choose the formatter because all callers use it;
+the interrupted line no longer claims live work and unknown outcomes still
+refuse redispatch.
+
+New compiled Briefs bind a versioned `decision_frame_contract`. Their
+UnderstandingReceipt includes the compiler's exact `decision_frame` extension;
+use the prepared-aware skeleton and validator rather than inventing keys.
+Historical unmarked preparations retain their exact old field set and hashes.
+The frame supplements existing deliverable/oracle/boundary mappings; it never
+replaces those checks or authorizes execution.
+
+Use `scalens brief skeleton --prepared FILE` and
+`scalens brief validate-understanding --prepared FILE --receipt FILE` for a
+saved preparation. The packet-only commands retain their historical format.
+For a freeform frame, `brief decision-frame-skeleton` prints the shape and
+`brief validate-decision-frame --frame FILE` checks it. New preparation refuses
+`--accepted-understanding-receipt-digest`: prepare first, then seal the actual
+Root-reviewed receipt with `learning accept-understanding`.
+
+For freeform/native Workers and proven mechanical skips, return the five-point
+frame in the existing turn and let Root validate it before accepting delivery.
+Do not add an extra model turn just for formatting. In a single edit-capable
+turn, the final frame does not prove that it preceded the first write; pre-code
+ordering is a Worker instruction, not a claimed runtime guarantee. Missing
+facts require `needs_context` or a named Context Request, rather than a guessed
+choice. Root still owns semantic review and the final gate.
+
+Keep quoted sources in their original language. Ask for concise decisions and
+evidence, not private chain-of-thought. Default the artifact to idiomatic
+Russian unless Root explicitly requires another language.
 
 For revision turns, write the correction brief in English, quote exact failed criteria and raw failing assertions verbatim, and request a corrected replacement rather than a general improvement.
 
@@ -67,7 +110,8 @@ the declared writable paths or touching a bound skill.
 ## Understanding Gate
 
 Reuse the existing Scalens [UnderstandingReceipt and oracle coverage rules](../../../../../src/deepseek-worker-skills/orch-worker/SKILL.md#before-execution),
-not a new receipt schema. The [executed Understanding Wave](../../../../../docs/research/orch-next-wave-understanding-luna-unlazy-2026-08-20.md#packet-0--refine-the-existing-understanding-gate)
+including the exact extension required by a new frozen decision-frame marker.
+The [executed Understanding Wave](../../../../../docs/research/orch-next-wave-understanding-luna-unlazy-2026-08-20.md#packet-0--refine-the-existing-understanding-gate)
 defines the separate-attempt, one-rebrief protocol. Root applies this protocol
 either through ordinary freeform bridge turns and project artifacts, or through
 the bound phase inputs above when a prepared delegation exists.
