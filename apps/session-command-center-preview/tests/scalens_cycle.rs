@@ -37,6 +37,7 @@ use session_command_center_preview::opus::claude::{
     SubscriptionUsageSnapshot, UsageWindow,
 };
 use session_command_center_preview::opus::error::BridgeError;
+use session_command_center_preview::opus::evidence::TaskEvidence;
 use session_command_center_preview::opus::execution::{ExecutionProvider, ExecutionService};
 use session_command_center_preview::opus::jobs;
 use session_command_center_preview::opus::profile::ProfileStore;
@@ -3007,6 +3008,88 @@ fn malformed_launch_evidence_refuses_status_without_saving_the_cycle() {
         assert_eq!(read(&outcome_path), evidence_before);
         assert_eq!(calls.get(), 2);
     }
+}
+
+/// C-P3-malformed-no-write: owner-loss recovery must validate existing
+/// evidence before rewriting a Running job. Ordinary owner loss still recovers.
+#[test]
+fn malformed_launch_evidence_refuses_owner_loss_before_job_or_cycle_writes() {
+    use fs2::FileExt;
+
+    let control = Fixture::clean();
+    let started = cycle::start(&control.request(), &rules()).expect("control start");
+    let job_id = understanding_job(&started);
+    forge_unowned_running_job(&control.bridge, &job_id);
+    let recovered = cycle::status(&started.dir).expect("normal owner-loss recovery");
+    assert_eq!(recovered.record.state, State::UnderstandingFailed);
+    assert_eq!(
+        job_record(&control.bridge, &job_id)["status"],
+        "interrupted"
+    );
+
+    let fixture = Fixture::clean();
+    let started = cycle::start(&fixture.request(), &rules()).expect("start");
+    let job_id = understanding_job(&started);
+    forge_unowned_running_job(&fixture.bridge, &job_id);
+    let job_path = fixture.bridge.join("jobs").join(format!("{job_id}.json"));
+    let lease = fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .create(true)
+        .truncate(false)
+        .open(job_path.with_extension("worker.lock"))
+        .unwrap();
+    lease
+        .try_lock_exclusive()
+        .expect("the Running job has no owner lease");
+    FileExt::unlock(&lease).unwrap();
+    let invocation = TaskEvidence::create(
+        &fixture.bridge,
+        Uuid::parse_str(&job_id).unwrap(),
+        Map::new(),
+    )
+    .unwrap();
+    invocation.publish_outcome(None).unwrap();
+    let handle = invocation.handle();
+    let outcome_path = Path::new(handle["outcome"].as_str().unwrap());
+    let mut outcome: Value = serde_json::from_slice(&read(outcome_path)).unwrap();
+    outcome["process"]["launch"] = json!("unknown");
+    write_json(outcome_path, &outcome);
+    let evidence_paths: Vec<_> = ["intent", "outcome", "stdout", "stderr"]
+        .into_iter()
+        .map(|field| PathBuf::from(handle[field].as_str().unwrap()))
+        .collect();
+    let evidence_before: Vec<_> = evidence_paths.iter().map(|path| read(path)).collect();
+    let cycle_path = started.dir.join(cycle::RECORD_FILE);
+    let cycle_before = read(&cycle_path);
+    let job_before = read(&job_path);
+    assert_eq!(job_record(&fixture.bridge, &job_id)["status"], "running");
+
+    let error = cycle::status(&started.dir)
+        .expect_err("malformed evidence must refuse owner-loss recovery");
+    match error {
+        CycleError::Bridge { error, .. } => assert_eq!(error.code, "invocation_evidence_invalid"),
+        other => panic!("wrong typed refusal: {other}"),
+    }
+    assert_eq!(read(&cycle_path), cycle_before, "refusal wrote the cycle");
+    assert_eq!(
+        evidence_paths
+            .iter()
+            .map(|path| read(path))
+            .collect::<Vec<_>>(),
+        evidence_before,
+        "refusal wrote invocation evidence"
+    );
+    assert_eq!(
+        job_ids(&fixture.bridge),
+        vec![job_id.clone()],
+        "refusal dispatched another job"
+    );
+    assert!(
+        read(&job_path) == job_before,
+        "C-P3-malformed-no-write: refusal rewrote Running job as {}",
+        job_record(&fixture.bridge, &job_id)["status"]
+    );
 }
 
 /// Only a failed turn a subscription preflight refused before any model
