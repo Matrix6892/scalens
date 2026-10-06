@@ -14,10 +14,12 @@ use session_command_center_preview::opus::claude::{
     NATIVE_TMPDIR_BUDGET_BYTES, SubscriptionUsageSnapshot, UsageWindow,
     assert_prompt_within_context_budget, assert_quota_available, blocked_billing_environment,
     build_claude_args, build_claude_settings, build_claude_usage_args, call_claude,
-    combine_subscription_usage, credential_store_for_platform, enabled_claude_tools,
-    native_tmpdir_is_honored, parse_claude_usage_command, parse_subscription_usage, parse_version,
-    sanitized_environment, validate_runtime_models, validate_subscription_auth, version_at_least,
+    call_claude_with_evidence_at, combine_subscription_usage, credential_store_for_platform,
+    enabled_claude_tools, native_tmpdir_is_honored, parse_claude_usage_command,
+    parse_subscription_usage, parse_version, sanitized_environment, validate_runtime_models,
+    validate_subscription_auth, version_at_least,
 };
+use session_command_center_preview::opus::evidence::TaskEvidence;
 use session_command_center_preview::opus::policy::{
     ClaudeWorkflow, EffortLevel, ExecutionPolicy, FanoutMode, FilesystemAccess,
 };
@@ -105,12 +107,17 @@ fn compile_claude_fixture(root: &Path) -> PathBuf {
         r##"
 use std::env;
 use std::fs;
-use std::io::{self, Read};
+use std::io::{self, Read, Write};
 
 fn main() {
     let mut prompt = String::new();
     io::stdin().read_to_string(&mut prompt).expect("prompt");
     let cwd = env::current_dir().expect("cwd");
+    fs::OpenOptions::new().create(true).append(true)
+        .open(cwd.join("provider-calls.txt")).expect("call counter")
+        .write_all(b"call\n").expect("record call");
+    fs::write(cwd.join("provider-args.txt"), env::args().skip(1).collect::<Vec<_>>().join("\n"))
+        .expect("argument observation");
     let tmpdir = env::var("TMPDIR").unwrap_or_default();
     let claude_tmpdir = env::var("CLAUDE_CODE_TMPDIR").unwrap_or_default();
     let scratch = if tmpdir.is_empty() {
@@ -127,6 +134,12 @@ fn main() {
             tmpdir, claude_tmpdir, scratch
         ),
     ).expect("environment observation");
+
+    if prompt == "terminal-replay" {
+        let stream = fs::read(cwd.join("terminal-replay.jsonl")).expect("synthetic stream");
+        io::stdout().write_all(&stream).expect("replay output");
+        return;
+    }
 
     let denial = prompt.contains("permission-denial");
     let usage_model = if prompt.contains("modelusage-opus-5") {
@@ -157,6 +170,200 @@ fn main() {
         String::from_utf8_lossy(&result.stderr)
     );
     binary
+}
+
+fn terminal_result() -> Value {
+    json!({
+        "type": "result", "subtype": "success", "is_error": false,
+        "result": "fixture-result", "session_id": "00000000-0000-4000-8000-000000000001",
+        "modelUsage": {FIXTURE_OPUS: {"inputTokens": 11, "outputTokens": 7}},
+        "permission_denials": [], "usage": {"input_tokens": 11, "output_tokens": 7},
+        "fixture_unknown_field": {"a": 1, "b": 2}
+    })
+}
+
+const REORDERED_TERMINAL_RESULT: &str = r#"{"fixture_unknown_field":{"b":2,"a":1},"usage":{"output_tokens":7,"input_tokens":11},"permission_denials":[],"modelUsage":{"claude-opus-5-5":{"outputTokens":7,"inputTokens":11}},"session_id":"00000000-0000-4000-8000-000000000001","result":"fixture-result","is_error":false,"subtype":"success","type":"result"}"#;
+
+fn terminal_replay_cases() -> Vec<(&'static str, Vec<Value>, Option<&'static str>)> {
+    let success = terminal_result();
+    let changed = |field: &str, value: Value| {
+        let mut result = success.clone();
+        result[field] = value;
+        result
+    };
+    let mut failed = changed("is_error", json!(true));
+    failed["subtype"] = json!("error_during_execution");
+    vec![
+        ("single-success", vec![success.clone()], None),
+        (
+            "identical-repeat",
+            vec![success.clone(), success.clone()],
+            None,
+        ),
+        (
+            "denial-then-success",
+            vec![
+                changed("permission_denials", json!([{"tool_name":"Write"}])),
+                success.clone(),
+            ],
+            Some("claude_result_conflict"),
+        ),
+        (
+            "failed-then-success",
+            vec![failed, success.clone()],
+            Some("claude_result_conflict"),
+        ),
+        (
+            "malformed-then-success",
+            vec![changed("result", json!(42)), success.clone()],
+            Some("claude_result_unreadable"),
+        ),
+        (
+            "success-then-malformed",
+            vec![success.clone(), changed("result", json!(42))],
+            Some("claude_result_unreadable"),
+        ),
+        (
+            "wrong-session-then-right",
+            vec![
+                changed("session_id", json!("00000000-0000-4000-8000-000000000002")),
+                success.clone(),
+            ],
+            Some("claude_result_conflict"),
+        ),
+        (
+            "unknown-field-conflict",
+            vec![
+                success.clone(),
+                changed("fixture_unknown_field", json!({"a":2,"b":2})),
+            ],
+            Some("claude_result_conflict"),
+        ),
+        (
+            "null-versus-absent",
+            vec![success.clone(), changed("duration_ms", Value::Null)],
+            Some("claude_result_conflict"),
+        ),
+    ]
+}
+
+#[test]
+fn stream_guard_keeps_the_first_full_terminal_result() {
+    for (name, events, expected_error) in terminal_replay_cases() {
+        let mut guard = ClaudeStreamGuard::new(FanoutMode::None);
+        let mut first = None;
+        let outcome = events.iter().try_for_each(|event| {
+            let outcome = guard.consume(event);
+            if first.is_none() && outcome.is_ok() {
+                first = guard.final_result.clone();
+            }
+            outcome
+        });
+        assert_eq!(
+            outcome.err().map(|error| error.code),
+            expected_error.map(str::to_owned),
+            "{name}"
+        );
+        assert_eq!(guard.final_result, first, "first result changed in {name}");
+    }
+    // Equality is JSON value equality, including unknown fields and nested
+    // objects; serialization order is not invocation identity.
+    let reordered: Value = serde_json::from_str(REORDERED_TERMINAL_RESULT).unwrap();
+    let mut guard = ClaudeStreamGuard::new(FanoutMode::None);
+    guard.consume(terminal_result()).unwrap();
+    let first = guard.final_result.clone();
+    guard.consume(reordered).expect("reordered duplicate");
+    assert_eq!(guard.final_result, first);
+}
+
+#[test]
+fn terminal_result_replays_use_one_executor_and_keep_received_evidence() {
+    let _lock = claude_environment_lock();
+    let root = tempfile::tempdir().unwrap();
+    let executable = compile_claude_fixture(root.path());
+    let mut status = fresh_preflight();
+    status.auth.subscription_type = "Pro".into();
+    status.subscription_usage.subscription_type = "pro".into();
+    for (name, events, expected_error) in terminal_replay_cases() {
+        let cwd = root.path().join(name);
+        fs::create_dir(&cwd).unwrap();
+        let stream = events
+            .iter()
+            .enumerate()
+            .map(|(index, event)| {
+                if name == "identical-repeat" && index == 1 {
+                    format!("{REORDERED_TERMINAL_RESULT}\n")
+                } else {
+                    format!("{event}\n")
+                }
+            })
+            .collect::<String>();
+        fs::write(cwd.join("terminal-replay.jsonl"), &stream).unwrap();
+        let request = request(|r| {
+            r.cwd = cwd.display().to_string();
+            r.filesystem_access = FilesystemAccess::None;
+            r.worktree_root = None;
+            r.workflow = ClaudeWorkflow::None;
+            r.web_enabled = true;
+            r.prompt = "terminal-replay".into();
+        });
+        let evidence = TaskEvidence::create(
+            root.path(),
+            uuid::Uuid::new_v4(),
+            json!({"fixture":name}).as_object().unwrap().clone(),
+        )
+        .unwrap();
+        let outcome = call_claude_with_evidence_at(&executable, &request, Some(&status), &evidence);
+        assert_eq!(
+            outcome.as_ref().err().map(|error| error.code.as_str()),
+            expected_error,
+            "{name}"
+        );
+        if let Ok(response) = &outcome {
+            assert_eq!(response.result, "fixture-result", "{name}");
+            assert_eq!(response.session_id, request.session_id);
+            assert_eq!(response.subscription_usage.subscription_type, "pro");
+        }
+        evidence.publish_outcome(outcome.as_ref().err()).unwrap();
+        let handle = evidence.handle();
+        assert_eq!(
+            fs::read_to_string(handle["stdout"].as_str().unwrap()).unwrap(),
+            stream,
+            "{name}"
+        );
+        let recorded: Value =
+            serde_json::from_slice(&fs::read(handle["outcome"].as_str().unwrap()).unwrap())
+                .unwrap();
+        assert_eq!(
+            recorded["parsed_delivery"],
+            json!(expected_error.is_none()),
+            "{name}"
+        );
+        assert_eq!(
+            recorded["first_failure"]["code"],
+            json!(expected_error),
+            "{name}"
+        );
+        assert_eq!(
+            fs::read_to_string(cwd.join("provider-calls.txt")).unwrap(),
+            "call\n",
+            "{name}"
+        );
+        let args = fs::read_to_string(cwd.join("provider-args.txt")).unwrap();
+        let args = args.lines().collect::<Vec<_>>();
+        let after = |flag| args[args.iter().position(|arg| *arg == flag).unwrap() + 1];
+        assert_eq!(after("--model"), models::OPUS);
+        assert_eq!(after("--permission-mode"), "dontAsk");
+        let settings: Value = serde_json::from_str(after("--settings")).unwrap();
+        assert!(
+            settings["permissions"]["allow"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|rule| rule == "WebSearch")
+        );
+        assert_eq!(settings["sandbox"]["allowUnsandboxedCommands"], false);
+    }
 }
 
 fn fresh_preflight() -> ClaudePreflight {

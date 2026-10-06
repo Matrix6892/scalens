@@ -1849,8 +1849,8 @@ fn details_from_json(value: Value) -> Map<String, Value> {
     value.as_object().cloned().unwrap_or_default()
 }
 
-/// Guard model identity and bounded direct/workflow fan-out while consuming a
-/// Claude `stream-json` sequence.
+/// Guard model identity, bounded fan-out and the first terminal result of one
+/// Claude text-input `--print --output-format stream-json` invocation.
 pub struct ClaudeStreamGuard {
     pub active_agent_calls: HashSet<String>,
     pub seen_agent_calls: HashSet<String>,
@@ -1860,6 +1860,8 @@ pub struct ClaudeStreamGuard {
     pub total_agent_calls: usize,
     pub max_concurrent_agent_calls: usize,
     pub final_result: Option<RawClaudeResult>,
+    // RawClaudeResult omits protocol fields; compare the complete JSON value.
+    final_result_json: Option<Value>,
     fanout: FanoutMode,
     model: String,
 }
@@ -1879,6 +1881,7 @@ impl ClaudeStreamGuard {
             total_agent_calls: 0,
             max_concurrent_agent_calls: 0,
             final_result: None,
+            final_result_json: None,
             fanout,
         }
     }
@@ -1911,7 +1914,25 @@ impl ClaudeStreamGuard {
             self.consume_content_block(&value)?;
         }
         if event_type == "result" {
-            self.final_result = serde_json::from_value(value).ok();
+            let result = serde_json::from_value(value.clone()).map_err(|_| {
+                bridge_error(
+                    "claude_result_unreadable",
+                    "Claude Code emitted an unreadable terminal result.",
+                    "Inspect the retained task evidence. Never repeat the task automatically.",
+                )
+            })?;
+            if let Some(first) = &self.final_result_json {
+                if first != &value {
+                    return Err(bridge_error(
+                        "claude_result_conflict",
+                        "Claude Code emitted different terminal results for one invocation.",
+                        "Inspect the retained task evidence. Never repeat the task automatically.",
+                    ));
+                }
+            } else {
+                self.final_result = Some(result);
+                self.final_result_json = Some(value);
+            }
         }
         Ok(())
     }
