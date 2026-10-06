@@ -42,7 +42,7 @@ Controller death before terminal publication stays pending; restart never fills
 it from a later live tree. Files are published without overwriting earlier data.
 
 Capture includes tracked and nonignored untracked paths, original raw regular
-file bytes, POSIX permission bits, deletions and symlink target bytes. Symlinks
+file bytes, POSIX permission bits (`mode & 0777`), deletions and symlink target bytes. Symlinks
 are stored as data and never followed for their content. Existing path limits
 and managed-worktree checks remain; unsupported files or unsafe paths cannot
 be labelled a complete snapshot. Repeated raw traversal checks detect changes
