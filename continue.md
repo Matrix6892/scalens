@@ -1,4 +1,4 @@
-# Current: bounded T3-derived upgrade, 2026-10-07
+# Current: accepted bounded T3-derived upgrade, 2026-10-07
 
 The owner authorized the mandatory five-point Worker decision frame, five
 packages from the T3 research plan, isolated Git work and host compatibility.
@@ -9,12 +9,23 @@ Root owns final acceptance.
 
 Root integrates on `codex/t3-upgrade-20261006`, in the retained isolated checkout
 `~/.codex/worktrees/scalens-t3-upgrade-root/scalens`. The dirty primary input was
-frozen at `3743ab7`; 426 source digests currently match it. Decision framing,
-first-result preservation, finish judgment comparison, truthful launch/duration
-and session ownership are integrated. Three P1 legacy defects reproduced before
-repair; combined correction `a7365ee` passed 55 scoped tests and Astra re-review
-found no further remarks. Workspace history is finishing its explicit finite
-pilot and production-hook tests; no integrated final gate or delivery is claimed.
+frozen at `3743ab7`; all 426 original source digests matched before transfer.
+Decision framing and all five bounded packages are integrated and accepted:
+same-session ownership, first-result/finish replay integrity, truthful
+launch/duration, sealed finite workspace history and discriminating transport
+replay tests. Astra re-reviewed the P1 legacy corrections and P4 empty-file quota
+repair without remaining substantive findings. Root also repaired two process
+fixture races and equivalent Clippy forms; guards and assertions were preserved.
+
+Full local Mac `./scripts/check.sh` passed: **1048 tests, 2 ignored, 167 unique XML
+evals**, Clippy, release build, profile/skill/repository validation and activation.
+The ignored cases are the existing real Codex sandbox test and a process helper
+invoked by active tests. Fresh rebuilt release smoke passed route selection,
+seven production MCP tools and the same fixture job across three connections
+with one spawn. Model/network/credential calls: zero. Release SHA-256:
+`160c0e8cfc86f6445ce9ed9265b98699e719570c4e1883c1f510b124e2f429f6`.
+Source-gate checkpoint: `ccc07a3`; subsequent completion edits are documentation.
+The review branch is delivered in [draft PR #3](https://github.com/Matrix6892/scalens/pull/3).
 
 [Execution record](docs/audits/t3-scalens-upgrade-execution-20261006.md) owns packet
 commits, tests and limitations. [T3 compatibility](docs/audits/t3code-cross-provider-compatibility-20261006.md)
@@ -23,10 +34,12 @@ smoke. Installed Alpha and new upstream V2 differ. Live T3 invocation, OpenCode2
 discovery and provider authorization remain unverified; no app patch/reinstall.
 P3b batch reporting is deferred without a present saved-cycle consumer.
 
-Next safe action: finish and independently review P4, transfer only the accepted
-delta after primary drift checks, run the full local Mac gate, then fresh release
-provider-free MCP smoke and authorized Git delivery. Preserve unrelated input,
-worktrees and telemetry outside Git. Evidence lives under
+Next safe action: owners reload/reconnect live MCP clients and perform the live
+T3 scenario when provider invocation is available; Opus remains paused until the
+owner re-enables it. The earlier human prerequisites below remain explicit.
+No autonomous packet is pending in this bounded pass. Default-branch merge,
+live provider qualification and H1 are not inferred from the draft PR.
+Preserve worktrees and telemetry outside Git. Evidence lives under
 `~/.codex/state/scalens/t3-upgrade-20261006/`.
 
 # Previous: admitted WebSearch native permission fixed, 2026-10-03

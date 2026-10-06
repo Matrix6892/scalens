@@ -15,7 +15,7 @@ Private source digests, original patch and logs live under `~/.codex/state/scale
 | P2a + P3 | Sol/xhigh; cycle, learning read owner and diagnostic evidence | Finish replay compares judgment; terminal status and launch observation remain truthful | Integrated `8e1f6b2` / `1f76d1f`; capture 22, replay 1, finish 3 and full cycle 48 tests passed; P2a Astra found no material defects. P3 malformed-evidence order defect fixed in P1 with red→green regression `21d39c0`; P3b deferred without a demonstrated saved-cycle consumer |
 | P2b + P5 | Sol/high; Claude parser and existing transport fixtures | Preserve first terminal result, refuse conflicting/unreadable repeat; discriminating process check | Integrated `61123cd` / `0f7bbdb`; 32 targeted tests passed; Astra source review found no material defects |
 | P4 | Separate Sol/xhigh author; existing worktree evidence and narrow reader | Immutable per-invocation before/after history, explicit unavailable/binding refusal, no live-files fallback | Integrated `6fe8412` and correction `d91a969`; final 63 scoped passed (15 history, 4 unit, 44 compatibility). Empty-entry quota regression failed before repair; Astra re-review closed the finding |
-| Git workflow | Root; existing reference and actual isolated commits/integration | Separate source owners, scoped local commits, reviewed integration and authorized delivery | Protocol and isolated scoped integration complete; review-branch delivery follows the final gate |
+| Git workflow | Root; existing reference and actual isolated commits/integration | Separate source owners, scoped local commits, reviewed integration and authorized delivery | Protocol and isolated scoped integration complete; delivered on `codex/t3-upgrade-20261006` in [draft PR #3](https://github.com/Matrix6892/scalens/pull/3), attached to the chat |
 | T3 host | Sol/high research, Root smoke and instructions | Verify actual native discovery and existing guarded cross-provider entry points | Provider-free checks passed; live invocation unverified |
 
 The five-point frame is a concise decision summary: premises/problem, requirements restricting possible solutions, feasible candidates, selected candidate with rationale and expected observable result. It is not a request for private reasoning. A sole candidate is allowed when alternatives add no value or violate the frozen requirements. Structural validation does not replace Root's semantic check. An execution-turn frame cannot by itself prove it preceded writes.
@@ -43,7 +43,34 @@ removed only that newly created worktree's debug build cache with
 `cargo clean --profile dev` (1.4 GiB), after acceptance and with no active build.
 The retry passed. No old worktree, primary cache or reserve guard was altered.
 
-Pending integrated acceptance and fresh full Mac gate. Do not infer delivered behavior or performance savings from the research specification, Worker self-report or the baseline counts above. H1, remote Git automation, automatic retry/fallback, restore and provider qualification remain outside this pass.
+Root accepted the integrated bounded packages after the sixth full local Mac
+gate passed on 7 October: **1048 tests, 2 ignored, 167 unique XML evals**,
+Clippy, release build, profile/skill/repository validation and activation.
+The source checkpoint was `ccc07a3`; completion prose is checked separately.
+The two ignored cases are the existing real Codex sandbox test and a controlled
+process helper invoked by active tests.
+
+Fresh rebuilt release smoke passed route selection, all seven production MCP
+tools and one fixture job across three connections with `spawn_count=1`.
+Model/network/credential calls were zero. Binary SHA-256:
+`160c0e8cfc86f6445ce9ed9265b98699e719570c4e1883c1f510b124e2f429f6`.
+Private `final-gate.json`, `check-integrated-v6.log` and
+`final-release-smoke.json` retain the measurements and log digest.
+Before the gate, all 438 tracked Root files matched the primary checkout.
+The original input and retained Worker copies remain preserved.
+
+After completion prose changed, all four `docs_drift` checks, repository/skill
+validation, `git diff --check` and the nine provider-free doctor prerequisites
+passed. Doctor still observed existing MCP clients with `different_loaded_file`;
+their owners must reload/reconnect to use this release. Root did not interrupt
+those active sessions.
+
+The [draft PR #3](https://github.com/Matrix6892/scalens/pull/3) includes the earlier
+accepted unpublished backlog and frozen Pro/WebSearch input as well as these
+packages. Root alone integrated and delivered; no Worker pushed or merged.
+H1, remote Git automation, automatic retry/fallback, restore and provider
+qualification remain outside this pass. No measured production savings or live
+T3 provider invocation is claimed. P3b remains conditional on a real consumer.
 
 P1 review produced three concrete legacy admission corrections: a fresh durable
 job needed its intent-bound status checked before the pre-self-check window; a
@@ -82,8 +109,8 @@ The fourth gate passed all **1048 tests, 2 ignored** but stopped at Clippy.
 Root applied its equivalent native-type, borrowed-path and error-observation
 forms, including the empty-file test's matching native type. A separate
 `cargo clippy --all-targets -- -D warnings` then passed. No lint allowances or
-test weakening were added. Full integrated acceptance still requires the next
-complete Mac gate; failed logs remain in the private evidence directory.
+test weakening were added. At that point the next complete Mac gate was still
+required; failed logs remain in the private evidence directory.
 
 The fifth gate caught another fixture race: the owner-death case read an empty
 PID file after creation but before the transport wrote it. Root changed the

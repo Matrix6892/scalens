@@ -94,3 +94,14 @@ credential-free adapter fixture воспроизведёт потерю загр
 provider fallback, route qualification и H1 не добавляются. Живой end-to-end
 в T3 остаётся отдельной проверкой с разрешённым provider invocation; текущие
 fixture данные не заменяют его.
+
+## Проверка окончательного release, 7 октября
+
+После интеграции пакетов полный локальный Mac gate прошёл: **1048 тестов,
+2 ignored, 167 XML evals**, Clippy, release и activation. Свежий бинарник
+`160c0e8cfc86f6445ce9ed9265b98699e719570c4e1883c1f510b124e2f429f6`
+повторно прошёл provider-free smoke: route selection, семь production MCP tools
+и один fixture job на трёх соединениях с `spawn_count=1`.
+Вызовов модели, сети и credentials не было. Это подтверждает новый release
+Scalens; границы живой проверки T3 и OpenCode2 выше сохраняются.
+Исходники доставлены в [draft PR #3](https://github.com/Matrix6892/scalens/pull/3).
