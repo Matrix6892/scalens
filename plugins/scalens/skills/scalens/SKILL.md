@@ -467,6 +467,13 @@ matching oracle ([scoped rows](references/known-failures-2026-09-08.md)).
 
 ## Bounded Opus passes
 
+Claude.ai Pro and Max are supported through first-party subscription login
+(owner-authorized tariff admission, 2026-10-02). Preserve the observed
+`subscription_type`; never relabel Pro as Max. The tariff alone neither proves
+model availability nor bypasses disabled-extra-usage, current quota/reserve,
+exact model/effort or sandbox checks. Unknown auth, billing or usage and
+API/Console/external-provider routes still fail closed.
+
 Use only the local `scalens` MCP tools: `opus_status`,
 `get_opus_profile`, `run_claude_task`, `record_opus_feedback`,
 `start_claude_job`, `get_claude_job` and `finalize_opus_worktree`. Default to
@@ -489,6 +496,11 @@ Stop on `model_mismatch`, `model_not_allowed`, `auth_not_subscription`, `billing
 unknown usage, enabled extra usage or a quota reserve error; on
 `subscription_auth_expired` ask the user to run `claude auth login --claudeai`.
 Never repair one of these by weakening a guard.
+Admitted public web grants native `WebSearch` in per-call permissions, including
+filesystem `none`; web-off and `edit_only_v1` do not. Keep `dontAsk`, the sandbox
+and all identity/billing gates. Tool availability alone is not a permission grant.
+This does not grant `WebFetch` or shell networking.
+
 Choose the collaboration pass, reducer and validation route in
 [orchestration-router.md](references/orchestration-router.md); write the brief
 with [delegation-guidance.md](references/delegation-guidance.md); choose

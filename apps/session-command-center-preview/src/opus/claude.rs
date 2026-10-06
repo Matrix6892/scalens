@@ -1,4 +1,4 @@
-//! Claude Code adapter for the legacy Claude.ai Max bridge.
+//! Claude Code adapter for the Claude.ai Pro/Max subscription bridge.
 //!
 //! The adapter is deliberately fail-closed.  It accepts only the first-party
 //! `claude.ai` subscription route, proves that the local `/usage` probe did not
@@ -449,13 +449,13 @@ pub fn parse_subscription_usage<T: Serialize>(
 ) -> Result<SubscriptionUsageSnapshot, BridgeError> {
     let decoded = decode_json_payload(
         payload,
-        "Reauthenticate Claude Code with Claude.ai Max and retry.",
+        "Reauthenticate Claude Code with Claude.ai Pro or Max and retry.",
     )?;
     let Some(root) = as_record(&decoded) else {
         return Err(bridge_error(
             "subscription_usage_unreadable",
             "Claude subscription usage returned an unexpected response.",
-            "Reauthenticate Claude Code with Claude.ai Max and retry.",
+            "Reauthenticate Claude Code with Claude.ai Pro or Max and retry.",
         ));
     };
 
@@ -684,7 +684,7 @@ pub fn parse_claude_usage_command<T: Serialize>(
         return Err(bridge_error(
             "auth_not_subscription",
             "Claude Code /usage did not explicitly confirm subscription-backed usage.",
-            "Run `claude auth login --claudeai` and select the Max account. The bridge will not guess the billing mode.",
+            "Run `claude auth login --claudeai` and select the Claude.ai Pro or Max account. The bridge will not guess the billing mode.",
         ));
     }
     if contains_case_insensitive(&text, "Showing last-known usage") {
@@ -1088,11 +1088,11 @@ pub fn validate_subscription_auth(
         || !auth.logged_in
         || auth.auth_method != "claude.ai"
         || auth.api_provider != "firstParty"
-        || subscription != "max"
+        || !matches!(subscription.as_str(), "pro" | "max")
     {
         return Err(bridge_error_with_details(
             "auth_not_subscription",
-            "Claude Code is not authenticated through the required first-party Claude.ai Max subscription.",
+            "Claude Code is not authenticated through a supported first-party Claude.ai Pro or Max subscription.",
             "Run `claude auth login --claudeai`. Do not select Anthropic Console or an external provider.",
             json!({
                 "logged_in": auth.logged_in,
@@ -1370,6 +1370,11 @@ fn claude_settings(request: &ClaudeRequest, scratch: Option<&Path>) -> Value {
     );
 
     let mut allow_rules = Vec::new();
+    // Advertising a tool does not grant it in dontAsk print mode.
+    // Public search was already admitted by the request; keep shell networking closed.
+    if request.web_enabled && !is_edit_only {
+        allow_rules.push("WebSearch".to_owned());
+    }
     if request.filesystem_access == FilesystemAccess::IsolatedWorktree
         && let Some(worktree_root) = request.worktree_root.as_deref()
     {
@@ -2128,7 +2133,7 @@ fn run_claude_usage_command(
             },
             "Claude Code could not complete the local /usage preflight.",
             if authentication_failure {
-                "Run `claude auth login --claudeai`, choose the Max account, and retry."
+                "Run `claude auth login --claudeai`, choose the Claude.ai Pro or Max account, and retry."
             } else {
                 "Retry later. The bridge fails closed while billing or quota is unknown."
             },
@@ -2182,7 +2187,7 @@ fn read_claude_credential_payload() -> Result<String, BridgeError> {
             return Err(bridge_error(
                 "subscription_auth_expired",
                 "Claude Code has no readable Claude.ai OAuth credential in macOS Keychain.",
-                "Run `claude auth login --claudeai`, choose the Max account, and retry. Do not use Console or an API key.",
+                "Run `claude auth login --claudeai`, choose the Claude.ai Pro or Max account, and retry. Do not use Console or an API key.",
             ));
         }
         return Ok(result.stdout);
@@ -2195,7 +2200,7 @@ fn read_claude_credential_payload() -> Result<String, BridgeError> {
         bridge_error(
             "subscription_auth_expired",
             "Claude Code has no readable Claude.ai OAuth credential for the subscription usage check.",
-            "Run `claude auth login --claudeai`, choose the Max account, and retry. Do not use Console or an API key.",
+            "Run `claude auth login --claudeai`, choose the Claude.ai Pro or Max account, and retry. Do not use Console or an API key.",
         )
     })
 }
@@ -2227,7 +2232,7 @@ fn read_claude_oauth_access_token() -> Result<String, BridgeError> {
             bridge_error(
                 "subscription_auth_expired",
                 "Claude Code's Claude.ai OAuth credential is missing or expired, so subscription usage cannot be proven.",
-                "Run `claude auth login --claudeai`, choose the Max account, and retry. The bridge will not fall back to API billing.",
+                "Run `claude auth login --claudeai`, choose the Claude.ai Pro or Max account, and retry. The bridge will not fall back to API billing.",
             )
         })?;
     let access_token = oauth.get("accessToken").and_then(Value::as_str);
@@ -2240,7 +2245,7 @@ fn read_claude_oauth_access_token() -> Result<String, BridgeError> {
         return Err(bridge_error(
             "subscription_auth_expired",
             "Claude Code's Claude.ai OAuth credential is missing or expired, so subscription usage cannot be proven.",
-            "Run `claude auth login --claudeai`, choose the Max account, and retry. The bridge will not fall back to API billing.",
+            "Run `claude auth login --claudeai`, choose the Claude.ai Pro or Max account, and retry. The bridge will not fall back to API billing.",
         ));
     }
     Ok(access_token.unwrap_or_default().to_owned())
@@ -2277,7 +2282,7 @@ fn fetch_subscription_usage(auth: &AuthStatus) -> Result<SubscriptionUsageSnapsh
         return Err(bridge_error(
             "subscription_auth_expired",
             "Claude.ai rejected the OAuth credential during the subscription usage check.",
-            "Run `claude auth login --claudeai`, choose the Max account, and retry.",
+            "Run `claude auth login --claudeai`, choose the Claude.ai Pro or Max account, and retry.",
         ));
     }
     if status == reqwest::StatusCode::TOO_MANY_REQUESTS {

@@ -371,6 +371,113 @@ fn validates_version_model_and_subscription_auth() {
 }
 
 #[test]
+fn claude_ai_pro_and_max_auth_preserve_the_observed_tariff() {
+    for tariff in ["pro", "Pro", "pRo", "max", "Max", "MAX"] {
+        let auth = AuthStatus {
+            logged_in: true,
+            auth_method: "claude.ai".to_owned(),
+            api_provider: "firstParty".to_owned(),
+            subscription_type: tariff.to_owned(),
+        };
+        let validated = validate_subscription_auth(&auth, 0).unwrap();
+        assert_eq!(validated.subscription_type, tariff.to_lowercase());
+        assert_eq!(validated.auth_method, auth.auth_method);
+        assert_eq!(validated.api_provider, auth.api_provider);
+        assert!(validated.logged_in);
+    }
+}
+
+#[test]
+fn tariff_names_never_replace_first_party_subscription_auth_proof() {
+    for tariff in ["pro", "max"] {
+        for (logged_in, method, provider, exit_code) in [
+            (false, "claude.ai", "firstParty", 0),
+            (true, "claude.ai", "firstParty", 1),
+            (true, "api_key", "firstParty", 0),
+            (true, "console", "firstParty", 0),
+            (true, "", "firstParty", 0),
+            (true, "claude.ai", "bedrock", 0),
+            (true, "claude.ai", "vertex", 0),
+            (true, "claude.ai", "external", 0),
+            (true, "claude.ai", "", 0),
+        ] {
+            let auth = AuthStatus {
+                logged_in,
+                auth_method: method.to_owned(),
+                api_provider: provider.to_owned(),
+                subscription_type: tariff.to_owned(),
+            };
+            let error = validate_subscription_auth(&auth, exit_code).unwrap_err();
+            assert_eq!(error.code, "auth_not_subscription");
+            let details = error.details.unwrap();
+            assert_eq!(details["subscription_type"], tariff);
+            assert_eq!(details["logged_in"], logged_in);
+            assert_eq!(details["auth_method"], method);
+            assert_eq!(details["api_provider"], provider);
+        }
+    }
+    for tariff in ["", "unknown", "free", "team", "max-fake", "pro "] {
+        let auth = AuthStatus {
+            logged_in: true,
+            auth_method: "claude.ai".to_owned(),
+            api_provider: "firstParty".to_owned(),
+            subscription_type: tariff.to_owned(),
+        };
+        let error = validate_subscription_auth(&auth, 0).unwrap_err();
+        assert_eq!(error.code, "auth_not_subscription");
+        assert_eq!(error.details.unwrap()["subscription_type"], tariff);
+    }
+}
+
+#[test]
+fn pro_and_max_usage_keep_disabled_credit_and_quota_reserve_guards() {
+    for tariff in ["pro", "max"] {
+        for (utilization, heavy, admitted) in [
+            (74.99, true, true),
+            (75.0, true, false),
+            (89.99, false, true),
+            (90.0, false, false),
+        ] {
+            let usage = parse_subscription_usage(
+                usage_payload(json!({
+                    "seven_day_opus": {"utilization": utilization, "resets_at": null}
+                })),
+                tariff,
+                "now",
+            )
+            .unwrap();
+            assert_eq!(usage.subscription_type, tariff);
+            assert_eq!(usage.billing_mode, "claude.ai_subscription");
+            assert!(!usage.extra_usage.enabled);
+            let result = assert_quota_available(&usage, heavy);
+            if admitted {
+                result.unwrap();
+            } else {
+                assert_eq!(result.unwrap_err().code, "subscription_quota_reserve");
+            }
+        }
+        for (overrides, code) in [
+            (
+                json!({"extra_usage": {"is_enabled": true}}),
+                "extra_usage_enabled",
+            ),
+            (json!({"extra_usage": {}}), "extra_usage_status_unknown"),
+            (
+                json!({"five_hour": {"utilization": "unknown"}}),
+                "subscription_usage_unknown",
+            ),
+        ] {
+            assert_eq!(
+                parse_subscription_usage(usage_payload(overrides), tariff, "now")
+                    .unwrap_err()
+                    .code,
+                code
+            );
+        }
+    }
+}
+
+#[test]
 fn parses_free_usage_and_combines_quota_conservatively() {
     let command = parse_claude_usage_command(
         usage_command_payload(
@@ -643,6 +750,43 @@ fn builds_zero_tool_usage_command_and_sandboxed_request() {
     delegated.web_enabled = false;
     delegated.workflow = ClaudeWorkflow::None;
     assert!(enabled_claude_tools(&delegated).is_empty());
+}
+
+#[test]
+fn public_web_search_launch_grants_only_the_admitted_native_tool() {
+    for (web_enabled, execution_policy, admitted) in [
+        (false, None, false),
+        (true, None, true),
+        (true, Some(ExecutionPolicy::EditOnlyV1), false),
+    ] {
+        let delegated = request(|r| {
+            r.filesystem_access = FilesystemAccess::None;
+            r.fanout = FanoutMode::None;
+            r.workflow = ClaudeWorkflow::None;
+            r.web_enabled = web_enabled;
+            r.execution_policy = execution_policy;
+        });
+        let args = build_claude_args(&delegated, None);
+        let after = |flag: &str| &args[args.iter().position(|arg| arg == flag).unwrap() + 1];
+        let settings: Value = serde_json::from_str(after("--settings")).unwrap();
+        let allow = settings["permissions"]["allow"].as_array().unwrap();
+        assert_eq!(after("--permission-mode"), "dontAsk");
+        assert_eq!(
+            after("--tools").split(',').any(|tool| tool == "WebSearch"),
+            admitted
+        );
+        assert_eq!(allow.iter().any(|rule| rule == "WebSearch"), admitted);
+        for unrelated in ["WebFetch", "Bash", "Read", "Write", "Edit", "Agent"] {
+            assert!(!allow.iter().any(|rule| rule == unrelated));
+        }
+        assert_eq!(settings["sandbox"]["enabled"], json!(true));
+        assert_eq!(settings["sandbox"]["failIfUnavailable"], json!(true));
+        assert_eq!(
+            settings["sandbox"]["allowUnsandboxedCommands"],
+            json!(false)
+        );
+        assert_eq!(settings["sandbox"]["network"]["allowedDomains"], json!([]));
+    }
 }
 
 #[test]

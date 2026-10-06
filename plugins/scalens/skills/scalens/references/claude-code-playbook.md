@@ -59,7 +59,7 @@ Use reliable equivalents instead of terminal keystrokes:
 - set reasoning with `--effort`;
 - continue corrections with `--resume` and the bridge-issued `session_id`;
 - bound context with the MCP schemas and the bridge’s byte budget rather than `/context`;
-- check Max subscription and quota through the bridge’s zero-token headless `/usage` preflight rather than typing `/usage`; the bridge also reads Claude Code's current credential store only to prove the account-level usage-credit flag (macOS Keychain, Linux/Windows credential file), never exposing a token.
+- check Claude.ai Pro or Max subscription and quota through the bridge’s zero-token headless `/usage` preflight rather than typing `/usage`; the bridge also reads Claude Code's current credential store only to prove the account-level usage-credit flag (macOS Keychain, Linux/Windows credential file), never exposing a token.
 
 ## Options the bridge uses
 
@@ -91,7 +91,7 @@ fallback argv is the required set alone:
 Refused even when offered, and listed as refused by `scalens harness status`:
 `--dangerously-skip-permissions` and `--allow-dangerously-skip-permissions`
 (permission bypass), `--fallback-model` (silently runs another model),
-`--bare` (API-key or helper authentication, off the Max subscription),
+`--bare` (API-key or helper authentication, off the Claude.ai subscription),
 `--betas` (API-key billing headers), `--chrome` (a browser outside the
 sandbox), `--plugin-url` and `--plugin-dir` (unreviewed plugins), `--agents`
 (agents beyond the bounded fan-out), `--remote-control`, `--cloud`,
@@ -125,6 +125,15 @@ Do not lower effort merely to preserve quota. Narrow or defer the task when the 
 ## Web and fan-out
 
 Enable public web only when the task needs current public sources. Add `public-web`, `web-research`, `external-sources`, `current-sources`, or `independent-sources` as a task tag; never put private context, credentials, client material, or unpublished code into a query.
+
+An admitted public-web request explicitly grants native `WebSearch` in the
+per-call permission settings, so `dontAsk` print mode can run that tool without
+an interactive approval surface. Web-off and `edit_only_v1` requests receive no
+such grant. This does not open shell networking, local files, `WebFetch` or
+auxiliary models. Claude Code's WebFetch extraction can invoke another model;
+an Opus-only research brief may restrict itself to WebSearch and mark search
+excerpts honestly while Root checks the full primary sources afterwards. Every
+runtime model identity and every permission denial still passes the same gates.
 
 Select `fanout: "small"` when two or more independent sources or parallel verification tracks materially improve confidence. Keep `fanout: "none"` for prose, single-artifact work, and sequential reasoning. Selecting `code-review` or `deep-research` automatically resolves fan-out to bounded `small`, because both built-in workflows use subagents. The bridge allows at most four Opus subagents in total and two concurrently, pins every observed model to the selected family or exact identity (subagents launch the same alias or exact ID), and stops unexpected or excessive fan-out. Heavy/fan-out work is blocked at 75% subscription utilization; ordinary work is blocked at 90%. Both thresholds read the highest window that `/usage` or the usage endpoint reports: the five-hour session, the all-models week and every weekly model window (Opus, Fable or any other family, whichever model is delegated), and an unreadable weekly line fails closed.
 

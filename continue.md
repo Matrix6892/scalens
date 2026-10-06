@@ -1,4 +1,31 @@
-# Current: backlog sweep delivered, 2026-10-02
+# Current: admitted WebSearch native permission fixed, 2026-10-03
+
+Partner's owner explicitly asked to unblock native WebSearch. The shared
+Claude settings now grant that tool only for admitted public-web requests,
+excluding edit_only_v1. dontAsk, filesystem/sandbox, closed shell network,
+model identity and subscription guards remain unchanged. A launch-argv
+regression failed before and passed after the fix. The full Mac gate passed:
+980 passed, 1 ignored, 154 unique XML evals, Clippy and release/activation checks.
+[Evidence](docs/audits/websearch-native-permission-20261003.md). These additional
+changes preserve the uncommitted Pro admission work below; no combined commit
+was made. Partner uses the newly attested release through a fresh stdio MCP,
+not persistent app handles. Live retry/search evidence is still pending.
+
+# Previous: Claude.ai Pro admission verified, 2026-10-02
+
+## Delivered: Claude.ai Pro admission
+
+The owner resumed after reboot with «Дожимай». The local full gate passed:
+**979 tests, 1 ignored, 153 unique XML evals**, Clippy and Mac release build.
+`activate --check` passed. A fresh production stdio MCP loaded the new binary
+(SHA-256 `107f722143e7e6625815442c6eb2b018cdef538e9d24d68b4c29a765669dd5a1`)
+and returned successful guarded zero-token status with actual **Pro**, first-party
+Claude.ai subscription billing and extra usage disabled. At 22:57 Moscow:
+five-hour 13%, weekly 10%; both reserve classes allowed. Old persistent clients
+still need a fresh process. [Readiness record](docs/audits/claude-pro-admission-20261002.md)
+retains the observed resets, evidence and source-chat handoff. No task/model
+request was sent; the source chat owns its one independent packet. The two
+unrelated research drafts are byte-for-byte unchanged. Changes are uncommitted.
 
 The owner initially authorized seven native Sol/high Workers, then capped
 concurrent Workers at five. Opus remains temporarily paused

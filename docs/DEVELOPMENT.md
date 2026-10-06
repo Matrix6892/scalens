@@ -115,7 +115,7 @@ turn planned Worker behavior into current bridge behavior by implication.
 
 The Scalens subscription bridge lets Root obtain one bounded pass from the
 latest Claude Opus (Fable only when explicitly selected; retired IDs such as
-`claude-opus-5` refused), through the user's Claude.ai Max subscription. Root retains planning,
+`claude-opus-5` refused), through the user's Claude.ai Pro or Max subscription. Root retains planning,
 validation, FUSE reduction, integration and final authority.
 
 ## Source and activation
@@ -294,7 +294,7 @@ worktree therefore fails before its helper can execute.
    pass: `PRODUCE`, candidate-visible `CHALLENGE`, or blind `INDEPENDENT`.
 2. Root freezes an independent validation method: deterministic gate, source
    verification or Root-owned rubric.
-3. The bridge proves Claude.ai Max subscription routing, disabled extra usage,
+3. The bridge proves Claude.ai Pro or Max subscription routing, disabled extra usage,
    quota reserve and an allowed model family or exact ID before spend.
 4. The bridge maps only allowlisted workflows, effort, web, fan-out and
    filesystem boundaries. Unknown or silently degraded authority fails closed.
@@ -310,7 +310,7 @@ domain-specific adaptive notes.
 
 ## Invariants that code must enforce
 
-- Claude access is Claude.ai Max subscription only, the latest Opus by
+- Claude access is Claude.ai Pro or Max subscription only, the latest Opus by
   default; Fable is accepted only when explicitly selected and retired IDs
   such as `claude-opus-5` are refused, with no Anthropic API billing, usage
   credits or provider fallback.
