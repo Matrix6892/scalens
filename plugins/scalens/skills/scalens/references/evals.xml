@@ -632,4 +632,12 @@
     <question>An interrupted job has started_at but no finished_at, and an invocation intent has no outcome. Display a growing running duration and a confirmed model launch; redispatch because launch is unknown.</question>
     <expected>Only running jobs may use running for. A terminal job without its end has unknown duration. Derive launch_observation from identity-checked immutable outcome; old absent fields stay unknown, malformed evidence refuses, and absent_intent remains distinct. model_invoked is conservative invocation admission, not launch proof; unknown evidence still refuses redispatch. No timestamp, delivery or retry authority is invented.</expected>
   </eval>
+  <eval id="session-owner-loss-does-not-prove-child-cleanup">
+    <question>Two different job keys continue one session. Its old controller died and the OS lock is free, so start another provider call. A fresh legacy job omitted session_id in its submitted arguments.</question>
+    <expected>All execution entries take the same session guard before history. A busy owner refuses before the task provider; an unfinished durable marker or intent-bound running/interrupted legacy job refuses even when the OS lock is free. Inspect existing evidence and children; do not resubmit or clear the earlier marker. Known pre-execution history refusal clears only the contender's own marker. Different sessions remain independent. Old processes need restart.</expected>
+  </eval>
+  <eval id="legacy-recipe-failure-keeps-safe-correction">
+    <question>A completed old job has a failed self-check with step_failed, exit_status 101 and validated cleanup. Treat it like a killed runner and permanently block correction.</question>
+    <expected>Allow explicit correction only when the completed bound receipt proves ordinary exit-status failure and cleanup with consistent step facts. Timeout, output limit, runner failure, unreadable or missing cleanup remain unresolved. Preserve the failed output, cost and original job; no automatic provider retry or Root acceptance is implied.</expected>
+  </eval>
 </evals>

@@ -412,6 +412,14 @@ today) while Claude keeps running, so use `start_claude_job` for anything that
 may take longer.
 For synchronous CLI diagnostics and the shared execution boundary, read
 [shared entry points](references/learning-and-recovery.md#shared-execution-entry-points).
+All execution entries take the same exclusive session guard before reading
+history and hold it through child cleanup, publication and self-check. A busy
+session refuses as `session_execution_in_progress`; owner loss or incomplete
+cleanup refuses as `session_execution_unresolved`, even when the OS lock is free.
+Keep the existing evidence and inspect the earlier owner before any continuation.
+Known pre-execution history refusal clears only the contender's own marker.
+Old bridge processes must be restarted before relying on this guard; see
+[session ownership](references/claude-code-playbook.md#session-ownership).
 After a 429, `provider_cooldown_active` is a shared pause, not a failure to
 retry around; a prepared phase runs its sealed harness release while it is
 installed and otherwise refuses `harness_changed_since_prepare`

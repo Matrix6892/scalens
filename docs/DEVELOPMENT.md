@@ -1,5 +1,16 @@
 # Development guide
 
+**2026-10-06 session ownership.** `ExecutionService` assigns a validated session
+UUID and takes its exclusive stable lease before reading history. The shared
+MCP/CLI/durable-job path holds ownership through provider cleanup, publication
+and self-check. A durable marker excludes unknown owner loss; immutable
+`session-complete.json` precedes marker removal after proven completion. Legacy
+admission checks the intent-bound job even for fresh sessions and permits a
+completed ordinary failed recipe only with proven cleanup. Refused pre-execution
+contenders clear only their own marker. Tests: `opus_execution_service`,
+`opus_execution`, `opus_recovery`, `opus_jobs_fsm` and `scalens_cycle`.
+See [session ownership](../plugins/scalens/skills/scalens/references/claude-code-playbook.md#session-ownership).
+
 **2026-10-02 backlog corrections.** Capture refuses a first source with a foreign
 `--prior`; same-source corrections preserve history and card/ledger count the
 highest generated numeric revision. OpenCode recovery with a fresh optional

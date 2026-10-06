@@ -186,4 +186,29 @@ For a non-Git project, return a draft only. Root performs any file changes.
 
 ## Durable waiting
 
+### Session ownership
+
+Synchronous calls and durable jobs share one exclusive guard per canonical
+bridge state and validated session UUID, before history is read. Different
+sessions remain independent. The stable lease under `<state>/leases/` is outside
+build caches and stays held through provider cleanup, result/profile publication
+and controller self-check. A busy guard returns `session_execution_in_progress`
+before the task provider is called.
+
+A durable unfinished marker survives controller death: an available OS lock
+does not prove its children stopped. Unknown cleanup or publication retains that
+marker and reports `session_execution_unresolved`; delivered output and observed
+cost remain available. After proven completion the controller publishes immutable
+`session-complete.json` in invocation evidence before clearing its own marker.
+A contender refused by the earlier history gate clears only its own marker;
+it neither repairs nor removes the earlier owner's evidence.
+
+Legacy history admission checks invocation intent/outcome and the associated
+durable job, including fresh jobs whose submitted arguments had no session ID.
+Running or interrupted owners refuse continuation. A completed legacy self-check
+with proven ordinary nonzero exit permits an explicit correction; timeout,
+truncated output, runner failure or unknown cleanup still refuse. This bounded
+compatibility scan grows with saved history; no automatic reconciliation or
+provider retry is added. Restart old bridge processes after a binary update.
+
 Use `start_claude_job` / `get_claude_job` for long work. The default four-hour execution budget is separate from a short MCP request. Reuse the same request key and retrieve the same job after disconnect. Persisted terminal results, worker liveness, and actual model identity are the evidence; do not interpret a heartbeat as model progress.
