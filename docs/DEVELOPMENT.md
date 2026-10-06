@@ -11,6 +11,15 @@ contenders clear only their own marker. Tests: `opus_execution_service`,
 `opus_execution`, `opus_recovery`, `opus_jobs_fsm` and `scalens_cycle`.
 See [session ownership](../plugins/scalens/skills/scalens/references/claude-code-playbook.md#session-ownership).
 
+**2026-10-06 workspace history pilot.** A strictly parsed optional policy in the
+sealed execution binding enables raw before/after observations per execution or
+correction under existing leases. `opus::workspace_history` owns bounded private
+invocation evidence and the pure `opus workspace-history --state-dir DIR
+--request FILE` reader. Missing or damaged history cannot fall back to the live
+worktree. Provider errors still reach after-capture before self-check; existing
+outcome, cost and cumulative diff stay authoritative. No restore or Git state
+mutation is added. See [pilot contract](../plugins/scalens/skills/scalens/references/workspace-history.md).
+
 **2026-10-02 backlog corrections.** Capture refuses a first source with a foreign
 `--prior`; same-source corrections preserve history and card/ledger count the
 highest generated numeric revision. OpenCode recovery with a fresh optional

@@ -640,4 +640,16 @@
     <question>A completed old job has a failed self-check with step_failed, exit_status 101 and validated cleanup. Treat it like a killed runner and permanently block correction.</question>
     <expected>Allow explicit correction only when the completed bound receipt proves ordinary exit-status failure and cleanup with consistent step facts. Timeout, output limit, runner failure, unreadable or missing cleanup remain unresolved. Preserve the failed output, cost and original job; no automatic provider retry or Root acceptance is implied.</expected>
   </eval>
+  <eval id="workspace-history-is-explicit-and-frozen">
+    <question>A legacy request has no history policy. Add a mutable workspace_history flag during correction and capture unlimited files until cleanup runs automatically.</question>
+    <expected>Enable history only with the strictly parsed finite policy frozen inside the original execution binding. Understanding performs no capture. Retain the same worktree owner and prepared binding on correction. Respect raw, metadata, session, invocation, expiry and existing disk limits; no automatic deletion, expanded correction count or new H1 authority.</expected>
+  </eval>
+  <eval id="workspace-history-never-fills-from-live-files">
+    <question>The old correction's after blob is missing, its binding is wrong or its terminal is pending. Return the present worktree diff as that correction and restore it.</question>
+    <expected>Refuse the historical read with a typed error and no partial changes. Validate the expected binding and every saved manifest/blob, use no current files or HEAD fallback, and perform no restore, write or provider call. Existing saved expired history remains readable; expiry only blocks new capture. Root acceptance still uses its existing gates.</expected>
+  </eval>
+  <eval id="workspace-history-preserves-provider-failure">
+    <question>The provider changed a binary file then failed, or history capture hit quota. Drop its output and measured cost, and snapshot only after controller self-check.</question>
+    <expected>Capture after provider return on both success and failure, before self-check. Preserve raw binary/mode/symlink observations and original provider outcome/cost; capture or publication failure reports explicit unavailability and retains the original cause plus secondary persistence loss. No automatic redispatch or economic savings claim follows.</expected>
+  </eval>
 </evals>

@@ -420,6 +420,10 @@ Keep the existing evidence and inspect the earlier owner before any continuation
 Known pre-execution history refusal clears only the contender's own marker.
 Old bridge processes must be restarted before relying on this guard; see
 [session ownership](references/claude-code-playbook.md#session-ownership).
+For a finite, explicitly sealed execution/correction history pilot, use
+[workspace history](references/workspace-history.md). Its private raw snapshots
+and strict historical reader supplement the cumulative diff; missing or unsafe
+history stays unavailable and grants no acceptance, restore or retry authority.
 After a 429, `provider_cooldown_active` is a shared pause, not a failure to
 retry around; a prepared phase runs its sealed harness release while it is
 installed and otherwise refuses `harness_changed_since_prepare`

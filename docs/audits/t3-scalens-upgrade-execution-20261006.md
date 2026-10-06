@@ -11,10 +11,10 @@ Private source digests, original patch and logs live under `~/.codex/state/scale
 | Packet | Writer / bounded surface | Acceptance target | Current result |
 | --- | --- | --- | --- |
 | Decision frame | Sol/high; Brief compiler, understanding validation and public fixtures | Five answers required on new Briefs, whole receipt bound, unchanged frozen legacy preparation and mechanical skip | Integrated `65bc537`; author 125 targeted passed, Root reran four frame cases and frozen legacy acceptance; Astra found a stale recovery action, fixed in `0a8b276` and re-reviewed |
-| P1 | Sol/xhigh; execution, stable leases and lifecycle fixtures | One same-session executor across processes; unknown owner loss does not permit unsafe resume | In progress |
-| P2a + P3 | Sol/xhigh; cycle, learning read owner and diagnostic evidence | Finish replay compares judgment; terminal status and launch observation remain truthful | Integrated `8e1f6b2` / `1f76d1f`; capture 22, replay 1, finish 3 and full cycle 48 tests passed; P2a Astra review found no material defects, P3a review pending; P3b deferred without a demonstrated saved-cycle consumer |
+| P1 | Sol/xhigh; execution, stable leases and lifecycle fixtures | One same-session executor across processes; unknown owner loss does not permit unsafe resume | Integrated `131165c` and correction `a7365ee`; author initial 86 passed/1 helper ignored, correction 55 passed/1 helper ignored; three reproduced legacy defects fixed and Astra re-review found no remaining remarks |
+| P2a + P3 | Sol/xhigh; cycle, learning read owner and diagnostic evidence | Finish replay compares judgment; terminal status and launch observation remain truthful | Integrated `8e1f6b2` / `1f76d1f`; capture 22, replay 1, finish 3 and full cycle 48 tests passed; P2a Astra found no material defects. P3 malformed-evidence order defect fixed in P1 with red→green regression `21d39c0`; P3b deferred without a demonstrated saved-cycle consumer |
 | P2b + P5 | Sol/high; Claude parser and existing transport fixtures | Preserve first terminal result, refuse conflicting/unreadable repeat; discriminating process check | Integrated `61123cd` / `0f7bbdb`; 32 targeted tests passed; Astra source review found no material defects |
-| P4 | P1 author after acceptance; existing worktree evidence | Immutable per-invocation before/after history, explicit unavailable/binding refusal, no live-files fallback | Pending P1 |
+| P4 | Separate Sol/xhigh author; existing worktree evidence and narrow reader | Immutable per-invocation before/after history, explicit unavailable/binding refusal, no live-files fallback | In progress; finite sealed opt-in, raw evidence, no restore or Git store |
 | Git workflow | Root; existing reference and actual isolated commits/integration | Separate source owners, scoped local commits, reviewed integration and authorized delivery | Protocol drafted |
 | T3 host | Sol/high research, Root smoke and instructions | Verify actual native discovery and existing guarded cross-provider entry points | Provider-free checks passed; live invocation unverified |
 
@@ -44,3 +44,13 @@ removed only that newly created worktree's debug build cache with
 The retry passed. No old worktree, primary cache or reserve guard was altered.
 
 Pending integrated acceptance and fresh full Mac gate. Do not infer delivered behavior or performance savings from the research specification, Worker self-report or the baseline counts above. H1, remote Git automation, automatic retry/fallback, restore and provider qualification remain outside this pass.
+
+P1 review produced three concrete legacy admission corrections: a fresh durable
+job needed its intent-bound status checked before the pre-self-check window; a
+refused contender needed to clear only its own marker; and an ordinary completed
+failed recipe with proven cleanup needed to remain correctable. All three positive
+regressions failed before repair. The combined correction passed 55 scoped tests
+and Astra inspected its source/tests again without further findings. Unknown or
+malformed cleanup remains blocked. The additional ignored test is a subprocess
+fixture helper invoked by active tests, not disabled behavior coverage; the old
+real Codex sandbox case remains independently ignored in the full suite.
