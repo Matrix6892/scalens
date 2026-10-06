@@ -51,7 +51,9 @@ snapshot against arbitrary outside editors.
 
 A short admission lease serializes byte reservations, not provider execution.
 Pending calls reserve both raw sides plus bounded metadata; completed calls
-count stored bytes. Each side allows at most 8 MiB of manifest metadata. Existing
+charge the greater of logical size and allocated file blocks, with bounded
+allocation overhead for tiny files. Each side allows at most 8 MiB of metadata
+and allocation overhead beyond its raw limit. Existing
 disk reserve/headroom remains mandatory. Expiry, quota, unsafe paths and capture
 or publication errors produce explicit unavailability while preserving the
 provider outcome, evidence and cost. No eviction or automatic TTL removal occurs.
@@ -79,8 +81,11 @@ scalens opus workspace-history --state-dir DIR --request FILE
 The reader compares the full expected binding and verifies all saved manifest
 and blob hashes. Ready output contains `changes` with before/after entries or
 null for addition/deletion, raw `content_hex`, mode, kind, size and SHA-256.
-Hex preserves binary and symlink bytes without executing them. Capture timing,
-raw bytes and stored bytes are diagnostic measurements, not demonstrated savings.
+Hex preserves binary and symlink bytes without executing them. `stored_bytes`
+reports logical length; `quota_storage_bytes` reports charged storage. Capture
+timing covers traversal, raw reads, verification and blob sync before manifest
+publication, not complete end-to-end latency. These and raw bytes are diagnostic
+measurements, not demonstrated savings.
 Missing, pending, unavailable, corrupted or mismatched history returns a typed
 error without a partial changes list or live-files/HEAD fallback. Reading makes
 no writes, provider calls or Git mutations.
