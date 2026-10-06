@@ -2112,6 +2112,24 @@ fn status_recovers_an_unowned_understanding_without_offering_continue() {
         "job_interrupted"
     );
     assert_eq!(job_record(&fixture.bridge, &job)["status"], "interrupted");
+    let interrupted = cycle::status(&started.dir).expect("repeated status");
+    let persisted = read(&started.dir.join(cycle::RECORD_FILE));
+    let text = cycle::render(&interrupted);
+    assert!(!text.contains("running for"), "{text}");
+    assert!(text.contains("duration unknown"), "{text}");
+    assert!(
+        interrupted
+            .record
+            .understanding
+            .as_ref()
+            .unwrap()
+            .finished_at
+            .is_none()
+    );
+    let output = cycle_cli("status", &started.dir, &[]);
+    assert_eq!(output.status.code(), Some(0), "{output:?}");
+    assert!(!String::from_utf8_lossy(&output.stdout).contains("running for"));
+    assert_eq!(read(&started.dir.join(cycle::RECORD_FILE)), persisted);
     let next = report["next_action"].as_str().expect("next action");
     assert!(
         next.starts_with(&format!("scalens cycle finish {id} --verdict failed")),
@@ -2893,6 +2911,102 @@ fn a_refused_dispatch_records_redacted_provider_text() {
     let message = &recorded.last_error.expect("refusal").message;
     assert!(message.contains("[REDACTED]"), "{message}");
     assert!(!message.contains("abc.def"), "{message}");
+}
+
+/// Even an observed failed/absent native launch cannot turn an existing
+/// intent into redispatch permission. Intent-only remains conservative.
+#[test]
+fn launch_diagnostics_never_allow_redispatch_of_an_existing_intent() {
+    for launch in [
+        None,
+        Some("launch_failed"),
+        Some("not_launched"),
+        Some("not_observed"),
+        Some("launched"),
+    ] {
+        let fixture = Fixture::clean();
+        let calls = Rc::new(Cell::new(0));
+        let ready = understood(&fixture, Reply::Text(understanding_text()), &calls);
+        let pending = cycle::accept(&ready.dir, 0).expect("accept");
+        let job = pending.record.execution.as_ref().unwrap();
+        drive(
+            &fixture.bridge,
+            &job.job_id,
+            stopped("subscription_quota_reserve", None),
+            &calls,
+        );
+        let outcome_path = fixture
+            .bridge
+            .join("invocations")
+            .join(&job.job_id)
+            .join("outcome.json");
+        match launch {
+            None => fs::remove_file(&outcome_path).unwrap(),
+            Some(launch) => {
+                let mut outcome: Value = serde_json::from_slice(&read(&outcome_path)).unwrap();
+                outcome["process"]["launch"] = json!(launch);
+                write_json(&outcome_path, &outcome);
+            }
+        }
+        let refreshed = cycle::status(&pending.dir).expect("first terminal status");
+        let current = refreshed.record.execution.as_ref().unwrap();
+        assert_eq!(current.model_invoked, Some(true));
+        assert_eq!(
+            current.launch_observation.as_str(),
+            launch.unwrap_or("unknown")
+        );
+        let next = cycle::next_action(&refreshed);
+        assert!(!next.contains("cycle redispatch"), "{next}");
+        assert!(!next.contains("cycle reroute"), "{next}");
+        let record = read(&pending.dir.join(cycle::RECORD_FILE));
+        let jobs_before = job_ids(&fixture.bridge);
+        redispatch_refused(&fixture, &pending.dir, "records an invocation intent");
+        assert_eq!(read(&pending.dir.join(cycle::RECORD_FILE)), record);
+        assert_eq!(job_ids(&fixture.bridge), jobs_before);
+        assert_eq!(calls.get(), 2, "diagnostic permitted another model call");
+    }
+}
+
+/// Malformed launch evidence keeps the bridge's typed refusal and writes
+/// neither the cycle nor its terminal job or immutable evidence.
+#[test]
+fn malformed_launch_evidence_refuses_status_without_saving_the_cycle() {
+    let fixture = Fixture::clean();
+    let calls = Rc::new(Cell::new(0));
+    let ready = understood(&fixture, Reply::Text(understanding_text()), &calls);
+    let pending = cycle::accept(&ready.dir, 0).unwrap();
+    let job = pending.record.execution.as_ref().unwrap();
+    drive(&fixture.bridge, &job.job_id, Reply::Fail, &calls);
+    let outcome_path = fixture
+        .bridge
+        .join("invocations")
+        .join(&job.job_id)
+        .join("outcome.json");
+    let mut outcome: Value = serde_json::from_slice(&read(&outcome_path)).unwrap();
+    let record = read(&pending.dir.join(cycle::RECORD_FILE));
+    let stored_job = job_record(&fixture.bridge, &job.job_id);
+    for malformed in [
+        json!(null),
+        json!(false),
+        json!("unknown"),
+        json!("private raw payload"),
+    ] {
+        outcome["process"]["launch"] = malformed;
+        write_json(&outcome_path, &outcome);
+        let evidence_before = read(&outcome_path);
+        let error = cycle::status(&pending.dir).expect_err("malformed evidence");
+        match error {
+            CycleError::Bridge { error, .. } => {
+                assert_eq!(error.code, "invocation_evidence_invalid");
+                assert!(!error.message.contains("private raw payload"));
+            }
+            other => panic!("wrong typed refusal: {other}"),
+        }
+        assert_eq!(read(&pending.dir.join(cycle::RECORD_FILE)), record);
+        assert_eq!(job_record(&fixture.bridge, &job.job_id), stored_job);
+        assert_eq!(read(&outcome_path), evidence_before);
+        assert_eq!(calls.get(), 2);
+    }
 }
 
 /// Only a failed turn a subscription preflight refused before any model

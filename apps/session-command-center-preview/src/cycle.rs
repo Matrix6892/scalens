@@ -38,7 +38,7 @@ use uuid::Uuid;
 use crate::brief::{self, lint};
 use crate::held_lock::HeldLock;
 use crate::learning::{self, CaptureSource, Judgment, LearningCycle, PrepareOutcome};
-use crate::opus::{error::BridgeError, jobs, prepared};
+use crate::opus::{error::BridgeError, evidence::LaunchObservation, jobs, prepared};
 use crate::{harness, models, routing};
 
 /// The `cycle.json` schema.
@@ -454,11 +454,15 @@ pub struct JobRef {
     /// which `continue` refuses.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub retry_after: Option<String>,
-    /// Whether a model process was started for the job, from its
+    /// Conservative invocation admission fact, not proof a process started:
     /// `invocation_evidence.capture_state`: `false` only for `absent_intent`,
     /// `true` for any other state, absent when the job record states none.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub model_invoked: Option<bool>,
+    /// Diagnostic only, from the bridge's identity-validated immutable outcome.
+    /// A missing older field stays unknown and never permits redispatch.
+    #[serde(default)]
+    pub launch_observation: LaunchObservation,
 }
 
 /// Where a rerouted cycle's packet came from.
@@ -2013,9 +2017,13 @@ fn job_line(job: &JobRef) -> String {
     if let Some(code) = &job.error_code {
         parts.push(format!("error {code}"));
         if job.model_invoked == Some(false) {
-            parts.push("no model process started".to_owned());
+            parts.push("absent invocation intent; no model process started".to_owned());
         }
     }
+    parts.push(format!(
+        "process launch {}",
+        job.launch_observation.as_str()
+    ));
     if let Some(until) = &job.retry_after {
         parts.push(format!("retry after {until}"));
     }
@@ -2032,8 +2040,8 @@ fn job_line(job: &JobRef) -> String {
     parts.join(", ")
 }
 
-/// Wall time from the job record: start to finish, or start to now while it
-/// runs.
+/// Wall time from the job record: start to finish, or start to now only for a
+/// running job. Terminal jobs without a finish never acquire a guessed end.
 fn duration(job: &JobRef) -> Option<String> {
     let parse = |value: &Option<String>| {
         value
@@ -2044,9 +2052,14 @@ fn duration(job: &JobRef) -> Option<String> {
     let started = parse(&job.started_at)?;
     let (end, label) = match parse(&job.finished_at) {
         Some(finished) => (finished, "ran"),
-        None => (Utc::now(), "running for"),
+        None if job.finished_at.is_some() => return Some("duration unknown".to_owned()),
+        None if job.job_status == "running" => (Utc::now(), "running for"),
+        None => return Some("duration unknown".to_owned()),
     };
-    let seconds = (end - started).num_seconds().max(0);
+    if end < started {
+        return Some("duration unknown".to_owned());
+    }
+    let seconds = (end - started).num_seconds();
     let text = if seconds >= 3_600 {
         format!("{}h{:02}m", seconds / 3_600, seconds % 3_600 / 60)
     } else if seconds >= 60 {
@@ -2176,8 +2189,9 @@ fn start_job(
                 duration_ms: None,
                 retry_after: None,
                 model_invoked: None,
+                launch_observation: LaunchObservation::Unknown,
             };
-            observe(&mut job_ref, &job);
+            observe(&mut job_ref, &job)?;
             Ok(job_ref)
         }
         Err(error) => Err(save_dispatch_refusal(dir, record, phase, command, error)),
@@ -2254,7 +2268,7 @@ fn refresh(dir: &Path, record: &mut CycleRecord, phase: Phase) -> Result<()> {
             error: Box::new(error),
         }
     })?;
-    observe(&mut job_ref, &job);
+    observe(&mut job_ref, &job)?;
     let event = match (job_ref.job_status.as_str(), phase) {
         ("completed", Phase::Understanding) => {
             let response = job["result"]["result"].as_str().unwrap_or_default();
@@ -2295,7 +2309,7 @@ fn refresh(dir: &Path, record: &mut CycleRecord, phase: Phase) -> Result<()> {
 
 /// Copy what one job record states into its reference. Nothing is inferred:
 /// an absent fact stays absent.
-fn observe(job_ref: &mut JobRef, job: &Value) {
+fn observe(job_ref: &mut JobRef, job: &Value) -> Result<()> {
     let text = |value: &Value| value.as_str().map(str::to_owned);
     let status = job["status"].as_str().unwrap_or("unknown").to_owned();
     let result = &job["result"];
@@ -2345,7 +2359,14 @@ fn observe(job_ref: &mut JobRef, job: &Value) {
     job_ref.model_invoked = job["invocation_evidence"]["capture_state"]
         .as_str()
         .map(|state| state != "absent_intent");
+    job_ref.launch_observation = job["invocation_evidence"]
+        .get("launch_observation")
+        .map(|value| serde_json::from_value(value.clone()))
+        .transpose()
+        .map_err(|_| contract("invocation_evidence_invalid: malformed bridge launch observation"))?
+        .unwrap_or_default();
     job_ref.job_status = status;
+    Ok(())
 }
 
 fn receipt_ref(dir: &Path, record: &CycleRecord, receipt: &Value, bytes: &[u8]) -> ReceiptRef {
@@ -2604,6 +2625,46 @@ fn read_bound(dir: &Path, name: &str, expected: &str) -> Result<Value> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn duration_only_uses_now_for_running_jobs_with_valid_start_and_no_end() {
+        let job = |status, started, finished| {
+            serde_json::from_value::<JobRef>(json!({
+                "phase": "understanding", "request_key": "key", "job_id": "job",
+                "dispatched_at": now(), "job_status": status,
+                "started_at": started, "finished_at": finished,
+            }))
+            .unwrap()
+        };
+        let start = "2000-01-01T00:00:00Z";
+        let running = job("running", Some(start), None::<&str>);
+        assert!(duration(&running).unwrap().starts_with("running for "));
+        assert_eq!(running.launch_observation, LaunchObservation::Unknown);
+        for status in ["interrupted", "completed", "failed", "queued"] {
+            let terminal = job(status, Some(start), None::<&str>);
+            assert_eq!(duration(&terminal).as_deref(), Some("duration unknown"));
+            assert!(!job_line(&terminal).contains("running for"));
+            assert!(terminal.finished_at.is_none());
+        }
+        let completed = job("completed", Some(start), Some("2000-01-01T00:01:02Z"));
+        assert_eq!(duration(&completed).as_deref(), Some("ran 1m02s"));
+        assert_eq!(
+            duration(&job("running", Some(start), Some("bad timestamp"))).as_deref(),
+            Some("duration unknown")
+        );
+        assert_eq!(
+            duration(&job("running", Some("bad timestamp"), None::<&str>)),
+            None
+        );
+        assert_eq!(
+            duration(&job("completed", Some(start), Some("1999-12-31T23:59:59Z"))).as_deref(),
+            Some("duration unknown")
+        );
+        assert_eq!(
+            duration(&job("running", Some("2099-01-01T00:00:00Z"), None::<&str>)).as_deref(),
+            Some("duration unknown")
+        );
+    }
 
     const RECEIPT: &str = r#"{"status":"aligned","first_action":"read"}"#;
 
