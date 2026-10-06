@@ -1,4 +1,35 @@
-# Current: admitted WebSearch native permission fixed, 2026-10-03
+# Current: bounded T3-derived upgrade, 2026-10-07
+
+The owner authorized the mandatory five-point Worker decision frame, five
+packages from the T3 research plan, isolated Git work and host compatibility.
+Opus stays paused. Native Sol/high or xhigh authoring and Astra/xhigh advisory
+critique are scoped execution overrides; production routes and vendor-review
+policy remain unchanged. At most five Workers and three writers, no descendants;
+Root owns final acceptance.
+
+Root integrates on `codex/t3-upgrade-20261006`, in the retained isolated checkout
+`~/.codex/worktrees/scalens-t3-upgrade-root/scalens`. The dirty primary input was
+frozen at `3743ab7`; 426 source digests currently match it. Decision framing,
+first-result preservation, finish judgment comparison, truthful launch/duration
+and session ownership are integrated. Three P1 legacy defects reproduced before
+repair; combined correction `a7365ee` passed 55 scoped tests and Astra re-review
+found no further remarks. Workspace history is finishing its explicit finite
+pilot and production-hook tests; no integrated final gate or delivery is claimed.
+
+[Execution record](docs/audits/t3-scalens-upgrade-execution-20261006.md) owns packet
+commits, tests and limitations. [T3 compatibility](docs/audits/t3code-cross-provider-compatibility-20261006.md)
+confirms existing Claude/Codex public skill discovery and provider-free CLI/MCP
+smoke. Installed Alpha and new upstream V2 differ. Live T3 invocation, OpenCode2
+discovery and provider authorization remain unverified; no app patch/reinstall.
+P3b batch reporting is deferred without a present saved-cycle consumer.
+
+Next safe action: finish and independently review P4, transfer only the accepted
+delta after primary drift checks, run the full local Mac gate, then fresh release
+provider-free MCP smoke and authorized Git delivery. Preserve unrelated input,
+worktrees and telemetry outside Git. Evidence lives under
+`~/.codex/state/scalens/t3-upgrade-20261006/`.
+
+# Previous: admitted WebSearch native permission fixed, 2026-10-03
 
 Partner's owner explicitly asked to unblock native WebSearch. The shared
 Claude settings now grant that tool only for admitted public-web requests,
