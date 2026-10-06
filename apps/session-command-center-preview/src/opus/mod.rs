@@ -19,7 +19,7 @@ pub mod profile;
 pub mod redact;
 pub mod self_check;
 pub mod workplace;
-pub mod worktree;
 pub mod workspace_history;
+pub mod worktree;
 
 pub mod jobs;
