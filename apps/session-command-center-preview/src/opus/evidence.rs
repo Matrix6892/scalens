@@ -433,7 +433,7 @@ fn validated_launch(
 /// Write a new file under `directory` without ever replacing one: a synced
 /// temporary is linked to `name`, which fails if `name` exists, and the
 /// directory entry is synced. A crash leaves the file absent, never partial.
-fn write_new(directory: &Path, name: &str, value: &Value) -> std::io::Result<()> {
+pub(crate) fn write_new(directory: &Path, name: &str, value: &Value) -> std::io::Result<()> {
     let temporary = directory.join(format!(".{name}.{}.tmp", Uuid::new_v4()));
     let bytes = serde_json::to_vec_pretty(value).map_err(std::io::Error::other)?;
     let written = OpenOptions::new()

@@ -188,6 +188,82 @@ pub(crate) fn records(state: &Path) -> Result<Vec<JobRecord>> {
     }
     Ok(jobs)
 }
+
+/// Read-only legacy admission: a task outcome cannot prove that a running or
+/// owner-lost durable controller finished its later self-check and publication.
+/// The current job owns the session guard itself and is excluded explicitly.
+pub(crate) fn unfinished_session_job(
+    state: &Path,
+    session: Uuid,
+    current_job: Option<Uuid>,
+) -> Result<Option<String>> {
+    let directory = state.join("jobs");
+    match fs::symlink_metadata(&directory) {
+        Err(cause) if cause.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Ok(metadata) if metadata.file_type().is_dir() => {}
+        _ => return Err(io("Job ownership directory cannot be inspected safely")),
+    }
+    for entry in fs::read_dir(&directory).map_err(io)? {
+        let entry = entry.map_err(io)?;
+        let path = entry.path();
+        if path.extension().and_then(|value| value.to_str()) != Some("json") {
+            continue;
+        }
+        let Some(id) = path
+            .file_stem()
+            .and_then(|value| value.to_str())
+            .and_then(|value| Uuid::parse_str(value).ok())
+        else {
+            continue;
+        };
+        if Some(id) == current_job {
+            continue;
+        }
+        if !entry.file_type().map_err(io)?.is_file() {
+            return Err(io("Job ownership record is not a regular file"));
+        }
+        let record = Record::read(&path, &id.to_string())?;
+        if !matches!(record.status(), Status::Running | Status::Interrupted) {
+            continue;
+        }
+        let args = record.value()["arguments"]
+            .as_object()
+            .ok_or_else(|| io("Unfinished job has unknown session ownership"))?;
+        if let Some(value) = args.get("session_id").filter(|value| !value.is_null()) {
+            let recorded = value
+                .as_str()
+                .and_then(|value| Uuid::parse_str(value).ok())
+                .ok_or_else(|| io("Unfinished job has unreadable session ownership"))?;
+            if recorded == session {
+                return Ok(Some(id.to_string()));
+            }
+        }
+    }
+    Ok(None)
+}
+
+/// A legacy task outcome predates its recipe. Only a validated completed job
+/// receipt can additionally prove the recipe returned and cleanup succeeded.
+pub(crate) fn completed_session_self_check(state: &Path, id: Uuid, session: Uuid) -> Result<bool> {
+    let path = state.join("jobs").join(format!("{id}.json"));
+    match fs::symlink_metadata(&path) {
+        Err(cause) if cause.kind() == std::io::ErrorKind::NotFound => return Ok(false),
+        Ok(metadata) if metadata.file_type().is_file() => {}
+        _ => return Err(io("Completed session receipt cannot be inspected safely")),
+    }
+    let record = Record::read(&path, &id.to_string())?;
+    let result = &record.value()["result"];
+    let report = &result["self_check"];
+    Ok(record.status() == Status::Completed
+        && result["session_id"]
+            .as_str()
+            .and_then(|value| Uuid::parse_str(value).ok())
+            == Some(session)
+        && result["session_execution_error"].is_null()
+        && report["status"] == "passed"
+        && report.get("cleanup_error") == Some(&Value::Null))
+}
+
 /// The exact models one durable job observed, with when it finished.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct ObservedModels {
@@ -1096,8 +1172,15 @@ pub fn get(state: &Path, id: &str) -> Result<Value> {
             // terminal receipt between the two observations.
             record = Record::read(&path, id)?;
             if record.status() == Status::Running {
+                // Validate before recovery writes anything. Return this same
+                // checked handle: a later second read must not turn a written
+                // interruption into an evidence-validation refusal.
+                let invocation_evidence = evidence::inspect(state, id)?;
                 record.apply(Event::OwnerLost)?;
                 atomic(&path, record.value())?;
+                let mut job = record.into_public();
+                job["invocation_evidence"] = invocation_evidence;
+                return Ok(job);
             }
         }
     }

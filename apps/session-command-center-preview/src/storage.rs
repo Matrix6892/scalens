@@ -18,7 +18,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs::{self, File, OpenOptions};
 use std::io::{BufRead, BufReader, Read, Write};
-use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
+use std::os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt};
 use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
@@ -26,6 +26,7 @@ use crate::held_lock::HeldLock;
 use fs2::FileExt;
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
+use uuid::Uuid;
 use walkdir::WalkDir;
 
 use crate::opus::error::BridgeError;
@@ -267,6 +268,96 @@ pub fn execution_lease(state_dir: &Path) -> Result<HeldLock> {
     Ok(HeldLock::new(file))
 }
 
+/// One session owner across synchronous calls, durable jobs and processes.
+///
+/// The stable lock file also holds a synced unfinished invocation. OS unlock
+/// after owner death does not prove its children stopped, so a nonempty marker
+/// refuses resumption. Only the owner that finishes all work may clear it;
+/// dropping the guard, including panic unwinding, never clears uncertainty.
+pub(crate) fn session_execution_lease(
+    state_dir: &Path,
+    session_id: Uuid,
+    invocation_id: Uuid,
+) -> Result<HeldLock> {
+    let unavailable = |cause: String| {
+        BridgeError::new(
+            "session_execution_lock_unavailable",
+            cause,
+            "Inspect the session lease with Root. Unknown locking state never permits execution.",
+        )
+    };
+    let state = fs::canonicalize(state_dir).map_err(|cause| unavailable(cause.to_string()))?;
+    let digest = hex::encode(Sha256::digest(session_id.as_bytes()));
+    let path = state.join("leases").join(format!("session-{digest}.lease"));
+    let file = open_scoped_lease(&path, true)
+        .map_err(|cause| unavailable(cause.to_string()))?
+        .ok_or_else(|| unavailable("Cannot create the session lease".into()))?;
+    let metadata = file
+        .metadata()
+        .map_err(|cause| unavailable(cause.to_string()))?;
+    if !metadata.is_file() || metadata.nlink() != 1 {
+        return Err(unavailable(
+            "Session lease is not a singly linked regular file".into(),
+        ));
+    }
+    match FileExt::try_lock_exclusive(&file) {
+        Ok(()) => {}
+        Err(cause) if cause.kind() == std::io::ErrorKind::WouldBlock => {
+            return Err(BridgeError::new(
+                "session_execution_in_progress",
+                format!("Session {session_id} already has an execution owner."),
+                "Wait for its execution and cleanup to finish. Do not submit a second request for this session.",
+            ));
+        }
+        Err(cause) => return Err(unavailable(cause.to_string())),
+    }
+    let guard = HeldLock::new(file);
+    if guard
+        .file()
+        .metadata()
+        .map_err(|cause| unavailable(cause.to_string()))?
+        .len()
+        != 0
+    {
+        return Err(BridgeError::new(
+            "session_execution_unresolved",
+            format!(
+                "Session {session_id} has an unfinished invocation; child cleanup is unproven."
+            ),
+            "Root must investigate the prior owner and its children. Never delete the lease or retry this session automatically.",
+        ));
+    }
+    let marker = serde_json::to_vec(&json!({
+        "contract": "scalens.session-execution.v1",
+        "session_id": session_id,
+        "invocation_id": invocation_id,
+        "owner_pid": std::process::id(),
+    }))
+    .map_err(|cause| unavailable(cause.to_string()))?;
+    let mut file = guard.file();
+    file.write_all(&marker)
+        .and_then(|()| file.sync_all())
+        .and_then(|()| File::open(path.parent().expect("lease parent"))?.sync_all())
+        .and_then(|()| File::open(&state)?.sync_all())
+        .map_err(|cause| unavailable(cause.to_string()))?;
+    Ok(guard)
+}
+
+/// Clear only after provider cleanup, history, evidence and self-check return.
+pub(crate) fn finish_session_execution(guard: &HeldLock) -> Result<()> {
+    guard
+        .file()
+        .set_len(0)
+        .and_then(|()| guard.file().sync_all())
+        .map_err(|cause| {
+            BridgeError::new(
+                "session_execution_unresolved",
+                format!("Session completion could not be persisted: {cause}"),
+                "Root must inspect the session lease; do not repeat the invocation.",
+            )
+        })
+}
+
 /// An execution holds this shared lease from before using one worktree until
 /// all provider and worktree work has returned.
 pub fn worktree_execution_lease(state_dir: &Path, worktree: &Path) -> Result<HeldLock> {
@@ -436,6 +527,10 @@ fn worktree_lease_path(state_dir: &Path, worktree: &Path) -> Result<PathBuf> {
 
 fn open_worktree_lease(state_dir: &Path, worktree: &Path, create: bool) -> Result<Option<File>> {
     let path = worktree_lease_path(state_dir, worktree)?;
+    open_scoped_lease(&path, create)
+}
+
+fn open_scoped_lease(path: &Path, create: bool) -> Result<Option<File>> {
     let directory = path.parent().ok_or_else(|| io("Missing lease directory"))?;
     if create {
         fs::create_dir_all(directory).map_err(io)?;
@@ -443,7 +538,7 @@ fn open_worktree_lease(state_dir: &Path, worktree: &Path, create: bool) -> Resul
     match fs::symlink_metadata(directory) {
         Ok(metadata) if metadata.is_dir() && !metadata.file_type().is_symlink() => {}
         Err(cause) if !create && cause.kind() == std::io::ErrorKind::NotFound => return Ok(None),
-        Ok(_) => return Err(io("Worktree lease directory is not a plain directory")),
+        Ok(_) => return Err(io("Lease directory is not a plain directory")),
         Err(cause) => return Err(io(cause)),
     }
     let file = OpenOptions::new()

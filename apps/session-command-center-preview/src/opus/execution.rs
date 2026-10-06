@@ -5,6 +5,8 @@
 //! or the unchanged [`BridgeError`]; the execution rules, their order and every
 //! durable attempt record live here. This module never depends on a transport.
 
+use std::io::Read;
+use std::os::unix::fs::OpenOptionsExt;
 use std::path::{Path, PathBuf};
 
 use serde_json::{Map, Value, json};
@@ -438,7 +440,8 @@ pub trait ExecutionProvider {
     /// The application always calls this. The default makes the ordinary
     /// call, so an adapter that launches no native process keeps working and
     /// its evidence records that no process was observed. The native route
-    /// captures its task process here.
+    /// captures its task process here. An adapter must return only after its
+    /// execution and child cleanup end; loss or panic never proves cleanup.
     fn call_with_evidence(
         &mut self,
         request: &ClaudeRequest,
@@ -608,9 +611,31 @@ impl ExecutionService {
 
         let mut retained_worktree: Option<RetainedWorktree> = None;
         let mut invocation_evidence: Option<Value> = None;
+        let assigned_session_id = session_id
+            .as_deref()
+            .map(Uuid::parse_str)
+            .transpose()
+            .map_err(|_| invalid_params("session_id", "must be a UUID"))?
+            .unwrap_or_else(Uuid::new_v4);
         // Both synchronous calls and durable jobs execute through this seam.
         // Keep the stable lease alive until all provider/worktree work returns.
         let _execution_lease = crate::storage::execution_lease(&self.profile_store.state_dir)?;
+        // Acquired before history is read, including for a newly assigned
+        // session. A durable marker survives owner death with live children.
+        let session_lease = crate::storage::session_execution_lease(
+            &self.profile_store.state_dir,
+            assigned_session_id,
+            invocation_id,
+        )?;
+        // A legacy owner may have died before session leases existed. Its
+        // immutable intent still excludes an unsafe second transport.
+        assert_session_history_complete(
+            &self.profile_store.state_dir,
+            assigned_session_id,
+            invocation_id,
+            job_id,
+        )?;
+        let mut cleanup_proven = true;
         let result = self.delegate_inner(
             args,
             &model,
@@ -632,10 +657,64 @@ impl ExecutionService {
             invocation_id,
             job_id,
             &mut invocation_evidence,
+            &assigned_session_id.to_string(),
+            &mut cleanup_proven,
         );
-        match result {
-            Ok(value) => Ok(value),
-            Err(mut error) => {
+        if result.as_ref().err().is_some_and(|error| {
+            error.code == "claude_output_incomplete"
+                || error.details.as_ref().is_some_and(|details| {
+                    details.get("attempt_cost_recorded") == Some(&Value::Bool(false))
+                })
+        }) {
+            cleanup_proven = false;
+        }
+        if cleanup_proven && let Some(handle) = invocation_evidence.as_ref() {
+            // No-clobber completion proof comes after the task outcome,
+            // profile and self-check. Old task outcomes alone predate recipes.
+            let directory = handle["directory"]
+                .as_str()
+                .expect("owned evidence directory");
+            if super::evidence::write_new(
+                Path::new(directory),
+                "session-complete.json",
+                &json!({
+                    "schema_version": 1,
+                    "contract": "scalens.session-execution-completion.v1",
+                    "session_id": assigned_session_id,
+                    "invocation_id": invocation_id,
+                }),
+            )
+            .is_err()
+            {
+                cleanup_proven = false;
+            }
+        }
+        // The durable job writes only its own terminal delivery receipt after
+        // this returns; it performs no session/worktree mutation or cleanup.
+        let completion = if cleanup_proven {
+            crate::storage::finish_session_execution(&session_lease)
+        } else {
+            Err(BridgeError::new(
+                "session_execution_unresolved",
+                "Execution returned without proven child cleanup or outcome publication.",
+                "Root must inspect the prior invocation and its children before resuming this session.",
+            ))
+        };
+        match (result, completion) {
+            (Ok(value), Ok(())) => Ok(value),
+            (Ok(mut value), Err(error)) => {
+                // A delivered result and its self-check remain observable,
+                // while the incomplete ownership outcome blocks resumption.
+                value["session_execution_error"] = error.as_json();
+                Ok(value)
+            }
+            (Err(mut error), completion) => {
+                if let Err(secondary) = completion {
+                    error
+                        .details
+                        .get_or_insert_with(Map::new)
+                        .insert("session_execution_error".into(), secondary.as_json());
+                }
                 // Every failure after the evidence exists carries its handle,
                 // so the retained output is found from the failure itself.
                 if let Some(handle) = invocation_evidence {
@@ -689,6 +768,8 @@ impl ExecutionService {
         invocation_id: Uuid,
         job_id: Option<Uuid>,
         invocation_evidence: &mut Option<Value>,
+        assigned_session_id: &str,
+        cleanup_proven: &mut bool,
     ) -> Result<Value, BridgeError> {
         let previous = if let Some(session_id) = session_id {
             let previous = self.profile_store.find_session_context(session_id)?;
@@ -947,9 +1028,7 @@ impl ExecutionService {
         }
         let heavy_execution = policy::is_heavy_execution(workflow, effective_fanout);
         let delegation_id = Uuid::new_v4().to_string();
-        let assigned_session_id = session_id
-            .map(str::to_owned)
-            .unwrap_or_else(|| Uuid::new_v4().to_string());
+        let assigned_session_id = assigned_session_id.to_owned();
 
         // The compiled brief is the authoritative task for a bound phase, and a
         // resumed understanding turn keeps its own header instead of the
@@ -1425,6 +1504,7 @@ impl ExecutionService {
         // failed publication never replaces the call's own first failure, and
         // never lets a delivery pass as an ordinary success.
         let publication = evidence.publish_outcome(called.as_ref().err());
+        *cleanup_proven = publication.is_ok() && provider_cleanup_proven(&evidence);
         *invocation_evidence = Some(evidence.handle());
         let response = match called {
             Ok(response) => {
@@ -1603,7 +1683,13 @@ impl ExecutionService {
                 return Err(refuse(error, "post_output_skill_binding"));
             }
         }
-        let delegation = self.profile_store.append_delegation(attempt_record(None))?;
+        let delegation = self
+            .profile_store
+            .append_delegation(attempt_record(None))
+            .map_err(|error| {
+                *cleanup_proven = false;
+                error
+            })?;
         // A family request may be answered by a newer exact model than the
         // registry names. That is reported and journaled, never refused.
         let model_drift = claude::model_drift(&request.model, &response.actual_models);
@@ -1642,6 +1728,20 @@ impl ExecutionService {
                         },
                         &workplace::probe_environment(),
                     );
+                    // A failed runner's primary failure can hide a secondary
+                    // drain/reap failure, which the recipe report does not
+                    // expose. Keep that missing proof conservative.
+                    let report_value = report.to_json();
+                    if !report_value["cleanup_error"].is_null()
+                        || (report.ran_any_step() && report_value["reason"] == "evidence_unavailable")
+                        || report_value["steps"].as_array().is_some_and(|steps| {
+                        steps.iter().any(|step| matches!(
+                            step["failure"].as_str(),
+                            Some("runner_failed" | "timeout" | "output_limit")
+                        ))
+                    }) {
+                        *cleanup_proven = false;
+                    }
                     if report.ran_any_step() {
                         let after = inspect_isolated_worktree(
                             Path::new(&isolated.path),
@@ -1891,6 +1991,193 @@ pub(super) fn optional_uuid(
     };
     Uuid::parse_str(&value).map_err(|_| invalid_params(key, "must be a UUID"))?;
     Ok(Some(value))
+}
+
+/// The existing immutable task outcome records reap and drain observations.
+/// A returned provider error can precede a secondary cleanup failure, so the
+/// primary error alone cannot grant safe resumption. No outcome means unknown.
+fn provider_cleanup_proven(evidence: &TaskEvidence) -> bool {
+    let handle = evidence.handle();
+    let Some(path) = handle["outcome"].as_str() else {
+        return false;
+    };
+    let Some(outcome) = read_session_json(Path::new(path)).ok().flatten() else {
+        return false;
+    };
+    if outcome["invocation_id"] != handle["invocation_id"]
+        || outcome["contract"] != handle["contract"]
+    {
+        return false;
+    }
+    outcome_cleanup_proven(&outcome)
+}
+
+fn outcome_cleanup_proven(outcome: &Value) -> bool {
+    match outcome["process"]["launch"].as_str() {
+        Some("not_observed" | "not_launched" | "launch_failed") => true,
+        Some("launched") => {
+            let reaped = outcome["process"]["exit_code"].as_i64().is_some()
+                || outcome["process"]["signal"].as_i64().is_some();
+            let drained = outcome["first_failure"]["code"] != "claude_output_incomplete"
+                && outcome["secondary_failures"]
+                    .as_array()
+                    .is_some_and(|failures| {
+                        failures.iter().all(|failure| {
+                            failure.as_str().is_some_and(|failure| {
+                                !failure.starts_with("claude_output_incomplete:")
+                            })
+                        })
+                    });
+            reaped && drained
+        }
+        _ => false,
+    }
+}
+
+fn session_unresolved(reason: impl std::fmt::Display) -> BridgeError {
+    BridgeError::new(
+        "session_execution_unresolved",
+        format!("Prior session ownership or cleanup is unproven: {reason}"),
+        "Root must investigate the prior invocation and its children. No automatic resume, retry or cleanup is allowed.",
+    )
+}
+
+/// Intent/outcome JSON only, never prompts or raw output. Unknown ownership
+/// cannot be skipped as unrelated, and a symlink is never followed.
+fn read_session_json(path: &Path) -> Result<Option<Value>, BridgeError> {
+    const MAX_BYTES: u64 = 1024 * 1024;
+    match std::fs::symlink_metadata(path) {
+        Err(cause) if cause.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Ok(metadata) if metadata.file_type().is_file() && metadata.len() <= MAX_BYTES => {}
+        _ => {
+            return Err(session_unresolved(format!(
+                "{} is not bounded regular evidence",
+                path.display()
+            )));
+        }
+    }
+    let mut bytes = Vec::new();
+    std::fs::OpenOptions::new()
+        .read(true)
+        .custom_flags(libc::O_NOFOLLOW)
+        .open(path)
+        .and_then(|file| file.take(MAX_BYTES + 1).read_to_end(&mut bytes))
+        .map_err(|_| session_unresolved(format!("{} cannot be read", path.display())))?;
+    if bytes.len() as u64 > MAX_BYTES {
+        return Err(session_unresolved(
+            "ownership evidence exceeds its read bound",
+        ));
+    }
+    serde_json::from_slice(&bytes).map(Some).map_err(|_| {
+        session_unresolved(format!("{} is not readable ownership JSON", path.display()))
+    })
+}
+
+fn assert_session_history_complete(
+    state: &Path,
+    session: Uuid,
+    current_invocation: Uuid,
+    current_job: Option<Uuid>,
+) -> Result<(), BridgeError> {
+    if let Some(job) = super::jobs::unfinished_session_job(state, session, current_job)
+        .map_err(|_| session_unresolved("durable session ownership cannot be read"))?
+    {
+        return Err(session_unresolved(format!("unfinished durable job {job}")));
+    }
+    let root = state.join("invocations");
+    match std::fs::symlink_metadata(&root) {
+        Err(cause) if cause.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+        Ok(metadata) if metadata.file_type().is_dir() => {}
+        _ => {
+            return Err(session_unresolved(
+                "invocation ownership directory is unreadable",
+            ));
+        }
+    }
+    // ponytail: O(history) admission scan; add an index only if measured history
+    // size makes this scan expensive, retaining these immutable source checks.
+    for entry in std::fs::read_dir(&root)
+        .map_err(|_| session_unresolved("invocation ownership cannot be enumerated"))?
+    {
+        let entry = entry.map_err(|_| session_unresolved("invocation identity cannot be read"))?;
+        let id = entry
+            .file_name()
+            .to_str()
+            .and_then(|value| Uuid::parse_str(value).ok())
+            .ok_or_else(|| session_unresolved("invocation has unknown identity"))?;
+        if id == current_invocation {
+            continue;
+        }
+        if !entry
+            .file_type()
+            .map_err(|_| session_unresolved("invocation cannot be inspected"))?
+            .is_dir()
+        {
+            return Err(session_unresolved("invocation is not a plain directory"));
+        }
+        let path = entry.path();
+        let Some(intent) = read_session_json(&path.join("intent.json"))? else {
+            // The existing evidence contract proves no launch without intent.
+            continue;
+        };
+        if intent["schema_version"] != 1
+            || intent["contract"] != super::evidence::CONTRACT
+            || intent["invocation_id"] != id.to_string()
+        {
+            return Err(session_unresolved(
+                "invocation intent identity does not match",
+            ));
+        }
+        let recorded_session = intent["session_id"]
+            .as_str()
+            .and_then(|value| Uuid::parse_str(value).ok())
+            .ok_or_else(|| session_unresolved("invocation has unknown session ownership"))?;
+        if recorded_session != session {
+            continue;
+        }
+        super::evidence::inspect(state, &id.to_string()).map_err(|_| {
+            session_unresolved(format!("invocation {id} evidence cannot be validated"))
+        })?;
+        let outcome = read_session_json(&path.join("outcome.json"))?.ok_or_else(|| {
+            session_unresolved(format!("invocation {id} has no terminal outcome"))
+        })?;
+        if outcome["schema_version"] != 1
+            || outcome["contract"] != super::evidence::CONTRACT
+            || outcome["invocation_id"] != id.to_string()
+            || !outcome_cleanup_proven(&outcome)
+        {
+            return Err(session_unresolved(format!(
+                "invocation {id} cleanup is unproven"
+            )));
+        }
+        if let Some(completion) = read_session_json(&path.join("session-complete.json"))? {
+            if completion["schema_version"] != 1
+                || completion["contract"] != "scalens.session-execution-completion.v1"
+                || completion["session_id"] != session.to_string()
+                || completion["invocation_id"] != id.to_string()
+            {
+                return Err(session_unresolved(format!(
+                    "invocation {id} completion identity is invalid"
+                )));
+            }
+        } else {
+            match std::fs::symlink_metadata(state.join("self-check").join(id.to_string())) {
+                Err(cause) if cause.kind() == std::io::ErrorKind::NotFound => {}
+                Ok(metadata)
+                    if metadata.file_type().is_dir()
+                        && super::jobs::completed_session_self_check(state, id, session)
+                            .map_err(|_| {
+                                session_unresolved("legacy self-check receipt cannot be validated")
+                            })? => {}
+                _ => {
+                    return Err(session_unresolved(format!(
+                        "invocation {id} has no self-check completion proof"
+                    )));
+                }
+            }
+        }
+    }
+    Ok(())
 }
 
 /// The canonical source workspace this call belongs to.
