@@ -219,6 +219,16 @@ impl Fixture {
         let cwd = root.path().join("cwd");
         fs::create_dir_all(&cwd).unwrap();
         let cwd = fs::canonicalize(cwd).unwrap();
+        // Cache admission belongs to this fixture, not the host checkout's
+        // target directory, whose concurrent test fixtures may disappear.
+        assert!(
+            Command::new("git")
+                .args(["init", "--quiet"])
+                .current_dir(&cwd)
+                .status()
+                .unwrap()
+                .success()
+        );
         let store = ProfileStore::new(&state);
         store.initialize().unwrap();
         for session in [SESSION, OTHER] {
