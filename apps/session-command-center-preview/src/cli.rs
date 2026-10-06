@@ -2518,6 +2518,23 @@ fn command_cell_storage(args: &[String]) -> Result<i32> {
 
 fn command_opus(args: &[String]) -> Result<i32> {
     match args.first().map(String::as_str) {
+        Some("workspace-history") => {
+            let mut flags = parse_multi_flags(&args[1..])?;
+            let state = take_one(&mut flags, "--state-dir", true)?.expect("required");
+            let request = take_one(&mut flags, "--request", true)?.expect("required");
+            reject_unknown_multi(&flags)?;
+            let binding = serde_json::from_slice(&fs::read(request)?)?;
+            match opus::workspace_history::read_delta(Path::new(&state), &binding) {
+                Ok(value) => {
+                    print_json(&value)?;
+                    Ok(0)
+                }
+                Err(error) => {
+                    print_json(&serde_json::json!({"ok":false,"error":error.as_json()}))?;
+                    Ok(2)
+                }
+            }
+        }
         Some("mcp") => {
             ensure!(args.len() == 1, usage_line("opus mcp"));
             opus::mcp::run_stdio()?;
@@ -2616,7 +2633,7 @@ fn command_opus(args: &[String]) -> Result<i32> {
             Ok(0)
         }
         _ => bail!(usage_line(
-            "opus <mcp|failures|open-jobs|review-failure|execute|job-run|job-wait|e3-complete> [--state-dir DIR --job-id UUID --review FILE --request FILE --worker-id ID --timeout-seconds N --interval-seconds N]"
+            "opus <mcp|failures|open-jobs|review-failure|execute|job-run|job-wait|e3-complete|workspace-history> [--state-dir DIR --job-id UUID --review FILE --request FILE --worker-id ID --timeout-seconds N --interval-seconds N]"
         )),
     }
 }

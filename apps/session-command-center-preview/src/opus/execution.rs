@@ -29,6 +29,7 @@ use super::profile::{
 };
 use super::self_check;
 use super::workplace;
+use super::workspace_history::{HistoryBinding, HistoryCapture};
 use super::worktree::{
     IsolatedWorktree, WorktreeSnapshot, capture_git_source_epoch, create_isolated_worktree,
     create_pinned_isolated_worktree, inspect_isolated_worktree, planned_worktree_path,
@@ -1503,6 +1504,39 @@ impl ExecutionService {
                 ),
             ]),
         )?;
+        // History authority comes only from the sealed execution binding.
+        // Diagnostic failure never suppresses the provider call or its cost.
+        let history_request = phase_request
+            .filter(|phase| phase.phase != DelegationPhase::Understanding)
+            .and_then(|phase| {
+                phase
+                    .workspace_history
+                    .as_ref()
+                    .map(|policy| (phase, policy))
+            })
+            .zip(isolated.as_ref());
+        let mut history = history_request.map(|((phase, policy), isolated)| {
+            let binding = HistoryBinding {
+                owner_delegation_id: isolated.workspace_id.clone(),
+                session_id: assigned_session_id.clone(),
+                invocation_id: invocation_id.to_string(),
+                phase: phase.phase.as_str().into(),
+                prepared_delegation_digest: phase.prepared_delegation_digest.clone(),
+                baseline_commit: isolated.baseline_commit.clone(),
+            };
+            let capture = HistoryCapture::begin(
+                &self.profile_store.state_dir,
+                isolated,
+                binding.clone(),
+                policy.clone(),
+                chrono::Utc::now(),
+                crate::storage::CacheBudget::default(),
+            );
+            (binding, capture)
+        });
+        if let Some((_, Ok(capture))) = history.as_mut() {
+            capture.capture_before();
+        }
         // Everything below this line runs after the call was initiated. A
         // provider exception here is a durable rejected attempt, not a missing
         // one: the request identity, the quota observation and the retained
@@ -1516,7 +1550,17 @@ impl ExecutionService {
         // never lets a delivery pass as an ordinary success.
         let publication = evidence.publish_outcome(called.as_ref().err());
         *cleanup_proven = publication.is_ok() && provider_cleanup_proven(&evidence);
-        *invocation_evidence = Some(evidence.handle());
+        // Preserve the exact provider-return tree on Ok AND Err, before any
+        // controller selfcheck can modify it. A crash here stays pending.
+        let workspace_history = history.as_mut().map(|(binding, history)| match history {
+            Ok(capture) => capture.finish_after(),
+            Err(error) => json!({"contract":super::workspace_history::CONTRACT,"binding":binding,"state":"unavailable", "error":error.as_json()}),
+        });
+        let mut invocation_handle = evidence.handle();
+        if let Some(history) = workspace_history.as_ref() {
+            invocation_handle["workspace_history"] = history.clone();
+        }
+        *invocation_evidence = Some(invocation_handle.clone());
         let response = match called {
             Ok(response) => {
                 // This call already passed the pause check, so any record
@@ -1791,7 +1835,8 @@ impl ExecutionService {
             "self_check": self_check.as_ref().map(self_check::Report::to_json),
             // The private task evidence of this invocation: its intent, raw
             // stdout/stderr and published outcome. Delivery is not acceptance.
-            "invocation_evidence": evidence.handle(),
+            "invocation_evidence": invocation_handle,
+            "workspace_history": workspace_history,
             "actual_models": response.actual_models,
             "requested_model": request.model,
             // The Claude Code release and digest this turn ran on. A release

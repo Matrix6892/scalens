@@ -955,6 +955,15 @@ fn validate_prepared(value: &Value) -> Result<()> {
     )?;
     let packet = &prepared["resolved_packet"];
     brief::validate_packet(packet)?;
+    if let Some(policy) = packet["execution_binding"].get("workspace_history") {
+        crate::opus::workspace_history::HistoryPolicy::parse(
+            policy,
+            prepared["prepared_at"]
+                .as_str()
+                .expect("validated timestamp"),
+        )
+        .map_err(|cause| contract(format!("bound workspace history policy: {cause}")))?;
+    }
     if prepared["resolved_packet_digest"] != brief::digest(packet)? {
         return Err(contract(
             "PreparedDelegation resolved packet digest mismatch",

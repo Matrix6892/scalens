@@ -40,7 +40,12 @@ const BINDING_FIELDS: &[&str] = &["source_epoch", "skills", "writable_paths"];
 /// Optional `scalens.workplace.v1` and `scalens.self-check.v1` fields. Absent
 /// keeps the historical behavior; a supplied value is parsed strictly and never
 /// defaulted.
-const OPTIONAL_BINDING_FIELDS: &[&str] = &["execution_policy", "workplace", "self_check"];
+const OPTIONAL_BINDING_FIELDS: &[&str] = &[
+    "execution_policy",
+    "workplace",
+    "self_check",
+    "workspace_history",
+];
 
 /// One explicit delegation phase.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -142,6 +147,8 @@ pub struct PhaseRequest {
     /// Root-frozen Cargo recipe the controller runs after output. None keeps
     /// the historical behavior.
     pub self_check: Option<SelfCheckSpec>,
+    /// Explicit finite pilot, sealed in the original prepared envelope.
+    pub workspace_history: Option<super::workspace_history::HistoryPolicy>,
 }
 
 /// Read the optional phase inputs from MCP arguments.
@@ -321,6 +328,15 @@ impl PhaseRequest {
             workplace,
             self_check,
         } = parse_execution_binding(packet)?;
+        let workspace_history = packet["execution_binding"]
+            .get("workspace_history")
+            .map(|value| {
+                super::workspace_history::HistoryPolicy::parse(
+                    value,
+                    &text(prepared, "prepared_at")?,
+                )
+            })
+            .transpose()?;
         assert_compiled_skill_set(compiled, &skills)?;
         // The dispatch seam re-checks the control binding: the envelope this
         // bridge is about to send must carry exactly the controls its compiled
@@ -354,6 +370,7 @@ impl PhaseRequest {
             execution_policy,
             workplace,
             self_check,
+            workspace_history,
             brief_markdown: text(compiled, "markdown")?,
             preparation_controls: controls.cloned().unwrap_or_else(|| json!([])),
             acceptance_oracles: packet["acceptance_oracles"]

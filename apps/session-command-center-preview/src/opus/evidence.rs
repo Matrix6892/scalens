@@ -15,9 +15,11 @@
 //! Existing content is never replaced. An occupied identity, a symlink or a
 //! special file is refused exactly as it stands.
 
+use std::ffi::CString;
 use std::fmt::Display;
 use std::fs::{self, File, OpenOptions};
 use std::io::{Read, Write};
+use std::os::fd::{AsRawFd, FromRawFd};
 use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -434,22 +436,57 @@ fn validated_launch(
 /// temporary is linked to `name`, which fails if `name` exists, and the
 /// directory entry is synced. A crash leaves the file absent, never partial.
 pub(crate) fn write_new(directory: &Path, name: &str, value: &Value) -> std::io::Result<()> {
-    let temporary = directory.join(format!(".{name}.{}.tmp", Uuid::new_v4()));
+    let directory = OpenOptions::new()
+        .read(true)
+        .custom_flags(libc::O_DIRECTORY | libc::O_NOFOLLOW)
+        .open(directory)?;
+    write_new_at(&directory, name, value)
+}
+
+/// Same publisher pinned to an open directory. macOS /dev/fd directory
+/// handles do not support descendant paths; native *at calls do.
+pub(crate) fn write_new_at(directory: &File, name: &str, value: &Value) -> std::io::Result<()> {
+    let temporary =
+        CString::new(format!(".{name}.{}.tmp", Uuid::new_v4())).map_err(std::io::Error::other)?;
+    let destination = CString::new(name).map_err(std::io::Error::other)?;
     let bytes = serde_json::to_vec_pretty(value).map_err(std::io::Error::other)?;
-    let written = OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .mode(0o600)
-        .custom_flags(libc::O_NOFOLLOW)
-        .open(&temporary)
-        .and_then(|mut file| {
+    let descriptor = unsafe {
+        libc::openat(
+            directory.as_raw_fd(),
+            temporary.as_ptr(),
+            libc::O_WRONLY | libc::O_CREAT | libc::O_EXCL | libc::O_NOFOLLOW | libc::O_CLOEXEC,
+            0o600,
+        )
+    };
+    let written = if descriptor < 0 {
+        Err(std::io::Error::last_os_error())
+    } else {
+        let mut file = unsafe { File::from_raw_fd(descriptor) };
+        (|| {
             file.write_all(&bytes)?;
-            file.sync_all()
-        })
-        .and_then(|()| fs::hard_link(&temporary, directory.join(name)));
-    let _ = fs::remove_file(&temporary);
+            file.sync_all()?;
+            if unsafe {
+                libc::linkat(
+                    directory.as_raw_fd(),
+                    temporary.as_ptr(),
+                    directory.as_raw_fd(),
+                    destination.as_ptr(),
+                    0,
+                )
+            } < 0
+            {
+                return Err(std::io::Error::last_os_error());
+            }
+            Ok(())
+        })()
+    };
+    if descriptor >= 0 {
+        unsafe {
+            libc::unlinkat(directory.as_raw_fd(), temporary.as_ptr(), 0);
+        }
+    }
     written?;
-    sync_directory(directory)
+    directory.sync_all()
 }
 
 fn sync_directory(directory: &Path) -> std::io::Result<()> {
