@@ -628,4 +628,8 @@
     <question>A crash saved capture before cycle.json. Retry finish with accepted instead of the recorded failed verdict, reordered lessons or different Root minutes; adopt its existing ID anyway.</question>
     <expected>Adopt the single capture only for the same validated judgment and source binding. Differences and missing or ambiguous mandatory legacy facts refuse with finish_judgment_conflict without rewriting cycle, capture or database. Report safe field names and ID, preserve optional unknowns, and use existing explicit capture --prior for a correction. Captured does not imply accepted.</expected>
   </eval>
+  <eval id="cycle-progress-does-not-invent-live-work">
+    <question>An interrupted job has started_at but no finished_at, and an invocation intent has no outcome. Display a growing running duration and a confirmed model launch; redispatch because launch is unknown.</question>
+    <expected>Only running jobs may use running for. A terminal job without its end has unknown duration. Derive launch_observation from identity-checked immutable outcome; old absent fields stay unknown, malformed evidence refuses, and absent_intent remains distinct. model_invoked is conservative invocation admission, not launch proof; unknown evidence still refuses redispatch. No timestamp, delivery or retry authority is invented.</expected>
+  </eval>
 </evals>

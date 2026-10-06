@@ -393,6 +393,9 @@ returns a persistent `job_id` immediately. Poll `get_claude_job` until
 `completed`, `failed` or `interrupted`; `queued` and `running` are not completion
 and a heartbeat is not progress. A client timeout or MCP disconnect does not
 cancel the detached worker: retrieve the same job, never resubmit under a new key.
+Status distinguishes observed process launch from invocation intent; interrupted
+jobs never acquire a growing running duration. These facts grant no retry
+authority ([recovery](references/learning-and-recovery.md#durable-job-state)).
 Instead of polling, Root may block locally with `scalens cycle wait CYCLE` or
 `scalens opus job-wait --job-id UUID`: they read the same records with no
 provider call and exit 0 when the work is ready for Root or 4 when their timeout

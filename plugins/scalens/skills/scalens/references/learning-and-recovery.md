@@ -679,6 +679,16 @@ the explicit `job-run` command can claim that same job under its worker lease.
 Repeating a published request key returns the same job through the same
 validated read, without a second admission, dispatch or provider call.
 
+Status says `running for` only for a running job with a valid start and no end.
+A terminal job without a finish, or invalid/backward timestamps, has unknown
+duration; no timestamp is invented. A validated invocation handle also reports
+`launch_observation`: `launched`, `launch_failed`, `not_launched`,
+`not_observed`, or `unknown`. It comes from the identity-checked immutable
+outcome; absent older fields stay unknown and malformed evidence refuses.
+`absent_intent` remains separate. The legacy `model_invoked` field is a
+conservative admission fact derived from intent, not a confirmed process launch.
+This diagnostic never changes redispatch admission or proves a model reply.
+
 ```
 scalens opus job-run --state-dir DIR --job-id UUID
 ```
