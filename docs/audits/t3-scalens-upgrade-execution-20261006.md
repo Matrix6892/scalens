@@ -14,7 +14,7 @@ Private source digests, original patch and logs live under `~/.codex/state/scale
 | P1 | Sol/xhigh; execution, stable leases and lifecycle fixtures | One same-session executor across processes; unknown owner loss does not permit unsafe resume | Integrated `131165c` and correction `a7365ee`; author initial 86 passed/1 helper ignored, correction 55 passed/1 helper ignored; three reproduced legacy defects fixed and Astra re-review found no remaining remarks |
 | P2a + P3 | Sol/xhigh; cycle, learning read owner and diagnostic evidence | Finish replay compares judgment; terminal status and launch observation remain truthful | Integrated `8e1f6b2` / `1f76d1f`; capture 22, replay 1, finish 3 and full cycle 48 tests passed; P2a Astra found no material defects. P3 malformed-evidence order defect fixed in P1 with red→green regression `21d39c0`; P3b deferred without a demonstrated saved-cycle consumer |
 | P2b + P5 | Sol/high; Claude parser and existing transport fixtures | Preserve first terminal result, refuse conflicting/unreadable repeat; discriminating process check | Integrated `61123cd` / `0f7bbdb`; 32 targeted tests passed; Astra source review found no material defects |
-| P4 | Separate Sol/xhigh author; existing worktree evidence and narrow reader | Immutable per-invocation before/after history, explicit unavailable/binding refusal, no live-files fallback | In progress; finite sealed opt-in, raw evidence, no restore or Git store |
+| P4 | Separate Sol/xhigh author; existing worktree evidence and narrow reader | Immutable per-invocation before/after history, explicit unavailable/binding refusal, no live-files fallback | Draft integrated `6fe8412`; author 61 scoped passed (14 history, 3 unit, 44 compatibility). Astra found empty-entry quota accumulation loss; one correction in progress |
 | Git workflow | Root; existing reference and actual isolated commits/integration | Separate source owners, scoped local commits, reviewed integration and authorized delivery | Protocol drafted |
 | T3 host | Sol/high research, Root smoke and instructions | Verify actual native discovery and existing guarded cross-provider entry points | Provider-free checks passed; live invocation unverified |
 
@@ -54,3 +54,18 @@ and Astra inspected its source/tests again without further findings. Unknown or
 malformed cleanup remains blocked. The additional ignored test is a subprocess
 fixture helper invoked by active tests, not disabled behavior coverage; the old
 real Codex sandbox case remains independently ignored in the full suite.
+
+The first integrated gate stopped on module ordering; Root applied the formatter's
+one-line order in `a99284b`. The next gate exposed a P1 compatibility regression:
+an unusable invocation directory returned session-unresolved instead of the
+existing evidence-unavailable code. Root reused that existing error builder in
+`b41e69d`; the unchanged failing delivery test then passed, and Astra checked the
+narrow source correction. Neither failure was hidden by changing expectations.
+
+Astra's P4 pass accepted the frozen `mode & 0777` representation after Root
+clarified its Brief and public contract; preserving special mode bits was outside
+that representation. Its substantive finding concerned empty blobs: admission
+reserved a native allocation unit but accumulated accounting discarded it for
+zero-length/zero-block files. A separate 3000-empty-file regression reproduced
+`ready` instead of required unavailability before repair. The correction retains
+the fixed overhead/session caps; it does not expand the pilot or delete evidence.
