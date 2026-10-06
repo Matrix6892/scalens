@@ -1741,9 +1741,8 @@ impl ExecutionService {
         let delegation = self
             .profile_store
             .append_delegation(attempt_record(None))
-            .map_err(|error| {
+            .inspect_err(|_| {
                 *cleanup_proven = false;
-                error
             })?;
         // A family request may be answered by a newer exact model than the
         // registry names. That is reported and journaled, never refused.

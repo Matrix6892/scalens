@@ -975,7 +975,7 @@ fn many_empty_blobs_exhaust_the_fixed_entry_allowance() {
         unsafe { libc::fstatvfs(descriptor.as_raw_fd(), facts.as_mut_ptr()) },
         0
     );
-    let unit = unsafe { facts.assume_init() }.f_frsize as u64;
+    let unit = unsafe { facts.assume_init() }.f_frsize;
     assert!(unit > 0);
     // Literal empty contents are a distinct counterexample from one-byte blobs.
     const EMPTY_COUNT: usize = 3000;

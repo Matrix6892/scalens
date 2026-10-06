@@ -14,8 +14,8 @@ Private source digests, original patch and logs live under `~/.codex/state/scale
 | P1 | Sol/xhigh; execution, stable leases and lifecycle fixtures | One same-session executor across processes; unknown owner loss does not permit unsafe resume | Integrated `131165c` and correction `a7365ee`; author initial 86 passed/1 helper ignored, correction 55 passed/1 helper ignored; three reproduced legacy defects fixed and Astra re-review found no remaining remarks |
 | P2a + P3 | Sol/xhigh; cycle, learning read owner and diagnostic evidence | Finish replay compares judgment; terminal status and launch observation remain truthful | Integrated `8e1f6b2` / `1f76d1f`; capture 22, replay 1, finish 3 and full cycle 48 tests passed; P2a Astra found no material defects. P3 malformed-evidence order defect fixed in P1 with red→green regression `21d39c0`; P3b deferred without a demonstrated saved-cycle consumer |
 | P2b + P5 | Sol/high; Claude parser and existing transport fixtures | Preserve first terminal result, refuse conflicting/unreadable repeat; discriminating process check | Integrated `61123cd` / `0f7bbdb`; 32 targeted tests passed; Astra source review found no material defects |
-| P4 | Separate Sol/xhigh author; existing worktree evidence and narrow reader | Immutable per-invocation before/after history, explicit unavailable/binding refusal, no live-files fallback | Draft integrated `6fe8412`; author 61 scoped passed (14 history, 3 unit, 44 compatibility). Astra found empty-entry quota accumulation loss; one correction in progress |
-| Git workflow | Root; existing reference and actual isolated commits/integration | Separate source owners, scoped local commits, reviewed integration and authorized delivery | Protocol drafted |
+| P4 | Separate Sol/xhigh author; existing worktree evidence and narrow reader | Immutable per-invocation before/after history, explicit unavailable/binding refusal, no live-files fallback | Integrated `6fe8412` and correction `d91a969`; final 63 scoped passed (15 history, 4 unit, 44 compatibility). Empty-entry quota regression failed before repair; Astra re-review closed the finding |
+| Git workflow | Root; existing reference and actual isolated commits/integration | Separate source owners, scoped local commits, reviewed integration and authorized delivery | Protocol and isolated scoped integration complete; review-branch delivery follows the final gate |
 | T3 host | Sol/high research, Root smoke and instructions | Verify actual native discovery and existing guarded cross-provider entry points | Provider-free checks passed; live invocation unverified |
 
 The five-point frame is a concise decision summary: premises/problem, requirements restricting possible solutions, feasible candidates, selected candidate with rationale and expected observable result. It is not a request for private reasoning. A sole candidate is allowed when alternatives add no value or violate the frozen requirements. Structural validation does not replace Root's semantic check. An execution-turn frame cannot by itself prove it preceded writes.
@@ -69,3 +69,18 @@ reserved a native allocation unit but accumulated accounting discarded it for
 zero-length/zero-block files. A separate 3000-empty-file regression reproduced
 `ready` instead of required unavailability before repair. The correction retains
 the fixed overhead/session caps; it does not expand the pilot or delete evidence.
+
+The third integrated gate exposed a test-environment defect: session fixtures
+inside the host target had no independent Git root, so durable-job cache admission
+discovered Scalens and raced concurrent fixture removal while scanning its target.
+Root initialized a fixture-owned repository in `15b0317`; all 23 process/session
+tests passed under default parallelism, plus one subprocess helper ignored by the
+test runner and invoked by active cases. Production cache guards and error
+expectations were unchanged.
+
+The fourth gate passed all **1048 tests, 2 ignored** but stopped at Clippy.
+Root applied its equivalent native-type, borrowed-path and error-observation
+forms, including the empty-file test's matching native type. A separate
+`cargo clippy --all-targets -- -D warnings` then passed. No lint allowances or
+test weakening were added. Full integrated acceptance still requires the next
+complete Mac gate; failed logs remain in the private evidence directory.

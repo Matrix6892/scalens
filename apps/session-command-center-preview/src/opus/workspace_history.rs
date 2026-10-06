@@ -1350,7 +1350,7 @@ fn allocation_unit(directory: &File) -> Result<u64> {
         return Err(io_failure(std::io::Error::last_os_error()));
     }
     let facts = unsafe { facts.assume_init() };
-    let unit = facts.f_frsize as u64;
+    let unit = facts.f_frsize;
     if unit == 0 {
         return Err(failure(
             "workspace_history_quota",

@@ -548,7 +548,7 @@ fn open_scoped_lease(path: &Path, create: bool) -> Result<Option<File>> {
         .truncate(false)
         .mode(0o600)
         .custom_flags(libc::O_NOFOLLOW)
-        .open(&path);
+        .open(path);
     match file {
         Ok(file) => Ok(Some(file)),
         Err(cause) if !create && cause.kind() == std::io::ErrorKind::NotFound => Ok(None),
