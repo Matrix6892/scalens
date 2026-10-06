@@ -242,6 +242,22 @@ pub(crate) fn unfinished_session_job(
     Ok(None)
 }
 
+/// The matching invocation intent binds a fresh job to its assigned session.
+/// Its validated durable state must be consulted even without a submitted
+/// session_id or a self-check directory. Missing ownership stays unknown.
+pub(crate) fn unfinished_bound_job(state: &Path, id: Uuid) -> Result<bool> {
+    let path = state.join("jobs").join(format!("{id}.json"));
+    match fs::symlink_metadata(&path) {
+        Ok(metadata) if metadata.file_type().is_file() => {}
+        _ => return Err(io("Bound durable ownership cannot be inspected safely")),
+    }
+    let record = Record::read(&path, &id.to_string())?;
+    Ok(matches!(
+        record.status(),
+        Status::Running | Status::Interrupted
+    ))
+}
+
 /// A legacy task outcome predates its recipe. Only a validated completed job
 /// receipt can additionally prove the recipe returned and cleanup succeeded.
 pub(crate) fn completed_session_self_check(state: &Path, id: Uuid, session: Uuid) -> Result<bool> {
@@ -260,8 +276,53 @@ pub(crate) fn completed_session_self_check(state: &Path, id: Uuid, session: Uuid
             .and_then(|value| Uuid::parse_str(value).ok())
             == Some(session)
         && result["session_execution_error"].is_null()
-        && report["status"] == "passed"
+        && (report["status"] == "passed" || failed_self_check_cleanup_proven(report))
         && report.get("cleanup_error") == Some(&Value::Null))
+}
+
+/// An ordinary failed recipe is correctable: exit_status is recorded only
+/// after the supervisor proved reap/drain. Every earlier step must have passed
+/// and every later step must be unlaunched; uncertain runner failures refuse.
+fn failed_self_check_cleanup_proven(report: &Value) -> bool {
+    if report["schema_version"] != 1
+        || report["contract"] != super::self_check::CONTRACT
+        || report["status"] != "failed"
+        || report["reason"] != "step_failed"
+    {
+        return false;
+    }
+    let Some(failed_step) = report["failed_step"].as_str().filter(|id| !id.is_empty()) else {
+        return false;
+    };
+    let Some(steps) = report["steps"]
+        .as_array()
+        .filter(|steps| !steps.is_empty() && steps.len() <= super::self_check::MAX_STEPS)
+    else {
+        return false;
+    };
+    let Some(failed_index) = steps.iter().position(|step| step["id"] == failed_step) else {
+        return false;
+    };
+    steps.iter().enumerate().all(|(index, step)| {
+        step["id"].as_str().is_some_and(|id| !id.is_empty())
+            && steps[..index].iter().all(|prior| prior["id"] != step["id"])
+            && step.get("truncated") == Some(&Value::Bool(false))
+            && if index < failed_index {
+                step["status"] == "passed"
+                    && step.get("failure") == Some(&Value::Null)
+                    && step["exit_code"] == 0
+            } else if index == failed_index {
+                step["status"] == "failed"
+                    && step["failure"] == "exit_status"
+                    && step["exit_code"]
+                        .as_i64()
+                        .is_some_and(|code| code != 0 && i32::try_from(code).is_ok())
+            } else {
+                step["status"] == "not_run"
+                    && step.get("failure") == Some(&Value::Null)
+                    && step.get("exit_code") == Some(&Value::Null)
+            }
+    })
 }
 
 /// The exact models one durable job observed, with when it finished.

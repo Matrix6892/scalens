@@ -629,12 +629,23 @@ impl ExecutionService {
         )?;
         // A legacy owner may have died before session leases existed. Its
         // immutable intent still excludes an unsafe second transport.
-        assert_session_history_complete(
+        if let Err(mut error) = assert_session_history_complete(
             &self.profile_store.state_dir,
             assigned_session_id,
             invocation_id,
             job_id,
-        )?;
+        ) {
+            // This attempt has launched nothing. Under its own held guard,
+            // clear only its marker so a later clean legacy completion can be
+            // admitted. Prior owners' evidence and markers remain untouched.
+            if let Err(secondary) = crate::storage::finish_session_execution(&session_lease) {
+                error
+                    .details
+                    .get_or_insert_with(Map::new)
+                    .insert("session_execution_error".into(), secondary.as_json());
+            }
+            return Err(error);
+        }
         let mut cleanup_proven = true;
         let result = self.delegate_inner(
             args,
@@ -2138,6 +2149,34 @@ fn assert_session_history_complete(
         super::evidence::inspect(state, &id.to_string()).map_err(|_| {
             session_unresolved(format!("invocation {id} evidence cannot be validated"))
         })?;
+        let bound_job = match intent.get("job_id") {
+            None | Some(Value::Null) => None,
+            Some(value) => Some(
+                value
+                    .as_str()
+                    .and_then(|value| Uuid::parse_str(value).ok())
+                    .ok_or_else(|| {
+                        session_unresolved("invocation has unknown durable ownership")
+                    })?,
+            ),
+        };
+        // Durable execution uses the job UUID as its invocation UUID. A
+        // different binding cannot borrow another job's terminal receipt.
+        if bound_job.is_some_and(|job| job != id) {
+            return Err(session_unresolved(
+                "invocation durable identity does not match",
+            ));
+        }
+        // A fresh durable job's arguments omit session_id; its intent is the
+        // authoritative binding after the controller assigns that session.
+        // Its clean task outcome still predates self-check and publication.
+        if let Some(job) = bound_job
+            && Some(job) != current_job
+            && super::jobs::unfinished_bound_job(state, job)
+                .map_err(|_| session_unresolved("bound durable ownership cannot be validated"))?
+        {
+            return Err(session_unresolved(format!("unfinished durable job {job}")));
+        }
         let outcome = read_session_json(&path.join("outcome.json"))?.ok_or_else(|| {
             session_unresolved(format!("invocation {id} has no terminal outcome"))
         })?;

@@ -819,6 +819,104 @@ fn legacy_unfinished_jobs_without_cleanup_proof_block_only_their_session() {
 }
 
 #[test]
+fn legacy_fresh_durable_job_before_self_check_blocks_until_controller_completion() {
+    for status in ["running", "interrupted", "completed"] {
+        let fixture = Fixture::new();
+        let id = Uuid::new_v4();
+        let mut fresh_arguments = fixture.arguments(SESSION);
+        fresh_arguments.remove("session_id");
+        let delivered = fixture
+            .service("fresh-prior")
+            .execute_with_invocation(&fresh_arguments, id)
+            .unwrap();
+        let session = delivered["session_id"].as_str().unwrap();
+        remove_new_completion(&delivered);
+        // Model the old controller after clean task outcome and delegation
+        // publication, before it creates the self-check directory. The fresh
+        // job's submitted arguments never contained its assigned session.
+        legacy_job(&fixture, id, status, delivered.clone());
+        let path = fixture.state.join("jobs").join(format!("{id}.json"));
+        let mut job: Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+        job["arguments"] = Value::Object(fresh_arguments);
+        fs::write(&path, serde_json::to_vec(&job).unwrap()).unwrap();
+        let before = fs::read(&path).unwrap();
+        assert!(job["arguments"].get("session_id").is_none());
+        let intent: Value = serde_json::from_slice(
+            &fs::read(delivered["invocation_evidence"]["intent"].as_str().unwrap()).unwrap(),
+        )
+        .unwrap();
+        assert_eq!(intent["session_id"], session);
+        assert_eq!(intent["job_id"], id.to_string());
+        assert!(
+            !fixture
+                .state
+                .join("self-check")
+                .join(id.to_string())
+                .exists()
+        );
+        let next = fixture
+            .service("fresh-legacy-next")
+            .execute(&fixture.arguments(session));
+        if status == "completed" {
+            assert!(
+                next.is_ok(),
+                "clean completed fresh job must remain resumable"
+            );
+            assert_eq!(fixture.calls(session), 2);
+        } else {
+            assert!(
+                next.is_err(),
+                "unfinished fresh job admitted another transport"
+            );
+            assert_eq!(next.unwrap_err().code, "session_execution_unresolved");
+            assert!(!fixture.cwd.join("preflight-fresh-legacy-next").exists());
+            assert_eq!(fixture.calls(session), 1);
+            assert!(
+                fixture
+                    .service("other-session")
+                    .execute(&fixture.arguments(OTHER))
+                    .is_ok()
+            );
+        }
+        assert_eq!(fs::read(path).unwrap(), before);
+    }
+}
+
+#[test]
+fn refused_legacy_contender_does_not_block_resume_after_clean_completion() {
+    let fixture = Fixture::new();
+    let id = Uuid::new_v4();
+    let delivered = fixture
+        .service("prior")
+        .execute_with_invocation(&fixture.arguments(SESSION), id)
+        .unwrap();
+    remove_new_completion(&delivered);
+    legacy_job(&fixture, id, "running", Value::Null);
+    let refusal = fixture
+        .service("refused-contender")
+        .execute(&fixture.arguments(SESSION))
+        .unwrap_err();
+    assert_eq!(refusal.code, "session_execution_unresolved");
+    assert!(
+        refusal
+            .message
+            .contains(&format!("unfinished durable job {id}"))
+    );
+    assert!(refusal.details.is_none());
+    assert!(!fixture.cwd.join("preflight-refused-contender").exists());
+    assert_eq!(fixture.calls(SESSION), 1);
+    // Only the old controller finishes. No lease repair or deletion occurs.
+    legacy_job(&fixture, id, "completed", delivered);
+    assert!(
+        fixture
+            .service("after-completion")
+            .execute(&fixture.arguments(SESSION))
+            .is_ok()
+    );
+    assert_eq!(fixture.calls(SESSION), 2);
+}
+
+#[test]
 fn clean_legacy_sync_and_completed_durable_self_check_remain_resumable() {
     for durable in [false, true] {
         let fixture = Fixture::new();
@@ -852,6 +950,132 @@ fn clean_legacy_sync_and_completed_durable_self_check_remain_resumable() {
     }
 }
 
+fn ordinary_failed_self_check() -> Value {
+    json!({
+        "schema_version": 1, "contract": "scalens.self-check.v1",
+        "status": "failed", "reason": "step_failed", "failed_step": "check",
+        "cleanup_error": null,
+        "steps": [
+            {"id": "fmt", "status": "passed", "failure": null, "exit_code": 0, "truncated": false},
+            {"id": "check", "status": "failed", "failure": "exit_status", "exit_code": 101, "truncated": false},
+            {"id": "test", "status": "not_run", "failure": null, "exit_code": null, "truncated": false}
+        ]
+    })
+}
+
+#[test]
+fn clean_legacy_completed_failed_self_check_remains_correctable() {
+    let fixture = Fixture::new();
+    let id = Uuid::new_v4();
+    let mut delivered = fixture
+        .service("prior")
+        .execute_with_invocation(&fixture.arguments(SESSION), id)
+        .unwrap();
+    remove_new_completion(&delivered);
+    delivered["self_check"] = ordinary_failed_self_check();
+    legacy_job(&fixture, id, "completed", delivered);
+    fs::create_dir_all(fixture.state.join("self-check").join(id.to_string())).unwrap();
+    assert!(
+        fixture
+            .service("explicit-correction")
+            .execute(&fixture.arguments(SESSION))
+            .is_ok()
+    );
+    assert_eq!(fixture.calls(SESSION), 2);
+}
+
+#[test]
+fn legacy_failed_self_check_with_uncertain_cleanup_remains_unresolved() {
+    for kind in [
+        "timeout",
+        "output_limit",
+        "runner_failed",
+        "missing-steps",
+        "missing-cleanup",
+        "unknown-cleanup",
+        "missing-failure",
+        "missing-exit",
+        "zero-exit",
+        "wrong-step",
+        "mixed-failure",
+        "wrong-schema",
+        "wrong-contract",
+        "late-passed",
+        "early-not-run",
+        "missing-truncated",
+    ] {
+        let fixture = Fixture::new();
+        let id = Uuid::new_v4();
+        let mut delivered = fixture
+            .service("prior")
+            .execute_with_invocation(&fixture.arguments(SESSION), id)
+            .unwrap();
+        remove_new_completion(&delivered);
+        let mut report = ordinary_failed_self_check();
+        match kind {
+            "timeout" | "output_limit" | "runner_failed" => {
+                report["steps"][1]["failure"] = json!(kind)
+            }
+            "missing-steps" => {
+                report.as_object_mut().unwrap().remove("steps");
+            }
+            "missing-cleanup" => {
+                report.as_object_mut().unwrap().remove("cleanup_error");
+            }
+            "unknown-cleanup" => report["cleanup_error"] = json!("cleanup unknown"),
+            "missing-failure" => {
+                report["steps"][1]
+                    .as_object_mut()
+                    .unwrap()
+                    .remove("failure");
+            }
+            "missing-exit" => {
+                report["steps"][1]
+                    .as_object_mut()
+                    .unwrap()
+                    .remove("exit_code");
+            }
+            "zero-exit" => report["steps"][1]["exit_code"] = json!(0),
+            "wrong-step" => report["failed_step"] = json!("other"),
+            "mixed-failure" => report["steps"][0]["failure"] = json!("runner_failed"),
+            "wrong-schema" => report["schema_version"] = json!(0),
+            "wrong-contract" => report["contract"] = json!("unknown"),
+            "late-passed" => {
+                report["steps"][2]["status"] = json!("passed");
+                report["steps"][2]["exit_code"] = json!(0);
+            }
+            "early-not-run" => {
+                report["steps"][0]["status"] = json!("not_run");
+                report["steps"][0]["exit_code"] = Value::Null;
+            }
+            "missing-truncated" => {
+                report["steps"][1]
+                    .as_object_mut()
+                    .unwrap()
+                    .remove("truncated");
+            }
+            _ => unreachable!(),
+        }
+        delivered["self_check"] = report;
+        legacy_job(&fixture, id, "completed", delivered);
+        fs::create_dir_all(fixture.state.join("self-check").join(id.to_string())).unwrap();
+        assert_eq!(
+            fixture
+                .service("unsafe-recipe-resume")
+                .execute(&fixture.arguments(SESSION))
+                .unwrap_err()
+                .code,
+            "session_execution_unresolved",
+            "{kind}"
+        );
+        assert!(
+            !fixture.cwd.join("preflight-unsafe-recipe-resume").exists(),
+            "{kind}"
+        );
+        assert_eq!(fixture.calls(SESSION), 1, "{kind}");
+    }
+}
+
 #[test]
 fn legacy_sync_self_check_without_controller_completion_remains_unresolved() {
     let fixture = Fixture::new();
@@ -877,7 +1101,13 @@ fn legacy_sync_self_check_without_controller_completion_remains_unresolved() {
 
 #[test]
 fn malformed_legacy_ownership_and_completion_fail_closed_without_payload_leak() {
-    for kind in ["unknown-owner", "wrong-completion", "malformed-outcome"] {
+    for kind in [
+        "unknown-owner",
+        "wrong-completion",
+        "malformed-outcome",
+        "unknown-job",
+        "wrong-job",
+    ] {
         let fixture = Fixture::new();
         if kind == "unknown-owner" {
             TaskEvidence::create(
@@ -897,16 +1127,29 @@ fn malformed_legacy_ownership_and_completion_fail_closed_without_payload_leak() 
                 .execute(&fixture.arguments(SESSION))
                 .unwrap();
             let evidence = &delivered["invocation_evidence"];
-            let path = if kind == "wrong-completion" {
-                Path::new(evidence["directory"].as_str().unwrap()).join("session-complete.json")
+            if matches!(kind, "unknown-job" | "wrong-job") {
+                let path = evidence["intent"].as_str().unwrap();
+                let mut intent: Value = serde_json::from_slice(&fs::read(path).unwrap()).unwrap();
+                intent["job_id"] = if kind == "unknown-job" {
+                    json!("private payload must never be echoed")
+                } else {
+                    let other_job = Uuid::new_v4();
+                    legacy_job(&fixture, other_job, "completed", delivered.clone());
+                    json!(other_job)
+                };
+                fs::write(path, serde_json::to_vec(&intent).unwrap()).unwrap();
             } else {
-                PathBuf::from(evidence["outcome"].as_str().unwrap())
-            };
-            fs::write(
-                path,
-                b"{\"private\":\"private payload must never be echoed\"}",
-            )
-            .unwrap();
+                let path = if kind == "wrong-completion" {
+                    Path::new(evidence["directory"].as_str().unwrap()).join("session-complete.json")
+                } else {
+                    PathBuf::from(evidence["outcome"].as_str().unwrap())
+                };
+                fs::write(
+                    path,
+                    b"{\"private\":\"private payload must never be echoed\"}",
+                )
+                .unwrap();
+            }
         }
         let error = fixture
             .service("unsafe")
