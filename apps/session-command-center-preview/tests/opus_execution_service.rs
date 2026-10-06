@@ -49,7 +49,8 @@ fn temporary() -> TempDir {
 
 fn wait_for(path: &Path) {
     let deadline = Instant::now() + Duration::from_secs(15);
-    while !path.exists() {
+    // File creation precedes its write; a complete line is the fixture barrier.
+    while !fs::read(path).is_ok_and(|bytes| bytes.ends_with(b"\n")) {
         assert!(
             Instant::now() < deadline,
             "barrier not reached: {}",
@@ -95,7 +96,7 @@ fn main() {
             assert!(unsafe { setsid() } > 0);
             fs::write(path("child"), std::process::id().to_string()).unwrap();
             wait(&path("cleanup"));
-            fs::write(path("child-ended"), b"done").unwrap();
+            fs::write(path("child-ended"), b"done\n").unwrap();
             return;
         }
         wait(&path("child"));
@@ -108,7 +109,7 @@ fn main() {
     } else {
         println!(r#"{{"type":"result","subtype":"success","is_error":false,"result":"controlled delivery","session_id":"{session}","modelUsage":{{"__MODEL__":{{}}}},"permission_denials":[]}}"#);
     }
-    fs::write(path("parent-ended"), b"done").unwrap();
+    fs::write(path("parent-ended"), b"done\n").unwrap();
 }
 "##.replace("__MODEL__", models::latest(models::OPUS))).unwrap();
         let compiled = Command::new("rustc").args(["--edition=2024"])

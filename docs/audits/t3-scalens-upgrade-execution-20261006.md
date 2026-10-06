@@ -84,3 +84,10 @@ forms, including the empty-file test's matching native type. A separate
 `cargo clippy --all-targets -- -D warnings` then passed. No lint allowances or
 test weakening were added. Full integrated acceptance still requires the next
 complete Mac gate; failed logs remain in the private evidence directory.
+
+The fifth gate caught another fixture race: the owner-death case read an empty
+PID file after creation but before the transport wrote it. Root changed the
+existing marker barrier to wait for a complete newline-terminated record and
+made its child/parent completion markers use that same form. The process suite
+again passed 23 tests with one helper ignored. It still verifies a surviving
+transport, one launch and refusal before contender preflight.
