@@ -5,6 +5,8 @@
 Текущая очередь и проверки — в [continue.md](continue.md);
 результаты прохода по долгу и внешние препятствия — в
 [плане выполнения](docs/audits/scalens-backlog-execution-20261002.md);
+[новый проход по пяти пакетам из T3](docs/audits/t3-scalens-upgrade-execution-20261006.md)
+закрепляет каркас постановки, защиту сессий и историю исправлений;
 [оценка DSPy/GEPA](docs/research/scalens-optimization-evaluation-20260930.md)
 помогает выбрать следующий опыт. Ниже сохранены также планы будущего продукта.
 
