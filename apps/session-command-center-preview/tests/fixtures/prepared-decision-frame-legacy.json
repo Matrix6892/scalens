@@ -1,0 +1,259 @@
+{
+  "prepared": {
+    "accepted_understanding_receipt_digest": null,
+    "compiled_brief": {
+      "brief_version": "orch-brief-v2",
+      "context_digest": "163074493b163628782d1ffe108e290fd139751f2190f7f0614489b7f658adde",
+      "invocation_plan": {
+        "agent_mode": "claude-code-worktree",
+        "capability_profile": "opus-bridge-worker",
+        "harness": "claude-code",
+        "harness_commit": "sha256:eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
+        "harness_release": "2.1.220",
+        "model": "claude-opus-5-5",
+        "model_provider": "anthropic",
+        "native_preset": "stream-json-isolated-worktree",
+        "reasoning": "high"
+      },
+      "markdown": "# Historical Adaptive Brief\n\nReturn one unchanged legacy receipt.\n",
+      "packet_id": "historical-frame-fixture",
+      "route_id": "historical-fixture-route",
+      "schema_version": 1,
+      "skill_digest": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
+      "stable_prefix": "{\"brief_version\":\"orch-brief-v2\",\"protocol\":\"orch-adaptive-briefing\",\"route\":{\"agent_mode\":\"claude-code-worktree\",\"capability_profile\":\"opus-bridge-worker\",\"harness\":\"claude-code\",\"harness_commit\":\"sha256:eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee\",\"harness_release\":\"2.1.220\",\"model\":\"claude-opus-5-5\",\"model_provider\":\"anthropic\",\"native_preset\":\"stream-json-isolated-worktree\",\"reasoning\":\"high\"},\"skills\":[\"ponytail\",\"orch-worker\"],\"understanding_policy\":{\"policy\":\"required\",\"reasons\":[\"unproven_task_class\"]}}",
+      "stable_prefix_digest": "8436ed51892085a07f908bc918794c5d211cb0ffb647eb0caffa871050c6d3d9",
+      "understanding_policy": {
+        "policy": "required",
+        "reasons": [
+          "unproven_task_class"
+        ]
+      }
+    },
+    "compiled_brief_digest": "f34c64194f8e4d133bdb8e7d69fe594c7bdf531069aeda4208a5e9e0ebe58844",
+    "lesson_selection_receipt": {
+      "candidate_lessons": [],
+      "excluded": [],
+      "mechanism": {
+        "activation_owner": "sol",
+        "mutates_policy": false,
+        "mutates_prompts": false,
+        "mutates_routes": false
+      },
+      "now": "2026-09-09T10:00:00Z",
+      "request": {
+        "agent_mode": "claude-code-worktree",
+        "brief_version": "orch-brief-v2",
+        "deployment_namespace": "fixture-deployment",
+        "harness": "claude-code",
+        "harness_release": "2.1.220",
+        "model": "claude-opus-5-5",
+        "owner_namespace": "fixture-owner",
+        "policy_namespace": "fixture-policy-v1",
+        "profile": "opus-bridge-worker",
+        "project_namespace": "historical-project",
+        "provider": "anthropic",
+        "reasoning": "high",
+        "runtime_host_route_id": "historical-fixture-route",
+        "schema_version": 1,
+        "task_family": "legacy-framing",
+        "task_role": "implementation",
+        "toolchain_epoch": "fixture-epoch-1",
+        "understanding_policy": "required"
+      },
+      "request_digest": "797595c591288a2c23f95dbf693d90a09857239809236448097ffb9d93045a20",
+      "schema_version": 1,
+      "selected": [],
+      "selection_digest": "6f9554fef2f9b360abb60ccd50f1e5a2ae06bb3973320e80d9538fb779cfd966"
+    },
+    "prepared_at": "2026-09-09T10:00:00Z",
+    "prepared_delegation_digest": "20663c2a54869dbc711ecb4fb0d2c46cdba95d0e87e1b3ff866c3605990c3e4e",
+    "resolved_packet": {
+      "acceptance_oracles": [
+        "Changed identity is refused"
+      ],
+      "authority": {
+        "acceptance_owner": "Root",
+        "worker_may_decide": [
+          "local details"
+        ]
+      },
+      "candidate_lessons": [],
+      "constraints": [
+        "Preserve the frozen inputs"
+      ],
+      "context_plan": {
+        "excluded": [
+          "credentials"
+        ],
+        "may_discover": [],
+        "must_know": [
+          "Frozen legacy envelope"
+        ],
+        "relevant_failures": []
+      },
+      "deliverables": [
+        "One readable legacy receipt"
+      ],
+      "non_goals": [
+        "No new authority"
+      ],
+      "outcome": "Keep the historical accepted envelope readable.",
+      "packet_id": "historical-frame-fixture",
+      "schema_version": 1,
+      "stop_conditions": [
+        "Unknown binding"
+      ],
+      "task_family": "legacy-framing"
+    },
+    "resolved_packet_digest": "f314d21abc4b0adbc03f63a183568c6014186b5bb38d759837a59980367cd472",
+    "route_identity": {
+      "agent_mode": "claude-code-worktree",
+      "harness": "claude-code",
+      "harness_release": "2.1.220",
+      "model": "claude-opus-5-5",
+      "provider": "anthropic",
+      "reasoning": "high",
+      "route_id": "historical-fixture-route"
+    },
+    "route_manifest_digest": "ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff",
+    "schema_version": 1
+  },
+  "receipt": {
+    "assumptions": [],
+    "conflicts": [],
+    "constraints": [
+      "Preserve existing bindings"
+    ],
+    "deliverables": [
+      "Readable historical acceptance"
+    ],
+    "first_action": "Read the existing frozen envelope",
+    "non_goals": [
+      "No changed authority"
+    ],
+    "restated_outcome": "The existing saved envelope stays readable.",
+    "status": "aligned",
+    "verification_plan": [
+      "deliverables[0] -> acceptance_oracles[0]: another identity cannot replace the saved one"
+    ]
+  },
+  "sealed": {
+    "accepted_understanding_receipt_digest": "7abf68094b8a3dfa7dbf3fa06f52a18ca1f97d0adac7b3760e84e71bba5ea3a4",
+    "compiled_brief": {
+      "brief_version": "orch-brief-v2",
+      "context_digest": "163074493b163628782d1ffe108e290fd139751f2190f7f0614489b7f658adde",
+      "invocation_plan": {
+        "agent_mode": "claude-code-worktree",
+        "capability_profile": "opus-bridge-worker",
+        "harness": "claude-code",
+        "harness_commit": "sha256:eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
+        "harness_release": "2.1.220",
+        "model": "claude-opus-5-5",
+        "model_provider": "anthropic",
+        "native_preset": "stream-json-isolated-worktree",
+        "reasoning": "high"
+      },
+      "markdown": "# Historical Adaptive Brief\n\nReturn one unchanged legacy receipt.\n",
+      "packet_id": "historical-frame-fixture",
+      "route_id": "historical-fixture-route",
+      "schema_version": 1,
+      "skill_digest": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
+      "stable_prefix": "{\"brief_version\":\"orch-brief-v2\",\"protocol\":\"orch-adaptive-briefing\",\"route\":{\"agent_mode\":\"claude-code-worktree\",\"capability_profile\":\"opus-bridge-worker\",\"harness\":\"claude-code\",\"harness_commit\":\"sha256:eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee\",\"harness_release\":\"2.1.220\",\"model\":\"claude-opus-5-5\",\"model_provider\":\"anthropic\",\"native_preset\":\"stream-json-isolated-worktree\",\"reasoning\":\"high\"},\"skills\":[\"ponytail\",\"orch-worker\"],\"understanding_policy\":{\"policy\":\"required\",\"reasons\":[\"unproven_task_class\"]}}",
+      "stable_prefix_digest": "8436ed51892085a07f908bc918794c5d211cb0ffb647eb0caffa871050c6d3d9",
+      "understanding_policy": {
+        "policy": "required",
+        "reasons": [
+          "unproven_task_class"
+        ]
+      }
+    },
+    "compiled_brief_digest": "f34c64194f8e4d133bdb8e7d69fe594c7bdf531069aeda4208a5e9e0ebe58844",
+    "lesson_selection_receipt": {
+      "candidate_lessons": [],
+      "excluded": [],
+      "mechanism": {
+        "activation_owner": "sol",
+        "mutates_policy": false,
+        "mutates_prompts": false,
+        "mutates_routes": false
+      },
+      "now": "2026-09-09T10:00:00Z",
+      "request": {
+        "agent_mode": "claude-code-worktree",
+        "brief_version": "orch-brief-v2",
+        "deployment_namespace": "fixture-deployment",
+        "harness": "claude-code",
+        "harness_release": "2.1.220",
+        "model": "claude-opus-5-5",
+        "owner_namespace": "fixture-owner",
+        "policy_namespace": "fixture-policy-v1",
+        "profile": "opus-bridge-worker",
+        "project_namespace": "historical-project",
+        "provider": "anthropic",
+        "reasoning": "high",
+        "runtime_host_route_id": "historical-fixture-route",
+        "schema_version": 1,
+        "task_family": "legacy-framing",
+        "task_role": "implementation",
+        "toolchain_epoch": "fixture-epoch-1",
+        "understanding_policy": "required"
+      },
+      "request_digest": "797595c591288a2c23f95dbf693d90a09857239809236448097ffb9d93045a20",
+      "schema_version": 1,
+      "selected": [],
+      "selection_digest": "6f9554fef2f9b360abb60ccd50f1e5a2ae06bb3973320e80d9538fb779cfd966"
+    },
+    "prepared_at": "2026-09-09T10:00:00Z",
+    "prepared_delegation_digest": "c49fc33a578ed4b70759f97091f1bc34cc8c7a3a1129bf35f17795acc5ead4d2",
+    "resolved_packet": {
+      "acceptance_oracles": [
+        "Changed identity is refused"
+      ],
+      "authority": {
+        "acceptance_owner": "Root",
+        "worker_may_decide": [
+          "local details"
+        ]
+      },
+      "candidate_lessons": [],
+      "constraints": [
+        "Preserve the frozen inputs"
+      ],
+      "context_plan": {
+        "excluded": [
+          "credentials"
+        ],
+        "may_discover": [],
+        "must_know": [
+          "Frozen legacy envelope"
+        ],
+        "relevant_failures": []
+      },
+      "deliverables": [
+        "One readable legacy receipt"
+      ],
+      "non_goals": [
+        "No new authority"
+      ],
+      "outcome": "Keep the historical accepted envelope readable.",
+      "packet_id": "historical-frame-fixture",
+      "schema_version": 1,
+      "stop_conditions": [
+        "Unknown binding"
+      ],
+      "task_family": "legacy-framing"
+    },
+    "resolved_packet_digest": "f314d21abc4b0adbc03f63a183568c6014186b5bb38d759837a59980367cd472",
+    "route_identity": {
+      "agent_mode": "claude-code-worktree",
+      "harness": "claude-code",
+      "harness_release": "2.1.220",
+      "model": "claude-opus-5-5",
+      "provider": "anthropic",
+      "reasoning": "high",
+      "route_id": "historical-fixture-route"
+    },
+    "route_manifest_digest": "ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff",
+    "schema_version": 1
+  }
+}

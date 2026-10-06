@@ -221,9 +221,13 @@ pub fn accept_understanding(
 ) -> Result<Value, BridgeError> {
     PreparedDelegation::parse(prepared.clone())
         .map_err(|cause| invalid_binding(format!("invalid prepared input: {cause}")))?;
-    let validation =
-        brief::validate_understanding(receipt, &prepared["resolved_packet"], prior_conflicts)
-            .map_err(|cause| invalid_binding(format!("invalid understanding: {cause}")))?;
+    let validation = brief::validate_understanding_for_compiled(
+        receipt,
+        &prepared["resolved_packet"],
+        &prepared["compiled_brief"],
+        prior_conflicts,
+    )
+    .map_err(|cause| invalid_binding(format!("invalid understanding: {cause}")))?;
     if validation["execute"] != true {
         return Err(BridgeError::new(
             "understanding_not_aligned",

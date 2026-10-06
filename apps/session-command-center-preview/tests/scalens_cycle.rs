@@ -24,6 +24,8 @@ mod fake_harness;
 
 use fake_harness::{ClaudeExtras, NativeCli, claude_responses, claude_version};
 use serde_json::{Map, Value, json};
+#[path = "fixtures/decision_frame.rs"]
+mod decision_frame;
 use session_command_center_preview::brief::{self, lint};
 use session_command_center_preview::cycle::{
     self, BlockKind, CycleError, Event, FinishRequest, Phase, StartRequest, State,
@@ -449,7 +451,7 @@ fn seed_lessons(learning: &Path, count: usize) {
 }
 
 fn receipt() -> Value {
-    json!({
+    decision_frame::with_frame(json!({
         "status": "aligned",
         "restated_outcome": "Edit one bounded file and hand the worktree to Root.",
         "deliverables": ["One edited file"],
@@ -459,7 +461,7 @@ fn receipt() -> Value {
         "conflicts": [],
         "verification_plan": ["deliverables[0] -> acceptance_oracles[0]: Root runs the private gate on the retained worktree"],
         "first_action": "Read src/edited.rs",
-    })
+    }))
 }
 
 /// An understanding turn as a model writes it: prose around one fenced
@@ -1209,6 +1211,36 @@ fn an_unreadable_receipt_is_a_failed_understanding() {
     assert!(!failed.dir.join(cycle::RECEIPT_FILE).exists());
     let finished = cycle::finish(&failed.dir, &finish_request("failed", "worker")).expect("finish");
     assert_eq!(finished.record.state, State::Captured);
+}
+
+#[test]
+fn status_and_accept_both_reject_missing_or_invalid_decision_frames() {
+    let mut missing = receipt();
+    missing.as_object_mut().unwrap().remove("decision_frame");
+    let mut invalid = receipt();
+    invalid["decision_frame"]["choice"]["candidate_id"] = json!("not-a-candidate");
+    for receipt in [missing, invalid] {
+        let fixture = Fixture::clean();
+        let calls = Rc::new(Cell::new(0));
+        let ready = understood(&fixture, Reply::Text(receipt.to_string()), &calls);
+        let evidence = ready.record.receipt.as_ref().unwrap();
+        assert!(!evidence.valid);
+        assert!(
+            evidence
+                .problem
+                .as_ref()
+                .unwrap()
+                .contains("decision_frame")
+        );
+        assert!(cycle::accept(&ready.dir, 0).is_err());
+        assert!(!ready.dir.join(cycle::SEALED_FILE).exists());
+        assert_eq!(
+            job_ids(&fixture.bridge).len(),
+            1,
+            "invalid framing dispatched execution"
+        );
+        assert_eq!(calls.get(), 1);
+    }
 }
 
 /// `status` reads job records only: repeated calls change no file, create no

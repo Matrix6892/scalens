@@ -22,6 +22,8 @@ use std::process::Command;
 use std::rc::Rc;
 
 use serde_json::{Map, Value, json};
+#[path = "fixtures/decision_frame.rs"]
+mod decision_frame;
 use session_command_center_preview::brief;
 use session_command_center_preview::harness::Seal;
 use session_command_center_preview::learning::{LearningCycle, PrepareOutcome};
@@ -487,7 +489,8 @@ fn seal(prepared: Value) -> Value {
         "verification_plan": ["deliverables[0] -> acceptance_oracles[0]: a compile error is reported as failed"],
         "first_action": "Inspect the bound recipe",
     });
-    prepared::accept_understanding(prepared, &understanding, 0).expect("seal")
+    prepared::accept_understanding(prepared, &decision_frame::with_frame(understanding), 0)
+        .expect("seal")
 }
 
 fn arguments(

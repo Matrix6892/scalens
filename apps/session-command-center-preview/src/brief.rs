@@ -21,6 +21,135 @@ pub mod lint;
 pub const BRIEF_VERSION: &str = "orch-brief-v2";
 pub const MAX_SKILL_BYTES: usize = 256 * 1024;
 
+const MAX_DECISION_TEXT_CHARS: usize = 4096;
+const DECISION_FRAME_INSTRUCTION: &str = "Before code, give a concise decision summary covering problem and premises, solution requirements, feasible candidates, the chosen candidate with rationale, and the expected observable result. Root supplies premises in Outcome and Must know, and requirements in Deliverables, Constraints, Non-goals, Acceptance oracles and any Boundary contracts. Use stable candidate IDs and reference one in choice. One candidate is enough when its rationale explains why alternatives add no value or are excluded; never invent alternatives. Use null choice or no candidates only for needs_context or conflict and explain the missing fact or contradiction. This is a decision summary, not private chain-of-thought. Root checks its meaning against the frozen contract.";
+
+fn decision_frame_marker() -> Value {
+    json!({"schema_version": 1, "required": true, "answer_field": "decision_frame"})
+}
+
+/// A frozen marker distinguishes new Briefs from historical receipts. No
+/// recompilation, task-role exemption or caller opt-out is involved.
+pub fn requires_decision_frame(compiled: &Value) -> Result<bool> {
+    let stable = compiled["stable_prefix"]
+        .as_str()
+        .ok_or_else(|| contract("compiled Brief stable prefix is invalid"))?;
+    let stable: Value = serde_json::from_str(stable)
+        .map_err(|error| contract(format!("compiled Brief stable prefix is not JSON: {error}")))?;
+    let stable = object(&stable, "compiled Brief stable prefix")?;
+    let Some(marker) = stable.get("decision_frame_contract") else {
+        return Ok(false);
+    };
+    if *marker != decision_frame_marker() {
+        return Err(contract(
+            "compiled Brief decision_frame_contract is unsupported",
+        ));
+    }
+    if !compiled["markdown"]
+        .as_str()
+        .is_some_and(|markdown| markdown.contains(DECISION_FRAME_INSTRUCTION))
+    {
+        return Err(contract(
+            "decision frame instruction is missing from the compiled Brief markdown",
+        ));
+    }
+    Ok(true)
+}
+
+pub fn decision_frame_skeleton() -> Value {
+    json!({
+        "schema_version": 1,
+        "problem_and_premises": "",
+        "solution_requirements": "",
+        "candidates": [{"id": "", "approach": "", "feasibility": ""}],
+        "choice": {"candidate_id": "", "rationale": ""},
+        "expected_observable_result": "",
+    })
+}
+
+fn decision_text(value: &Value, name: &str) -> Result<String> {
+    let text = nonempty(value, name)?;
+    if value.as_str().expect("validated string").chars().count() > MAX_DECISION_TEXT_CHARS {
+        return Err(contract(format!(
+            "{name} exceeds {MAX_DECISION_TEXT_CHARS} characters"
+        )));
+    }
+    Ok(text)
+}
+
+/// Structural gate shared by prepared understanding and Root's delivery check.
+/// It validates decision summaries, not their semantic correctness or timing.
+pub fn validate_decision_frame(frame: &Value, status: &str) -> Result<()> {
+    if !matches!(status, "aligned" | "needs_context" | "conflict") {
+        return Err(contract(
+            "decision frame status must be aligned, needs_context, or conflict",
+        ));
+    }
+    let frame = object(frame, "decision_frame")?;
+    exact_fields(
+        frame,
+        &[
+            "schema_version",
+            "problem_and_premises",
+            "solution_requirements",
+            "candidates",
+            "choice",
+            "expected_observable_result",
+        ],
+        "decision_frame",
+    )?;
+    if frame["schema_version"].as_u64() != Some(1) {
+        return Err(contract("decision_frame schema_version must be 1"));
+    }
+    for field in [
+        "problem_and_premises",
+        "solution_requirements",
+        "expected_observable_result",
+    ] {
+        decision_text(&frame[field], &format!("decision_frame.{field}"))?;
+    }
+    let candidates = frame["candidates"]
+        .as_array()
+        .ok_or_else(|| contract("decision_frame.candidates must be a list"))?;
+    let mut ids = BTreeSet::new();
+    for (index, candidate) in candidates.iter().enumerate() {
+        let name = format!("decision_frame.candidates[{index}]");
+        let candidate = object(candidate, &name)?;
+        exact_fields(candidate, &["id", "approach", "feasibility"], &name)?;
+        let id = decision_text(&candidate["id"], &format!("{name}.id"))?;
+        if !ids.insert(id) {
+            return Err(contract("decision_frame candidate IDs must be unique"));
+        }
+        decision_text(&candidate["approach"], &format!("{name}.approach"))?;
+        decision_text(&candidate["feasibility"], &format!("{name}.feasibility"))?;
+    }
+    if frame["choice"].is_null() {
+        if status == "aligned" {
+            return Err(contract(
+                "aligned decision_frame must choose a feasible candidate",
+            ));
+        }
+    } else {
+        let choice = object(&frame["choice"], "decision_frame.choice")?;
+        exact_fields(
+            choice,
+            &["candidate_id", "rationale"],
+            "decision_frame.choice",
+        )?;
+        let id = decision_text(
+            &choice["candidate_id"],
+            "decision_frame.choice.candidate_id",
+        )?;
+        if !ids.contains(&id) {
+            return Err(contract(
+                "decision_frame.choice must reference an existing candidate",
+            ));
+        }
+        decision_text(&choice["rationale"], "decision_frame.choice.rationale")?;
+    }
+    Ok(())
+}
+
 /// Version of the Root-approved engineering control set.
 ///
 /// The version travels inside the compiled Brief, so changing a control text
@@ -975,6 +1104,7 @@ pub fn compile_brief_for_role(
         "skills": skills,
         "understanding_policy": policy,
         "preparation_controls": preparation_control_marker(&controls, control_scope)?,
+        "decision_frame_contract": decision_frame_marker(),
     });
     let stable_text = canonical_json(&stable)?;
     let context_digest = packet_context_digest(packet)?;
@@ -1014,11 +1144,20 @@ pub fn compile_brief_for_role(
         "### Relevant prior failures".to_owned(),
         bullets(&context_list("relevant_failures")?),
         String::new(),
+        "## Decision frame".to_owned(),
+        String::new(),
+        DECISION_FRAME_INSTRUCTION.to_owned(),
+        "Use this exact decision_frame v1 shape:".to_owned(),
+        "```json".to_owned(),
+        canonical_json(&decision_frame_skeleton())?,
+        "```".to_owned(),
+        String::new(),
         "## Understanding gate".to_owned(),
         String::new(),
     ];
     if policy["policy"] == "required" {
         lines.push("Before execution, return only an orch-brief-v2 UnderstandingReceipt.".into());
+        lines.push("Add decision_frame to the nine existing UnderstandingReceipt fields for this marked Brief.".into());
         let mut instruction = "Restate the observable effect and intended use. Map every deliverables[i] to acceptance_oracles[n] with the expected observation; cover every oracle or mark it irrelevant with a Brief-backed reason.".to_owned();
         if !boundaries.is_empty() {
             instruction.push_str(" Map every boundary_contracts[i] to its frozen acceptance_oracles[n]; a missing, contradictory or newly discovered boundary requires context or stop, not a guess.");
@@ -1033,6 +1172,7 @@ pub fn compile_brief_for_role(
         );
     } else {
         lines.push("UnderstandingReceipt is skipped for this proven mechanical task.".into());
+        lines.push("Return decision_frame at the beginning of the existing execution turn before code, then the delivery. Root validates the frame at delivery acceptance; no extra understanding turn or receipt digest is required. The frame does not mechanically prove pre-write ordering.".into());
         lines.push("Proceed under the frozen oracles.".into());
     }
     let control_lines = controls
@@ -1179,6 +1319,39 @@ pub fn understanding_skeleton(packet: &Value) -> Result<Value> {
         "verification_plan": [],
         "first_action": "",
     }))
+}
+
+pub fn understanding_skeleton_for_compiled(packet: &Value, compiled: &Value) -> Result<Value> {
+    let mut receipt = understanding_skeleton(packet)?;
+    if requires_decision_frame(compiled)? {
+        receipt["decision_frame"] = decision_frame_skeleton();
+    }
+    Ok(receipt)
+}
+
+/// New marked Briefs extend, rather than redefine, the legacy receipt's exact
+/// field set. All original mapping/status checks run on the original fields;
+/// the accepted digest includes the whole returned receipt, including the frame.
+pub fn validate_understanding_for_compiled(
+    receipt: &Value,
+    packet: &Value,
+    compiled: &Value,
+    conflict_count: u64,
+) -> Result<Value> {
+    if !requires_decision_frame(compiled)? {
+        return validate_understanding(receipt, packet, conflict_count);
+    }
+    let mut original_fields = object(receipt, "UnderstandingReceipt")?.clone();
+    let frame = original_fields.remove("decision_frame").ok_or_else(|| {
+        contract("this compiled Brief requires decision_frame in UnderstandingReceipt")
+    })?;
+    let mut result =
+        validate_understanding(&Value::Object(original_fields), packet, conflict_count)?;
+    validate_decision_frame(&frame, result["status"].as_str().expect("validated status"))?;
+    result["receipt_digest"] = json!(digest(&json!({
+        "packet_id": packet["packet_id"], "receipt": receipt,
+    }))?);
+    Ok(result)
 }
 
 pub fn validate_understanding(

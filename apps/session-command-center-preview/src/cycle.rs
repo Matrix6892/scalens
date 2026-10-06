@@ -2334,9 +2334,14 @@ fn observe(job_ref: &mut JobRef, job: &Value) {
 fn receipt_ref(dir: &Path, record: &CycleRecord, receipt: &Value, bytes: &[u8]) -> ReceiptRef {
     let digest = &record.prepared.as_ref().expect("checked record").sha256;
     let problem = match read_bound(dir, PREPARED_FILE, digest) {
-        Ok(prepared) => brief::validate_understanding(receipt, &prepared["resolved_packet"], 0)
-            .err()
-            .map(|error| error.to_string()),
+        Ok(prepared) => brief::validate_understanding_for_compiled(
+            receipt,
+            &prepared["resolved_packet"],
+            &prepared["compiled_brief"],
+            0,
+        )
+        .err()
+        .map(|error| error.to_string()),
         Err(error) => Some(error.to_string()),
     };
     ReceiptRef {

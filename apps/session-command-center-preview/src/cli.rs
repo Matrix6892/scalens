@@ -1354,8 +1354,7 @@ fn print_started(outcome: &cycle::Outcome) -> Result<i32> {
     )
 }
 
-const BRIEF_USAGE: &str =
-    "brief <compile|skeleton|validate-understanding|validate-attempt|policy|lint|lint-rules>";
+const BRIEF_USAGE: &str = "brief <compile|skeleton|decision-frame-skeleton|validate-decision-frame|validate-understanding|validate-attempt|policy|lint|lint-rules>";
 
 /// `brief lint --kind KIND [--kind KIND] [--rules FILE] [--format text|json] FILE`:
 /// exit 0 when clean, 1 with findings, 2 on an error. Every option takes a
@@ -1505,22 +1504,64 @@ fn command_brief(args: &[String]) -> Result<i32> {
             )?
         }
         "skeleton" => {
-            let packet_path = take_one(&mut flags, "--packet", true)?.expect("required");
-            brief::understanding_skeleton(&brief::read_json(Path::new(&packet_path))?)?
+            let packet_path = take_one(&mut flags, "--packet", false)?;
+            let prepared_path = take_one(&mut flags, "--prepared", false)?;
+            match (packet_path, prepared_path) {
+                (Some(packet), None) => {
+                    brief::understanding_skeleton(&brief::read_json(Path::new(&packet))?)?
+                }
+                (None, Some(prepared)) => {
+                    let prepared = learning::PreparedDelegation::parse(brief::read_json(
+                        Path::new(&prepared),
+                    )?)?;
+                    brief::understanding_skeleton_for_compiled(
+                        &prepared.value()["resolved_packet"],
+                        &prepared.value()["compiled_brief"],
+                    )?
+                }
+                _ => bail!("brief skeleton requires exactly one of --packet or --prepared"),
+            }
+        }
+        "decision-frame-skeleton" => brief::decision_frame_skeleton(),
+        "validate-decision-frame" => {
+            let frame_path = take_one(&mut flags, "--frame", true)?.expect("required");
+            let status =
+                take_one(&mut flags, "--status", false)?.unwrap_or_else(|| "aligned".to_owned());
+            let frame = brief::read_json(Path::new(&frame_path))?;
+            brief::validate_decision_frame(&frame, &status)?;
+            serde_json::json!({"valid": true, "status": status, "frame_digest": brief::digest(&frame)?})
         }
         "validate-understanding" => {
             let receipt_path = take_one(&mut flags, "--receipt", true)?.expect("required");
-            let packet_path = take_one(&mut flags, "--packet", true)?.expect("required");
+            let packet_path = take_one(&mut flags, "--packet", false)?;
+            let prepared_path = take_one(&mut flags, "--prepared", false)?;
             let conflicts = take_one(&mut flags, "--prior-conflicts", false)?
                 .as_deref()
                 .unwrap_or("0")
                 .parse::<u64>()
                 .context("--prior-conflicts must be a non-negative integer")?;
-            brief::validate_understanding(
-                &brief::read_json(Path::new(&receipt_path))?,
-                &brief::read_json(Path::new(&packet_path))?,
-                conflicts,
-            )?
+            let receipt = brief::read_json(Path::new(&receipt_path))?;
+            match (packet_path, prepared_path) {
+                (Some(packet), None) => brief::validate_understanding(
+                    &receipt,
+                    &brief::read_json(Path::new(&packet))?,
+                    conflicts,
+                )?,
+                (None, Some(prepared)) => {
+                    let prepared = learning::PreparedDelegation::parse(brief::read_json(
+                        Path::new(&prepared),
+                    )?)?;
+                    brief::validate_understanding_for_compiled(
+                        &receipt,
+                        &prepared.value()["resolved_packet"],
+                        &prepared.value()["compiled_brief"],
+                        conflicts,
+                    )?
+                }
+                _ => bail!(
+                    "brief validate-understanding requires exactly one of --packet or --prepared"
+                ),
+            }
         }
         "validate-attempt" => {
             let receipt_path = take_one(&mut flags, "--receipt", true)?.expect("required");
