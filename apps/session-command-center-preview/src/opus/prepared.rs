@@ -284,7 +284,7 @@ impl PhaseRequest {
             return Err(BridgeError::new(
                 "understanding_acceptance_required",
                 format!("{phase} requires an accepted understanding receipt digest."),
-                "Run the understanding phase first and prepare the delegation again with Root's accepted receipt digest.",
+                "Run the understanding phase, then seal this prepared object and Root-reviewed receipt with scalens learning accept-understanding --prepared FILE --receipt FILE. Resume execution with the returned object.",
             ));
         }
         if !phase.requires_accepted_understanding() && accepted.is_some() {

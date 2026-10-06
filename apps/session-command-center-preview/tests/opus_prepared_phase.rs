@@ -1779,6 +1779,8 @@ fn durable_job_refuses_a_bad_binding_before_starting_a_worker() {
     )
     .expect_err("execution without accepted understanding");
     assert_eq!(error.code, "understanding_acceptance_required");
+    assert!(error.next_action.contains("learning accept-understanding"));
+    assert!(error.next_action.contains("this prepared object"));
     assert!(
         !state.path().join("jobs").exists(),
         "no durable job directory is created for a refused request"
