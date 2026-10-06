@@ -62,8 +62,7 @@ fn rollout(
                 "last_token_usage": {
                     "input_tokens": input, "cached_input_tokens": 2,
                     "output_tokens": 3, "reasoning_output_tokens": 1
-                },
-                "total_token_usage": {"input_tokens": 99999}
+                }
             },
             "message": "SECRET-CONTENT"
         }
@@ -148,13 +147,282 @@ fn codex_reports_normal_delta_and_incremental_token_usage() {
         "--json",
     ]);
     let report = parsed(&result);
-    assert_eq!(report["primary"]["used_percent_before"], 25.0);
+    assert_eq!(report["primary"]["used_percent_before"], 20.0);
     assert_eq!(report["primary"]["used_percent_after"], 35.0);
-    assert_eq!(report["primary"]["delta"], 10.0);
-    assert_eq!(report["secondary"]["delta"], 5.0);
+    assert_eq!(report["primary"]["delta"], 15.0);
+    assert_eq!(report["secondary"]["delta"], 6.0);
     assert_eq!(report["secondary"]["window_minutes"], 10080);
     assert_eq!(report["token_count"]["input_tokens"], 12);
     assert_eq!(report["token_count"]["cached_input_tokens"], 4);
+    assert_eq!(report["primary"]["measurement_scope"], "account_wide");
+    assert_eq!(report["primary"]["delta_unit"], "percentage_points");
+    assert!(report["primary"]["task_attributable_delta"].is_null());
+    assert_eq!(
+        report["primary"]["observed_at_before"],
+        "2026-09-25T09:50:00+00:00"
+    );
+    assert_eq!(
+        report["primary"]["observed_at_after"],
+        "2026-09-25T11:00:00+00:00"
+    );
+    assert_eq!(report["token_count_scope"], "all_scanned_codex_sessions");
+    assert!(report["task_attributable_token_count"].is_null());
+}
+
+fn codex_report(events: &[Value]) -> Value {
+    let (dir, _) = codex_fixture(events);
+    parsed(&cost(&[
+        "codex",
+        "--codex-sessions",
+        dir.path().to_str().unwrap(),
+        "--from",
+        FROM,
+        "--to",
+        TO,
+        "--json",
+    ]))
+}
+
+fn token_usage(input: u64) -> Value {
+    json!({"input_tokens":input,"cached_input_tokens":0,"output_tokens":0,"reasoning_output_tokens":0})
+}
+
+fn token_event(at: &str, last: Option<Value>, total: Option<Value>) -> Value {
+    json!({
+        "type":"event_msg", "timestamp":at,
+        "payload":{"type":"token_count", "info":{"last_token_usage":last,"total_token_usage":total}}
+    })
+}
+
+#[test]
+fn codex_cumulative_deltas_count_repeated_last_usage_once() {
+    let report = codex_report(&[
+        token_event("2026-09-25T09:50:00Z", None, Some(token_usage(100))),
+        token_event(FROM, Some(token_usage(5)), Some(token_usage(105))),
+        token_event(
+            "2026-09-25T10:10:00Z",
+            Some(token_usage(5)),
+            Some(token_usage(105)),
+        ),
+        token_event(TO, Some(token_usage(7)), Some(token_usage(112))),
+    ]);
+    assert_eq!(report["token_count"]["input_tokens"], 12);
+    assert_eq!(report["token_count"]["cached_input_tokens"], 0);
+}
+
+#[test]
+fn codex_cumulative_only_readings_are_differences_not_summed_snapshots() {
+    let report = codex_report(&[
+        token_event("2026-09-25T09:50:00Z", None, Some(token_usage(100))),
+        token_event(FROM, None, Some(token_usage(105))),
+        token_event(TO, None, Some(token_usage(112))),
+    ]);
+    assert_eq!(report["token_count"]["input_tokens"], 12);
+    let unknown = codex_report(&[token_event(FROM, None, Some(token_usage(105)))]);
+    assert!(unknown["token_count"]["input_tokens"].is_null());
+}
+
+#[test]
+fn codex_equal_last_only_calls_are_distinct_and_cumulative_gaps_do_not_double_count() {
+    let last_only = codex_report(&[
+        token_event(FROM, Some(token_usage(5)), None),
+        token_event(TO, Some(token_usage(5)), None),
+    ]);
+    assert_eq!(last_only["token_count"]["input_tokens"], 10);
+    let gap = codex_report(&[
+        token_event("2026-09-25T09:50:00Z", None, Some(token_usage(100))),
+        token_event(FROM, Some(token_usage(5)), None),
+        token_event(TO, Some(token_usage(5)), Some(token_usage(110))),
+    ]);
+    assert_eq!(gap["token_count"]["input_tokens"], 10);
+    let gap_before = codex_report(&[
+        token_event("2026-09-25T09:40:00Z", None, Some(token_usage(100))),
+        token_event("2026-09-25T09:50:00Z", Some(token_usage(5)), None),
+        token_event(FROM, Some(token_usage(5)), Some(token_usage(110))),
+    ]);
+    assert_eq!(gap_before["token_count"]["input_tokens"], 5);
+}
+
+#[test]
+fn codex_missing_malformed_decreasing_and_overflowing_fields_are_unknown() {
+    for bad in [Value::Null, json!(-1), json!("5"), json!(1.5)] {
+        let mut usage = token_usage(5);
+        usage["input_tokens"] = bad;
+        let report = codex_report(&[
+            token_event(FROM, Some(token_usage(5)), None),
+            token_event(TO, Some(usage), None),
+        ]);
+        assert!(report["token_count"]["input_tokens"].is_null());
+        assert_eq!(report["token_count"]["cached_input_tokens"], 0);
+    }
+    let report = codex_report(&[
+        token_event(FROM, Some(token_usage(u64::MAX)), None),
+        token_event(TO, Some(token_usage(1)), None),
+    ]);
+    assert!(report["token_count"]["input_tokens"].is_null());
+    let report = codex_report(&[
+        token_event("2026-09-25T09:50:00Z", None, Some(token_usage(100))),
+        token_event(FROM, Some(token_usage(5)), Some(token_usage(95))),
+    ]);
+    assert!(report["token_count"]["input_tokens"].is_null());
+    let report = codex_report(&[token_event(FROM, Some(json!({"output_tokens":2})), None)]);
+    assert!(report["token_count"]["input_tokens"].is_null());
+    assert_eq!(report["token_count"]["output_tokens"], 2);
+    for info in [Value::Null, json!("malformed")] {
+        let mut event = token_event(TO, Some(token_usage(5)), None);
+        event["payload"]["info"] = info;
+        let report = codex_report(&[token_event(FROM, Some(token_usage(5)), None), event]);
+        assert!(report["token_count"]["input_tokens"].is_null());
+    }
+}
+
+#[test]
+fn codex_cumulative_baselines_are_per_rollout() {
+    let (dir, _) = codex_fixture(&[
+        token_event("2026-09-25T09:50:00Z", None, Some(token_usage(100))),
+        token_event(FROM, None, Some(token_usage(105))),
+    ]);
+    lines(
+        &dir.path().join("2026/09/25/rollout-second.jsonl"),
+        &[
+            token_event("2026-09-25T09:50:00Z", None, Some(token_usage(1000))),
+            token_event(TO, None, Some(token_usage(1007))),
+        ],
+    );
+    let report = parsed(&cost(&[
+        "codex",
+        "--codex-sessions",
+        dir.path().to_str().unwrap(),
+        "--from",
+        FROM,
+        "--to",
+        TO,
+        "--json",
+    ]));
+    assert_eq!(report["token_count"]["input_tokens"], 12);
+}
+
+#[test]
+fn quota_without_a_real_baseline_preserves_endpoints_but_not_delta() {
+    let report = codex_report(&[
+        rollout(FROM, Some((20.0, 100)), None, 1),
+        rollout(TO, Some((25.0, 100)), None, 1),
+    ]);
+    assert_eq!(report["primary"]["used_percent_before"], 20.0);
+    assert_eq!(report["primary"]["used_percent_after"], 25.0);
+    assert!(report["primary"]["delta"].is_null());
+    assert_eq!(report["primary"]["reason"], "no_reading_before_from");
+    let stale = codex_report(&[rollout("2026-09-25T09:50:00Z", Some((20.0, 100)), None, 1)]);
+    assert!(stale["primary"]["delta"].is_null());
+    assert_eq!(stale["primary"]["reason"], "no_reading_in_interval");
+}
+
+#[test]
+fn quota_unknown_reset_duration_invalid_or_decreasing_usage_has_no_delta() {
+    for (key, bad, reason) in [
+        ("resets_at", Value::Null, "unknown_reset_identity"),
+        ("resets_at", json!("100"), "unknown_reset_identity"),
+        ("window_minutes", Value::Null, "unknown_window_duration"),
+        ("window_minutes", json!(0), "unknown_window_duration"),
+        ("window_minutes", json!(600), "window_duration_changed"),
+        ("used_percent", json!(-1), "invalid_usage"),
+        ("used_percent", json!(101), "invalid_usage"),
+        ("used_percent", json!(19), "utilization_decreased"),
+    ] {
+        let before = rollout("2026-09-25T09:50:00Z", Some((20.0, 100)), None, 1);
+        let mut after = rollout(TO, Some((25.0, 100)), None, 1);
+        after["payload"]["rate_limits"]["primary"][key] = bad;
+        let report = codex_report(&[before, after]);
+        assert_eq!(report["primary"]["used_percent_before"], 20.0);
+        assert!(report["primary"]["delta"].is_null(), "{key}: {report}");
+        assert_eq!(report["primary"]["reason"], reason);
+        if key != "used_percent" {
+            assert_eq!(report["primary"]["used_percent_after"], 25.0);
+        }
+    }
+}
+
+#[test]
+fn root_missing_malformed_and_overflowing_fields_remain_unknown() {
+    for bad in [Value::Null, json!("4"), json!(-1)] {
+        let dir = tempdir().unwrap();
+        let file = dir.path().join("session.jsonl");
+        let mut second = assistant(TO, "second", "opus", 5);
+        second["message"]["usage"]["input_tokens"] = bad;
+        lines(&file, &[assistant(FROM, "first", "opus", 5), second]);
+        let report = parsed(&cost(&[
+            "root",
+            "--session",
+            file.to_str().unwrap(),
+            "--from",
+            FROM,
+            "--to",
+            TO,
+            "--json",
+        ]));
+        assert!(report["total"]["input_tokens"].is_null());
+        assert!(report["models"]["opus"]["input_tokens"].is_null());
+        assert_eq!(report["total"]["output_tokens"], 4);
+    }
+    let dir = tempdir().unwrap();
+    let file = dir.path().join("session.jsonl");
+    lines(
+        &file,
+        &[
+            assistant(FROM, "first", "opus", u64::MAX),
+            assistant(TO, "second", "opus", 1),
+        ],
+    );
+    let report = parsed(&cost(&[
+        "root",
+        "--session",
+        file.to_str().unwrap(),
+        "--from",
+        FROM,
+        "--to",
+        TO,
+        "--json",
+    ]));
+    assert!(report["total"]["input_tokens"].is_null());
+    let mut missing = assistant(TO, "second", "opus", 5);
+    missing["message"].as_object_mut().unwrap().remove("usage");
+    lines(&file, &[assistant(FROM, "first", "opus", 5), missing]);
+    let report = parsed(&cost(&[
+        "root",
+        "--session",
+        file.to_str().unwrap(),
+        "--from",
+        FROM,
+        "--to",
+        TO,
+        "--json",
+    ]));
+    assert_eq!(report["assistant_turns"], 2);
+    assert!(report["total"]["input_tokens"].is_null());
+    lines(&file, &[]);
+    let report = parsed(&cost(&[
+        "root",
+        "--session",
+        file.to_str().unwrap(),
+        "--from",
+        FROM,
+        "--to",
+        TO,
+        "--json",
+    ]));
+    assert!(report["total"]["input_tokens"].is_null());
+    lines(&file, &[assistant(FROM, "zero", "opus", 0)]);
+    let report = parsed(&cost(&[
+        "root",
+        "--session",
+        file.to_str().unwrap(),
+        "--from",
+        FROM,
+        "--to",
+        TO,
+        "--json",
+    ]));
+    assert_eq!(report["total"]["input_tokens"], 0);
 }
 
 #[test]

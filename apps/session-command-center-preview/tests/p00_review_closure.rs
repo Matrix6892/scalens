@@ -230,6 +230,69 @@ fn failed_or_foreign_epoch_gate_rejects_review() {
 }
 
 #[test]
+fn a_green_helper_cannot_replace_a_failed_or_stale_required_product_gate() {
+    let mut request = base_request();
+    request.gates = vec![
+        passed_gate("helper-fixture"),
+        passed_gate("required-product-path"),
+    ];
+    // These are Root-frozen facts, not a claim that P00 recognizes whether a
+    // command actually exercised the product. All required gates must hold.
+    assert_eq!(
+        review(&request).expect("current green gates"),
+        ReviewOutcome::Accept
+    );
+
+    request.gates[1].passed = false;
+    assert_eq!(
+        review(&request).expect("the helper remains green"),
+        ReviewOutcome::Reject {
+            reason: RejectReason::FailedGate {
+                gate: "required-product-path".to_owned()
+            }
+        }
+    );
+
+    request.gates[1].passed = true;
+    request.gates[1].epoch = "previous-product-artifact".to_owned();
+    assert_eq!(
+        review(&request).expect("the helper is current but the product gate is stale"),
+        ReviewOutcome::Reject {
+            reason: RejectReason::FailedGate {
+                gate: "required-product-path".to_owned()
+            }
+        }
+    );
+}
+
+#[test]
+fn root_holdout_every_required_gate_must_pass_in_each_position() {
+    for bits in 0..8u8 {
+        let mut request = base_request();
+        request.gates = ["product", "helper", "delivery"]
+            .into_iter()
+            .enumerate()
+            .map(|(index, name)| {
+                let mut gate = passed_gate(name);
+                gate.passed = bits & (1 << index) != 0;
+                gate
+            })
+            .collect();
+        let outcome = review(&request).unwrap();
+        if bits == 7 {
+            assert_eq!(outcome, ReviewOutcome::Accept);
+        } else {
+            assert!(matches!(
+                outcome,
+                ReviewOutcome::Reject {
+                    reason: RejectReason::FailedGate { .. }
+                }
+            ));
+        }
+    }
+}
+
+#[test]
 fn self_critic_blank_and_duplicate_actors_are_contract_errors() {
     let mut self_critic = base_request();
     self_critic.critic = WORKER.to_owned();

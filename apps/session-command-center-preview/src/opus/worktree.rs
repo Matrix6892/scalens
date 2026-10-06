@@ -839,7 +839,10 @@ fn remove_incomplete_worktree(source_root: &Path, worktree_path: &Path) -> Resul
     Ok(())
 }
 
-fn assert_managed_worktree_path(worktree_path: &Path, state_dir: &Path) -> Result<(), BridgeError> {
+pub(crate) fn assert_managed_worktree_path(
+    worktree_path: &Path,
+    state_dir: &Path,
+) -> Result<(), BridgeError> {
     let expected_root = absolute_lexical(&state_dir.join("worktrees"))?;
     let candidate = absolute_lexical(worktree_path)?;
     let inside = |path: &Path, root: &Path| path != root && path.starts_with(root);
@@ -881,7 +884,7 @@ fn assert_safe_workspace_id(workspace_id: &str) -> Result<(), BridgeError> {
     Ok(())
 }
 
-fn safe_relative(value: &str) -> Result<PathBuf, BridgeError> {
+pub(crate) fn safe_relative(value: &str) -> Result<PathBuf, BridgeError> {
     let path = Path::new(value);
     if value.is_empty()
         || path.is_absolute()
@@ -990,7 +993,7 @@ fn secure_directory(path: &Path) -> Result<(), BridgeError> {
     })
 }
 
-fn git_path_list(
+pub(crate) fn git_path_list(
     cwd: &Path,
     args: &[&str],
     max_bytes: Option<usize>,

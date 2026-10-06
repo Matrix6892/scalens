@@ -34,6 +34,12 @@ const MAX_DB_BYTES: u64 = 16 * 1024 * 1024 * 1024;
 
 #[derive(Debug, Error)]
 pub enum OpenCodeError {
+    #[error("{cause}; failure receipt lost: {persistence}")]
+    FailureReceiptLost {
+        #[source]
+        cause: Box<OpenCodeError>,
+        persistence: String,
+    },
     #[error("{0}")]
     Busy(String),
     #[error("{0}")]
@@ -59,6 +65,7 @@ pub enum OpenCodeError {
 impl OpenCodeError {
     pub fn exit_code(&self) -> i32 {
         match self {
+            Self::FailureReceiptLost { cause, .. } => cause.exit_code(),
             Self::Busy(_) => 2,
             Self::Failed(_) | Self::ModelUnresolved(_) | Self::Harness(_) | Self::Config { .. } => {
                 1
@@ -96,10 +103,7 @@ struct DatabaseEvidence {
 }
 
 pub fn recover(request: &RecoveryRequest) -> Result<Value, OpenCodeError> {
-    let database = regular_file(&request.database, "database")?;
-    if request.timeout.is_zero() {
-        return Err(error("timeout must be positive"));
-    }
+    let started = Instant::now();
     ensure_fresh_receipt(&request.receipt)?;
     if let Some(failure) = &request.failure_receipt {
         if absolute_candidate(failure)? == absolute_candidate(&request.receipt)? {
@@ -107,14 +111,90 @@ pub fn recover(request: &RecoveryRequest) -> Result<Value, OpenCodeError> {
         }
         ensure_fresh_receipt(failure)?;
     }
-    // The receipt paths are checked first, so a refused observation leaves
-    // nothing behind.  The observation is recorded before the launch.
+    let mut progress = RecoveryProgress::default();
+    match run_recovery(request, &mut progress) {
+        Ok(mut receipt) => {
+            receipt["runner_wall_ms"] = json!(started.elapsed().as_millis() as u64);
+            receipt["dispatch"] = dispatch_facts(request, progress.launched);
+            // A successful-receipt persistence error is not a failed attempt
+            // and never triggers a second write to the failure path.
+            write_json_new(&request.receipt, &receipt).map_err(error)?;
+            Ok(receipt)
+        }
+        Err(cause) => {
+            let mut receipt = progress.rejection.unwrap_or_else(|| {
+                json!({
+                    "schema_version": 1,
+                    "runner_version": RUNNER_VERSION,
+                    "status": "failed",
+                    "session_id": request.session_id,
+                    "harness_observed": progress.observation,
+                    "model_resolution": progress.model_resolution,
+                    "launch": progress.launch,
+                })
+            });
+            receipt["error"] = json!(cause.to_string());
+            receipt["error_code"] = json!(match &cause {
+                OpenCodeError::Harness(inner) => Some(inner.code()),
+                OpenCodeError::Config { code, .. } => Some(*code),
+                OpenCodeError::Busy(_) => Some("opencode_baseline_busy"),
+                _ => None,
+            });
+            receipt["dispatch"] = dispatch_facts(request, progress.launched);
+            receipt["runner_wall_ms"] = json!(started.elapsed().as_millis() as u64);
+            match write_failure(request, &receipt) {
+                Ok(()) => Err(cause),
+                Err(persistence) => Err(OpenCodeError::FailureReceiptLost {
+                    cause: Box::new(cause),
+                    persistence: persistence.to_string(),
+                }),
+            }
+        }
+    }
+}
+
+#[derive(Default)]
+struct RecoveryProgress {
+    observation: Value,
+    model_resolution: Value,
+    launch: Value,
+    /// True only means that the run call was attempted, not successful spawn.
+    launched: bool,
+    rejection: Option<Value>,
+}
+
+fn dispatch_facts(request: &RecoveryRequest, launched: bool) -> Value {
+    let axis = |name: &str| {
+        request
+            .route
+            .iter()
+            .find(|(key, _)| key == name)
+            .map(|(_, value)| value)
+    };
+    json!({
+        "model_requested": axis("family").or_else(|| axis("model")),
+        "reasoning_effort": axis("variant"),
+        "worker_process_launched": launched,
+    })
+}
+
+fn run_recovery(
+    request: &RecoveryRequest,
+    progress: &mut RecoveryProgress,
+) -> Result<Value, OpenCodeError> {
+    let database = regular_file(&request.database, "database")?;
+    if request.timeout.is_zero() {
+        return Err(error("timeout must be positive"));
+    }
+    // Fresh receipt paths have been checked before any database or CLI probe.
     let observation = harness::shipped().require(harness::OPENCODE_CLI)?.observe(
         &request.opencode_binary,
         &request.harness_state,
         Recording::Record,
     )?;
+    progress.observation = observation.to_json();
     let (route, model_resolution) = resolve_route(request, Some(&observation))?;
+    progress.model_resolution = model_resolution.clone();
     let command = build_observed_command(
         &observation.executable,
         &request.session_id,
@@ -144,6 +224,7 @@ pub fn recover(request: &RecoveryRequest) -> Result<Value, OpenCodeError> {
             observation.sha256
         )));
     }
+    progress.launched = true;
     let launched = process::run(
         &observation.executable,
         &command[1..],
@@ -161,6 +242,7 @@ pub fn recover(request: &RecoveryRequest) -> Result<Value, OpenCodeError> {
         "stdout_sha256": sha256(&launched.stdout),
         "stderr_sha256": sha256(&launched.stderr),
     });
+    progress.launch = launch.clone();
     if file_identity(&database)? != identity_before {
         return Err(error("database file was replaced during the client run"));
     }
@@ -241,7 +323,7 @@ pub fn recover(request: &RecoveryRequest) -> Result<Value, OpenCodeError> {
                 "database_evidence_after": after,
             }),
         );
-        write_failure(request, &rejection)?;
+        progress.rejection = Some(rejection);
         return Err(error(format!(
             "new message {message_id} has finish 'length', rejected as incomplete_output"
         )));
@@ -278,7 +360,7 @@ pub fn recover(request: &RecoveryRequest) -> Result<Value, OpenCodeError> {
                 "database_evidence_after": after,
             }),
         );
-        write_failure(request, &rejection)?;
+        progress.rejection = Some(rejection);
         return Err(error(format!(
             "new message {message_id} has empty text, rejected as zero_delivery"
         )));
@@ -322,7 +404,6 @@ pub fn recover(request: &RecoveryRequest) -> Result<Value, OpenCodeError> {
         },
         "text": result_text,
     });
-    write_json_new(&request.receipt, &receipt).map_err(error)?;
     Ok(receipt)
 }
 
@@ -1023,12 +1104,12 @@ fn regular_file(path: &Path, label: &str) -> Result<PathBuf, OpenCodeError> {
 }
 
 fn ensure_fresh_receipt(path: &Path) -> Result<(), OpenCodeError> {
-    if fs::symlink_metadata(path).is_ok() {
-        Err(error(
+    match fs::symlink_metadata(path) {
+        Ok(_) => Err(error(
             "receipt path already exists; use a fresh receipt path",
-        ))
-    } else {
-        Ok(())
+        )),
+        Err(cause) if cause.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        Err(cause) => Err(error(format!("cannot inspect receipt path: {cause}"))),
     }
 }
 

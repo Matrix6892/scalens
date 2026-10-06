@@ -409,17 +409,24 @@ pub fn health(report: &Report) -> &'static str {
 }
 
 pub fn most_headroom(report: &Report) -> Option<&str> {
-    let mut subscriptions = std::collections::BTreeMap::<&str, f64>::new();
+    let mut subscriptions = std::collections::BTreeMap::<&str, Option<f64>>::new();
     for row in &report.rows {
-        if let Some(used) = row.used_percent {
-            subscriptions
-                .entry(&row.subscription)
-                .and_modify(|maximum| *maximum = maximum.max(used))
-                .or_insert(used);
-        }
+        let used = row.used_percent.filter(|used| {
+            used.is_finite()
+                && (0.0..=100.0).contains(used)
+                && row.status != Status::Unknown
+                && row.status == classify(Some(*used))
+        });
+        // One unknown or inconsistent window disqualifies the subscription;
+        // a later known window cannot turn missing headroom into a comparison.
+        subscriptions
+            .entry(&row.subscription)
+            .and_modify(|maximum| *maximum = maximum.zip(used).map(|(a, b)| a.max(b)))
+            .or_insert(used);
     }
     subscriptions
         .into_iter()
+        .filter_map(|(name, maximum)| maximum.map(|used| (name, used)))
         .min_by(|left, right| left.1.total_cmp(&right.1))
         .map(|(name, _)| name)
 }

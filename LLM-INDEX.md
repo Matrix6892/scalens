@@ -7,9 +7,19 @@ host-selected final authority (user decision 2026-09-22).
 Sol-exclusive model wording in older authority documents; historical evidence
 keeps its original author.
 
-**Snapshot:** 2026-09-30. **Current work and open obligations:**
+**Snapshot:** 2026-10-07. **Current work and open obligations:**
 [continue.md](continue.md), [maintenance backlog](docs/audits/scalens-maintenance-backlog-20260929.md)
 and [recent-session reconciliation](docs/audits/scalens-session-reconciliation-20260930.md).
+The [backlog execution inventory](docs/audits/scalens-backlog-execution-20261002.md)
+records the October corrections and external prerequisites. Opus is temporarily
+paused by the owner; initial seven Sol/high Workers were authorized for this
+pass only, later capped at five concurrently.
+The [T3-derived execution inventory](docs/audits/t3-scalens-upgrade-execution-20261006.md)
+tracks the mandatory decision frame and five bounded packages; its completion
+evidence is separate from the earlier research proposal.
+The [quality matrix](docs/research/scalens-quality-holdouts-20261002.md) and
+[Q02 primary-source evidence](docs/research/q02-public-benchmark-evidence-20261002.md)
+separate executable checks from model/public-benchmark claims.
 The [dated finish line](docs/architecture/scalens-finish-line-20260922.md)
 preserves F1–F6 and risk-sized rituals R0/R1/R2; it is not a second active queue.
 For a user-facing explanation of current capabilities, defaults, options and
@@ -75,7 +85,7 @@ The product commands live in the Rust release binary
 `apps/session-command-center-preview/target/release/scalens`:
 `cycle`, `route`, `brief`, `learning`, `critic`, `opus mcp`, `opus execute`,
 `opus job-run`, `opus job-wait`, `opus open-jobs`, `opus failures`,
-`opus review-failure`, `worker luna`, `worker opencode`, `worker deepseek`,
+`opus review-failure`, `opus workspace-history`, `worker luna`, `worker opencode`, `worker deepseek`,
 `worker deepseek-probe`, `worker preflight-evaluate`, `worker pilot-prepare`,
 `doctor`, `quota`, `cost`, `models`, `harness`, `storage`, `storage cells`,
 `checkpoint`, `source`, `receipt`, `validate`, `profiles`, `credential`,
@@ -123,6 +133,12 @@ wrappers and are not a second product runtime.
 - Git snapshot, fingerprint or local delivery change:
   [trusted local Git](docs/DEVELOPMENT.md#trusted-local-git); configured content
   filters fail closed, including conditional destination-worktree configuration.
+- Several isolated author packets and Root delivery:
+  [Git workflow](plugins/scalens/skills/scalens/references/git-workflow.md).
+- Historical execution/correction file observations:
+  [bounded workspace history](plugins/scalens/skills/scalens/references/workspace-history.md).
+- Scalens hosted in T3 or external cross-provider execution:
+  [T3 host reference](plugins/scalens/skills/scalens/references/t3-code.md).
 - Luna/OpenCode process timeout or pipe-liveness change:
   [current Worker connectors](docs/DEVELOPMENT.md#current-worker-connectors);
   one monotonic process budget covers stdin, exit and descendant-held output.

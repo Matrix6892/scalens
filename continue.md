@@ -1,230 +1,171 @@
-# Current: capabilities, documentation and delivery, 2026-09-30
+# Current: accepted bounded T3-derived upgrade, 2026-10-07
 
-Root retains the host-selected authority from `AGENTS.md`. The current slice
-adds response-only Codex refusal receipts and their existing learning consumer;
-H1 remains planning. Model candidates retain their previous admission.
-The user authorized the remaining backlog and a 15-day B01 retention period.
-B04/B05 (icons/menu) were withdrawn on 2026-09-29 and remain withdrawn.
-The user subsequently requested current capabilities/defaults/options, isolation
-and optimization advice, documentation reconciliation and Git push/merge.
-The internal Worker autocomplete issue is an explicit new request.
+The owner authorized the mandatory five-point Worker decision frame, five
+packages from the T3 research plan, isolated Git work and host compatibility.
+Opus stays paused. Native Sol/high or xhigh authoring and Astra/xhigh advisory
+critique are scoped execution overrides; production routes and vendor-review
+policy remain unchanged. At most five Workers and three writers, no descendants;
+Root owns final acceptance.
 
-## Current reconciliation
+Root integrates on `codex/t3-upgrade-20261006`, in the retained isolated checkout
+`~/.codex/worktrees/scalens-t3-upgrade-root/scalens`. The dirty primary input was
+frozen at `3743ab7`; all 426 original source digests matched before transfer.
+Decision framing and all five bounded packages are integrated and accepted:
+same-session ownership, first-result/finish replay integrity, truthful
+launch/duration, sealed finite workspace history and discriminating transport
+replay tests. Astra re-reviewed the P1 legacy corrections and P4 empty-file quota
+repair without remaining substantive findings. Root also repaired two process
+fixture races and equivalent Clippy forms; guards and assertions were preserved.
 
-[Current usage](docs/product/scalens-current-usage.md) explains today's product;
-[the scoped audit](docs/audits/scalens-current-usage-audit-20260930.md) records
-corrected catalog, reviewer admission, effort and historical-identity claims.
-[DSPy/GEPA research](docs/research/scalens-optimization-evaluation-20260930.md)
-recommends executable independent holdout checks before prompt optimization.
-Prepared Opus's per-call build cache is a source-confirmed optimization candidate,
-not an implemented persistent cache or measured speedup.
+Full local Mac `./scripts/check.sh` passed: **1048 tests, 2 ignored, 167 unique XML
+evals**, Clippy, release build, profile/skill/repository validation and activation.
+The ignored cases are the existing real Codex sandbox test and a process helper
+invoked by active tests. Fresh rebuilt release smoke passed route selection,
+seven production MCP tools and the same fixture job across three connections
+with one spawn. Model/network/credential calls: zero. Release SHA-256:
+`160c0e8cfc86f6445ce9ed9265b98699e719570c4e1883c1f510b124e2f429f6`.
+Source-gate checkpoint: `ccc07a3`; subsequent completion edits are documentation.
+The review branch is delivered in [draft PR #3](https://github.com/Matrix6892/scalens/pull/3).
 
-Local Codex `skills/config/write` disabled the separately registered internal
-Worker. A fresh `skills/list` reports `scalens-worker` disabled and
-`scalens:scalens` enabled; packet skill source/bindings are preserved. Private
-config backup and observation: `skill-discovery-20260930/`. CUA cannot inspect
-the Codex app, so visual Tab behavior remains unverified; reload/restart if its
-picker still uses old state. Public `activate` does not register the Worker.
+[Execution record](docs/audits/t3-scalens-upgrade-execution-20261006.md) owns packet
+commits, tests and limitations. [T3 compatibility](docs/audits/t3code-cross-provider-compatibility-20261006.md)
+confirms existing Claude/Codex public skill discovery and provider-free CLI/MCP
+smoke. Installed Alpha and new upstream V2 differ. Live T3 invocation, OpenCode2
+discovery and provider authorization remain unverified; no app patch/reinstall.
+P3b batch reporting is deferred without a present saved-cycle consumer.
 
-## Delivery and verification
+Next safe action: owners reload/reconnect live MCP clients and perform the live
+T3 scenario when provider invocation is available; Opus remains paused until the
+owner re-enables it. The earlier human prerequisites below remain explicit.
+No autonomous packet is pending in this bounded pass. Default-branch merge,
+live provider qualification and H1 are not inferred from the draft PR.
+Preserve worktrees and telemetry outside Git. Evidence lives under
+`~/.codex/state/scalens/t3-upgrade-20261006/`.
 
-The fresh full gate for documentation reconciliation and the unpublished
-implementation is **GREEN: 896 passed, 1 ignored, 140 unique XML scenarios**.
-Clippy, release, profile/skill/repository validation and activation passed.
-Six release CLI route previews matched the documented defaults and candidates,
-with `dispatch_authorized: false` throughout; no providers were invoked.
-Evidence: `current-usage-20260930/check-full.log`, `final-gate.json` and preview
-results in local Scalens state. The first smoke assertion incorrectly expected
-an Opus `route_id`; the corrected Root fixture accepts its executor/model/effort
-selection with null route fields. Runtime source was unchanged.
+# Previous: admitted WebSearch native permission fixed, 2026-10-03
 
-The earlier implementation was delivered through
-[PR #1](https://github.com/Matrix6892/scalens/pull/1), merged as `61b6498`.
-The preceding maintenance/adaptation slice is baseline `6360e3f`, and refusal
-receipts are baseline `3d88e19`. The combined Git delivery record is
-[PR #2](https://github.com/Matrix6892/scalens/pull/2), from
-`codex/opus-sol-refusal-receipts-20260930` to `main`; GitHub owns its live merge
-status. It includes the current-usage, isolation and optimization reconciliation.
-Pre-existing `.scalens-context/` is retained locally and
-excluded through `.git/info/exclude`; none of it enters the commit.
+Partner's owner explicitly asked to unblock native WebSearch. The shared
+Claude settings now grant that tool only for admitted public-web requests,
+excluding edit_only_v1. dontAsk, filesystem/sandbox, closed shell network,
+model identity and subscription guards remain unchanged. A launch-argv
+regression failed before and passed after the fix. The full Mac gate passed:
+980 passed, 1 ignored, 154 unique XML evals, Clippy and release/activation checks.
+[Evidence](docs/audits/websearch-native-permission-20261003.md). These additional
+changes preserve the uncommitted Pro admission work below; no combined commit
+was made. Partner uses the newly attested release through a fresh stdio MCP,
+not persistent app handles. Live retry/search evidence is still pending.
 
-The full `./scripts/check.sh` for this integrated slice is **GREEN:
-896 passed, 1 ignored, 140 unique evals**, including Clippy, release, profiles,
-skill, repository and activation. Evals were checked for XML structure and
-unique IDs, not run as model calls. Evidence:
-`opus-sol-wave-20260930/check-full.log` and `final-gate.json` under local state.
-The release CLI also passed early refusal → receipt 0600 → capture → card →
-required next-task advice with the failed source ID and `policy_effect: none`,
-without any provider call (`cli-smoke/result.json`).
+# Previous: Claude.ai Pro admission verified, 2026-10-02
 
-The preceding session-reconciliation gate passed **888 tests, 1 ignored,
-138 unique evals**; its evidence remains in `maintenance-20260930/`.
+## Delivered: Claude.ai Pro admission
 
-Earlier maintenance checkpoints passed **879 tests, 1 ignored, 134 unique evals**;
-model adaptation passed **884 tests, 1 ignored, 137 unique evals**.
-Its retained evidence is `adaptation-20260930/final-gate.json` and
-`check-final-v4.log`; the three earlier failed runs remain for provenance.
-The first adaptation run exposed an outdated cheap-route assertion and the old
-exact CLI envelope assertion. The reviewer tests also needed to include Sol
-while preserving its disabled production selection and lack of qualification. The tests now preserve Luna's default and the
-existing selection fields while checking candidate status and no dispatch
-authority. The native Codex fixture now distinguishes refreshed dispatch from
-bundled diagnosis and checks stale-model refusal; all 16 fixture tests passed
-at that checkpoint.
-The old 250 ms UI assertion was load-sensitive: a channel now proves return
-before database unlock. Its focused check passed. `skill-creator` quick
-validation passed in an isolated environment.
+The owner resumed after reboot with «Дожимай». The local full gate passed:
+**979 tests, 1 ignored, 153 unique XML evals**, Clippy and Mac release build.
+`activate --check` passed. A fresh production stdio MCP loaded the new binary
+(SHA-256 `107f722143e7e6625815442c6eb2b018cdef538e9d24d68b4c29a765669dd5a1`)
+and returned successful guarded zero-token status with actual **Pro**, first-party
+Claude.ai subscription billing and extra usage disabled. At 22:57 Moscow:
+five-hour 13%, weekly 10%; both reserve classes allowed. Old persistent clients
+still need a fresh process. [Readiness record](docs/audits/claude-pro-admission-20261002.md)
+retains the observed resets, evidence and source-chat handoff. No task/model
+request was sent; the source chat owns its one independent packet. The two
+unrelated research drafts are byte-for-byte unchanged. Changes are uncommitted.
 
-## Opus → Sol implementation
+The owner initially authorized seven native Sol/high Workers, then capped
+concurrent Workers at five. Opus remains temporarily paused
+because of subscription limits. This is a bounded execution override,
+not production write qualification or a manifest policy change. Root keeps
+planning, verification, integration and final acceptance. Workers use separate
+copies, at most three write concurrently, and no nested delegation occurs.
 
-The [accepted specification](docs/product/scalens-readonly-failure-receipts-20260930.md)
-starts from reconciled S04. Opus/high planned; Sol/high returned response-only
-patches for two sequential packets; Root checked/applied them in an isolated
-acceptance copy. P1 and the completed P2 required no semantic code repair.
-P2's first attempt returned `needs_context` because Root omitted the consumer's
-counting logic and the complete producer fixture. Its cost and source
-attribution remain separate. [The experiment](docs/experiments/opus-sol-failure-receipts-20260930.md)
-records each attempt, verified identity and uncertainty.
+## Delivered scope
 
-The read-only dispatcher preserves its error and a fresh failure receipt,
-including measured `runner_wall_ms`, available bindings/thread/usage and an
-exec-attempt flag. Occupied/uninspectable paths refuse before probes; failure
-to persist is visible. Capture keeps requested versus observed identity and
-billing separate. All 36 public focused checks passed, then all three private
-Root cases passed after repairing Root's advice fixture. The latter regressions
-are now retained in `tests/readonly_failure_root.rs`. Skill, MCP description,
-DEVELOPMENT and eval cases follow the same boundary. Sol write qualification,
-route defaults and schemas are unchanged; learning advice has `policy_effect: none`.
+[Execution inventory](docs/audits/scalens-backlog-execution-20261002.md) retains
+the original B/S/Q obligations, assignments, acceptance evidence and remaining
+prerequisites. The accepted source now:
 
-The full gate and release CLI scenario passed as recorded above. Evidence
-lives outside Git in `~/.codex/state/scalens/opus-sol-wave-20260930/`. The learning
-card retains two accepted Sol deliveries and one source-attributed context stop.
+- Restricts capture corrections to one machine source/project; card and ledger
+  choose its highest numeric revision and preserve all historical rows.
+- Persists OpenCode early refusal receipts with the typed cause, measured
+  dispatcher time and honest requested/observed identity.
+- Keeps proven cycle source/cache admission refusals by stable ordinal after
+  retry; `learning capture --cycle-refusal DIR --refusal-index N` reads them.
+  Generic post-reservation errors are not labelled no-launch events.
+- Counts Codex tokens using per-rollout differences without turning missing
+  fields into zero; quota observations stay account-wide and require a real
+  prior baseline and comparable window identities.
+- Keeps surviving bridge processes visible across alias/PATH/space paths and
+  missing release files; excludes incomplete subscriptions from headroom advice.
+- Reuses only a proven owned controller self-check Cargo target under stable
+  leases; protected, unknown, foreign or occupied targets keep fresh output.
+  Artifact reuse is tested; production speedup is not measured.
+- Adds public good/bad cases and Root-selected variants for acceptance
+  boundaries, complete understanding and all required current product gates.
+  They validate these contracts, not live model quality or H1.
 
-## Model and effort adaptation
+The follow-ups now cover occupied isolated-write receipt admission, offline
+experience database recovery, all three existing blocked-cycle source kinds and
+direct bridge refusal receipts with capture. All are integrated; the final
+full local gate passed. The [quality matrix](docs/research/scalens-quality-holdouts-20261002.md)
+and [experience cases](docs/experience-selection-cases.md) map the checks.
 
-[The adaptation reference](plugins/scalens/skills/scalens/references/model-adaptation.md)
-turns sourced user observations or benchmarks into candidates, a frozen small
-comparison, Root checks and scoped admission/rollback. Versions and laboratories
-live in the manifest. Effort guidance is a hypothesis by task shape, not a
-measured probability of success. Prices, subscription use and Root time stay
-separate; unknown values are not zeros.
+## Validation and evidence
 
-- Sol/low is an explicit response-only candidate for bounded work with named
-  acceptance checks. Sol/high is a candidate reviewer of another laboratory's
-  author. Neither has production write qualification; Luna remains the default.
-- `route select --manifest FILE` previews the on-disk policy and reports route
-  status, author/reviewer independence and `dispatch_authorized: false`.
-  Cycles use the same policy embedded in the rebuilt binary.
-- Native Codex dispatch refreshes its zero-token model catalog and refuses a
-  downgrade below registry latest. Offline model/doctor reporting uses the
-  bundled catalog, which can lag a release. One old-catalog trial was excluded
-  from the new-model comparison with its cost preserved.
-- A compact Opus/high response-only second opinion was independently reviewed;
-  it added useful author-independence and named-oracle requirements. It was
-  accepted with score 4 after Root review. It does not establish a universal
-  frontend/design ranking or require a second opinion for every edit.
+Final `./scripts/check.sh`: **975 passed, 1 ignored, 151 unique XML evals**;
+Clippy, the Mac release build, profile/skill/repository validation and activation
+passed. The ignored real Codex sandbox case is unchanged from baseline; no
+live route qualification is claimed. Baseline `92ccbc3` had 896 passed,
+1 ignored and 140 evals. XML checks validate structure and unique IDs, not
+new model calls. Log: `backlog-sweep-20261002/check-final-v3.log`.
 
-[The dated experiment](docs/experiments/model-adaptation-20260930.md) records
-five user observations, primary sources and the W comparison. Sol/low and
-Sol/high passed the private behavior test but each proposed a test with the
-wrong error expectation. Root repaired only that assertion; eight relevant
-tests then passed for each. Luna/max passed all 41 tests without repair.
-All seven W calls are retained, including three invalid-Brief responses and
-one old-model response. Higher effort did not prevent the shared test error.
-The eightfold saving and replacement of Luna are not established.
+The full gate first exposed an obsolete ephemeral-only cache expectation,
+then Clippy found the capture identity tests before a production function.
+Root strengthened the cache integration check and moved the unchanged test
+module; no checks were removed or suppressed. Both failed logs are retained.
 
-The D documentation case used Sol/low and high on one frozen baseline, one
-call per route and no model correction. Root accepted all four changes from
-each without repair; unchanged history and policy were verified. D receipts,
-Root copies, diffs and judgment are retained alongside W.
+Evidence and retained isolated copies live outside Git under
+`~/.codex/state/scalens/backlog-sweep-20261002/`. Failed fixtures and repair
+attribution remain in the logs. Native collaboration outputs are not forged
+Scalens-runner receipts; observed model identity, active Root time, payment and
+task-specific quota remain unknown where unmeasured.
 
-## Recent wishes and current-change audit
+The local delivery branch is `codex/backlog-sweep-20261002`. Prior implementation
+history was merged through [PR #2](https://github.com/Matrix6892/scalens/pull/2).
+The [September handoff archive](docs/archive/2026-10-waves/continue-project-state-20260930.md)
+preserves earlier counts, qualification experiments, queue decisions and receipts.
 
-[Session reconciliation](docs/audits/scalens-session-reconciliation-20260930.md)
-inventories 40 Codex/Claude session files under the present and former checkout
-names and checks 52 recent message records from ten files. Worker briefs and
-automations are not new user instructions. Most recent wishes are implemented;
-S01 (cross-host subscriptions), S02 (complete economic measurement), S03 (general
-receipt/selection proposals) and S04 (complete admission-refusal coverage)
-remain explicit, with next bounded checks. They do not activate H1.
+## Actual prerequisites
 
-Four reproducible routing defects are corrected: Root/Opus preview versions,
-retired offers, review-author identity and fallback now use the supplied policy
-registry/defaults. Four regression tests cover them. A Codex route retains its
-own model registry snapshot; unknown/same laboratories still refuse before
-provider operations. Three dated architecture documents and LLM-INDEX now
-separate historical plans from the current queue. All old local branches are
-merged into main; registered copies/branches are retained for B01 rather than
-removed early. The old Bunny automation was independently checked as PAUSED.
-Focused checks passed: 63 on registry/native routing, then 41 on final policy,
-review, retirement and documentation. The full gate passed with the counts above;
-evidence lives under `maintenance-20260930/` outside Git. No additional model calls
-were needed for this audit. Performance remains observation rather than attribution:
-the eight P00 entry tests took 596.45s versus 340.10s in the preceding gate,
-under background priority; these two runs do not establish a cause or production cost.
+- B01: preserve the 95 old copies and archives until **2026-10-15 12:00 Moscow**.
+  Existing `scalens-b01` automation rechecks late changes, ignored files,
+  ownership, jobs and leases before any eligible removal. This pass removes
+  no worktrees and prunes no registrations.
+- B02: owners of live MCP clients reload the new binary after this pass. Root
+  does not interrupt the active chat or their sessions. Diagnostic command-path
+  fallback is unverified identity, not process attestation.
+- S01: choose actual host/subscription endpoints and observe identity/quota;
+  first transfer of Scalens to the shared VPS needs explicit owner confirmation.
+- S02/B06: actual payment, measured active Root minutes and attribution of
+  account quota require their own sources; transcript elapsed time is insufficient.
+- Q02: no comparable public numeric Sol/low–Luna/max pair exists in the checked
+  primary sources. [Source evidence](docs/research/q02-public-benchmark-evidence-20261002.md)
+  preserves the missing criterion; local D/W and prices do not replace it.
+- Preview UAT: owner observation using the
+  [checklist](docs/product/session-command-center-preview-uat-checklist.md).
+- E3b/R04: real Desktop same-job disconnect/reconnect evidence; synthetic state
+  durability cannot supply it. Opus remains paused until the owner re-enables it.
+- H1 remains planning-only. Its explicit scope and H00/S00–S10 prerequisites
+  are not granted by P00 or this backlog sweep.
 
-## Maintenance result and delayed cleanup
-
-- B01: **95 old worktrees preserved, 0 archive errors**. The original index is
-  `~/.codex/state/scalens/worktree-archive-20260928/index.tsv`; a fresh
-  `supplement-20260930/` preserves all 95 states and nine late tracked/status
-  changes. Both dated Git-ref sets remain. No worktree was removed.
-- Automation `scalens-b01` is ACTIVE for **2026-10-15 12:00 Europe/Moscow**.
-  It may remove only indexed old copies after rechecking all late changes,
-  ignored data, jobs, ownership and leases. Archives and refs remain. Unknown
-  or live copies are retained with a report. Locked/pinned/shared protections are
-  never bypassed. Dirty Git removal is allowed only after full recoverability
-  and ownership checks; no Git pruning.
-- B02/P2: `doctor --json` inventories open jobs and registered worktrees and
-  compares each process's loaded executable device/inode with the release file.
-  Old/unknown identity is visible. The report grants no acceptance, cleanup or
-  restart authority. Old MCP processes belong to live sessions; their owners
-  reconnect Claude Code or restart `/Applications/ChatGPT.app` to load the build.
-- B03/B08: entry-document drift checks and the compact handoff remain enforced.
-  Earlier history is in the [dated archive](docs/archive/2026-09-waves/continue-project-state-20260928.md).
-  B04/B05 are withdrawn. B10's shortage condition is not met (about 39 GB free
-  with a 12 GiB reserve); unrelated project caches were not inspected/removed.
-- B06: a Worker result, every attempt and Root repair are linked in
-  `adaptation-20260930/w-full-cost-and-quality.json`. Active Root minutes,
-  actual subscription charge and task-attributable quota remain unknown.
-  Account-wide percentage changes are not this task's measured consumption.
-
-The [maintenance backlog](docs/audits/scalens-maintenance-backlog-20260929.md)
-keeps the original IDs and completion criteria. Raw telemetry, receipts and
-trial snapshots stay outside Git under `~/.codex/state/scalens/`.
-
-## Research and product queue
-
-The queue has **8 of 9 scoped decisions accepted; Q02 remains open**.
-Q01/Q04/Q05/Q09's earlier records remain unchanged. Current decisions:
-
-| ID | Result or remaining action |
-| --- | --- |
-| Q02 | Open: comparable public benchmark rows with model, effort, date, metric and price provenance are still absent. Official availability/effort/pricing guidance does not supply a Sol/low–Luna/max pair. Do not replace this criterion with the local W result. |
-| Q03 | Both original D/W cases have Root-reviewed quality/attempt-cost records. No promotion; full-economic ranking remains unknown. |
-| Q06 | Accepted narrow [negative-control comparison](docs/experiments/reviewer-negative-control-20260930.md): Sol/high and Luna/max each returned zero false positives on the same clean historical diff. Recall and author independence were not measured. |
-| Q07 | Root explicitly retains Stage 1: frozen self-check, report and Root-controlled correction. `auto_once` refuses before provider/worktree/evidence effects, covered by `opus_self_check`. The original criterion permits this narrower decision. |
-| Q08 | Revised/no-change product decision: keep the local authoritative queue. Both stored reviewer findings were checked/corrected; [source note](docs/research/linear-queue-evaluation-20260927.md) explains when shared/remote friction could justify reconsideration. No Linear connection/export. |
+General DSH/Jev import/selection and automatic prompt optimization remain
+proposals without a present consumer/accepted experiment. The current known-source
+capture and bounded advice paths work; archived unknown dates stay unknown.
+B04/B05 remain withdrawn. B10's shortage condition has not been met. Do not
+redispatch completed work or expired Bunny calls to fill worker slots.
 
 ## Next safe action
 
-Recommended next quality slice: map four important scenarios to executable
-good/bad cases and independent holdout variants, then compare one instruction
-on the resulting checks. Persistent prepared-Opus build caching is the next
-source-confirmed performance candidate; measure it while preserving ownership
-and source permissions. These recommendations do not close the obligations
-below or activate an optimizer.
-
-The current binary and activation checks passed; the durable queue manifest
-and `checkpoint-20260930.json` retain 8/9 scoped decisions and all original
-criteria/receipts. Long-lived bridge owners must reload before relying on the
-new runtime or scoped cache collection.
-Q02 requires comparable public evidence with provenance. Future real tasks may
-extend model qualification using the adaptation reference; one small success
-does not grant write authority or a permanent role. Muse/GLM historical drift
-and `bridge-job-no-commit`'s absent denial evidence remain visible, without new
-dispatch or automatic synchronization. No new Bunny calls are authorized.
-For fresh wishes use the remaining S01–S04 boundaries; response-only refusal
-receipts are now implemented. Before investigating Opus’s separate `capture --prior`
-finding, reproduce it against the current store; it is an unverified candidate.
-Do not redispatch finished F/B work. B01 remains scheduled for 15 October.
+The autonomous packets in the execution inventory are complete under their
+stated boundaries. Owners may reload/reconnect their live clients to use the
+rebuilt binary. Further work proceeds when the prerequisites above are supplied
+or a new concrete defect is observed. No overnight execution is enabled.

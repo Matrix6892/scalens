@@ -267,7 +267,7 @@ pub fn refused_options(family: &str) -> &'static [(&'static str, &'static str)] 
             ),
             (
                 "--bare",
-                "reads only API-key or helper authentication, moving billing off the Max subscription",
+                "reads only API-key or helper authentication, moving billing off the Claude.ai subscription",
             ),
             ("--betas", "beta API headers for API-key billing only"),
             ("--chrome", "drives a browser outside the sandbox"),

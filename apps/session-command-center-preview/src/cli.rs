@@ -758,23 +758,67 @@ fn command_learning(args: &[String]) -> Result<i32> {
             let job = take_one(&mut flags, "--job", false)?;
             let luna = take_one(&mut flags, "--luna-receipt", false)?;
             let opencode = take_one(&mut flags, "--opencode-receipt", false)?;
+            let cycle_refusal = take_one(&mut flags, "--cycle-refusal", false)?;
+            let cycle_blocked = take_one(&mut flags, "--cycle-blocked", false)?;
+            let bridge_refusal = take_one(&mut flags, "--bridge-refusal", false)?;
+            let refusal_index = take_one(&mut flags, "--refusal-index", false)?;
+            ensure!(
+                cycle_refusal.is_some() == refusal_index.is_some(),
+                "--cycle-refusal and --refusal-index must be supplied together"
+            );
+            let refusal_index = refusal_index
+                .map(|value| -> Result<u64> {
+                    let index = value
+                        .parse::<u64>()
+                        .context("--refusal-index must be a positive integer")?;
+                    ensure!(index > 0, "--refusal-index must be a positive integer");
+                    Ok(index)
+                })
+                .transpose()?;
             let bridge_state = take_one(&mut flags, "--bridge-state", false)?;
             ensure!(
                 bridge_state.is_none() || job.is_some(),
                 "--bridge-state applies only to --job"
             );
-            let source = match (job, luna, opencode) {
-                (Some(job_id), None, None) => learning::CaptureSource::BridgeJob {
-                    state_dir: bridge_state.map_or_else(
-                        || opus::profile::ProfileStore::default_local().state_dir,
-                        PathBuf::from,
-                    ),
-                    job_id,
-                },
-                (None, Some(path), None) => learning::CaptureSource::LunaReceipt(path.into()),
-                (None, None, Some(path)) => learning::CaptureSource::OpenCodeReceipt(path.into()),
+            let source = match (
+                job,
+                luna,
+                opencode,
+                cycle_refusal,
+                cycle_blocked,
+                bridge_refusal,
+            ) {
+                (Some(job_id), None, None, None, None, None) => {
+                    learning::CaptureSource::BridgeJob {
+                        state_dir: bridge_state.map_or_else(
+                            || opus::profile::ProfileStore::default_local().state_dir,
+                            PathBuf::from,
+                        ),
+                        job_id,
+                    }
+                }
+                (None, Some(path), None, None, None, None) => {
+                    learning::CaptureSource::LunaReceipt(path.into())
+                }
+                (None, None, Some(path), None, None, None) => {
+                    learning::CaptureSource::OpenCodeReceipt(path.into())
+                }
+                (None, None, None, Some(path), None, None) => {
+                    learning::CaptureSource::CycleAdmissionRefusal {
+                        cycle_dir: path.into(),
+                        ordinal: refusal_index.expect("paired flag checked"),
+                    }
+                }
+                (None, None, None, None, Some(path), None) => {
+                    learning::CaptureSource::CycleBlocked {
+                        cycle_dir: path.into(),
+                    }
+                }
+                (None, None, None, None, None, Some(path)) => {
+                    learning::CaptureSource::BridgeAdmissionRefusal(path.into())
+                }
                 _ => bail!(
-                    "capture needs exactly one of --job, --luna-receipt or --opencode-receipt"
+                    "capture needs exactly one of --job, --luna-receipt, --opencode-receipt, --cycle-refusal, --cycle-blocked or --bridge-refusal"
                 ),
             };
             let root_minutes = take_one(&mut flags, "--root-minutes", false)?
@@ -1310,8 +1354,7 @@ fn print_started(outcome: &cycle::Outcome) -> Result<i32> {
     )
 }
 
-const BRIEF_USAGE: &str =
-    "brief <compile|skeleton|validate-understanding|validate-attempt|policy|lint|lint-rules>";
+const BRIEF_USAGE: &str = "brief <compile|skeleton|decision-frame-skeleton|validate-decision-frame|validate-understanding|validate-attempt|policy|lint|lint-rules>";
 
 /// `brief lint --kind KIND [--kind KIND] [--rules FILE] [--format text|json] FILE`:
 /// exit 0 when clean, 1 with findings, 2 on an error. Every option takes a
@@ -1461,22 +1504,64 @@ fn command_brief(args: &[String]) -> Result<i32> {
             )?
         }
         "skeleton" => {
-            let packet_path = take_one(&mut flags, "--packet", true)?.expect("required");
-            brief::understanding_skeleton(&brief::read_json(Path::new(&packet_path))?)?
+            let packet_path = take_one(&mut flags, "--packet", false)?;
+            let prepared_path = take_one(&mut flags, "--prepared", false)?;
+            match (packet_path, prepared_path) {
+                (Some(packet), None) => {
+                    brief::understanding_skeleton(&brief::read_json(Path::new(&packet))?)?
+                }
+                (None, Some(prepared)) => {
+                    let prepared = learning::PreparedDelegation::parse(brief::read_json(
+                        Path::new(&prepared),
+                    )?)?;
+                    brief::understanding_skeleton_for_compiled(
+                        &prepared.value()["resolved_packet"],
+                        &prepared.value()["compiled_brief"],
+                    )?
+                }
+                _ => bail!("brief skeleton requires exactly one of --packet or --prepared"),
+            }
+        }
+        "decision-frame-skeleton" => brief::decision_frame_skeleton(),
+        "validate-decision-frame" => {
+            let frame_path = take_one(&mut flags, "--frame", true)?.expect("required");
+            let status =
+                take_one(&mut flags, "--status", false)?.unwrap_or_else(|| "aligned".to_owned());
+            let frame = brief::read_json(Path::new(&frame_path))?;
+            brief::validate_decision_frame(&frame, &status)?;
+            serde_json::json!({"valid": true, "status": status, "frame_digest": brief::digest(&frame)?})
         }
         "validate-understanding" => {
             let receipt_path = take_one(&mut flags, "--receipt", true)?.expect("required");
-            let packet_path = take_one(&mut flags, "--packet", true)?.expect("required");
+            let packet_path = take_one(&mut flags, "--packet", false)?;
+            let prepared_path = take_one(&mut flags, "--prepared", false)?;
             let conflicts = take_one(&mut flags, "--prior-conflicts", false)?
                 .as_deref()
                 .unwrap_or("0")
                 .parse::<u64>()
                 .context("--prior-conflicts must be a non-negative integer")?;
-            brief::validate_understanding(
-                &brief::read_json(Path::new(&receipt_path))?,
-                &brief::read_json(Path::new(&packet_path))?,
-                conflicts,
-            )?
+            let receipt = brief::read_json(Path::new(&receipt_path))?;
+            match (packet_path, prepared_path) {
+                (Some(packet), None) => brief::validate_understanding(
+                    &receipt,
+                    &brief::read_json(Path::new(&packet))?,
+                    conflicts,
+                )?,
+                (None, Some(prepared)) => {
+                    let prepared = learning::PreparedDelegation::parse(brief::read_json(
+                        Path::new(&prepared),
+                    )?)?;
+                    brief::validate_understanding_for_compiled(
+                        &receipt,
+                        &prepared.value()["resolved_packet"],
+                        &prepared.value()["compiled_brief"],
+                        conflicts,
+                    )?
+                }
+                _ => bail!(
+                    "brief validate-understanding requires exactly one of --packet or --prepared"
+                ),
+            }
         }
         "validate-attempt" => {
             let receipt_path = take_one(&mut flags, "--receipt", true)?.expect("required");
@@ -2433,6 +2518,23 @@ fn command_cell_storage(args: &[String]) -> Result<i32> {
 
 fn command_opus(args: &[String]) -> Result<i32> {
     match args.first().map(String::as_str) {
+        Some("workspace-history") => {
+            let mut flags = parse_multi_flags(&args[1..])?;
+            let state = take_one(&mut flags, "--state-dir", true)?.expect("required");
+            let request = take_one(&mut flags, "--request", true)?.expect("required");
+            reject_unknown_multi(&flags)?;
+            let binding = serde_json::from_slice(&fs::read(request)?)?;
+            match opus::workspace_history::read_delta(Path::new(&state), &binding) {
+                Ok(value) => {
+                    print_json(&value)?;
+                    Ok(0)
+                }
+                Err(error) => {
+                    print_json(&serde_json::json!({"ok":false,"error":error.as_json()}))?;
+                    Ok(2)
+                }
+            }
+        }
         Some("mcp") => {
             ensure!(args.len() == 1, usage_line("opus mcp"));
             opus::mcp::run_stdio()?;
@@ -2531,7 +2633,7 @@ fn command_opus(args: &[String]) -> Result<i32> {
             Ok(0)
         }
         _ => bail!(usage_line(
-            "opus <mcp|failures|open-jobs|review-failure|execute|job-run|job-wait|e3-complete> [--state-dir DIR --job-id UUID --review FILE --request FILE --worker-id ID --timeout-seconds N --interval-seconds N]"
+            "opus <mcp|failures|open-jobs|review-failure|execute|job-run|job-wait|e3-complete|workspace-history> [--state-dir DIR --job-id UUID --review FILE --request FILE --worker-id ID --timeout-seconds N --interval-seconds N]"
         )),
     }
 }

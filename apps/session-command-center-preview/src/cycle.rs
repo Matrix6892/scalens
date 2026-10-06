@@ -38,7 +38,7 @@ use uuid::Uuid;
 use crate::brief::{self, lint};
 use crate::held_lock::HeldLock;
 use crate::learning::{self, CaptureSource, Judgment, LearningCycle, PrepareOutcome};
-use crate::opus::{error::BridgeError, jobs, prepared};
+use crate::opus::{error::BridgeError, evidence::LaunchObservation, jobs, prepared};
 use crate::{harness, models, routing};
 
 /// The `cycle.json` schema.
@@ -366,6 +366,10 @@ pub struct CycleRecord {
     pub capture: Option<CaptureRef>,
     /// The last dispatch the bridge refused. Cleared by the next dispatch.
     pub last_error: Option<ErrorRef>,
+    /// Proven pre-job refusals, in admission order. Retrying clears last_error
+    /// but never removes these events. Packet and route remain fixed at start.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub admission_refusals: Vec<ErrorRef>,
     pub history: Vec<Transition>,
 }
 
@@ -450,11 +454,15 @@ pub struct JobRef {
     /// which `continue` refuses.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub retry_after: Option<String>,
-    /// Whether a model process was started for the job, from its
+    /// Conservative invocation admission fact, not proof a process started:
     /// `invocation_evidence.capture_state`: `false` only for `absent_intent`,
     /// `true` for any other state, absent when the job record states none.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub model_invoked: Option<bool>,
+    /// Diagnostic only, from the bridge's identity-validated immutable outcome.
+    /// A missing older field stays unknown and never permits redispatch.
+    #[serde(default)]
+    pub launch_observation: LaunchObservation,
 }
 
 /// Where a rerouted cycle's packet came from.
@@ -654,6 +662,25 @@ impl CycleRecord {
         }
         Uuid::parse_str(&self.cycle_id)
             .map_err(|_| contract(format!("{RECORD_FILE} names no cycle UUID")))?;
+        for refusal in &self.admission_refusals {
+            if !matches!(
+                refusal.action.as_str(),
+                "dispatch understanding" | "dispatch execution"
+            ) || !admission_refusal_code(&refusal.code)
+                || DateTime::parse_from_rfc3339(&refusal.at).is_err()
+                || self.prepared.is_none()
+                || self.lint.as_ref().is_none_or(|lint| !lint.clean)
+                || (refusal.action == "dispatch execution"
+                    && !self
+                        .history
+                        .iter()
+                        .any(|step| step.event == Event::Accepted))
+            {
+                return Err(contract(format!(
+                    "{RECORD_FILE} contains an invalid admission refusal"
+                )));
+            }
+        }
         let mut current = None;
         for step in &self.history {
             if step.from != current || State::after(step.from, step.event) != Some(step.to) {
@@ -1047,6 +1074,7 @@ fn start_inner(
         abandoned: None,
         capture: None,
         last_error: None,
+        admission_refusals: Vec::new(),
         history: vec![Transition {
             from: None,
             to: state,
@@ -1587,8 +1615,9 @@ fn redispatch_unmet(record: &CycleRecord) -> Option<String> {
 
 /// Record Root's judgment through `learning capture` for the execution job,
 /// or for the understanding job when there was no execution, and close the
-/// cycle. A job that already has exactly one row is adopted, so a crash
-/// between the capture and this record never produces a second row.
+/// cycle. A single existing row is adopted only when its meaningful judgment
+/// matches, so a crash between capture and this record never changes a
+/// judgment or produces a second row.
 pub fn finish(dir: &Path, request: &FinishRequest) -> Result<Outcome> {
     let _lock = lock_cycle(dir)?;
     let mut record = load(dir)?;
@@ -1608,22 +1637,22 @@ pub fn finish(dir: &Path, request: &FinishRequest) -> Result<Outcome> {
         .expect("checked record")
         .clone();
     let learning = LearningCycle::new(&record.learning_state);
+    let judgment = Judgment {
+        verdict: request.verdict.clone(),
+        cause: request.cause.clone(),
+        task_family: request.task_family.clone(),
+        project: CAPTURE_PROJECT.to_owned(),
+        lessons: request.lessons.clone(),
+        hidden_oracle: request.hidden_oracle.clone(),
+        root_minutes: request.root_minutes,
+        commit: request.commit.clone(),
+        prior: None,
+        work_class: Some(record.work_class.clone()),
+        recorded_at: None,
+    };
     let existing = learning.bridge_job_rows(&job.job_id)?;
     let (experience_id, adopted_existing, file) = match existing.as_slice() {
         [] => {
-            let judgment = Judgment {
-                verdict: request.verdict.clone(),
-                cause: request.cause.clone(),
-                task_family: request.task_family.clone(),
-                project: CAPTURE_PROJECT.to_owned(),
-                lessons: request.lessons.clone(),
-                hidden_oracle: request.hidden_oracle.clone(),
-                root_minutes: request.root_minutes,
-                commit: request.commit.clone(),
-                prior: None,
-                work_class: Some(record.work_class.clone()),
-                recorded_at: None,
-            };
             let receipt = learning.capture_experience(
                 &CaptureSource::BridgeJob {
                     state_dir: PathBuf::from(&record.bridge_state),
@@ -1638,7 +1667,23 @@ pub fn finish(dir: &Path, request: &FinishRequest) -> Result<Outcome> {
                 Some(CAPTURE_FILE.to_owned()),
             )
         }
-        [one] => (one.clone(), true, None),
+        [one] => {
+            let conflicts = learning.bridge_job_replay_conflicts(
+                Path::new(&record.bridge_state),
+                &job.job_id,
+                &judgment,
+            )?;
+            if !conflicts.is_empty() {
+                return Err(contract(format!(
+                    "finish_judgment_conflict: job {} is already captured as {one}; differing or unknown fields: {}. \
+                     Correct it explicitly with `scalens learning capture --job {} --prior {one}`",
+                    job.job_id,
+                    conflicts.join(", "),
+                    job.job_id,
+                )));
+            }
+            (one.clone(), true, None)
+        }
         many => {
             return Err(contract(format!(
                 "job {} is already captured as {}; the cycle records no further judgment. \
@@ -1972,9 +2017,13 @@ fn job_line(job: &JobRef) -> String {
     if let Some(code) = &job.error_code {
         parts.push(format!("error {code}"));
         if job.model_invoked == Some(false) {
-            parts.push("no model process started".to_owned());
+            parts.push("absent invocation intent; no model process started".to_owned());
         }
     }
+    parts.push(format!(
+        "process launch {}",
+        job.launch_observation.as_str()
+    ));
     if let Some(until) = &job.retry_after {
         parts.push(format!("retry after {until}"));
     }
@@ -1991,8 +2040,8 @@ fn job_line(job: &JobRef) -> String {
     parts.join(", ")
 }
 
-/// Wall time from the job record: start to finish, or start to now while it
-/// runs.
+/// Wall time from the job record: start to finish, or start to now only for a
+/// running job. Terminal jobs without a finish never acquire a guessed end.
 fn duration(job: &JobRef) -> Option<String> {
     let parse = |value: &Option<String>| {
         value
@@ -2003,9 +2052,14 @@ fn duration(job: &JobRef) -> Option<String> {
     let started = parse(&job.started_at)?;
     let (end, label) = match parse(&job.finished_at) {
         Some(finished) => (finished, "ran"),
-        None => (Utc::now(), "running for"),
+        None if job.finished_at.is_some() => return Some("duration unknown".to_owned()),
+        None if job.job_status == "running" => (Utc::now(), "running for"),
+        None => return Some("duration unknown".to_owned()),
     };
-    let seconds = (end - started).num_seconds().max(0);
+    if end < started {
+        return Some("duration unknown".to_owned());
+    }
+    let seconds = (end - started).num_seconds();
     let text = if seconds >= 3_600 {
         format!("{}h{:02}m", seconds / 3_600, seconds % 3_600 / 60)
     } else if seconds >= 60 {
@@ -2135,22 +2189,52 @@ fn start_job(
                 duration_ms: None,
                 retry_after: None,
                 model_invoked: None,
+                launch_observation: LaunchObservation::Unknown,
             };
-            observe(&mut job_ref, &job);
+            observe(&mut job_ref, &job)?;
             Ok(job_ref)
         }
-        Err(error) => {
-            record.last_error = Some(refusal(phase, &error));
-            save(dir, record)?;
-            Err(CycleError::Dispatch {
-                cycle_id: record.cycle_id.clone(),
-                state: record.state,
-                phase,
-                command,
-                error: Box::new(error),
-            })
-        }
+        Err(error) => Err(save_dispatch_refusal(dir, record, phase, command, error)),
     }
+}
+
+fn save_dispatch_refusal(
+    dir: &Path,
+    record: &mut CycleRecord,
+    phase: Phase,
+    command: &'static str,
+    mut error: BridgeError,
+) -> CycleError {
+    let refused = refusal(phase, &error);
+    if admission_refusal_code(&error.code) {
+        record.admission_refusals.push(refused.clone());
+    }
+    record.last_error = Some(refused);
+    if let Err(persistence) = save(dir, record) {
+        // Keep the original bridge refusal and expose the failed journal
+        // write; durable admission history is not proven.
+        error.details.get_or_insert_with(Map::new).insert(
+            "cycle_refusal_persistence_error".into(),
+            json!(crate::opus::redact::provider_text(&persistence.to_string())),
+        );
+        error.next_action.push_str(" The cycle refusal could not be saved; inspect cycle_refusal_persistence_error before retrying.");
+    }
+    CycleError::Dispatch {
+        cycle_id: record.cycle_id.clone(),
+        state: record.state,
+        phase,
+        command,
+        error: Box::new(error),
+    }
+}
+
+/// Only these existing jobs::start branches prove refusal before reservation.
+/// Other submission errors may follow publication and cannot claim admission.
+fn admission_refusal_code(code: &str) -> bool {
+    matches!(
+        code,
+        "phase_source_epoch_mismatch" | "cache_budget_exceeded"
+    )
 }
 
 /// The last error a dispatch the bridge refused leaves on the cycle.
@@ -2184,7 +2268,7 @@ fn refresh(dir: &Path, record: &mut CycleRecord, phase: Phase) -> Result<()> {
             error: Box::new(error),
         }
     })?;
-    observe(&mut job_ref, &job);
+    observe(&mut job_ref, &job)?;
     let event = match (job_ref.job_status.as_str(), phase) {
         ("completed", Phase::Understanding) => {
             let response = job["result"]["result"].as_str().unwrap_or_default();
@@ -2225,7 +2309,7 @@ fn refresh(dir: &Path, record: &mut CycleRecord, phase: Phase) -> Result<()> {
 
 /// Copy what one job record states into its reference. Nothing is inferred:
 /// an absent fact stays absent.
-fn observe(job_ref: &mut JobRef, job: &Value) {
+fn observe(job_ref: &mut JobRef, job: &Value) -> Result<()> {
     let text = |value: &Value| value.as_str().map(str::to_owned);
     let status = job["status"].as_str().unwrap_or("unknown").to_owned();
     let result = &job["result"];
@@ -2275,15 +2359,27 @@ fn observe(job_ref: &mut JobRef, job: &Value) {
     job_ref.model_invoked = job["invocation_evidence"]["capture_state"]
         .as_str()
         .map(|state| state != "absent_intent");
+    job_ref.launch_observation = job["invocation_evidence"]
+        .get("launch_observation")
+        .map(|value| serde_json::from_value(value.clone()))
+        .transpose()
+        .map_err(|_| contract("invocation_evidence_invalid: malformed bridge launch observation"))?
+        .unwrap_or_default();
     job_ref.job_status = status;
+    Ok(())
 }
 
 fn receipt_ref(dir: &Path, record: &CycleRecord, receipt: &Value, bytes: &[u8]) -> ReceiptRef {
     let digest = &record.prepared.as_ref().expect("checked record").sha256;
     let problem = match read_bound(dir, PREPARED_FILE, digest) {
-        Ok(prepared) => brief::validate_understanding(receipt, &prepared["resolved_packet"], 0)
-            .err()
-            .map(|error| error.to_string()),
+        Ok(prepared) => brief::validate_understanding_for_compiled(
+            receipt,
+            &prepared["resolved_packet"],
+            &prepared["compiled_brief"],
+            0,
+        )
+        .err()
+        .map(|error| error.to_string()),
         Err(error) => Some(error.to_string()),
     };
     ReceiptRef {
@@ -2530,6 +2626,46 @@ fn read_bound(dir: &Path, name: &str, expected: &str) -> Result<Value> {
 mod tests {
     use super::*;
 
+    #[test]
+    fn duration_only_uses_now_for_running_jobs_with_valid_start_and_no_end() {
+        let job = |status, started, finished| {
+            serde_json::from_value::<JobRef>(json!({
+                "phase": "understanding", "request_key": "key", "job_id": "job",
+                "dispatched_at": now(), "job_status": status,
+                "started_at": started, "finished_at": finished,
+            }))
+            .unwrap()
+        };
+        let start = "2000-01-01T00:00:00Z";
+        let running = job("running", Some(start), None::<&str>);
+        assert!(duration(&running).unwrap().starts_with("running for "));
+        assert_eq!(running.launch_observation, LaunchObservation::Unknown);
+        for status in ["interrupted", "completed", "failed", "queued"] {
+            let terminal = job(status, Some(start), None::<&str>);
+            assert_eq!(duration(&terminal).as_deref(), Some("duration unknown"));
+            assert!(!job_line(&terminal).contains("running for"));
+            assert!(terminal.finished_at.is_none());
+        }
+        let completed = job("completed", Some(start), Some("2000-01-01T00:01:02Z"));
+        assert_eq!(duration(&completed).as_deref(), Some("ran 1m02s"));
+        assert_eq!(
+            duration(&job("running", Some(start), Some("bad timestamp"))).as_deref(),
+            Some("duration unknown")
+        );
+        assert_eq!(
+            duration(&job("running", Some("bad timestamp"), None::<&str>)),
+            None
+        );
+        assert_eq!(
+            duration(&job("completed", Some(start), Some("1999-12-31T23:59:59Z"))).as_deref(),
+            Some("duration unknown")
+        );
+        assert_eq!(
+            duration(&job("running", Some("2099-01-01T00:00:00Z"), None::<&str>)).as_deref(),
+            Some("duration unknown")
+        );
+    }
+
     const RECEIPT: &str = r#"{"status":"aligned","first_action":"read"}"#;
 
     fn blocked_record() -> CycleRecord {
@@ -2577,6 +2713,7 @@ mod tests {
             abandoned: None,
             capture: None,
             last_error: None,
+            admission_refusals: Vec::new(),
             history: vec![Transition {
                 from: None,
                 to: State::Blocked,
@@ -2584,6 +2721,57 @@ mod tests {
                 at,
             }],
         }
+    }
+
+    #[test]
+    fn refused_dispatch_keeps_its_original_cause_when_the_cycle_cannot_be_saved() {
+        let temporary = tempfile::tempdir().unwrap();
+        let mut record = blocked_record();
+        record.state = State::Prepared;
+        record.history[0].event = Event::Prepared;
+        record.history[0].to = State::Prepared;
+        record.blocked = None;
+        record.prepared = Some(PreparedRef {
+            file: PREPARED_FILE.into(),
+            sha256: "a".repeat(64),
+            prepared_delegation_digest: "b".repeat(64),
+            compiled_brief_digest: "c".repeat(64),
+        });
+        record.lint = Some(LintRef {
+            file: LINT_FILE.into(),
+            clean: true,
+            findings: 0,
+            fired_rules: Vec::new(),
+            rules_version: 1,
+            rules_digest: "d".repeat(64),
+        });
+        let original = BridgeError::new(
+            "phase_source_epoch_mismatch",
+            "Source changed before admission.",
+            "Prepare again.",
+        );
+        let error = save_dispatch_refusal(
+            &temporary.path().join("absent-cycle"),
+            &mut record,
+            Phase::Understanding,
+            "resume",
+            original.clone(),
+        );
+        match error {
+            CycleError::Dispatch { error, .. } => {
+                assert_eq!(error.code, original.code);
+                assert_eq!(error.message, original.message);
+                assert!(error.next_action.contains("could not be saved"));
+                assert!(
+                    error.details.unwrap()["cycle_refusal_persistence_error"]
+                        .as_str()
+                        .unwrap()
+                        .contains("absent-cycle")
+                );
+            }
+            other => panic!("original refusal lost: {other}"),
+        }
+        assert!(!temporary.path().join("absent-cycle").exists());
     }
 
     #[test]

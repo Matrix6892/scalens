@@ -50,6 +50,142 @@ fn records_failed_experience_and_reads_it_after_reopening() {
 }
 
 #[test]
+fn offline_private_database_copy_restores_history_without_changing_source() {
+    use fs2::FileExt;
+    use rusqlite::{Connection, OpenFlags};
+    use session_command_center_preview::brief::{canonical_json, digest};
+    use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
+
+    let source = fixture();
+    let restored = fixture();
+    let cycle = LearningCycle::new(source.path());
+    let mut failed = observation("exp-01-failed");
+    failed["direction"] = chain();
+    failed["direction"]["executor"]["model_observed"] = json!("unknown");
+    let mut retry = failed.clone();
+    retry["experience_id"] = json!("exp-02-retry");
+    retry["prior_experience_id"] = failed["experience_id"].clone();
+    retry["outcome"]["status"] = json!("accepted");
+    let mut foreign = observation("exp-03-foreign");
+    foreign["project"] = json!("other");
+    let events = [failed, retry, foreign];
+    let receipts: Vec<_> = events
+        .iter()
+        .map(|event| cycle.record_experience(event).unwrap())
+        .collect();
+    let expected = cycle.query_experiences(&query(Value::Null, 20)).unwrap();
+    assert_eq!(expected["records"], json!([events[0], events[1]]));
+    // LearningCycle methods close their SQLite connections before returning.
+    drop(cycle);
+
+    // Coordinate with the real learning owner, without creating a second lock.
+    let source_lock = fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .custom_flags(libc::O_NOFOLLOW)
+        .open(source.path().join(".delegation-learning.lock"))
+        .unwrap();
+    source_lock.try_lock_exclusive().unwrap();
+    let source_path = source.path().join("experience.sqlite3");
+    let restored_path = restored.path().join("experience.sqlite3");
+    let metadata = fs::symlink_metadata(&source_path).unwrap();
+    assert!(metadata.file_type().is_file());
+    assert_eq!(metadata.permissions().mode() & 0o777, 0o600);
+    assert_eq!(
+        fs::metadata(source.path()).unwrap().permissions().mode() & 0o777,
+        0o700
+    );
+    for suffix in ["-journal", "-wal", "-shm"] {
+        assert!(
+            !source
+                .path()
+                .join(format!("experience.sqlite3{suffix}"))
+                .exists()
+        );
+    }
+    assert_eq!(fs::read_dir(restored.path()).unwrap().count(), 0);
+    fs::set_permissions(restored.path(), fs::Permissions::from_mode(0o700)).unwrap();
+    let before = fs::read(&source_path).unwrap();
+    fs::copy(&source_path, &restored_path).unwrap();
+    fs::File::open(&restored_path).unwrap().sync_all().unwrap();
+    fs::File::open(restored.path()).unwrap().sync_all().unwrap();
+    assert_eq!(fs::read(&restored_path).unwrap(), before);
+    let metadata = fs::symlink_metadata(&restored_path).unwrap();
+    assert!(metadata.file_type().is_file());
+    assert_eq!(metadata.permissions().mode() & 0o777, 0o600);
+
+    // Compare stored canonical bytes and digests, not just decoded JSON values.
+    let db = Connection::open_with_flags(&restored_path, OpenFlags::SQLITE_OPEN_READ_ONLY).unwrap();
+    assert_eq!(
+        db.query_row("PRAGMA integrity_check", [], |row| row.get::<_, String>(0))
+            .unwrap(),
+        "ok"
+    );
+    for (event, receipt) in events.iter().zip(&receipts) {
+        let stored: (String, String, String, String) = db
+            .query_row(
+                "SELECT payload, record_digest, direction_digest, project FROM experiences WHERE experience_id = ?1",
+                [event["experience_id"].as_str().unwrap()],
+                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)),
+            )
+            .unwrap();
+        assert_eq!(stored.0, canonical_json(event).unwrap());
+        assert_eq!(stored.1, digest(event).unwrap());
+        assert_eq!(stored.2, digest(&event["direction"]).unwrap());
+        assert_eq!(stored.3, event["project"].as_str().unwrap());
+        assert_eq!(stored.1, receipt["record_digest"].as_str().unwrap());
+        assert_eq!(stored.2, receipt["direction_digest"].as_str().unwrap());
+    }
+    drop(db);
+
+    let recovered = LearningCycle::new(restored.path());
+    assert_eq!(
+        recovered
+            .query_experiences(&query(Value::Null, 20))
+            .unwrap(),
+        expected
+    );
+    assert_eq!(
+        recovered
+            .query_experiences(&query(events[0]["direction"].clone(), 20))
+            .unwrap()["records"],
+        json!([events[0], events[1]])
+    );
+    let mut foreign_query = query(Value::Null, 20);
+    foreign_query["project"] = json!("other");
+    assert_eq!(
+        recovered.query_experiences(&foreign_query).unwrap()["records"],
+        json!([events[2]])
+    );
+    for (event, receipt) in events.iter().zip(&receipts) {
+        let replay = recovered.record_experience(event).unwrap();
+        assert_eq!(replay["inserted"], false);
+        assert_eq!(replay["record_digest"], receipt["record_digest"]);
+        assert_eq!(replay["direction_digest"], receipt["direction_digest"]);
+    }
+    let mut conflict = events[0].clone();
+    conflict["cost"]["reported_usd"] = json!(0.01);
+    assert!(matches!(
+        recovered.record_experience(&conflict),
+        Err(LearningError::Contract(_))
+    ));
+    assert_eq!(
+        recovered
+            .query_experiences(&query(Value::Null, 20))
+            .unwrap(),
+        expected
+    );
+    assert_eq!(fs::read(&source_path).unwrap(), before);
+    assert_eq!(fs::read(&restored_path).unwrap(), before);
+    for root in [source.path(), restored.path()] {
+        for suffix in ["-journal", "-wal", "-shm"] {
+            assert!(!root.join(format!("experience.sqlite3{suffix}")).exists());
+        }
+    }
+    FileExt::unlock(&source_lock).unwrap();
+}
+
+#[test]
 fn refusing_future_schema_preserves_file_bytes_and_permissions() {
     use std::os::unix::fs::PermissionsExt;
     let dir = fixture();

@@ -929,6 +929,144 @@ fn capturing_the_same_job_twice_needs_a_prior_and_the_correction_supersedes() {
     );
 }
 
+#[test]
+fn a_first_capture_cannot_correct_an_unrelated_source_or_hide_its_count() {
+    let scratch = Scratch::new();
+    write_job(&scratch, &completed_job(JOB));
+    write_job(&scratch, &completed_job(OTHER_JOB));
+    let cycle = scratch.cycle();
+    let first = cycle
+        .capture_experience(
+            &job_source(&scratch, JOB),
+            &judgment("failed", "unknown", "rust-module"),
+        )
+        .unwrap();
+    let first_id = first["experience_id"].as_str().unwrap();
+    let before = fs::read(scratch.state().join("experience.sqlite3")).unwrap();
+    let mut unrelated = judgment("accepted", "worker", "rust-module");
+    unrelated.prior = Some(first_id.to_owned());
+    let error = cycle
+        .capture_experience(&job_source(&scratch, OTHER_JOB), &unrelated)
+        .unwrap_err()
+        .to_string();
+    assert!(error.contains("same source"), "{error}");
+    assert_eq!(
+        before,
+        fs::read(scratch.state().join("experience.sqlite3")).unwrap()
+    );
+    assert_eq!(query(&cycle, "rust-module").len(), 1);
+    let current = card(&cycle, None, 1500);
+    assert!(current.contains("opus n=1 "), "{current}");
+    assert!(current.contains("fail 1"), "{current}");
+    assert!(!cycle.ledger_markdown(None).unwrap().contains("заменено"));
+
+    unrelated.prior = None;
+    cycle
+        .capture_experience(&job_source(&scratch, OTHER_JOB), &unrelated)
+        .unwrap();
+    assert_eq!(query(&cycle, "rust-module").len(), 2);
+    assert!(card(&cycle, None, 1500).contains("opus n=2 "));
+
+    let mut foreign_project = judgment("revised", "brief", "rust-module");
+    foreign_project.project = "other-project".to_owned();
+    foreign_project.prior = Some(first_id.to_owned());
+    assert!(
+        cycle
+            .capture_experience(&job_source(&scratch, JOB), &foreign_project)
+            .unwrap_err()
+            .to_string()
+            .contains("another project")
+    );
+    assert_eq!(query(&cycle, "rust-module").len(), 2);
+}
+
+#[test]
+fn sibling_corrections_count_one_source_through_r10_and_keep_every_ledger_row() {
+    let scratch = Scratch::new();
+    write_job(&scratch, &completed_job(JOB));
+    let cycle = scratch.cycle();
+    let first = cycle
+        .capture_experience(
+            &job_source(&scratch, JOB),
+            &judgment("failed", "unknown", "rust-module"),
+        )
+        .unwrap();
+    let first_id = first["experience_id"].as_str().unwrap();
+    for revision in 2..=10 {
+        let mut revised = judgment("accepted", "worker", "rust-module");
+        // Any previous same-source row remains legal. All corrections here
+        // point at the first, and their timestamps move backwards.
+        revised.prior = Some(first_id.to_owned());
+        revised.recorded_at = Some(format!("2026-09-{:02}T12:00:00Z", 23 - revision));
+        revised.lessons = vec![format!("current revision {revision}")];
+        let receipt = cycle
+            .capture_experience(&job_source(&scratch, JOB), &revised)
+            .unwrap();
+        assert_eq!(receipt["experience_id"], format!("{first_id}-r{revision}"));
+    }
+    assert_eq!(query(&cycle, "rust-module").len(), 10);
+    let current = card(&cycle, None, 1500);
+    assert!(current.contains("opus n=1 "), "{current}");
+    assert!(current.contains("acc 1"), "{current}");
+    assert!(current.contains("current revision 10"), "{current}");
+    assert!(!current.contains("current revision 9"), "{current}");
+    assert_eq!(current, card(&cycle, None, 1500));
+    let ledger = cycle.ledger_markdown(None).unwrap();
+    assert!(ledger.contains(first_id));
+    for revision in 2..=10 {
+        assert!(
+            ledger.contains(&format!("`{first_id}-r{revision}`")),
+            "{ledger}"
+        );
+    }
+    assert_eq!(
+        ledger
+            .matches(&format!("(заменено `{first_id}-r10`)"))
+            .count(),
+        9
+    );
+}
+
+#[test]
+fn historical_cross_source_edges_and_manual_ids_do_not_supersede_other_attempts() {
+    let scratch = Scratch::new();
+    write_job(&scratch, &completed_job(JOB));
+    let cycle = scratch.cycle();
+    let first = cycle
+        .capture_experience(
+            &job_source(&scratch, JOB),
+            &judgment("failed", "unknown", "rust-module"),
+        )
+        .unwrap();
+    let first_id = first["experience_id"].as_str().unwrap();
+    for (id, source) in [
+        (
+            format!("capture-bridge-job-{OTHER_JOB}"),
+            format!("source:bridge-job:{OTHER_JOB}"),
+        ),
+        ("manual-r10".to_owned(), format!("source:bridge-job:{JOB}")),
+        (
+            "capture-luna-short-r10".to_owned(),
+            "source:luna-receipt:short".to_owned(),
+        ),
+    ] {
+        let mut legacy = hand_row(&id, NOW, "rust-module", opus(), "accepted", "worker");
+        legacy["prior_experience_id"] = json!(first_id);
+        legacy["evidence_refs"] = json!([source]);
+        legacy["tags"] = json!(["capture:bridge-job", "corrects-prior"]);
+        cycle.record_experience(&legacy).unwrap();
+    }
+    let before = fs::read(scratch.state().join("experience.sqlite3")).unwrap();
+    let current = card(&cycle, None, 1500);
+    assert!(current.contains("opus n=4 "), "{current}");
+    assert!(current.contains("fail 1"), "{current}");
+    assert!(!cycle.ledger_markdown(None).unwrap().contains("заменено"));
+    assert_eq!(
+        before,
+        fs::read(scratch.state().join("experience.sqlite3")).unwrap()
+    );
+}
+
 fn hand_row(id: &str, at: &str, family: &str, model: &str, status: &str, cause: &str) -> Value {
     let actor = json!({"role":"implement","manufacturer":"test","provider":"test",
         "model_requested":model,"model_observed":model,"effort_requested":"high",

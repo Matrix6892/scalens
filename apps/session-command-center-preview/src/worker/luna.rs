@@ -445,17 +445,19 @@ struct RolloutEvidence {
     rollout_sha256: String,
 }
 
+fn require_fresh_receipt(path: &Path) -> Result<(), LunaError> {
+    match fs::symlink_metadata(path) {
+        Ok(_) => Err(error(
+            "receipt path already exists; use a fresh dispatch path",
+        )),
+        Err(cause) if cause.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        Err(cause) => Err(error(format!("cannot inspect receipt path: {cause}"))),
+    }
+}
+
 pub fn dispatch(request: &DispatchRequest) -> Result<Value, LunaError> {
     let started = std::time::Instant::now();
-    match fs::symlink_metadata(&request.receipt) {
-        Ok(_) => {
-            return Err(error(
-                "receipt path already exists; use a fresh dispatch path",
-            ));
-        }
-        Err(cause) if cause.kind() == std::io::ErrorKind::NotFound => {}
-        Err(cause) => return Err(error(format!("cannot inspect receipt path: {cause}"))),
-    }
+    require_fresh_receipt(&request.receipt)?;
 
     let mut progress = Progress::default();
     match run_read_only(request, &mut progress) {
@@ -1285,14 +1287,15 @@ pub fn dispatch_isolated_write(request: &IsolatedWriteRequest) -> Result<Value, 
 
 /// The same dispatch under an explicit build-cache budget.
 ///
-/// The cell's activity is taken first and held for the whole life of the child
-/// and of the result recording. The admission runs next, before the CLI is
-/// attested and before a single material input is read, so a refused budget
+/// A fresh receipt path is required before taking the cell's activity, which
+/// is held for the whole life of the child and result recording. Admission runs
+/// next, before CLI attestation or any material input read, so a refused budget
 /// costs nothing but a receipt.
 pub fn dispatch_isolated_write_with_budget(
     request: &IsolatedWriteRequest,
     budget: CacheBudget,
 ) -> Result<Value, LunaError> {
+    require_fresh_receipt(&request.dispatch.receipt)?;
     let mut lifecycle = CellLifecycle::begin(request, budget);
     let mut observation = None;
     let outcome = lifecycle

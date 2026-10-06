@@ -1,5 +1,5 @@
-//! Durable admission refuses a stale prepared source before anything durable
-//! exists.
+//! Durable admission refuses a stale prepared source before job or key
+//! reservation. Its separate admission-refusal receipt may already be durable.
 //!
 //! A new phase-bound session is checked against the source epoch it was
 //! prepared for after an existing request key has returned its own job and
@@ -372,14 +372,14 @@ fn a_prepared_source_that_still_matches_is_admitted() {
 }
 
 /// Root integrated a change after preparation. Admission refuses with the
-/// existing typed mismatch naming both epochs, and nothing durable exists: no
-/// job record, no key index, no worker. The key stays unconsumed, so it is
+/// existing typed mismatch naming both epochs, and no job record, key index or
+/// worker exists. A separate refusal receipt does not consume the key, so it is
 /// admitted as new work once the prepared source is back.
 ///
 /// Without the admission check this start returns a queued job and writes two
 /// files, and the refusal only arrives later from a worker that can never run.
 #[test]
-fn a_stale_prepared_source_is_refused_before_anything_durable_exists() {
+fn a_stale_prepared_source_is_refused_before_job_or_key_reservation() {
     let state = temporary();
     assert_default_reserve_free(state.path());
     let fixture = temporary();

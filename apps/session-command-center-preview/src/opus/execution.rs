@@ -5,11 +5,14 @@
 //! or the unchanged [`BridgeError`]; the execution rules, their order and every
 //! durable attempt record live here. This module never depends on a transport.
 
+use std::io::Read;
+use std::os::unix::fs::OpenOptionsExt;
 use std::path::{Path, PathBuf};
 
 use serde_json::{Map, Value, json};
 use uuid::Uuid;
 
+use super::admission_refusal::{self, Stage};
 use super::claude::{
     self, ClaudePreflight, ClaudeRequest, ClaudeResponse, SubscriptionUsageSnapshot,
 };
@@ -26,6 +29,7 @@ use super::profile::{
 };
 use super::self_check;
 use super::workplace;
+use super::workspace_history::{HistoryBinding, HistoryCapture};
 use super::worktree::{
     IsolatedWorktree, WorktreeSnapshot, capture_git_source_epoch, create_isolated_worktree,
     create_pinned_isolated_worktree, inspect_isolated_worktree, planned_worktree_path,
@@ -437,7 +441,8 @@ pub trait ExecutionProvider {
     /// The application always calls this. The default makes the ordinary
     /// call, so an adapter that launches no native process keeps working and
     /// its evidence records that no process was observed. The native route
-    /// captures its task process here.
+    /// captures its task process here. An adapter must return only after its
+    /// execution and child cleanup end; loss or panic never proves cleanup.
     fn call_with_evidence(
         &mut self,
         request: &ClaudeRequest,
@@ -607,10 +612,44 @@ impl ExecutionService {
 
         let mut retained_worktree: Option<RetainedWorktree> = None;
         let mut invocation_evidence: Option<Value> = None;
+        let assigned_session_id = session_id
+            .as_deref()
+            .map(Uuid::parse_str)
+            .transpose()
+            .map_err(|_| invalid_params("session_id", "must be a UUID"))?
+            .unwrap_or_else(Uuid::new_v4);
         // Both synchronous calls and durable jobs execute through this seam.
         // Keep the stable lease alive until all provider/worktree work returns.
         let _execution_lease = crate::storage::execution_lease(&self.profile_store.state_dir)?;
+        // Acquired before history is read, including for a newly assigned
+        // session. A durable marker survives owner death with live children.
+        let session_lease = crate::storage::session_execution_lease(
+            &self.profile_store.state_dir,
+            assigned_session_id,
+            invocation_id,
+        )?;
+        // A legacy owner may have died before session leases existed. Its
+        // immutable intent still excludes an unsafe second transport.
+        if let Err(mut error) = assert_session_history_complete(
+            &self.profile_store.state_dir,
+            assigned_session_id,
+            invocation_id,
+            job_id,
+        ) {
+            // This attempt has launched nothing. Under its own held guard,
+            // clear only its marker so a later clean legacy completion can be
+            // admitted. Prior owners' evidence and markers remain untouched.
+            if let Err(secondary) = crate::storage::finish_session_execution(&session_lease) {
+                error
+                    .details
+                    .get_or_insert_with(Map::new)
+                    .insert("session_execution_error".into(), secondary.as_json());
+            }
+            return Err(error);
+        }
+        let mut cleanup_proven = true;
         let result = self.delegate_inner(
+            args,
             &model,
             named_model.is_some(),
             &task,
@@ -630,10 +669,64 @@ impl ExecutionService {
             invocation_id,
             job_id,
             &mut invocation_evidence,
+            &assigned_session_id.to_string(),
+            &mut cleanup_proven,
         );
-        match result {
-            Ok(value) => Ok(value),
-            Err(mut error) => {
+        if result.as_ref().err().is_some_and(|error| {
+            error.code == "claude_output_incomplete"
+                || error.details.as_ref().is_some_and(|details| {
+                    details.get("attempt_cost_recorded") == Some(&Value::Bool(false))
+                })
+        }) {
+            cleanup_proven = false;
+        }
+        if cleanup_proven && let Some(handle) = invocation_evidence.as_ref() {
+            // No-clobber completion proof comes after the task outcome,
+            // profile and self-check. Old task outcomes alone predate recipes.
+            let directory = handle["directory"]
+                .as_str()
+                .expect("owned evidence directory");
+            if super::evidence::write_new(
+                Path::new(directory),
+                "session-complete.json",
+                &json!({
+                    "schema_version": 1,
+                    "contract": "scalens.session-execution-completion.v1",
+                    "session_id": assigned_session_id,
+                    "invocation_id": invocation_id,
+                }),
+            )
+            .is_err()
+            {
+                cleanup_proven = false;
+            }
+        }
+        // The durable job writes only its own terminal delivery receipt after
+        // this returns; it performs no session/worktree mutation or cleanup.
+        let completion = if cleanup_proven {
+            crate::storage::finish_session_execution(&session_lease)
+        } else {
+            Err(BridgeError::new(
+                "session_execution_unresolved",
+                "Execution returned without proven child cleanup or outcome publication.",
+                "Root must inspect the prior invocation and its children before resuming this session.",
+            ))
+        };
+        match (result, completion) {
+            (Ok(value), Ok(())) => Ok(value),
+            (Ok(mut value), Err(error)) => {
+                // A delivered result and its self-check remain observable,
+                // while the incomplete ownership outcome blocks resumption.
+                value["session_execution_error"] = error.as_json();
+                Ok(value)
+            }
+            (Err(mut error), completion) => {
+                if let Err(secondary) = completion {
+                    error
+                        .details
+                        .get_or_insert_with(Map::new)
+                        .insert("session_execution_error".into(), secondary.as_json());
+                }
                 // Every failure after the evidence exists carries its handle,
                 // so the retained output is found from the failure itself.
                 if let Some(handle) = invocation_evidence {
@@ -667,6 +760,7 @@ impl ExecutionService {
     #[allow(clippy::too_many_arguments)]
     fn delegate_inner(
         &mut self,
+        args: &Map<String, Value>,
         requested_model: &str,
         named_model: bool,
         task: &str,
@@ -686,6 +780,8 @@ impl ExecutionService {
         invocation_id: Uuid,
         job_id: Option<Uuid>,
         invocation_evidence: &mut Option<Value>,
+        assigned_session_id: &str,
+        cleanup_proven: &mut bool,
     ) -> Result<Value, BridgeError> {
         let previous = if let Some(session_id) = session_id {
             let previous = self.profile_store.find_session_context(session_id)?;
@@ -944,9 +1040,7 @@ impl ExecutionService {
         }
         let heavy_execution = policy::is_heavy_execution(workflow, effective_fanout);
         let delegation_id = Uuid::new_v4().to_string();
-        let assigned_session_id = session_id
-            .map(str::to_owned)
-            .unwrap_or_else(|| Uuid::new_v4().to_string());
+        let assigned_session_id = assigned_session_id.to_owned();
 
         // The compiled brief is the authoritative task for a bound phase, and a
         // resumed understanding turn keeps its own header instead of the
@@ -1069,14 +1163,34 @@ impl ExecutionService {
             ));
         }
         let source_cwd = claude::resolve_working_directory(source_cwd_candidate.as_deref())?;
+        // Durable execution already owns its failed job. Only a synchronous
+        // invocation publishes a separate receipt at these proven early sites.
+        let refuse = |stage, error| {
+            if job_id.is_none() {
+                admission_refusal::record(
+                    &self.profile_store.state_dir,
+                    invocation_id,
+                    stage,
+                    args,
+                    None,
+                    model,
+                    error,
+                )
+            } else {
+                error
+            }
+        };
         // The original primary source epoch is checked once, before the first
         // snapshot. A resumed phase keeps that recorded epoch and verifies its
         // retained snapshot instead, because the primary checkout may
         // legitimately have advanced since the binding was accepted.
         let bound_source_epoch = match (phase_request, previous.worktree.as_ref()) {
             (Some(request), None) => {
-                let observed = capture_git_source_epoch(Path::new(&source_cwd))?;
-                request.assert_source_epoch(&observed)?;
+                let observed = capture_git_source_epoch(Path::new(&source_cwd))
+                    .map_err(|error| refuse(Stage::ExecutionSourceEpoch, error))?;
+                request
+                    .assert_source_epoch(&observed)
+                    .map_err(|error| refuse(Stage::ExecutionSourceEpoch, error))?;
                 Some(observed)
             }
             (Some(request), Some(_)) => Some(request.source_epoch.clone()),
@@ -1084,25 +1198,36 @@ impl ExecutionService {
         };
         // A shared pause after a 429 refuses before any provider operation,
         // including the usage preflight that would itself be rate limited.
-        assert_no_provider_cooldown(&self.profile_store.state_dir)?;
+        assert_no_provider_cooldown(&self.profile_store.state_dir)
+            .map_err(|error| refuse(Stage::ProviderCooldown, error))?;
         let pinned = match (phase_request, self.provider.harness_versions_dir()) {
-            (Some(request), Some(versions_dir)) => request.pinned_harness(&versions_dir)?,
+            (Some(request), Some(versions_dir)) => request
+                .pinned_harness(&versions_dir)
+                .map_err(|error| refuse(Stage::HarnessPin, error))?,
             _ => None,
         };
         let checked_status = match &pinned {
             Some(executable) => self.provider.preflight_pinned(executable),
             None => self.provider.preflight(),
         }
-        .map_err(|error| observe_rate_limit(&self.profile_store.state_dir, error))?;
-        claude::assert_quota_available(&checked_status.subscription_usage, heavy_execution)?;
+        .map_err(|error| {
+            refuse(
+                Stage::SubscriptionPreflight,
+                observe_rate_limit(&self.profile_store.state_dir, error),
+            )
+        })?;
+        claude::assert_quota_available(&checked_status.subscription_usage, heavy_execution)
+            .map_err(|error| refuse(Stage::QuotaPreflight, error))?;
         // The observed harness is only known after preflight, which spends
         // no model quota. A release or digest other than the sealed one is
         // refused here, before any task or context text is sent to the model.
         if let Some(request) = phase_request {
-            request.assert_harness_unchanged(
-                &checked_status.claude_version,
-                checked_status.harness.as_ref(),
-            )?;
+            request
+                .assert_harness_unchanged(
+                    &checked_status.claude_version,
+                    checked_status.harness.as_ref(),
+                )
+                .map_err(|error| refuse(Stage::HarnessBinding, error))?;
         }
         // Recorded in every receipt, job record and failure of this turn.
         let harness_observed = checked_status
@@ -1379,6 +1504,39 @@ impl ExecutionService {
                 ),
             ]),
         )?;
+        // History authority comes only from the sealed execution binding.
+        // Diagnostic failure never suppresses the provider call or its cost.
+        let history_request = phase_request
+            .filter(|phase| phase.phase != DelegationPhase::Understanding)
+            .and_then(|phase| {
+                phase
+                    .workspace_history
+                    .as_ref()
+                    .map(|policy| (phase, policy))
+            })
+            .zip(isolated.as_ref());
+        let mut history = history_request.map(|((phase, policy), isolated)| {
+            let binding = HistoryBinding {
+                owner_delegation_id: isolated.workspace_id.clone(),
+                session_id: assigned_session_id.clone(),
+                invocation_id: invocation_id.to_string(),
+                phase: phase.phase.as_str().into(),
+                prepared_delegation_digest: phase.prepared_delegation_digest.clone(),
+                baseline_commit: isolated.baseline_commit.clone(),
+            };
+            let capture = HistoryCapture::begin(
+                &self.profile_store.state_dir,
+                isolated,
+                binding.clone(),
+                policy.clone(),
+                chrono::Utc::now(),
+                crate::storage::CacheBudget::default(),
+            );
+            (binding, capture)
+        });
+        if let Some((_, Ok(capture))) = history.as_mut() {
+            capture.capture_before();
+        }
         // Everything below this line runs after the call was initiated. A
         // provider exception here is a durable rejected attempt, not a missing
         // one: the request identity, the quota observation and the retained
@@ -1391,7 +1549,18 @@ impl ExecutionService {
         // failed publication never replaces the call's own first failure, and
         // never lets a delivery pass as an ordinary success.
         let publication = evidence.publish_outcome(called.as_ref().err());
-        *invocation_evidence = Some(evidence.handle());
+        *cleanup_proven = publication.is_ok() && provider_cleanup_proven(&evidence);
+        // Preserve the exact provider-return tree on Ok AND Err, before any
+        // controller selfcheck can modify it. A crash here stays pending.
+        let workspace_history = history.as_mut().map(|(binding, history)| match history {
+            Ok(capture) => capture.finish_after(),
+            Err(error) => json!({"contract":super::workspace_history::CONTRACT,"binding":binding,"state":"unavailable", "error":error.as_json()}),
+        });
+        let mut invocation_handle = evidence.handle();
+        if let Some(history) = workspace_history.as_ref() {
+            invocation_handle["workspace_history"] = history.clone();
+        }
+        *invocation_evidence = Some(invocation_handle.clone());
         let response = match called {
             Ok(response) => {
                 // This call already passed the pause check, so any record
@@ -1569,7 +1738,12 @@ impl ExecutionService {
                 return Err(refuse(error, "post_output_skill_binding"));
             }
         }
-        let delegation = self.profile_store.append_delegation(attempt_record(None))?;
+        let delegation = self
+            .profile_store
+            .append_delegation(attempt_record(None))
+            .inspect_err(|_| {
+                *cleanup_proven = false;
+            })?;
         // A family request may be answered by a newer exact model than the
         // registry names. That is reported and journaled, never refused.
         let model_drift = claude::model_drift(&request.model, &response.actual_models);
@@ -1608,6 +1782,20 @@ impl ExecutionService {
                         },
                         &workplace::probe_environment(),
                     );
+                    // A failed runner's primary failure can hide a secondary
+                    // drain/reap failure, which the recipe report does not
+                    // expose. Keep that missing proof conservative.
+                    let report_value = report.to_json();
+                    if !report_value["cleanup_error"].is_null()
+                        || (report.ran_any_step() && report_value["reason"] == "evidence_unavailable")
+                        || report_value["steps"].as_array().is_some_and(|steps| {
+                        steps.iter().any(|step| matches!(
+                            step["failure"].as_str(),
+                            Some("runner_failed" | "timeout" | "output_limit")
+                        ))
+                    }) {
+                        *cleanup_proven = false;
+                    }
                     if report.ran_any_step() {
                         let after = inspect_isolated_worktree(
                             Path::new(&isolated.path),
@@ -1646,7 +1834,8 @@ impl ExecutionService {
             "self_check": self_check.as_ref().map(self_check::Report::to_json),
             // The private task evidence of this invocation: its intent, raw
             // stdout/stderr and published outcome. Delivery is not acceptance.
-            "invocation_evidence": evidence.handle(),
+            "invocation_evidence": invocation_handle,
+            "workspace_history": workspace_history,
             "actual_models": response.actual_models,
             "requested_model": request.model,
             // The Claude Code release and digest this turn ran on. A release
@@ -1857,6 +2046,222 @@ pub(super) fn optional_uuid(
     };
     Uuid::parse_str(&value).map_err(|_| invalid_params(key, "must be a UUID"))?;
     Ok(Some(value))
+}
+
+/// The existing immutable task outcome records reap and drain observations.
+/// A returned provider error can precede a secondary cleanup failure, so the
+/// primary error alone cannot grant safe resumption. No outcome means unknown.
+fn provider_cleanup_proven(evidence: &TaskEvidence) -> bool {
+    let handle = evidence.handle();
+    let Some(path) = handle["outcome"].as_str() else {
+        return false;
+    };
+    let Some(outcome) = read_session_json(Path::new(path)).ok().flatten() else {
+        return false;
+    };
+    if outcome["invocation_id"] != handle["invocation_id"]
+        || outcome["contract"] != handle["contract"]
+    {
+        return false;
+    }
+    outcome_cleanup_proven(&outcome)
+}
+
+fn outcome_cleanup_proven(outcome: &Value) -> bool {
+    match outcome["process"]["launch"].as_str() {
+        Some("not_observed" | "not_launched" | "launch_failed") => true,
+        Some("launched") => {
+            let reaped = outcome["process"]["exit_code"].as_i64().is_some()
+                || outcome["process"]["signal"].as_i64().is_some();
+            let drained = outcome["first_failure"]["code"] != "claude_output_incomplete"
+                && outcome["secondary_failures"]
+                    .as_array()
+                    .is_some_and(|failures| {
+                        failures.iter().all(|failure| {
+                            failure.as_str().is_some_and(|failure| {
+                                !failure.starts_with("claude_output_incomplete:")
+                            })
+                        })
+                    });
+            reaped && drained
+        }
+        _ => false,
+    }
+}
+
+fn session_unresolved(reason: impl std::fmt::Display) -> BridgeError {
+    BridgeError::new(
+        "session_execution_unresolved",
+        format!("Prior session ownership or cleanup is unproven: {reason}"),
+        "Root must investigate the prior invocation and its children. No automatic resume, retry or cleanup is allowed.",
+    )
+}
+
+/// Intent/outcome JSON only, never prompts or raw output. Unknown ownership
+/// cannot be skipped as unrelated, and a symlink is never followed.
+fn read_session_json(path: &Path) -> Result<Option<Value>, BridgeError> {
+    const MAX_BYTES: u64 = 1024 * 1024;
+    match std::fs::symlink_metadata(path) {
+        Err(cause) if cause.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Ok(metadata) if metadata.file_type().is_file() && metadata.len() <= MAX_BYTES => {}
+        _ => {
+            return Err(session_unresolved(format!(
+                "{} is not bounded regular evidence",
+                path.display()
+            )));
+        }
+    }
+    let mut bytes = Vec::new();
+    std::fs::OpenOptions::new()
+        .read(true)
+        .custom_flags(libc::O_NOFOLLOW)
+        .open(path)
+        .and_then(|file| file.take(MAX_BYTES + 1).read_to_end(&mut bytes))
+        .map_err(|_| session_unresolved(format!("{} cannot be read", path.display())))?;
+    if bytes.len() as u64 > MAX_BYTES {
+        return Err(session_unresolved(
+            "ownership evidence exceeds its read bound",
+        ));
+    }
+    serde_json::from_slice(&bytes).map(Some).map_err(|_| {
+        session_unresolved(format!("{} is not readable ownership JSON", path.display()))
+    })
+}
+
+fn assert_session_history_complete(
+    state: &Path,
+    session: Uuid,
+    current_invocation: Uuid,
+    current_job: Option<Uuid>,
+) -> Result<(), BridgeError> {
+    if let Some(job) = super::jobs::unfinished_session_job(state, session, current_job)
+        .map_err(|_| session_unresolved("durable session ownership cannot be read"))?
+    {
+        return Err(session_unresolved(format!("unfinished durable job {job}")));
+    }
+    let root = state.join("invocations");
+    match std::fs::symlink_metadata(&root) {
+        Err(cause) if cause.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+        Ok(metadata) if metadata.file_type().is_dir() => {}
+        _ => {
+            return Err(super::evidence::unavailable(
+                &root,
+                "invocation ownership directory is not readable as a plain directory",
+            ));
+        }
+    }
+    // ponytail: O(history) admission scan; add an index only if measured history
+    // size makes this scan expensive, retaining these immutable source checks.
+    for entry in std::fs::read_dir(&root)
+        .map_err(|_| session_unresolved("invocation ownership cannot be enumerated"))?
+    {
+        let entry = entry.map_err(|_| session_unresolved("invocation identity cannot be read"))?;
+        let id = entry
+            .file_name()
+            .to_str()
+            .and_then(|value| Uuid::parse_str(value).ok())
+            .ok_or_else(|| session_unresolved("invocation has unknown identity"))?;
+        if id == current_invocation {
+            continue;
+        }
+        if !entry
+            .file_type()
+            .map_err(|_| session_unresolved("invocation cannot be inspected"))?
+            .is_dir()
+        {
+            return Err(session_unresolved("invocation is not a plain directory"));
+        }
+        let path = entry.path();
+        let Some(intent) = read_session_json(&path.join("intent.json"))? else {
+            // The existing evidence contract proves no launch without intent.
+            continue;
+        };
+        if intent["schema_version"] != 1
+            || intent["contract"] != super::evidence::CONTRACT
+            || intent["invocation_id"] != id.to_string()
+        {
+            return Err(session_unresolved(
+                "invocation intent identity does not match",
+            ));
+        }
+        let recorded_session = intent["session_id"]
+            .as_str()
+            .and_then(|value| Uuid::parse_str(value).ok())
+            .ok_or_else(|| session_unresolved("invocation has unknown session ownership"))?;
+        if recorded_session != session {
+            continue;
+        }
+        super::evidence::inspect(state, &id.to_string()).map_err(|_| {
+            session_unresolved(format!("invocation {id} evidence cannot be validated"))
+        })?;
+        let bound_job = match intent.get("job_id") {
+            None | Some(Value::Null) => None,
+            Some(value) => Some(
+                value
+                    .as_str()
+                    .and_then(|value| Uuid::parse_str(value).ok())
+                    .ok_or_else(|| {
+                        session_unresolved("invocation has unknown durable ownership")
+                    })?,
+            ),
+        };
+        // Durable execution uses the job UUID as its invocation UUID. A
+        // different binding cannot borrow another job's terminal receipt.
+        if bound_job.is_some_and(|job| job != id) {
+            return Err(session_unresolved(
+                "invocation durable identity does not match",
+            ));
+        }
+        // A fresh durable job's arguments omit session_id; its intent is the
+        // authoritative binding after the controller assigns that session.
+        // Its clean task outcome still predates self-check and publication.
+        if let Some(job) = bound_job
+            && Some(job) != current_job
+            && super::jobs::unfinished_bound_job(state, job)
+                .map_err(|_| session_unresolved("bound durable ownership cannot be validated"))?
+        {
+            return Err(session_unresolved(format!("unfinished durable job {job}")));
+        }
+        let outcome = read_session_json(&path.join("outcome.json"))?.ok_or_else(|| {
+            session_unresolved(format!("invocation {id} has no terminal outcome"))
+        })?;
+        if outcome["schema_version"] != 1
+            || outcome["contract"] != super::evidence::CONTRACT
+            || outcome["invocation_id"] != id.to_string()
+            || !outcome_cleanup_proven(&outcome)
+        {
+            return Err(session_unresolved(format!(
+                "invocation {id} cleanup is unproven"
+            )));
+        }
+        if let Some(completion) = read_session_json(&path.join("session-complete.json"))? {
+            if completion["schema_version"] != 1
+                || completion["contract"] != "scalens.session-execution-completion.v1"
+                || completion["session_id"] != session.to_string()
+                || completion["invocation_id"] != id.to_string()
+            {
+                return Err(session_unresolved(format!(
+                    "invocation {id} completion identity is invalid"
+                )));
+            }
+        } else {
+            match std::fs::symlink_metadata(state.join("self-check").join(id.to_string())) {
+                Err(cause) if cause.kind() == std::io::ErrorKind::NotFound => {}
+                Ok(metadata)
+                    if metadata.file_type().is_dir()
+                        && super::jobs::completed_session_self_check(state, id, session)
+                            .map_err(|_| {
+                                session_unresolved("legacy self-check receipt cannot be validated")
+                            })? => {}
+                _ => {
+                    return Err(session_unresolved(format!(
+                        "invocation {id} has no self-check completion proof"
+                    )));
+                }
+            }
+        }
+    }
+    Ok(())
 }
 
 /// The canonical source workspace this call belongs to.

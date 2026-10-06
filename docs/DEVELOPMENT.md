@@ -1,5 +1,46 @@
 # Development guide
 
+**2026-10-06 session ownership.** `ExecutionService` assigns a validated session
+UUID and takes its exclusive stable lease before reading history. The shared
+MCP/CLI/durable-job path holds ownership through provider cleanup, publication
+and self-check. A durable marker excludes unknown owner loss; immutable
+`session-complete.json` precedes marker removal after proven completion. Legacy
+admission checks the intent-bound job even for fresh sessions and permits a
+completed ordinary failed recipe only with proven cleanup. Refused pre-execution
+contenders clear only their own marker. Tests: `opus_execution_service`,
+`opus_execution`, `opus_recovery`, `opus_jobs_fsm` and `scalens_cycle`.
+See [session ownership](../plugins/scalens/skills/scalens/references/claude-code-playbook.md#session-ownership).
+
+**2026-10-06 workspace history pilot.** A strictly parsed optional policy in the
+sealed execution binding enables raw before/after observations per execution or
+correction under existing leases. `opus::workspace_history` owns bounded private
+invocation evidence and the pure `opus workspace-history --state-dir DIR
+--request FILE` reader. Missing or damaged history cannot fall back to the live
+worktree. Provider errors still reach after-capture before self-check; existing
+outcome, cost and cumulative diff stay authoritative. No restore or Git state
+mutation is added. See [pilot contract](../plugins/scalens/skills/scalens/references/workspace-history.md).
+
+**2026-10-02 backlog corrections.** Capture refuses a first source with a foreign
+`--prior`; same-source corrections preserve history and card/ledger count the
+highest generated numeric revision. OpenCode recovery with a fresh optional
+failure path now persists early refusals, preserves typed errors and measures
+runner time; capture retains requested identity while observed identity and
+billing stay unknown. Cycle-owned admission refusals retain stable event
+ordinals across retry for the proven pre-reservation source/cache codes;
+`learning capture --cycle-refusal DIR --refusal-index N` reads them without
+dispatch. Other submission failures do not receive a no-launch claim. Saved blocked
+preparation uses `--cycle-blocked DIR`; direct bridge source/cache and synchronous
+preflight receipts use `--bridge-refusal FILE` under the additive
+`scalens.bridge-admission-refusal.v1` contract. Task-call absence does not imply
+zero account/local probes or measured charge.
+`cost root|codex` keeps missing token dimensions null,
+uses cumulative differences and labels quota as account-wide with explicit
+comparability reasons. `quota status` excludes incomplete subscriptions from
+headroom advice. Runtime inventory observes surviving bridge processes even
+without the current release and binds alias/PATH launches through loaded paths;
+command-path fallback carries unknown identity and establishes no acceptance.
+See [execution inventory](audits/scalens-backlog-execution-20261002.md).
+
 **2026-09-22 shared execution slice.** `opus::execution::ExecutionService` now
 owns the delegation scenario. MCP, durable jobs and `opus execute --state-dir
 DIR --request FILE` call it directly. Parsing/wire errors and old public MCP
@@ -30,7 +71,8 @@ Tests: `cargo test --test scalens_cycle` and `cargo test --lib cycle::tests`. Se
 
 **2026-09-23 learning-after-delegation slice.** `learning capture` builds an
 experience row from a bridge job record (with its invocation intent), a Luna
-receipt or an OpenCode receipt (`learning/experience/capture.rs`). Root types
+receipt, an OpenCode receipt or a retained cycle admission refusal
+(`learning/experience/capture.rs`). Root types
 only the verdict, cause, family and lessons, and unknown facts stay `unknown`.
 The row goes through the existing append-only store with no schema migration:
 captured facts are tags and evidence references, and `source:<kind>:<id>`
@@ -93,7 +135,7 @@ turn planned Worker behavior into current bridge behavior by implication.
 
 The Scalens subscription bridge lets Root obtain one bounded pass from the
 latest Claude Opus (Fable only when explicitly selected; retired IDs such as
-`claude-opus-5` refused), through the user's Claude.ai Max subscription. Root retains planning,
+`claude-opus-5` refused), through the user's Claude.ai Pro or Max subscription. Root retains planning,
 validation, FUSE reduction, integration and final authority.
 
 ## Source and activation
@@ -171,7 +213,13 @@ The anchor name `current-orch-worker-flow` is kept for existing links.
    repeat may skip it. A prepared understanding call runs in
    `isolated-worktree` mode as a no-edit phase the runtime enforces; the bridge
    rejects `filesystem_access: read-only` for a prepared call and rejects an
-   understanding turn that wrote to the worktree. Every supplied boundary maps
+   understanding turn that wrote to the worktree. New compiled Briefs also bind
+   the five-point decision frame: premises/problem, solution requirements,
+   candidates, justified choice and expected observable result. Root supplies
+   concrete premises and search constraints; use the prepared-aware skeleton
+   and validation for the frame extension, preserving old unmarked envelopes.
+   A matching frame never replaces oracle coverage or Root acceptance.
+   Every supplied boundary maps
    to its Root-frozen oracle; an unknown or contradictory boundary blocks
    execution instead of being guessed by the Worker. Root seals its verdict with
    `scalens learning accept-understanding --prepared FILE --receipt FILE
@@ -272,7 +320,7 @@ worktree therefore fails before its helper can execute.
    pass: `PRODUCE`, candidate-visible `CHALLENGE`, or blind `INDEPENDENT`.
 2. Root freezes an independent validation method: deterministic gate, source
    verification or Root-owned rubric.
-3. The bridge proves Claude.ai Max subscription routing, disabled extra usage,
+3. The bridge proves Claude.ai Pro or Max subscription routing, disabled extra usage,
    quota reserve and an allowed model family or exact ID before spend.
 4. The bridge maps only allowlisted workflows, effort, web, fan-out and
    filesystem boundaries. Unknown or silently degraded authority fails closed.
@@ -288,7 +336,7 @@ domain-specific adaptive notes.
 
 ## Invariants that code must enforce
 
-- Claude access is Claude.ai Max subscription only, the latest Opus by
+- Claude access is Claude.ai Pro or Max subscription only, the latest Opus by
   default; Fable is accepted only when explicitly selected and retired IDs
   such as `claude-opus-5` are refused, with no Anthropic API billing, usage
   credits or provider fallback.
@@ -389,6 +437,12 @@ It does not run a dependency vulnerability audit. Before tests, it runs
 prerequisites stop the gate early with repair guidance. Always use fresh gate
 output rather than copying old test counts into a completion claim.
 
+Both response-only and isolated-write Codex dispatch require an initially fresh,
+inspectable receipt path before probes or cell lifecycle admission. Existing
+files, directories and symlinks are preserved; final `write_json_new` still
+refuses a path created later without overwriting it. This precheck does not
+reserve the path or qualify a write route.
+
 The release binary owns success and failure receipts. A terminal incomplete
 output is recorded as a rejected attempt with identity, usage, launch and
 partial-text digest/byte-count evidence; the partial text itself and any retry
@@ -405,6 +459,15 @@ must fit Claude Code's 44-byte native temp budget. A controller that cannot
 create the home reports `not_run` with `evidence_unavailable`. The same cause
 makes the `self_check` bench unit tests fail in a Worker sandbox that denies
 writes to `/tmp`: that failure comes from the environment, not the code.
+
+The self-check controller may reuse the ignored root target of a proven bridge
+worktree under controller/worktree leases and a separate exclusive build lease
+outside target. Existing storage accounting and terminal-cache collection own
+its lifecycle. Unknown/foreign/unmarked/symlink/protected targets or contention
+fall back to per-invocation output; scratch and step homes stay fresh and are
+removed. The Worker receives no extra capability. A real fixture verifies Cargo
+`Fresh` on repeat and rejection of a later type error; production latency gains
+remain unmeasured. Focused checks: `cargo test --lib opus::self_check::tests`.
 
 ## Live testing
 

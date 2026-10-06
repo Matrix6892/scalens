@@ -37,6 +37,10 @@ they keep their exact bytes. Never rename them:
 
 ## Authority
 
+When Root runs in T3 Code, use the existing native skill registration and
+[T3 host reference](references/t3-code.md). External cross-provider Workers use
+the same Scalens CLI/MCP and admission; T3 hosting grants no new route or role.
+
 **Root** is the host-selected latest Astra at `high`, or the latest Opus when
 the user runs Root in Claude Code (user decision 2026-09-22); GPT-5.6 Sol is
 historical. Exactly one Root owns planning, integration, policy and final
@@ -231,12 +235,30 @@ same capture path; an attempted exec never proves model identity or billing.
 See [failure receipts](references/learning-and-recovery.md#response-only-codex-failure-receipts)
 for no-write exceptions and measured versus unknown fields.
 
+OpenCode recovery also retains early refusals when a fresh
+`--failure-receipt` is supplied; use `learning capture --opencode-receipt`.
+Capture corrections are restricted to the same machine source and project;
+numeric revision order determines the one current judgment while history stays
+readable. Cycles retain proven pre-job source/cache refusals by stable ordinal;
+use `learning capture --cycle-refusal DIR --refusal-index N` (N starts at 1).
+Retry does not erase this history, and no model execution or charge is inferred.
+Saved preparation blocks use `--cycle-blocked DIR`; direct bridge refusals use
+`--bridge-refusal FILE`. Their source identity stays separate from requested
+routing and any account/local preflight activity.
+Controller self-check may reuse only a recognized retained-worktree
+Cargo target under stable leases; Worker scratch and permissions are unchanged.
+
 See [learning after every result](references/learning-and-recovery.md#learning-after-every-worker-result).
 
 1. **Freeze the packet.** One host-neutral Work Packet: intended use,
    deliverables, non-goals, constraints, acceptance oracles, bounded context,
    authority and stop conditions. Done when every deliverable has an oracle and
-   no product decision is hidden inside the packet. For implementation, name the
+   no product decision is hidden inside the packet. Supply concrete premises and
+   solution requirements; every Worker returns the
+   [five-point decision frame](references/delegation-guidance.md#prompt-shape):
+   problem, requirements, candidates, choice with rationale, expected result.
+   New compiled Briefs bind this obligation; historical prepared bytes stay
+   unchanged. For implementation, name the
    permitted build/check recipe, its readable output and the owner of checks
    unavailable inside the Worker cell; use existing constraints and oracles.
 2. **Freeze shared meaning.** For every real producer/consumer boundary add a
@@ -332,7 +354,9 @@ See [learning after every result](references/learning-and-recovery.md#learning-a
    Close the cycle with `scalens cycle finish CYCLE --verdict
    accepted|revised|failed|abandoned --cause C --task-family F`. It captures the
    execution job, or the understanding job when nothing executed. A second
-   `finish` is refused. The cycle never merges, commits, pushes or removes the
+   `finish` is refused. Crash replay adopts an existing capture only when its
+   judgment and source binding match; a conflict changes no persisted judgment.
+   The cycle never merges, commits, pushes or removes the
    printed worktree.
 
 `scalens cycle` never changes the route, model or effort bound at `start`.
@@ -351,6 +375,8 @@ and `redispatch` refuse before the latest one and nothing retries on its own
 ([cycle](references/learning-and-recovery.md#one-command-sequence-scalens-cycle)).
 Steps 6–7 describe prepared Opus. For selected Luna/Flash work use its qualified
 adapter with the same assigned packet, skills and Root checks ([routes](references/route-policy.md)).
+For writing packets and delivery across several authors, use
+[isolated Git work and Root integration](references/git-workflow.md).
 
 **Preparation controls.** `task_role` decides them mechanically:
 `implementation` binds `boundary-contract`, `independent-oracle`,
@@ -367,6 +393,9 @@ returns a persistent `job_id` immediately. Poll `get_claude_job` until
 `completed`, `failed` or `interrupted`; `queued` and `running` are not completion
 and a heartbeat is not progress. A client timeout or MCP disconnect does not
 cancel the detached worker: retrieve the same job, never resubmit under a new key.
+Status distinguishes observed process launch from invocation intent; interrupted
+jobs never acquire a growing running duration. These facts grant no retry
+authority ([recovery](references/learning-and-recovery.md#durable-job-state)).
 Instead of polling, Root may block locally with `scalens cycle wait CYCLE` or
 `scalens opus job-wait --job-id UUID`: they read the same records with no
 provider call and exit 0 when the work is ready for Root or 4 when their timeout
@@ -383,6 +412,18 @@ today) while Claude keeps running, so use `start_claude_job` for anything that
 may take longer.
 For synchronous CLI diagnostics and the shared execution boundary, read
 [shared entry points](references/learning-and-recovery.md#shared-execution-entry-points).
+All execution entries take the same exclusive session guard before reading
+history and hold it through child cleanup, publication and self-check. A busy
+session refuses as `session_execution_in_progress`; owner loss or incomplete
+cleanup refuses as `session_execution_unresolved`, even when the OS lock is free.
+Keep the existing evidence and inspect the earlier owner before any continuation.
+Known pre-execution history refusal clears only the contender's own marker.
+Old bridge processes must be restarted before relying on this guard; see
+[session ownership](references/claude-code-playbook.md#session-ownership).
+For a finite, explicitly sealed execution/correction history pilot, use
+[workspace history](references/workspace-history.md). Its private raw snapshots
+and strict historical reader supplement the cumulative diff; missing or unsafe
+history stays unavailable and grants no acceptance, restore or retry authority.
 After a 429, `provider_cooldown_active` is a shared pause, not a failure to
 retry around; a prepared phase runs its sealed harness release while it is
 installed and otherwise refuses `harness_changed_since_prepare`
@@ -454,6 +495,13 @@ matching oracle ([scoped rows](references/known-failures-2026-09-08.md)).
 
 ## Bounded Opus passes
 
+Claude.ai Pro and Max are supported through first-party subscription login
+(owner-authorized tariff admission, 2026-10-02). Preserve the observed
+`subscription_type`; never relabel Pro as Max. The tariff alone neither proves
+model availability nor bypasses disabled-extra-usage, current quota/reserve,
+exact model/effort or sandbox checks. Unknown auth, billing or usage and
+API/Console/external-provider routes still fail closed.
+
 Use only the local `scalens` MCP tools: `opus_status`,
 `get_opus_profile`, `run_claude_task`, `record_opus_feedback`,
 `start_claude_job`, `get_claude_job` and `finalize_opus_worktree`. Default to
@@ -476,6 +524,14 @@ Stop on `model_mismatch`, `model_not_allowed`, `auth_not_subscription`, `billing
 unknown usage, enabled extra usage or a quota reserve error; on
 `subscription_auth_expired` ask the user to run `claude auth login --claudeai`.
 Never repair one of these by weakening a guard.
+Conflicting or unreadable terminal results also stop the invocation; preserve
+the first result and evidence, and let Root investigate before any new call
+([shared execution](references/learning-and-recovery.md#shared-execution-entry-points)).
+Admitted public web grants native `WebSearch` in per-call permissions, including
+filesystem `none`; web-off and `edit_only_v1` do not. Keep `dontAsk`, the sandbox
+and all identity/billing gates. Tool availability alone is not a permission grant.
+This does not grant `WebFetch` or shell networking.
+
 Choose the collaboration pass, reducer and validation route in
 [orchestration-router.md](references/orchestration-router.md); write the brief
 with [delegation-guidance.md](references/delegation-guidance.md); choose
@@ -522,11 +578,14 @@ and a reason. It makes no model call: Claude comes from the bridge's zero-token
 usage reading (skipped during a bridge cooldown), Codex from the newest rollout
 file (stale after six hours), and OpenCode Go and OpenRouter stay unknown until
 a zero-token source exists. `scalens cost root --session FILE --from --to`
-sums Root's own tokens from one Claude Code transcript (each message ID once),
-and `scalens cost codex --from --to` reports the Codex limit delta (`null` with
-`window_reset` across a reset) and the tokens of that interval. Use them to
-record what a delegation cost in limits; they never pick a route or spend
-credits.
+sums Root's observed tokens from one Claude Code transcript (each message ID
+once), and `scalens cost codex --from --to` reports scanned-session token usage
+and account-wide quota observations. Missing/malformed/overflowing token fields
+remain null. Cumulative rollout counters contribute differences without
+recounting repeated snapshots. A quota delta requires a real pre-interval
+baseline and known unchanged reset/duration; otherwise its reason is visible.
+Neither view attributes account usage to this task, infers subscription charges,
+picks a route or spends credits.
 
 For a delegated Worker result prefer `learning capture`, which builds the row
 from the job record or receipt. `learning card` and `learning ledger --format md`

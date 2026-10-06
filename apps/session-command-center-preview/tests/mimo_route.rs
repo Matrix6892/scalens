@@ -289,12 +289,13 @@ fn runner_checks_effective_config_before_spawning_the_pinned_mimo_variant() {
             "opencode-go":{"models":{"mimo-v2.6-pro":{"variants":[]}}}
         }}}]),
     );
-    let (fake, request) = fake_request(
+    let (fake, mut request) = fake_request(
         &dir,
         &absent,
         &format!("opencode-go/{}\n", models::latest(models::MIMO)),
         false,
     );
+    request.failure_receipt = Some(dir.path().join("failed.json"));
     let error = recover(&request).unwrap_err();
     assert!(!error.to_string().contains("secret-token"));
     assert_eq!(code(error), "opencode_variant_undefined");
@@ -306,6 +307,13 @@ fn runner_checks_effective_config_before_spawning_the_pinned_mimo_variant() {
             .any(|line| line.starts_with("run --session "))
     );
     assert!(!request.receipt.exists());
+    let failed: Value =
+        serde_json::from_slice(&fs::read(request.failure_receipt.as_ref().unwrap()).unwrap())
+            .unwrap();
+    assert_eq!(failed["status"], "failed");
+    assert_eq!(failed["error_code"], "opencode_variant_undefined");
+    assert_eq!(failed["dispatch"]["worker_process_launched"], false);
+    assert!(!failed.to_string().contains("secret-token"));
 
     let dir = TempDir::new().unwrap();
     let present = listing(json!([{"type":"document","info":{"providers":{
@@ -313,12 +321,13 @@ fn runner_checks_effective_config_before_spawning_the_pinned_mimo_variant() {
             {"id":"high","settings":{"reasoningEffort":"high"}}
         ]}}}
     }}}]));
-    let (fake, request) = fake_request(
+    let (fake, mut request) = fake_request(
         &dir,
         &present,
         &format!("opencode-go/{}\n", models::latest(models::MIMO)),
         false,
     );
+    request.failure_receipt = Some(dir.path().join("failed.json"));
     let error = recover(&request).unwrap_err();
     assert!(
         error
@@ -330,6 +339,45 @@ fn runner_checks_effective_config_before_spawning_the_pinned_mimo_variant() {
         "run --session session-1 --format json --model opencode-go/{}#high --agent plan Review",
         models::latest(models::MIMO)
     )));
+    let failed: Value =
+        serde_json::from_slice(&fs::read(request.failure_receipt.as_ref().unwrap()).unwrap())
+            .unwrap();
+    assert_eq!(failed["dispatch"]["worker_process_launched"], true);
+    assert_eq!(failed["launch"]["count"], 1);
+}
+
+#[test]
+fn busy_baseline_keeps_its_typed_refusal_and_exit_code_when_receipt_is_lost() {
+    let dir = TempDir::new().unwrap();
+    let present = listing(json!([{"type":"document","info":{"providers":{
+        "opencode-go":{"models":{"mimo-v2.6-pro":{"variants":[
+            {"id":"high","settings":{"reasoningEffort":"high"}}
+        ]}}}
+    }}}]));
+    let (fake, mut request) = fake_request(
+        &dir,
+        &present,
+        &format!("opencode-go/{}\n", models::latest(models::MIMO)),
+        false,
+    );
+    request.failure_receipt = Some(std::path::PathBuf::new());
+    let connection = Connection::open(&request.database).unwrap();
+    connection.execute_batch("BEGIN EXCLUSIVE").unwrap();
+    let refusal = recover(&request).unwrap_err();
+    assert_eq!(refusal.exit_code(), 2);
+    assert!(refusal.to_string().contains("failure receipt lost"));
+    match refusal {
+        OpenCodeError::FailureReceiptLost { cause, .. } => {
+            assert!(matches!(*cause, OpenCodeError::Busy(_)))
+        }
+        other => panic!("baseline refusal lost: {other}"),
+    }
+    assert!(
+        !fake
+            .calls()
+            .lines()
+            .any(|line| line.starts_with("run --session "))
+    );
 }
 
 #[test]

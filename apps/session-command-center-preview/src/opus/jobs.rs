@@ -9,6 +9,7 @@
 mod state;
 
 use super::{
+    admission_refusal::{self, Stage},
     error::BridgeError,
     evidence,
     execution::ExecutionService,
@@ -187,6 +188,143 @@ pub(crate) fn records(state: &Path) -> Result<Vec<JobRecord>> {
     }
     Ok(jobs)
 }
+
+/// Read-only legacy admission: a task outcome cannot prove that a running or
+/// owner-lost durable controller finished its later self-check and publication.
+/// The current job owns the session guard itself and is excluded explicitly.
+pub(crate) fn unfinished_session_job(
+    state: &Path,
+    session: Uuid,
+    current_job: Option<Uuid>,
+) -> Result<Option<String>> {
+    let directory = state.join("jobs");
+    match fs::symlink_metadata(&directory) {
+        Err(cause) if cause.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Ok(metadata) if metadata.file_type().is_dir() => {}
+        _ => return Err(io("Job ownership directory cannot be inspected safely")),
+    }
+    for entry in fs::read_dir(&directory).map_err(io)? {
+        let entry = entry.map_err(io)?;
+        let path = entry.path();
+        if path.extension().and_then(|value| value.to_str()) != Some("json") {
+            continue;
+        }
+        let Some(id) = path
+            .file_stem()
+            .and_then(|value| value.to_str())
+            .and_then(|value| Uuid::parse_str(value).ok())
+        else {
+            continue;
+        };
+        if Some(id) == current_job {
+            continue;
+        }
+        if !entry.file_type().map_err(io)?.is_file() {
+            return Err(io("Job ownership record is not a regular file"));
+        }
+        let record = Record::read(&path, &id.to_string())?;
+        if !matches!(record.status(), Status::Running | Status::Interrupted) {
+            continue;
+        }
+        let args = record.value()["arguments"]
+            .as_object()
+            .ok_or_else(|| io("Unfinished job has unknown session ownership"))?;
+        if let Some(value) = args.get("session_id").filter(|value| !value.is_null()) {
+            let recorded = value
+                .as_str()
+                .and_then(|value| Uuid::parse_str(value).ok())
+                .ok_or_else(|| io("Unfinished job has unreadable session ownership"))?;
+            if recorded == session {
+                return Ok(Some(id.to_string()));
+            }
+        }
+    }
+    Ok(None)
+}
+
+/// The matching invocation intent binds a fresh job to its assigned session.
+/// Its validated durable state must be consulted even without a submitted
+/// session_id or a self-check directory. Missing ownership stays unknown.
+pub(crate) fn unfinished_bound_job(state: &Path, id: Uuid) -> Result<bool> {
+    let path = state.join("jobs").join(format!("{id}.json"));
+    match fs::symlink_metadata(&path) {
+        Ok(metadata) if metadata.file_type().is_file() => {}
+        _ => return Err(io("Bound durable ownership cannot be inspected safely")),
+    }
+    let record = Record::read(&path, &id.to_string())?;
+    Ok(matches!(
+        record.status(),
+        Status::Running | Status::Interrupted
+    ))
+}
+
+/// A legacy task outcome predates its recipe. Only a validated completed job
+/// receipt can additionally prove the recipe returned and cleanup succeeded.
+pub(crate) fn completed_session_self_check(state: &Path, id: Uuid, session: Uuid) -> Result<bool> {
+    let path = state.join("jobs").join(format!("{id}.json"));
+    match fs::symlink_metadata(&path) {
+        Err(cause) if cause.kind() == std::io::ErrorKind::NotFound => return Ok(false),
+        Ok(metadata) if metadata.file_type().is_file() => {}
+        _ => return Err(io("Completed session receipt cannot be inspected safely")),
+    }
+    let record = Record::read(&path, &id.to_string())?;
+    let result = &record.value()["result"];
+    let report = &result["self_check"];
+    Ok(record.status() == Status::Completed
+        && result["session_id"]
+            .as_str()
+            .and_then(|value| Uuid::parse_str(value).ok())
+            == Some(session)
+        && result["session_execution_error"].is_null()
+        && (report["status"] == "passed" || failed_self_check_cleanup_proven(report))
+        && report.get("cleanup_error") == Some(&Value::Null))
+}
+
+/// An ordinary failed recipe is correctable: exit_status is recorded only
+/// after the supervisor proved reap/drain. Every earlier step must have passed
+/// and every later step must be unlaunched; uncertain runner failures refuse.
+fn failed_self_check_cleanup_proven(report: &Value) -> bool {
+    if report["schema_version"] != 1
+        || report["contract"] != super::self_check::CONTRACT
+        || report["status"] != "failed"
+        || report["reason"] != "step_failed"
+    {
+        return false;
+    }
+    let Some(failed_step) = report["failed_step"].as_str().filter(|id| !id.is_empty()) else {
+        return false;
+    };
+    let Some(steps) = report["steps"]
+        .as_array()
+        .filter(|steps| !steps.is_empty() && steps.len() <= super::self_check::MAX_STEPS)
+    else {
+        return false;
+    };
+    let Some(failed_index) = steps.iter().position(|step| step["id"] == failed_step) else {
+        return false;
+    };
+    steps.iter().enumerate().all(|(index, step)| {
+        step["id"].as_str().is_some_and(|id| !id.is_empty())
+            && steps[..index].iter().all(|prior| prior["id"] != step["id"])
+            && step.get("truncated") == Some(&Value::Bool(false))
+            && if index < failed_index {
+                step["status"] == "passed"
+                    && step.get("failure") == Some(&Value::Null)
+                    && step["exit_code"] == 0
+            } else if index == failed_index {
+                step["status"] == "failed"
+                    && step["failure"] == "exit_status"
+                    && step["exit_code"]
+                        .as_i64()
+                        .is_some_and(|code| code != 0 && i32::try_from(code).is_ok())
+            } else {
+                step["status"] == "not_run"
+                    && step.get("failure") == Some(&Value::Null)
+                    && step.get("exit_code") == Some(&Value::Null)
+            }
+    })
+}
+
 /// The exact models one durable job observed, with when it finished.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct ObservedModels {
@@ -1012,7 +1150,8 @@ pub fn start(state: &Path, key: &str, arguments: Value) -> Result<Value> {
     if serde_json::to_vec(&arguments).map_err(io)?.len() > 800_000 {
         return Err(io("Delegation exceeds byte budget"));
     }
-    super::claude::selected_model(arguments.get("model").and_then(Value::as_str))?;
+    let selected_model =
+        super::claude::selected_model(arguments.get("model").and_then(Value::as_str))?;
     // A malformed phase or prepared binding fails here, before a worker,
     // credential preflight or provider call exists.
     let request_identity = super::prepared::request_identity(&arguments)?;
@@ -1028,6 +1167,18 @@ pub fn start(state: &Path, key: &str, arguments: Value) -> Result<Value> {
         // as plain JSON. The job it names is read as a job.
         return replay(state, &index, &digest, request_identity, arguments);
     }
+    let attempt_id = Uuid::new_v4();
+    let refuse = |stage, error| {
+        admission_refusal::record(
+            state,
+            attempt_id,
+            stage,
+            arguments.as_object().expect("checked object"),
+            Some(key),
+            &selected_model,
+            error,
+        )
+    };
     // Admission observes the prepared source before consuming a new request key.
     // Execution repeats this check when it creates the frozen snapshot. Replays
     // return above; resumed sessions keep their already pinned worktree.
@@ -1036,9 +1187,13 @@ pub fn start(state: &Path, key: &str, arguments: Value) -> Result<Value> {
         && let Some(cwd) = args.get("cwd").and_then(Value::as_str)
         && let Some(request) = super::prepared::parse(args)?
     {
-        let source = super::claude::resolve_working_directory(Some(cwd))?;
-        let observed = super::worktree::capture_git_source_epoch(Path::new(&source))?;
-        request.assert_source_epoch(&observed)?;
+        let source = super::claude::resolve_working_directory(Some(cwd))
+            .map_err(|error| refuse(Stage::JobSourceAdmission, error))?;
+        let observed = super::worktree::capture_git_source_epoch(Path::new(&source))
+            .map_err(|error| refuse(Stage::JobSourceAdmission, error))?;
+        request
+            .assert_source_epoch(&observed)
+            .map_err(|error| refuse(Stage::JobSourceAdmission, error))?;
     }
     // Only genuinely new work reaches admission: the idempotent branch above
     // returned the existing job without cleanup, billing or a second dispatch.
@@ -1046,7 +1201,9 @@ pub fn start(state: &Path, key: &str, arguments: Value) -> Result<Value> {
     // file, the key index and the worker exist, so the provider is never
     // initiated and no pretend completed job is created. The submission lock is
     // already held here, which is why the seam must not take it again.
-    let cache_admission = crate::storage::admit_new_job(state, &arguments)?.to_json();
+    let cache_admission = crate::storage::admit_new_job(state, &arguments)
+        .map_err(|error| refuse(Stage::JobCacheAdmission, error))?
+        .to_json();
     let reservation = Reservation {
         job_id: Uuid::new_v4().to_string(),
         request_digest: digest,
@@ -1076,8 +1233,15 @@ pub fn get(state: &Path, id: &str) -> Result<Value> {
             // terminal receipt between the two observations.
             record = Record::read(&path, id)?;
             if record.status() == Status::Running {
+                // Validate before recovery writes anything. Return this same
+                // checked handle: a later second read must not turn a written
+                // interruption into an evidence-validation refusal.
+                let invocation_evidence = evidence::inspect(state, id)?;
                 record.apply(Event::OwnerLost)?;
                 atomic(&path, record.value())?;
+                let mut job = record.into_public();
+                job["invocation_evidence"] = invocation_evidence;
+                return Ok(job);
             }
         }
     }

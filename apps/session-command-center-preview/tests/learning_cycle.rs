@@ -2,6 +2,8 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use serde_json::{Value, json};
+#[path = "fixtures/decision_frame.rs"]
+mod decision_frame;
 use session_command_center_preview::harness::Seal;
 use session_command_center_preview::learning::{LearningCycle, PrepareOutcome, PreparedDelegation};
 use session_command_center_preview::models::{self, latest};
@@ -223,15 +225,64 @@ fn prepare(cycle: &LearningCycle, base: &Path) -> PreparedDelegation {
             &["ponytail".to_owned(), "orch-worker".to_owned()],
             &json!({}),
             &staged_skills(base),
-            Some("cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"),
+            None,
             Some(NOW),
             &observed(),
         )
         .expect("prepare delegation");
     match outcome {
-        PrepareOutcome::Ready(prepared) => prepared,
+        PrepareOutcome::Ready(prepared) => seal_fixture(prepared),
         PrepareOutcome::Blocked(_) => panic!("unexpected block"),
     }
+}
+
+#[test]
+fn new_preparations_refuse_digest_only_understanding_acceptance() {
+    let root = temporary();
+    let cycle = LearningCycle::new(root.path().join("state"));
+    seed(&cycle, "project-a", 0);
+    let error = cycle
+        .prepare(
+            &packet("flow-packet-1", "flow-family"),
+            &request("project-a", "flow-family"),
+            &manifest(),
+            ROUTE,
+            &["ponytail".to_owned(), "orch-worker".to_owned()],
+            &json!({}),
+            &staged_skills(root.path()),
+            Some(&"a".repeat(64)),
+            Some(NOW),
+            &observed(),
+        )
+        .expect_err("a hash alone proves neither reviewed understanding nor decision framing");
+    assert!(
+        error
+            .to_string()
+            .contains("digest-only understanding acceptance")
+    );
+    assert!(error.to_string().contains("actual Root-reviewed receipt"));
+}
+
+fn seal_fixture(prepared: PreparedDelegation) -> PreparedDelegation {
+    let receipt = decision_frame::with_frame(json!({
+        "status": "aligned",
+        "restated_outcome": "The bounded fixture artifact preserves the frozen route.",
+        "deliverables": ["One bounded artifact"],
+        "non_goals": ["No changed authority"],
+        "constraints": ["Use the frozen route"],
+        "assumptions": [], "conflicts": [],
+        "verification_plan": ["deliverables[0] -> acceptance_oracles[0]: the fixture artifact retains the declared binding"],
+        "first_action": "Inspect the supplied fixture contract",
+    }));
+    PreparedDelegation::parse(
+        session_command_center_preview::opus::prepared::accept_understanding(
+            prepared.into_value(),
+            &receipt,
+            0,
+        )
+        .expect("seal reviewed fixture receipt"),
+    )
+    .expect("sealed preparation")
 }
 
 fn attempt(prepared: &Value, status: &str) -> Value {
@@ -252,7 +303,7 @@ fn attempt(prepared: &Value, status: &str) -> Value {
             "context_digest": compiled["context_digest"],
             "skill_digest": compiled["skill_digest"],
             "understanding_policy": compiled["understanding_policy"]["policy"],
-            "understanding_receipt_digest": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+            "understanding_receipt_digest": prepared["accepted_understanding_receipt_digest"],
             "lesson_selection_digest": prepared["lesson_selection_receipt"]["selection_digest"],
         },
         "actors": [{
@@ -312,7 +363,7 @@ fn settled_event(prepared: &Value, attempt: &Value) -> Value {
             "mismatch_categories": [],
             "repair_kind": "none",
             "initial_receipt_digest": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
-            "final_receipt_digest": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+            "final_receipt_digest": prepared["accepted_understanding_receipt_digest"],
             "packet_digest": prepared["resolved_packet_digest"],
             "task_role": request["task_role"],
             "logical_parent_packet_id": "settled-packet-1",
@@ -984,7 +1035,7 @@ fn the_prepared_object_carries_an_input_identity_it_cannot_fake() {
             &["ponytail".to_owned(), "orch-worker".to_owned()],
             &json!({}),
             &staged_skills(temporary.path()),
-            Some("cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"),
+            None,
             Some(NOW),
             &observed(),
         )
@@ -1181,7 +1232,7 @@ fn settlement_uses_frozen_assigned_skills_instead_of_actor_role_or_a_global_pair
             &["orch-worker".to_owned()],
             &json!({}),
             &staged_skills(temporary.path()),
-            Some("cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"),
+            None,
             Some(NOW),
             &observed(),
         )
@@ -1189,6 +1240,7 @@ fn settlement_uses_frozen_assigned_skills_instead_of_actor_role_or_a_global_pair
     else {
         panic!("prose preparation blocked");
     };
+    let prose = seal_fixture(prose);
     let mut prose_attempt = attempt(prose.value(), "accepted_after_rework");
     prose_attempt["actors"][0]["role"] = json!("review");
     prose_attempt["actors"][0]["required_skills"] = json!(["orch-worker"]);
@@ -1361,7 +1413,7 @@ fn opus_5_history_stays_valid_after_the_route_moves_to_opus_5_5() {
             &["ponytail".to_owned(), "orch-worker".to_owned()],
             &json!({}),
             &staged_skills(temporary.path()),
-            Some("cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"),
+            None,
             Some(NOW),
             &observed(),
         )
