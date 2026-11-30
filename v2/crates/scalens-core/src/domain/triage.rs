@@ -77,15 +77,33 @@ fn cut(f: &Finding) -> Option<&'static str> {
     }
 }
 
+fn has_proof(f: &Finding) -> bool {
+    f.proof_receipt_sha256.as_deref().is_some_and(valid_digest)
+}
+
+fn promote_proof(kept: &mut [Finding], target_id: &str, proof: Option<String>, verified: &mut usize) {
+    let Some(digest) = proof.filter(|d| valid_digest(d)) else {
+        return;
+    };
+    if let Some(entry) = kept.iter_mut().find(|item| item.id == target_id)
+        && !has_proof(entry)
+    {
+        entry.proof_receipt_sha256 = Some(digest);
+        *verified += 1;
+    }
+}
+
 pub fn triage(mut findings: Vec<Finding>, max: usize) -> Result<Value, String> {
     findings.sort_by(|a, b| {
         a.severity
             .cmp(&b.severity)
+            .then_with(|| has_proof(b).cmp(&has_proof(a)))
             .then_with(|| b.value_score.unwrap_or(0.).total_cmp(&a.value_score.unwrap_or(0.)))
+            .then_with(|| a.id.cmp(&b.id))
     });
     let mut ids = BTreeSet::new();
-    let mut groups = BTreeMap::new();
-    let mut fixtures = BTreeMap::new();
+    let mut groups: BTreeMap<String, String> = BTreeMap::new();
+    let mut fixtures: BTreeMap<(String, String), String> = BTreeMap::new();
     let (mut kept, mut cuts, mut merged) = (Vec::new(), Vec::new(), Vec::new());
     let mut discretionary = 0;
     let mut verified_regressions = 0;
@@ -101,8 +119,10 @@ pub fn triage(mut findings: Vec<Finding>, max: usize) -> Result<Value, String> {
         let fixture = fixture_key(&f);
         let duplicate = root
             .and_then(|r| groups.get(r))
-            .or_else(|| fixture.as_ref().and_then(|key| fixtures.get(key)));
+            .or_else(|| fixture.as_ref().and_then(|key| fixtures.get(key)))
+            .cloned();
         if let Some(id) = duplicate {
+            promote_proof(&mut kept, &id, f.proof_receipt_sha256, &mut verified_regressions);
             merged.push(json!({"id":f.id,"merged_into":id}));
             continue;
         }
@@ -119,8 +139,7 @@ pub fn triage(mut findings: Vec<Finding>, max: usize) -> Result<Value, String> {
         if let Some(key) = fixture {
             fixtures.insert(key, f.id.clone());
         }
-        verified_regressions +=
-            usize::from(f.proof_receipt_sha256.as_deref().is_some_and(valid_digest));
+        verified_regressions += usize::from(has_proof(&f));
         kept.push(f);
     }
     Ok(json!({"kept":kept,"cut":cuts,"merged":merged,"verified_regressions":verified_regressions}))

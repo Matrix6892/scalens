@@ -285,3 +285,42 @@ fn triage_cuts_placeholder_and_deduplicates_regression_fixtures() -> Result {
     }
     Ok(())
 }
+
+#[test]
+fn astra_qa_unit_floor_zero_loss_and_empty_fix_regressions() -> Result {
+    let tmp = tempdir()?;
+    let p = tmp.path();
+    setup(p, "#!/bin/sh\ncat value\n")?;
+    let mut doc = packet();
+    edit(&mut doc, "/criteria/0", json!({"id":"loss","metric":"missing records","unit":"records","direction":"lower","floor":10,"ceiling":1,"gate_tool":"checker"}))?;
+    write(p, "packet", &doc)?;
+    fs::write(p.join("value"), "20\n")?;
+    cli(p, &["gate","run","--pins","pins","--packet","packet","--tool","checker","--criterion","loss","--metric-from","wall_ms"], 2)?;
+    cli(p, &["gate","run","--pins","pins","--packet","packet","--tool","checker","--criterion","loss","--metric-from","json:","--baseline","200"], 2)?;
+    let miss = cli(p, &["gate","run","--pins","pins","--packet","packet","--tool","checker","--criterion","loss","--metric-from","json:","--out","receipt"], 1)?;
+    assert_eq!(miss.get("quality_floor_passed"), Some(&json!(false)));
+    advance(p, 2)?;
+    fs::write(p.join("value"), "0\n")?;
+    let zero = cli(p, &["gate","run","--pins","pins","--packet","packet","--tool","checker","--criterion","loss","--metric-from","json:","--out","receipt"], 0)?;
+    assert_eq!(zero.get("observed"), Some(&json!(0.0)));
+    assert_eq!(advance(p, 0)?.get("decision"), Some(&json!("ESCALATE")));
+    for d in ["b", "a", "m"] { fs::create_dir(p.join(d))?; }
+    fs::write(p.join("a/value"), "1\n")?;
+    cli(p, &["gate","verify-fix","--pins","pins","--tool","checker","--before-dir","b","--after-dir","a","--mutant-dir","m"], 2)?;
+    Ok(())
+}
+
+#[test]
+fn astra_qa_triage_merge_is_order_independent_for_proof() -> Result {
+    let tmp = tempdir()?;
+    let p = tmp.path();
+    let r1 = json!({"id":"r1","severity":"P0","criterion_id":"loss","fixture_hash":"a".repeat(64),"counterexample":"Merge drops a valid record","decision_changed":true});
+    let r2 = json!({"id":"r2","severity":"P0","criterion_id":"loss","fixture_hash":"a".repeat(64),"counterexample":"Merge drops a valid record","decision_changed":true,"proof_receipt_sha256":"c".repeat(64)});
+    for rows in [json!([r1, r2]), json!([r2, r1])] {
+        write(p, "review", &rows)?;
+        let out = cli(p, &["triage", "--review", "review"], 0)?;
+        assert_eq!(out.get("verified_regressions"), Some(&json!(1)));
+        assert_eq!(out.pointer("/kept/0/proof_receipt_sha256"), Some(&json!("c".repeat(64))));
+    }
+    Ok(())
+}

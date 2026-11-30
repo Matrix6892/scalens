@@ -67,9 +67,9 @@ fn validate(obs: &Observation) -> Result<(), String> {
     if !(obs.baseline.is_finite()
         && obs.baseline > 0.
         && obs.observed.is_finite()
-        && obs.observed > 0.)
+        && obs.observed >= 0.)
     {
-        return Err("baseline and observed must be finite and positive".into());
+        return Err("baseline must be finite and positive and observed non-negative".into());
     }
     if !obs.quality_floor_passed {
         return Err("quality floor failed".into());
@@ -86,6 +86,7 @@ pub fn advance(mut state: State, obs: Observation) -> Result<Transition, String>
     let drift = state.input_sha256.as_ref().is_some_and(|old| !old.eq_ignore_ascii_case(&digest));
     state.input_sha256 = Some(digest);
     let ratio = match obs.direction {
+        Direction::Lower if obs.observed == 0. => f64::INFINITY,
         Direction::Lower => obs.baseline / obs.observed,
         Direction::Higher => obs.observed / obs.baseline,
     };

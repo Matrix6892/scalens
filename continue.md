@@ -4,7 +4,12 @@ Local delivery branch `feat/scalens-v2` (branched from `codex/backlog-sweep-2026
 
 ## Delivered on `feat/scalens-v2`
 
-- **M0 — Baseline `B` & Digest-Pinned Trust Lock (`b670f95`, latest):**
+- **M1 — Typed Contract → Root-Owned Runner → Self-Verifying Receipts → Red/Green Gate (`370afa1`, latest):**
+  - Added `scalens-v2 packet check FILE...` (typed `WorkPacket` schema v1, canonical `packet_sha256`, 4-class validation, read-only reviewer invariant, `max_rework <= 2`, multi-packet disjoint-writer & symlink rejection).
+  - Added `scalens-v2 gate run` & `scalens-v2 gate verify-fix` built over `pin` (verifies SHA-256 pre-exec, enforces `wall_ms` ms-unit matching, prevents `--baseline` loosening `criterion.floor`, enforces `quality_floor_passed` against `criterion.floor`, handles zero-loss `observed == 0.0`, rejects empty/disjoint fixture dirs and exit 126/127 setup errors, seals `receipt_sha256`).
+  - Upgraded `ambition advance --receipt FILE` (verifies `receipt_sha256`, blocks tampered/failed receipts, enforces `HOLD_DUPLICATE` idempotency against double-counting) and hardened `triage` (rejects placeholder counterexamples like `"fixture"`, deduplicates by `(criterion_id, fixture_hash)` with order-independent proof preservation).
+  - Verified on Vint Hill: **30/30 tests** (incl. 12/12 bad rejected, 12/12 controls accepted, all 5 Astra M1-QA P1 regressions), `clippy -D warnings` clean, Root-pinned `fplint v0.2.1` = `fplint: чисто`.
+- **M0 — Baseline `B` & Digest-Pinned Trust Lock (`b670f95`, `0e63dc5`):**
   - Added `scalens-v2 pin verify|run --pins FILE --tool NAME [-- args...]` with SHA-256 verification before spawn, empty-manifest and symlink rejection (including symlinked `--pins`), `$PATH` immunity, and structured JSON receipts (`sha256`, `wall_ms`, `stdout_sha256`, `stderr_sha256`, preserved exit code).
   - Installed Root-controlled `fplint` v0.2.1 in `~/.local/share/scalens-v2/bin/fplint-v0.2.1` (`0700` dir, SHA-256 `f10a9882...`) + `~/.local/share/scalens-v2/pins.json` — isolated from shared `~/.cargo/bin/fplint` (which was overwritten on 2026-11-30 14:10 UTC by another Vint Hill project). Verified `scalens-v2 pin run` defeats poisoned `$PATH` live in `2 ms` (exit `2`).
   - Fixed `ambition scan` (excluded lockfiles/generated/markdown from code monoliths: `126 → 99` code monoliths on Scalens; excluded fixture/archive READMEs from `manifest_signals`) and made `onboard` workspace-aware for nested `Cargo.toml` manifests (excluding `tests/fixtures/archive/examples/testdata`).

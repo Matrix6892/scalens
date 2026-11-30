@@ -15,6 +15,10 @@ pub fn positive(value: f64) -> bool {
     value.is_finite() && value > 0.
 }
 
+pub fn non_negative(value: f64) -> bool {
+    value.is_finite() && value >= 0.
+}
+
 #[derive(Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct GateReceipt {
@@ -68,7 +72,7 @@ pub fn verify_gate(r: &GateReceipt) -> Result<(), String> {
     if r.version != 1 || r.kind != "gate_run" {
         return Err("expected version 1 gate_run receipt".into());
     }
-    if r.quality_floor_passed != (r.exit_code == 0) {
+    if r.quality_floor_passed && r.exit_code != 0 {
         return Err("inconsistent quality_floor_passed and exit_code".into());
     }
     if [
@@ -90,8 +94,8 @@ pub fn verify_gate(r: &GateReceipt) -> Result<(), String> {
     if !r.quality_floor_passed {
         return Err("quality floor failed".into());
     }
-    if !positive(r.baseline) || !positive(r.observed) {
-        return Err("receipt baseline and observed must be finite and positive".into());
+    if !positive(r.baseline) || !non_negative(r.observed) {
+        return Err("receipt baseline must be positive and observed non-negative".into());
     }
     Ok(())
 }
