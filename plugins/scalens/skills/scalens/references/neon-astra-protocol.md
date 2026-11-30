@@ -60,6 +60,42 @@ cases to correct misunderstandings before release of authorized execution.
    prepared, tested, verified and accepted. Record a confirmed recurring class
    via the [failure playbook](failure-classes.md).
 
+## Empirical Astra / Sol Dispatch Guardrails (50+ Live Delegates)
+
+1. **Pre-override stale `AGENTS.md` before wave launch (`FC-9`):** Sol infers
+   priority from the latest instruction, while Astra treats stale prohibitions
+   in `AGENTS.md` literally and stalls in `pending_request`. Update or place an
+   explicit `Latest User Instruction Wins` override in the top 20 lines of
+   `AGENTS.md` before spawning a wave.
+2. **Split build and benchmark locks + RAM arena (`FC-10`, `FC-14`):** Hold
+   `.cargo.lock` ONLY for `cargo`/`fplint`. Copy the SHA-256-verified binary
+   into a private `<slug>/bin/` (or run via `scalens-v2 pin run`), release
+   `.cargo.lock`, and run benchmarks under a separate `.bench.lock` yielding
+   between balanced blocks. On Vint Hill, never build or stream heavy JSONL on
+   HDD `/srv/agents` — use `/mnt/vint-build-arena/agent/<project>/{target,tmp}`
+   (`CARGO_BUILD_JOBS=3`, `RAYON_NUM_THREADS=4`), and clean scratch on exit.
+3. **Never revive crashed Codex workers via `t3_thread_send` (`FC-11`):**
+   `thread/resume` hung 9/9 times after `codex app-server` crashes. Mark the
+   attempt `ambiguous` via `scalens-v2 attempt recover` and spawn a fresh
+   `delegate_task` referencing the preserved worktree files/commits on disk.
+4. **End-to-End Consumer Gate & Explicit Delete-List (`FC-12`, `FC-13`):**
+   Every algorithmic brief requires full-pipeline / mirrored end-to-end
+   evaluation (paired stats across strata), never local micro-benchmarks alone.
+   Every compression brief must list explicitly what legacy code/wrappers are
+   authorized for deletion plus a hard LOC ceiling, and Root steers to stop
+   micro-refactoring once the product floor is met.
+5. **Mandatory Sol QA before merging Astra:** Always run an independent
+   `GPT-6.2 Sol High` `Expectation-First` review on Astra deliverables across
+   crate/API seams; reserve `Astra High/XHigh` for hard proofs and deep oracle
+   or trust-boundary critique.
+6. **Two-Layer Report Architecture:** Every finished attempt records one
+   machine-readable receipt (`attempt_id`, `task_class`, phase `wall_secs`,
+   `binary_sha256`, `fplint_clean`, `verified_bugs`, `paranoia_cut`,
+   `failure_classes`, `end_to_end_verified`, `outcome` including
+   `falsified_honest`) plus a ≤400-word operator summary (delta table,
+   provenance line, TOP-5 `decision_changed` findings only). Synthesize the
+   cross-project playbook via `scalens-v2 report synthesize`.
+
 ## Codex verification phrasing
 
 Use literal terms for authorized QA, such as “independent QA,” “false

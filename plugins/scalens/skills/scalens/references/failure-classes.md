@@ -16,6 +16,12 @@ in its authorized project. Share only approved, sanitized class summaries.
 | FC-6 Boundary/Unit Drift | A producer and consumer disagree about units, ranges or ownership | Pin units and ownership at the boundary. Test a known conversion and its edge cases. |
 | FC-7 Shared-State Collisions | Writers overwrite results or accept stale evidence | Enforce disjoint write sets and exclusive leases. Bind evidence to exact input versions. |
 | FC-8 Codex Cyber-Filter False Triggers | An authorized QA brief is refused or an unrelated failure looks like a refusal | Keep the exact diagnostic and stated action. Use precise QA terms and adjudicate the refusal before any further action. |
+| FC-9 Stale-Rule Literalism | Astra stalls on outdated `AGENTS.md` prohibitions despite newer user orders | Update `AGENTS.md` with an explicit top-20-line priority override before spawning any wave. |
+| FC-10 Monolithic Lock Starvation | A long benchmark holds `.cargo.lock` and starves parallel workers needing quick lints | Split `.cargo.lock` (build/lint only) from `.bench.lock` (benchmarks yielding between blocks); verify binary SHA-256 between phases. |
+| FC-11 Dead Codex `thread/resume` Hang | `t3_thread_send` hangs on crashed/timed-out Codex workers (9/9 observed) | Never resume a dead Codex thread; run `attempt recover` and launch a fresh `delegate_task` pointing to preserved worktree files/commits. |
+| FC-12 Local-Subproblem Myopia | A local kernel speedup regresses end-to-end consumer performance | Require an end-to-end mirrored evaluation across all strata/corpora with paired statistics in every algorithmic brief. |
+| FC-13 Ceremony Preservation | Worker preserves dead wrappers/legacy LOC instead of simplifying | State an explicit authorized delete-list and hard LOC ceiling in compression briefs; steer to stop once the product floor is green. |
+| FC-14 Shared-Target / `$PATH` Binary Bleed | Shared `CARGO_TARGET_DIR` or `$PATH` silently executes another worktree's or project's binary | Use private targets (RAM arena on Vint) plus `scalens-v2 pin verify\|run` SHA-256 verification before every gate or benchmark. |
 
 ## Principle Compression & Retirement Law
 

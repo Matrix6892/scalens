@@ -32,10 +32,10 @@ and immediately execute this read-only Stage 0 sequence before asking questions:
 
 | T3 role | Model and effort | Job |
 | --- | --- | --- |
-| Root | Gemini 4 Neon High / XHigh | Set the acceptance oracle, adjudicate, integrate |
-| Implementation Worker | GPT-6.2 Sol or Astra High | Own one bounded deliverable and its assigned files |
-| QA Worker | GPT-6.2 Sol or Astra High | Read the pinned artifact and challenge it with independent evidence |
-| Exploration or triage | Neon subagent at the cheapest admitted effort | Explore and rank hypotheses read-only, when authorized |
+| Root | Gemini 4 Neon High / XHigh | Stage 0 goal synthesis, pre-override stale `AGENTS.md`, adjudicate, integrate |
+| Default Worker & Mandatory QA | GPT-6.2 Sol High | 3×–5× faster implementation, applied breakthroughs, UX/E2E, and mandatory `Expectation-First` QA before merging Astra |
+| Specialist Critic / Formal Proofs | GPT-6.2 Astra High / XHigh | Hard formal proofs, mathematical bounds, and deep oracle/security critique (requires split build/bench locks & explicit delete-list) |
+| Exploration or triage | Neon subagent at cheapest admitted effort | Read-only exploration and ranking when authorized |
 
 Reserve XHigh for consequential math, recovery, or security decisions. Neon
 supplies Google-versus-OpenAI oversight. Sol ↔ Astra is same-lab adversarial
@@ -60,9 +60,11 @@ and exact model IDs come from the registry or the host's admitted capabilities.
 4. **After every result**, run Neon Paranoia Triage against the frozen
    expectations. Exercise the real consumer on the pinned result. Record
    `accept`, `bounded rework`, or `cannot verify` with expected and observed facts.
-5. **After triage**, use `scalens-v2 memory record` and
-   `scalens-v2 memory compress` where available. Keep approved, sanitized
-   evidence and reuse one preventive check per [failure class](references/failure-classes.md).
+5. **After triage**, close the attempt and collect telemetry via
+   `scalens-v2 attempt finish`, `scalens-v2 memory compress`, and
+   `scalens-v2 report synthesize` where available. Keep sanitized cross-project
+   evidence (timings, outcomes, failure classes `FC-1..FC-14`) so every wave
+   automatically updates the empirical routing playbook.
 
 | Risk | Required ritual |
 | --- | --- |
