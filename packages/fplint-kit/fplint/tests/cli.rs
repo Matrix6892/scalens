@@ -1,0 +1,139 @@
+use std::{
+    fs,
+    path::PathBuf,
+    process::{Command, Output},
+};
+
+struct Repo(PathBuf);
+impl Repo {
+    fn new(label: &str) -> Self {
+        let root = std::env::temp_dir().join(format!("fplint-{label}-{}", std::process::id()));
+        fs::create_dir(&root).unwrap();
+        Self(root)
+    }
+
+    fn write(&self, path: &str, src: &str) {
+        let file = self.0.join(path);
+        fs::create_dir_all(file.parent().unwrap()).unwrap();
+        fs::write(file, src).unwrap();
+    }
+
+    fn git(&self, args: &[&str]) {
+        let out = Command::new("git")
+            .current_dir(&self.0)
+            .args([
+                "-c",
+                "user.name=fixture",
+                "-c",
+                "user.email=fixture@localhost",
+                "-c",
+                "commit.gpgsign=false",
+                "-c",
+                "core.hooksPath=/dev/null",
+            ])
+            .args(args)
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+    }
+
+    fn command(&self) -> Command {
+        let mut cmd = Command::new(env!("CARGO_BIN_EXE_fplint"));
+        cmd.current_dir(&self.0);
+        cmd
+    }
+
+    fn run(&self, args: &[&str], status: i32) -> String {
+        check(self.command().args(args).output().unwrap(), status)
+    }
+}
+
+fn check(out: Output, status: i32) -> String {
+    let text = format!(
+        "{}{}",
+        String::from_utf8_lossy(&out.stdout),
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert_eq!(out.status.code(), Some(status), "{text}");
+    text
+}
+
+impl Drop for Repo {
+    fn drop(&mut self) {
+        fs::remove_dir_all(&self.0).unwrap();
+    }
+}
+
+#[test]
+fn changed_tracks_modified_and_untracked_unicode_paths_only() {
+    let repo = Repo::new("changed");
+    repo.git(&["init", "-q"]);
+    let tracked = "src/domain/вложенный путь/тест.rs";
+    repo.write(tracked, "");
+    let violation = "fn f() { println!(); }";
+    repo.write("src/domain/unchanged.rs", violation);
+    repo.git(&["add", "."]);
+    repo.git(&["commit", "-qm", "fixture"]);
+    repo.write(tracked, violation);
+    let mut paths = vec![tracked.to_owned()];
+    let mut n = 983u32;
+    for _ in 0..12 {
+        n = n.wrapping_mul(1664525).wrapping_add(1013904223);
+        let path = format!("src/domain/雪 {n}/x\n{n}.rs");
+        repo.write(&path, violation);
+        paths.push(path);
+    }
+    let output = repo.run(&["--changed", "--no-clippy", "--limit", "0"], 1);
+    for path in paths {
+        assert!(output.contains(&format!("{path}:1 P6")), "{output}");
+    }
+    assert!(!output.contains("unchanged.rs"));
+}
+
+#[test]
+fn missing_map_input_names_path_and_empty_source_succeeds() {
+    let repo = Repo::new("map");
+    repo.write("empty.rs", "// empty\n");
+    assert!(repo.run(&["--map", "empty.rs"], 0).is_empty());
+    let mut n = 7723u32;
+    for _ in 0..12 {
+        n = n.wrapping_mul(1664525).wrapping_add(1013904223);
+        let missing = format!("нет {n}.rs");
+        assert!(repo.run(&["--map", "empty.rs", &missing], 2).contains(&missing));
+    }
+}
+
+#[test]
+fn full_scan_fallback_reports_reason_and_checks_files() {
+    let repo = Repo::new("base");
+    repo.git(&["init", "-q"]);
+    repo.write("src/domain/test.rs", "fn f() { println!(); }");
+    let args = ["--no-clippy", "--changed", "--base", "missing-ref"];
+    assert!(repo.run(&args, 2).contains("missing-ref"));
+    let out = repo.run(&[&args[..], &["--allow-full-scan"]].concat(), 1);
+    assert!(out.contains("missing-ref") && out.contains("full-scan fallback") && out.contains("pure-io"));
+}
+
+#[cfg(unix)]
+#[test]
+fn failed_clippy_with_warning_reports_linker_stderr() {
+    use std::os::unix::fs::PermissionsExt;
+    let repo = Repo::new("clippy");
+    repo.write("cargo", r#"#!/bin/sh
+echo '{"reason":"compiler-message","message":{"level":"warning","message":"unused","spans":[{"is_primary":true,"file_name":"src/x.rs","line_start":17}]}}'
+echo 'fixture linker failure' >&2
+exit 101
+"#);
+    fs::set_permissions(repo.0.join("cargo"), fs::Permissions::from_mode(0o700)).unwrap();
+    let path = std::env::var_os("PATH").unwrap();
+    let paths = std::iter::once(repo.0.clone()).chain(std::env::split_paths(&path));
+    let out = check(
+        repo.command()
+            .env("PATH", std::env::join_paths(paths).unwrap())
+            .output()
+            .unwrap(),
+        2,
+    );
+    assert!(out.contains("fixture linker failure") && out.contains("unused"));
+    assert!(!out.contains("fplint: чисто"));
+}
