@@ -1,3 +1,4 @@
+use super::receipt::{self, GateReceipt};
 use serde::{Deserialize, Serialize};
 
 #[derive(Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -15,9 +16,13 @@ pub struct State {
     pub stage: Stage,
     pub input_sha256: Option<String>,
     pub reference: Option<Reference>,
+    #[serde(default)]
+    pub packet_sha256: Option<String>,
+    #[serde(default)]
+    pub seen_receipts: Vec<String>,
 }
 
-#[derive(Debug, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Direction {
     #[default]
@@ -72,17 +77,13 @@ fn validate(obs: &Observation) -> Result<(), String> {
     Ok(())
 }
 pub fn advance(mut state: State, obs: Observation) -> Result<Transition, String> {
-    if state.stage != Stage::Baseline
-        && (state.input_sha256.is_none() || state.reference.is_none())
+    if state.stage != Stage::Baseline && (state.input_sha256.is_none() || state.reference.is_none())
     {
         return Err("stages beyond Baseline require frozen input_sha256 and reference".into());
     }
     validate(&obs)?;
     let digest = obs.input_sha256.to_ascii_lowercase();
-    let drift = state
-        .input_sha256
-        .as_ref()
-        .is_some_and(|old| old != &digest);
+    let drift = state.input_sha256.as_ref().is_some_and(|old| !old.eq_ignore_ascii_case(&digest));
     state.input_sha256 = Some(digest);
     let ratio = match obs.direction {
         Direction::Lower => obs.baseline / obs.observed,
@@ -99,6 +100,7 @@ pub fn advance(mut state: State, obs: Observation) -> Result<Transition, String>
     state.reference = Some(reference);
     if drift {
         state.stage = Stage::Baseline;
+        state.packet_sha256 = None;
         return Ok(Transition {
             decision: "HOLD",
             reason: "input_sha256 changed; baseline reset".into(),
@@ -107,6 +109,32 @@ pub fn advance(mut state: State, obs: Observation) -> Result<Transition, String>
     }
     Ok(progress(state, ratio))
 }
+pub fn advance_receipt(mut state: State, r: GateReceipt) -> Result<Transition, String> {
+    receipt::verify_gate(&r)?;
+    if state.seen_receipts.contains(&r.receipt_sha256) {
+        return Ok(Transition {
+            decision: "HOLD_DUPLICATE",
+            reason: "receipt_already_applied".into(),
+            state,
+        });
+    }
+    if state.input_sha256.as_ref().is_some_and(|old| !old.eq_ignore_ascii_case(&r.input_sha256)) {
+        return Err("receipt input_sha256 differs from frozen input".into());
+    }
+    state.packet_sha256 = Some(r.packet_sha256);
+    let obs = Observation {
+        baseline: r.baseline,
+        observed: r.observed,
+        unit: r.unit,
+        repro_cmd: r.tool,
+        input_sha256: r.input_sha256,
+        quality_floor_passed: r.quality_floor_passed,
+        direction: r.direction,
+    };
+    state.seen_receipts.push(r.receipt_sha256);
+    advance(state, obs)
+}
+
 fn progress(mut state: State, ratio: f64) -> Transition {
     let (target, next) = match state.stage {
         Stage::Baseline => (1., Stage::R1_10x),
@@ -114,26 +142,14 @@ fn progress(mut state: State, ratio: f64) -> Transition {
         Stage::R2_100x => (100., Stage::R3_1000x),
         Stage::R3_1000x => (1000., Stage::Closed),
         Stage::Closed => {
-            return Transition {
-                decision: "CLOSE",
-                reason: "already closed".into(),
-                state,
-            };
+            return Transition { decision: "CLOSE", reason: "already closed".into(), state };
         }
     };
     let decision = if ratio < target {
         "HOLD"
     } else {
         state.stage = next;
-        if state.stage == Stage::Closed {
-            "CLOSE"
-        } else {
-            "ESCALATE"
-        }
+        if state.stage == Stage::Closed { "CLOSE" } else { "ESCALATE" }
     };
-    Transition {
-        decision,
-        reason: format!("measured {ratio}x against {target}x threshold"),
-        state,
-    }
+    Transition { decision, reason: format!("measured {ratio}x against {target}x threshold"), state }
 }

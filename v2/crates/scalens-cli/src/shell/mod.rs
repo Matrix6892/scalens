@@ -1,17 +1,19 @@
+mod ambition;
 mod args;
 mod disk;
+mod gate;
 mod inspect;
 mod memory;
 mod onboard;
+mod packet;
 mod pin;
 use args::{Args, Tail};
-use scalens_core::domain::{ambition, triage};
-use serde_json::{Value, json};
+use scalens_core::domain::triage;
+use serde_json::Value;
 use std::{
     ffi::OsString,
     fs,
     io::{self, Write},
-    path::Path,
 };
 
 type Error = Box<dyn std::error::Error>;
@@ -21,33 +23,10 @@ fn read_json(file: &str) -> Result<Value> {
     Ok(serde_json::from_slice(&fs::read(file)?)?)
 }
 
-fn advance(a: &Args) -> Result<Value> {
-    let path = Path::new(a.get("state")?);
-    let parent = disk::parent(path);
-    let _lock = if a.has("write") {
-        Some(disk::lock(parent)?)
-    } else {
-        None
-    };
-    let state = match disk::read(path)? {
-        Some(bytes) => serde_json::from_slice(&bytes)?,
-        None => ambition::State::default(),
-    };
-    let obs = serde_json::from_value(read_json(a.get("observation")?)?)?;
-    let transition = ambition::advance(state, obs)?;
-    if a.has("write") {
-        disk::replace(path, &serde_json::to_vec_pretty(&transition.state)?)?;
-    }
-    Ok(json!(transition))
-}
-
 fn review(a: &Args) -> Result<Value> {
     let value = read_json(a.get("review")?)?;
-    let rows = if value.is_object() {
-        value.get("findings").ok_or("missing findings")?
-    } else {
-        &value
-    };
+    let rows =
+        if value.is_object() { value.get("findings").ok_or("missing findings")? } else { &value };
     let max = a.opt("max-findings").unwrap_or("2").parse()?;
     Ok(triage::triage(serde_json::from_value(rows.clone())?, max)?)
 }
@@ -57,19 +36,22 @@ fn parse(key: (&str, &str), tokens: impl Iterator<Item = OsString>) -> Result<Ar
         ("brief", "lint") => "kind",
         ("onboard", "") => "project !apply !rust-first engineering-dir fplint-dir backup-dir",
         ("ambition", "scan") => "project",
-        ("ambition", "advance") => "state observation !write",
+        ("ambition", "advance") => "state observation receipt !write",
         ("triage", "") => "review max-findings",
         ("memory", "record") => {
             "state-dir event project model effort role failure-class verified-bugs paranoia-cut steps wall-secs outcome"
         }
         ("memory", "query") => "state-dir project model effort role failure-class outcome",
         ("memory", "compress" | "panel") => "state-dir",
+        ("packet", "check") => "",
+        ("gate", "run") => "pins packet tool criterion metric-from baseline out",
+        ("gate", "verify-fix") => "pins tool before-dir after-dir mutant-dir out",
         ("pin", "verify" | "run") => "pins tool",
         (command, action) => return Err(format!("unknown command {command} {action}").into()),
     };
     let tail = match key {
-        ("brief", "lint") => Tail::Files,
-        ("pin", "run") => Tail::Forwarded,
+        ("brief", "lint") | ("packet", "check") => Tail::Files,
+        ("pin", "run") | ("gate", _) => Tail::Forwarded,
         _ => Tail::None,
     };
     Args::parse(tokens, schema, tail)
@@ -79,13 +61,16 @@ pub fn run(mut tokens: impl Iterator<Item = OsString>) -> Result<u8> {
     let command = args::text(
         tokens
             .next()
-            .ok_or("expected brief, onboard, ambition, memory, triage or pin")?,
+            .ok_or("expected brief, onboard, ambition, memory, triage, pin, packet or gate")?,
     )?;
     if matches!(command.as_str(), "-h" | "--help") {
         io::stdout().lock().write_all(HELP.as_bytes())?;
         return Ok(0);
     }
-    let action = if matches!(command.as_str(), "brief" | "ambition" | "memory" | "pin") {
+    let action = if matches!(
+        command.as_str(),
+        "brief" | "ambition" | "memory" | "pin" | "packet" | "gate"
+    ) {
         args::text(tokens.next().ok_or("missing subcommand")?)?
     } else {
         String::new()
@@ -96,10 +81,13 @@ pub fn run(mut tokens: impl Iterator<Item = OsString>) -> Result<u8> {
         ("brief", _) => inspect::brief(&a)?,
         ("onboard", _) => (onboard::run(&a)?, 0),
         ("ambition", "scan") => (inspect::scan(&a)?, 0),
-        ("ambition", "advance") => (advance(&a)?, 0),
+        ("ambition", "advance") => (ambition::advance(&a)?, 0),
         ("memory", sub) => (memory::run(sub, &a)?, 0),
         ("pin", "run") => pin::run(&a)?,
         ("pin", "verify") => (pin::verify(&a)?, 0),
+        ("packet", "check") => (packet::check(&a)?, 0),
+        ("gate", "run") => gate::run(&a)?,
+        ("gate", "verify-fix") => gate::verify_fix(&a)?,
         _ => (review(&a)?, 0),
     };
     let mut out = io::stdout().lock();
@@ -120,7 +108,7 @@ brief lint --kind KIND FILE...
 onboard --project DIR [--apply] [--rust-first] [--engineering-dir DIR] [--fplint-dir DIR] [--backup-dir DIR]
   Preview changes by default. The fplint kit supplies AGENTS.md and clippy.toml.
 ambition scan --project DIR
-ambition advance --state FILE --observation FILE [--write]
+ambition advance --state FILE (--receipt FILE | --observation FILE) [--write]
   A missing state starts at Baseline. Observations require baseline, observed, unit,
   repro_cmd, input_sha256 and quality_floor_passed. Set direction to higher for throughput.
 memory record --state-dir DIR --event FILE
@@ -133,6 +121,11 @@ pin verify --pins FILE [--tool NAME]
 pin run --pins FILE --tool NAME [-- args...]
   Run the verified absolute path and emit a JSON receipt. Preserve the tool's
   exit code (clamped to 0–255). A signal or gate error returns 2.
+packet check FILE...
+gate run --pins FILE --packet FILE --tool NAME --criterion ID
+  [--metric-from wall_ms|json:/pointer] [--baseline FLOAT] [--out FILE] [-- args...]
+gate verify-fix --pins FILE --tool NAME --before-dir DIR --after-dir DIR
+  [--mutant-dir DIR] [--out FILE] [-- args...]
 triage --review FILE [--max-findings N]
   Supply an array or an object containing findings. Default discretionary cap is 2.
   Credible P0 findings and discretionary findings scoring at least 0.8 survive the cap.

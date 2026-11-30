@@ -6,9 +6,7 @@ use std::{
 };
 
 pub fn parent(path: &Path) -> &Path {
-    path.parent()
-        .filter(|p| !p.as_os_str().is_empty())
-        .unwrap_or(Path::new("."))
+    path.parent().filter(|p| !p.as_os_str().is_empty()).unwrap_or(Path::new("."))
 }
 pub fn lock(dir: &Path) -> Result<File> {
     let file = File::open(dir)?;
@@ -22,14 +20,26 @@ pub fn read(path: &Path) -> Result<Option<Vec<u8>>> {
         Err(e) => Err(e.into()),
     }
 }
+pub fn reject_symlinks(path: &Path) -> Result<()> {
+    let normalized: PathBuf = path.components().collect();
+    for part in normalized.ancestors().filter(|p| !p.as_os_str().is_empty()) {
+        match fs::symlink_metadata(part) {
+            Ok(meta) if meta.file_type().is_symlink() => {
+                return Err(format!("refusing symlink {}", part.display()).into());
+            }
+            Ok(_) => (),
+            Err(e) if e.kind() == ErrorKind::NotFound => (),
+            Err(e) => return Err(e.into()),
+        }
+    }
+    Ok(())
+}
+
 pub fn replace(path: &Path, bytes: &[u8]) -> Result<()> {
     let dir = parent(path);
     fs::create_dir_all(dir)?;
     let temp = dir.join(format!(".scalens-tmp-{}", std::process::id()));
-    let mut f = OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .open(&temp)?;
+    let mut f = OpenOptions::new().write(true).create_new(true).open(&temp)?;
     let mut write = || -> Result<()> {
         if let Ok(meta) = path.metadata() {
             f.set_permissions(meta.permissions())?;
@@ -69,7 +79,5 @@ pub fn git_root(path: &Path) -> Result<Option<PathBuf>> {
     if !result.status.success() {
         return Err(String::from_utf8_lossy(&result.stderr).into_owned().into());
     }
-    Ok(Some(PathBuf::from(
-        String::from_utf8(result.stdout)?.trim_end(),
-    )))
+    Ok(Some(PathBuf::from(String::from_utf8(result.stdout)?.trim_end())))
 }

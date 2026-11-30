@@ -1,3 +1,4 @@
+use super::receipt::valid_digest;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet};
@@ -12,6 +13,7 @@ pub enum Severity {
 }
 
 #[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct Finding {
     pub id: String,
     pub severity: Severity,
@@ -22,6 +24,9 @@ pub struct Finding {
     pub root_cause: Option<String>,
     pub fix_cost_mins: Option<u64>,
     pub value_score: Option<f64>,
+    pub criterion_id: Option<String>,
+    pub fixture_hash: Option<String>,
+    pub proof_receipt_sha256: Option<String>,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -34,12 +39,35 @@ pub enum Impact {
 fn concrete(s: &str) -> bool {
     !matches!(
         s.trim().to_ascii_lowercase().as_str(),
-        "" | "none" | "unknown" | "n/a" | "false" | "no" | "tbd"
+        "" | "none"
+            | "unknown"
+            | "n/a"
+            | "false"
+            | "no"
+            | "tbd"
+            | "todo"
+            | "fixture"
+            | "example"
+            | "sample"
+            | "test"
+            | "placeholder"
+            | "mock"
+            | "dummy"
     )
 }
 
+fn concrete_counterexample(s: &str) -> bool {
+    s.trim().chars().count() >= 12 && s.split_whitespace().nth(1).is_some() && concrete(s)
+}
+
+fn fixture_key(f: &Finding) -> Option<(String, String)> {
+    let id = f.criterion_id.as_deref()?.trim();
+    let fixture = f.fixture_hash.as_deref()?.trim();
+    (concrete(id) && concrete(fixture)).then(|| (id.to_owned(), fixture.to_ascii_lowercase()))
+}
+
 fn cut(f: &Finding) -> Option<&'static str> {
-    if !f.counterexample.as_deref().is_some_and(concrete) {
+    if !f.counterexample.as_deref().is_some_and(concrete_counterexample) {
         return Some("missing_counterexample");
     }
     match &f.decision_changed {
@@ -51,16 +79,16 @@ fn cut(f: &Finding) -> Option<&'static str> {
 
 pub fn triage(mut findings: Vec<Finding>, max: usize) -> Result<Value, String> {
     findings.sort_by(|a, b| {
-        a.severity.cmp(&b.severity).then_with(|| {
-            b.value_score
-                .unwrap_or(0.)
-                .total_cmp(&a.value_score.unwrap_or(0.))
-        })
+        a.severity
+            .cmp(&b.severity)
+            .then_with(|| b.value_score.unwrap_or(0.).total_cmp(&a.value_score.unwrap_or(0.)))
     });
     let mut ids = BTreeSet::new();
     let mut groups = BTreeMap::new();
+    let mut fixtures = BTreeMap::new();
     let (mut kept, mut cuts, mut merged) = (Vec::new(), Vec::new(), Vec::new());
     let mut discretionary = 0;
+    let mut verified_regressions = 0;
     for f in findings {
         if f.id.trim().is_empty() || !ids.insert(f.id.clone()) {
             return Err("empty or duplicate finding id".into());
@@ -69,12 +97,12 @@ pub fn triage(mut findings: Vec<Finding>, max: usize) -> Result<Value, String> {
             cuts.push(json!({"id":f.id,"decision":"PARANOIA_CUT","reason":reason}));
             continue;
         }
-        let root = f
-            .root_cause
-            .as_deref()
-            .map(str::trim)
-            .filter(|s| concrete(s));
-        if let Some(id) = root.and_then(|r| groups.get(r)) {
+        let root = f.root_cause.as_deref().map(str::trim).filter(|s| concrete(s));
+        let fixture = fixture_key(&f);
+        let duplicate = root
+            .and_then(|r| groups.get(r))
+            .or_else(|| fixture.as_ref().and_then(|key| fixtures.get(key)));
+        if let Some(id) = duplicate {
             merged.push(json!({"id":f.id,"merged_into":id}));
             continue;
         }
@@ -88,7 +116,12 @@ pub fn triage(mut findings: Vec<Finding>, max: usize) -> Result<Value, String> {
         if let Some(r) = root {
             groups.insert(r.to_owned(), f.id.clone());
         }
+        if let Some(key) = fixture {
+            fixtures.insert(key, f.id.clone());
+        }
+        verified_regressions +=
+            usize::from(f.proof_receipt_sha256.as_deref().is_some_and(valid_digest));
         kept.push(f);
     }
-    Ok(json!({"kept":kept,"cut":cuts,"merged":merged}))
+    Ok(json!({"kept":kept,"cut":cuts,"merged":merged,"verified_regressions":verified_regressions}))
 }

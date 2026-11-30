@@ -33,7 +33,7 @@ fn critical_findings_outlive_cap_and_placeholders_are_cut() -> Result {
     let dir = tmp.path();
     fs::write(
         dir.join("review"),
-        r#"{"findings":[{"id":"a","severity":"P0","counterexample":"empty list produces null","decision_changed":true},{"id":"b","severity":"P0","decision_changed":true},{"id":"c","severity":"P2","counterexample":"lost line","decision_changed":false},{"id":"d","severity":"P3","counterexample":"lost byte","decision_changed":true,"value_score":0.9}]}"#,
+        r#"{"findings":[{"id":"a","severity":"P0","counterexample":"empty list produces null","decision_changed":true},{"id":"b","severity":"P0","decision_changed":true},{"id":"c","severity":"P2","counterexample":"loses a line on merge","decision_changed":false},{"id":"d","severity":"P3","counterexample":"loses the final byte","decision_changed":true,"value_score":0.9}]}"#,
     )?;
     let result = cli(
         dir,

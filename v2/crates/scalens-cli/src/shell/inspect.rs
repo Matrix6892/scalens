@@ -12,7 +12,7 @@ use std::{
     process::Command,
 };
 
-fn reject_symlink_under(dir: &Path, recursive: bool) -> Result<()> {
+fn reject_symlink_under(dir: &Path) -> Result<()> {
     if !dir.is_dir() {
         return Ok(());
     }
@@ -26,17 +26,14 @@ fn reject_symlink_under(dir: &Path, recursive: bool) -> Result<()> {
             )
             .into());
         }
-        if recursive
-            && ty.is_dir()
-            && !matches!(entry.file_name().to_str(), Some(".git"))
-        {
-            reject_symlink_under(&entry.path(), true)?;
+        if ty.is_dir() {
+            reject_symlink_under(&entry.path())?;
         }
     }
     Ok(())
 }
 
-fn canonical_scope(raw: &str) -> Result<PathBuf> {
+pub fn canonical_scope(raw: &str) -> Result<PathBuf> {
     if raw.contains(['[', ']', '{', '}']) {
         return Err(format!("ambiguous write scope {raw}; declare a file or directory").into());
     }
@@ -51,7 +48,7 @@ fn canonical_scope(raw: &str) -> Result<PathBuf> {
             Component::Normal(s) => {
                 let text = s.to_string_lossy();
                 if text.contains(['*', '?']) {
-                    reject_symlink_under(&absolute, true)?;
+                    reject_symlink_under(&absolute)?;
                 }
                 absolute = disk::resolved(&absolute.join(s))?;
             }

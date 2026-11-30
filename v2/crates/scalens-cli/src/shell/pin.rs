@@ -2,7 +2,13 @@ use super::{Result, args::Args};
 use scalens_core::domain::pin::{Manifest, Tool};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
-use std::{collections::BTreeMap, fs, io, path::Path, process::Command, time::Instant};
+use std::{
+    collections::BTreeMap,
+    fs, io,
+    path::Path,
+    process::{Command, Output},
+    time::{Duration, Instant},
+};
 
 fn load(a: &Args) -> Result<BTreeMap<String, Tool>> {
     let file = a.get("pins")?;
@@ -17,9 +23,7 @@ fn load(a: &Args) -> Result<BTreeMap<String, Tool>> {
 }
 
 fn lookup<'a>(tools: &'a BTreeMap<String, Tool>, name: &str) -> Result<&'a Tool> {
-    tools
-        .get(name)
-        .ok_or_else(|| format!("tool {name:?} is not pinned").into())
+    tools.get(name).ok_or_else(|| format!("tool {name:?} is not pinned").into())
 }
 
 fn check(pin: &Tool) -> Result<(String, u64)> {
@@ -55,10 +59,7 @@ pub fn verify(a: &Args) -> Result<Value> {
     let tools = load(a)?;
     let selected = match a.opt("tool") {
         Some(name) => vec![(name, lookup(&tools, name)?)],
-        None => tools
-            .iter()
-            .map(|(name, pin)| (name.as_str(), pin))
-            .collect(),
+        None => tools.iter().map(|(name, pin)| (name.as_str(), pin)).collect(),
     };
     let mut rows = Vec::new();
     for (name, pin) in selected {
@@ -68,23 +69,32 @@ pub fn verify(a: &Args) -> Result<Value> {
     Ok(json!({"ok":true,"tools":rows}))
 }
 
+pub fn selected(a: &Args) -> Result<(Tool, String)> {
+    let name = a.get("tool")?;
+    let mut tools = load(a)?;
+    let pin = tools.remove(name).ok_or_else(|| format!("tool {name:?} is not pinned"))?;
+    let (sha256, _) = verified(name, &pin)?;
+    Ok((pin, sha256))
+}
+
+pub fn execute(pin: &Tool, a: &Args, dir: Option<&Path>) -> Result<(Output, Duration)> {
+    let mut command = Command::new(&pin.path);
+    command.args(&a.forwarded);
+    if let Some(dir) = dir {
+        command.current_dir(dir);
+    }
+    let start = Instant::now();
+    let output = command.output().map_err(|err| format!("{}: {err}", pin.path))?;
+    Ok((output, start.elapsed()))
+}
+
 pub fn run(a: &Args) -> Result<(Value, u8)> {
     let name = a.get("tool")?;
-    let tools = load(a)?;
-    let pin = lookup(&tools, name)?;
-    let (sha256, _) = verified(name, pin)?;
-    let start = Instant::now();
-    let output = Command::new(&pin.path)
-        .args(&a.forwarded)
-        .output()
-        .map_err(|err| format!("{name} ({}): {err}", pin.path))?;
-    let wall_ms = u64::try_from(start.elapsed().as_millis()).unwrap_or(u64::MAX);
+    let (pin, sha256) = selected(a)?;
+    let (output, elapsed) = execute(&pin, a, None)?;
+    let wall_ms = u64::try_from(elapsed.as_millis()).unwrap_or(u64::MAX);
     let exit_code = output.status.code().unwrap_or(2);
-    let argv: Vec<_> = a
-        .forwarded
-        .iter()
-        .map(|arg| arg.to_string_lossy())
-        .collect();
+    let argv: Vec<_> = a.forwarded.iter().map(|arg| arg.to_string_lossy()).collect();
     let receipt = json!({
         "tool": name, "path": pin.path, "sha256":sha256, "argv":argv,
         "exit_code":exit_code, "wall_ms":wall_ms,
