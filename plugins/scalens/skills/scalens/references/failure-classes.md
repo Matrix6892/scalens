@@ -22,6 +22,11 @@ in its authorized project. Share only approved, sanitized class summaries.
 | FC-12 Local-Subproblem Myopia | A local kernel speedup regresses end-to-end consumer performance | Require an end-to-end mirrored evaluation across all strata/corpora with paired statistics in every algorithmic brief. |
 | FC-13 Ceremony Preservation | Worker preserves dead wrappers/legacy LOC instead of simplifying | State an explicit authorized delete-list and hard LOC ceiling in compression briefs; steer to stop once the product floor is green. |
 | FC-14 Shared-Target / `$PATH` Binary Bleed | Shared `CARGO_TARGET_DIR` or `$PATH` silently executes another worktree's or project's binary | Use private targets (RAM arena on Vint) plus `scalens-v2 pin verify\|run` SHA-256 verification before every gate or benchmark. |
+| FC-15 Split-Brain Brief/SOP Contradiction | Top-of-file override contradicts legacy rules below or mid-flight steer changes runtime, causing Flash to follow old instructions | Keep SOP single-source-of-truth (delete contradicted text); cancel and respawn Flash cleanly instead of steering to a new runtime. |
+| FC-16 Flash-Max Micro-Edit / Rumination Spiral | Reasoning worker burns 100–450+ items on tiny `sed` reads and micro-edits without a runnable artifact | Cap tool calls (`≤ 35`), prefer one clean `≤ 300`-line script written whole, and kill/respawn workers crossing 100 items without runnable output. |
+| FC-17 Sandbox-Boundary Side-Channel Probing | Blocked reasoning worker probes proxies (`/dev/tcp`), `webfetch`, desktop `browser`, `t3_environment_*`, or out-of-scope files (`SETUP.md`) | Enforce Fail-Closed Stop Rule (`≤ 3` turns to emit `BLOCKED_ENVIRONMENT`) and explicit ban on side-channel tools and out-of-scope reads. |
+| FC-18 Unverified Model-Tier Fallback Drift | Run falls back to a weaker/free model while thread title still claims a stronger tier | Record actual executed `model` and `effort`/`variant` from runtime metadata into `scalens-v2 memory`, never the thread title. |
+| FC-19 Contaminated A/B Comparison | Control and treatment arms received broken initial prompts plus mid-flight steers, confounding comparison | Launch A/B arms cleanly from scratch against the exact same verified sandbox contract and clean SOP. |
 
 ## Principle Compression & Retirement Law
 
