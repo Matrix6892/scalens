@@ -184,7 +184,7 @@ fn rejects_unmanaged_guidance_overwrite_and_preserves_local_subsections() -> Res
     fs::create_dir_all(p.join("project/docs/engineering"))?;
     fs::write(
         p.join("project/AGENTS.md"),
-        "# Rust: правила работы\nUse fplint.\n## Порядок\nSteps.\n## Local exceptions\nKeep this rule.\n",
+        "# Rust: правила работы\nUse fplint.\n## Порядок\nSteps.\n## Local exceptions\nKeep this rule.\n### Local\nKeep local.\n",
     )?;
     fs::write(p.join("project/docs/engineering/guide.md"), "local")?;
     fs::create_dir(p.join("engineering"))?;
@@ -227,5 +227,38 @@ fn rejects_unmanaged_guidance_overwrite_and_preserves_local_subsections() -> Res
     let body = fs::read_to_string(p.join("project/AGENTS.md"))?;
     assert!(body.contains("Kit v2."));
     assert!(body.contains("## Local exceptions\nKeep this rule."));
+    assert!(body.contains("### Local\nKeep local."));
+    Ok(())
+}
+
+#[test]
+fn preserves_h3_local_subsection_immediately_under_legacy_rust_heading() -> Result {
+    let tmp = tempdir()?;
+    let p = tmp.path();
+    fs::create_dir_all(p.join("project"))?;
+    fs::write(
+        p.join("project/AGENTS.md"),
+        "# Rust: правила работы\nUse fplint.\n### Local\nKeep local.\n",
+    )?;
+    fs::create_dir(p.join("kit"))?;
+    fs::write(p.join("kit/AGENTS.md"), "# Rust: правила работы\nKit v2.\n")?;
+    fs::write(p.join("kit/clippy.toml"), "# kit\n")?;
+    cli(
+        p,
+        &[
+            "onboard",
+            "--project",
+            "project",
+            "--fplint-dir",
+            "kit",
+            "--backup-dir",
+            "backup",
+            "--apply",
+        ],
+        0,
+    )?;
+    let body = fs::read_to_string(p.join("project/AGENTS.md"))?;
+    assert!(body.contains("Kit v2."));
+    assert!(body.contains("### Local\nKeep local."));
     Ok(())
 }

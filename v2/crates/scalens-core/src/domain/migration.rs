@@ -59,6 +59,12 @@ fn legacy(text: &str) -> Option<(usize, usize)> {
     Some((start, start + rest[..end].trim_end().len()))
 }
 
+fn is_subheading(line: &str) -> bool {
+    let trimmed = line.trim_start();
+    let hashes = trimmed.bytes().take_while(|b| *b == b'#').count();
+    hashes >= 2 && trimmed.as_bytes().get(hashes) == Some(&b' ')
+}
+
 fn first_local_subsection(block: &str) -> Option<usize> {
     const KNOWN: &[&str] = &[
         "## Порядок",
@@ -70,9 +76,9 @@ fn first_local_subsection(block: &str) -> Option<usize> {
         "## Настройка",
         "## Ограничения",
     ];
-    block.match_indices("\n## ").find_map(|(pos, _)| {
+    block.match_indices('\n').find_map(|(pos, _)| {
         let heading = block[pos + 1..].lines().next().unwrap_or("").trim();
-        (!KNOWN.contains(&heading)).then_some(pos)
+        (is_subheading(heading) && !KNOWN.contains(&heading)).then_some(pos)
     })
 }
 

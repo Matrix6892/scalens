@@ -207,8 +207,10 @@ fn cfg_array_ends_at_outer_semicolon() {
 fn seeded_attributes_and_arrays_preserve_production_code() {
     let tests = [
         "cfg(test)",
+        "cfg(any(test))",
         "cfg(all(unix, test, feature = \"x\"))",
         "cfg(all(all(test), unix))",
+        "cfg(any(all(unix, test), all(windows, test)))",
         "test",
         "rstest",
         "tokio::test",
@@ -229,4 +231,21 @@ fn seeded_attributes_and_arrays_preserve_production_code() {
         assert_eq!(pure_lines(&test_item(tests[i % tests.len()], n)), [3]);
         assert_eq!(pure_lines(&test_item(others[i % others.len()], n)), [2, 3]);
     }
+}
+
+#[test]
+fn denied_non_exhaustive_wildcard_is_not_silently_dropped() {
+    let json = r#"{"reason":"compiler-message","message":{"rendered":"E","level":"error","code":{"code":"clippy::wildcard_enum_match_arm"},"message":"wildcard matches known variants and will also match future added variants","children":[],"spans":[{"file_name":"src/a.rs","line_start":3,"is_primary":true}]}}"#;
+    let mut report = Report::default();
+    add_diagnostics(&mut report, json, None);
+    assert_eq!(report.findings.len(), 1);
+    assert_eq!(verdict(&report), Verdict::Violations);
+    let empty = Report::default();
+    assert!(clippy_failure(false, true, &empty, "clippy failed").is_some());
+}
+
+#[test]
+fn test_gated_raw_ident_field_does_not_hide_production_code() {
+    let src = "pub struct S {\n    #[cfg(all(unix, test))]\n    r#type: bool,\n}\npub fn effect() {\n    println!();\n}\n";
+    assert_eq!(pure_lines(src), [6]);
 }

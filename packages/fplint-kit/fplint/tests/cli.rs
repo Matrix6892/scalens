@@ -162,3 +162,17 @@ fn changed_does_not_leak_across_crates_with_matching_suffix() {
     let out = repo.run(&["--changed", "--no-clippy"], 0);
     assert!(out.contains("fplint: чисто"), "{out}");
 }
+
+#[test]
+fn changed_accepts_absolute_unicode_path() {
+    let repo = Repo::new("changed-abs");
+    repo.git(&["init", "-q"]);
+    repo.write("src/domain/base.rs", "pub fn ok() {}\n");
+    repo.git(&["add", "."]);
+    repo.git(&["commit", "-qm", "init"]);
+    repo.write("src/domain/é.rs", "pub fn effect() { println!(); }\n");
+    let abs = repo.0.join("src/domain/é.rs");
+    let abs_str = abs.to_string_lossy().into_owned();
+    let out = repo.run(&["--changed", "--no-clippy", &abs_str], 1);
+    assert!(out.contains("pure-io"), "{out}");
+}

@@ -56,16 +56,23 @@ fn requires_test(expr: &[Token]) -> bool {
     if let [flag] = expr {
         return flag.is_ident("test");
     }
-    if !expr.first().is_some_and(|t| t.is_ident("all")) || !expr.get(1).is_some_and(|t| t.is_punct('(')) {
+    let is_all = expr.first().is_some_and(|t| t.is_ident("all"));
+    let is_any = expr.first().is_some_and(|t| t.is_ident("any"));
+    if !(is_all || is_any) || !expr.get(1).is_some_and(|t| t.is_punct('(')) {
         return false;
     }
     let end = matching_close(expr, 1);
     let mut at = 2;
     let mut start = at;
+    let mut count = 0usize;
+    let mut matched = 0usize;
     while at <= end {
         if at == end || expr.get(at).is_some_and(|t| t.is_punct(',')) {
-            if expr.get(start..at).is_some_and(requires_test) {
-                return true;
+            if start < at {
+                count += 1;
+                if expr.get(start..at).is_some_and(requires_test) {
+                    matched += 1;
+                }
             }
             start = at + 1;
         } else if expr.get(at).is_some_and(|t| t.is_punct('(')) {
@@ -73,7 +80,11 @@ fn requires_test(expr: &[Token]) -> bool {
         }
         at += 1;
     }
-    false
+    if is_all {
+        matched > 0
+    } else {
+        count > 0 && matched == count
+    }
 }
 
 /// Убирает элементы под `#[cfg(test)]` и тестовыми атрибутами: к тестам правила не применяются.
@@ -96,7 +107,10 @@ pub(crate) fn without_test_code(tokens: Vec<Token>) -> Vec<Token> {
 /// после `{…}` или `;`, для полей/вариантов — после `,`/`;` или перед закрывающей скобкой.
 fn item_end(tokens: &[Token], from: usize) -> usize {
     let head = skip_attrs_and_vis(tokens, from);
-    if is_item_keyword(tokens.get(head)) {
+    let looks_like_member = tokens
+        .get(head + 1)
+        .is_some_and(|t| matches!(t.punct(), Some(':' | ',' | '}' | '(')));
+    if is_item_keyword(tokens.get(head)) && !looks_like_member {
         return top_item_end(tokens, head);
     }
     member_end(tokens, head)

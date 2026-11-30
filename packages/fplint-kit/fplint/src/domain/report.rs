@@ -108,8 +108,8 @@ pub fn add_diagnostics(report: &mut Report, cargo_stdout: &str, changed: Option<
     saw_error_level
 }
 
-pub fn clippy_failure(success: bool, saw_error_level: bool, report: &Report, stderr: &str) -> Option<String> {
-    if success || saw_error_level || !report.errors.is_empty() {
+pub fn clippy_failure(success: bool, _saw_error_level: bool, report: &Report, stderr: &str) -> Option<String> {
+    if success || verdict(report) != Verdict::Clean {
         return None;
     }
     let mut tail: Vec<_> = stderr.lines().rev().take(3).collect();

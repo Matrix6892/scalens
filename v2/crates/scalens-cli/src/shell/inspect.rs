@@ -28,10 +28,7 @@ fn reject_symlink_under(dir: &Path, recursive: bool) -> Result<()> {
         }
         if recursive
             && ty.is_dir()
-            && !matches!(
-                entry.file_name().to_str(),
-                Some(".git" | "target" | "node_modules")
-            )
+            && !matches!(entry.file_name().to_str(), Some(".git"))
         {
             reject_symlink_under(&entry.path(), true)?;
         }

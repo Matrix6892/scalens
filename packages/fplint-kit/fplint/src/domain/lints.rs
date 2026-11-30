@@ -116,7 +116,10 @@ const REQUIRED_WILDCARD: &str = "wildcard matches known variants";
 /// `None` — диагностика по замыслу не является нарушением.
 pub fn classify(diagnostic: Diagnostic) -> Option<Classified> {
     let code = diagnostic.code.clone().unwrap_or_default();
-    if code == "clippy::wildcard_enum_match_arm" && diagnostic.message.starts_with(REQUIRED_WILDCARD) {
+    if diagnostic.level == Level::Warning
+        && code == "clippy::wildcard_enum_match_arm"
+        && diagnostic.message.starts_with(REQUIRED_WILDCARD)
+    {
         return None;
     }
     let known = TABLE.iter().find(|(lint, _, _)| *lint == code);

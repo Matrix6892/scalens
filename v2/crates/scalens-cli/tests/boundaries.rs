@@ -87,6 +87,13 @@ fn qa_regressions_symlink_glob_advanced_state_and_unknown_root_cause() -> Result
     fs::write(dir.join("b"), "WRITABLE: canon/lib.rs\n")?;
     cli(dir, &["brief", "lint", "--kind", "codex-cell", "a", "b"], 2)?;
 
+    fs::create_dir_all(dir.join("dest"))?;
+    fs::create_dir_all(dir.join("src/target"))?;
+    std::os::unix::fs::symlink(dir.join("dest"), dir.join("src/target/link"))?;
+    fs::write(dir.join("c"), "WRITABLE: src/**/lib.rs\n")?;
+    fs::write(dir.join("d"), "WRITABLE: dest/lib.rs\n")?;
+    cli(dir, &["brief", "lint", "--kind", "codex-cell", "c", "d"], 2)?;
+
     fs::write(dir.join("bad_state"), r#"{"stage":"R3_1000x"}"#)?;
     let obs = serde_json::json!({"baseline":1000,"observed":1,"unit":"ms","quality_floor_passed":true,"input_sha256":"a".repeat(64),"repro_cmd":"bench"});
     fs::write(dir.join("obs"), serde_json::to_vec(&obs)?)?;
@@ -102,7 +109,13 @@ fn qa_regressions_symlink_glob_advanced_state_and_unknown_root_cause() -> Result
         ],
         2,
     )?;
+    Ok(())
+}
 
+#[test]
+fn qa_regressions_triage_unknown_root_and_mixed_role_panel() -> Result {
+    let tmp = tempdir()?;
+    let dir = tmp.path();
     fs::write(
         dir.join("review"),
         r#"{"findings":[{"id":"p0-a","severity":"P0","root_cause":"unknown","counterexample":"crashes on empty input","decision_changed":true},{"id":"p0-b","severity":"P0","root_cause":"unknown","counterexample":"drops symlink validation","decision_changed":true}]}"#,
@@ -122,61 +135,19 @@ fn qa_regressions_symlink_glob_advanced_state_and_unknown_root_cause() -> Result
         .ok_or("missing merged")?;
     assert_eq!(kept.len(), 2);
     assert_eq!(merged.len(), 0);
+    Ok(())
+}
 
-    cli(
-        dir,
-        &[
-            "memory",
-            "record",
-            "--state-dir",
-            "mem",
-            "--project",
-            "scalens",
-            "--model",
-            "sol",
-            "--effort",
-            "high",
-            "--role",
-            "author",
-            "--outcome",
-            "verified",
-        ],
-        0,
-    )?;
-    cli(
-        dir,
-        &[
-            "memory",
-            "record",
-            "--state-dir",
-            "mem",
-            "--project",
-            "scalens",
-            "--model",
-            "sol",
-            "--effort",
-            "high",
-            "--role",
-            "reviewer",
-            "--outcome",
-            "verified",
-            "--verified-bugs",
-            "5",
-            "--paranoia-cut",
-            "0",
-        ],
-        0,
-    )?;
+#[test]
+fn mixed_role_memory_panel_preserves_reviewer_precision() -> Result {
+    let tmp = tempdir()?;
+    let dir = tmp.path();
+    let author = ["memory", "record", "--state-dir", "mem", "--project", "scalens", "--model", "sol", "--effort", "high", "--role", "author", "--outcome", "verified"];
+    let reviewer = ["memory", "record", "--state-dir", "mem", "--project", "scalens", "--model", "sol", "--effort", "high", "--role", "reviewer", "--outcome", "verified", "--verified-bugs", "5", "--paranoia-cut", "0"];
+    cli(dir, &author, 0)?;
+    cli(dir, &reviewer, 0)?;
     let panel = cli(dir, &["memory", "panel", "--state-dir", "mem"], 0)?;
-    assert_eq!(
-        panel.pointer("/panel/0/precision").ok_or("missing precision")?,
-        1.0
-    );
-    assert_eq!(
-        panel
-            .pointer("/panel/0/precision_samples")
-            .ok_or("missing precision_samples")?,
-        1
-    );
+    assert_eq!(panel.pointer("/panel/0/precision").ok_or("missing precision")?, 1.0);
+    assert_eq!(panel.pointer("/panel/0/precision_samples").ok_or("missing precision_samples")?, 1);
     Ok(())
 }

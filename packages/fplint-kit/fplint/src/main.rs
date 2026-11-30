@@ -73,7 +73,9 @@ fn run(config: &Config) -> Result<ExitCode, String> {
     });
     let mut files = production_rust_files(&config.paths)?;
     if let Some(set) = &changed {
-        files.retain(|file| path_in_set(file, set));
+        let cwd = std::env::current_dir().ok();
+        let canon_cwd = cwd.as_ref().and_then(|dir| dir.canonicalize().ok());
+        files.retain(|file| path_in_set(&rel_to_cwd(file, cwd.as_deref(), canon_cwd.as_deref()), set));
     }
 
     for file in &files {
@@ -153,6 +155,22 @@ fn production_rust_files(roots: &[String]) -> Result<Vec<String>, String> {
         .into_iter()
         .filter(|file| !is_excluded_test_module(file, &excluded_files, &excluded_dirs))
         .collect())
+}
+
+fn rel_to_cwd(file: &str, cwd: Option<&Path>, canon_cwd: Option<&Path>) -> String {
+    let path = Path::new(file);
+    if !path.is_absolute() {
+        return file.to_owned();
+    }
+    if let Some(rel) = cwd.and_then(|dir| path.strip_prefix(dir).ok()) {
+        return rel.to_string_lossy().into_owned();
+    }
+    if let (Some(canon_dir), Ok(canon_file)) = (canon_cwd, path.canonicalize()) {
+        if let Ok(rel) = canon_file.strip_prefix(canon_dir) {
+            return rel.to_string_lossy().into_owned();
+        }
+    }
+    file.to_owned()
 }
 
 fn git_show_prefix() -> Option<String> {
