@@ -78,28 +78,31 @@ fn median(mut values: Vec<f64>) -> Option<f64> {
 }
 
 fn summary(rows: &[&Event], model: &str, effort: &str) -> Value {
-    let (mut bugs, mut cuts) = (0.0, 0.0);
-    let mut complete = true;
+    let (mut bugs, mut cuts, mut samples) = (0.0, 0.0, 0usize);
+    let mut partial = false;
     let mut failures = BTreeMap::new();
     for e in rows {
-        if let (Some(b), Some(c)) = (e.verified_bugs, e.paranoia_cut) {
-            bugs += f64::from(b);
-            cuts += f64::from(c);
-        } else {
-            complete = false;
+        match (e.verified_bugs, e.paranoia_cut) {
+            (Some(b), Some(c)) => {
+                bugs += f64::from(b);
+                cuts += f64::from(c);
+                samples += 1;
+            }
+            (None, None) => {}
+            _ => partial = true,
         }
         *failures
             .entry(e.failure_class.as_deref().unwrap_or("unknown"))
             .or_insert(0usize) += 1;
     }
-    let precision = if complete && bugs + cuts > 0.0 {
+    let precision = if !partial && samples > 0 && bugs + cuts > 0.0 {
         Some(bugs / (bugs + cuts))
     } else {
         None
     };
     let steps = rows.iter().filter_map(|e| e.steps.map(f64::from)).collect();
     let seconds = rows.iter().filter_map(|e| e.wall_secs).collect();
-    json!({"model":model,"effort":effort,"precision":precision,"median_steps":median(steps),"median_wall_secs":median(seconds),"failure_classes":failures,"events":rows.len()})
+    json!({"model":model,"effort":effort,"precision":precision,"precision_samples":samples,"median_steps":median(steps),"median_wall_secs":median(seconds),"failure_classes":failures,"events":rows.len()})
 }
 
 pub fn panel(events: &[Event]) -> Value {

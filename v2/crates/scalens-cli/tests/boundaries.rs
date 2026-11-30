@@ -122,5 +122,61 @@ fn qa_regressions_symlink_glob_advanced_state_and_unknown_root_cause() -> Result
         .ok_or("missing merged")?;
     assert_eq!(kept.len(), 2);
     assert_eq!(merged.len(), 0);
+
+    cli(
+        dir,
+        &[
+            "memory",
+            "record",
+            "--state-dir",
+            "mem",
+            "--project",
+            "scalens",
+            "--model",
+            "sol",
+            "--effort",
+            "high",
+            "--role",
+            "author",
+            "--outcome",
+            "verified",
+        ],
+        0,
+    )?;
+    cli(
+        dir,
+        &[
+            "memory",
+            "record",
+            "--state-dir",
+            "mem",
+            "--project",
+            "scalens",
+            "--model",
+            "sol",
+            "--effort",
+            "high",
+            "--role",
+            "reviewer",
+            "--outcome",
+            "verified",
+            "--verified-bugs",
+            "5",
+            "--paranoia-cut",
+            "0",
+        ],
+        0,
+    )?;
+    let panel = cli(dir, &["memory", "panel", "--state-dir", "mem"], 0)?;
+    assert_eq!(
+        panel.pointer("/panel/0/precision").ok_or("missing precision")?,
+        1.0
+    );
+    assert_eq!(
+        panel
+            .pointer("/panel/0/precision_samples")
+            .ok_or("missing precision_samples")?,
+        1
+    );
     Ok(())
 }
