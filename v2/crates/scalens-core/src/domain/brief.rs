@@ -289,6 +289,7 @@ fn acceptance(kind: &str, text: &str, flag: &mut impl FnMut(&'static str, &str))
                 "Give a measurable target and a preserved quality floor.",
             );
         }
+        empirical(text, flag);
     }
     if matches!(kind, "t3-delegate" | "ambition-wave")
         && text.contains("exit 0")
@@ -314,6 +315,18 @@ fn acceptance(kind: &str, text: &str, flag: &mut impl FnMut(&'static str, &str))
         flag(
             "no-sole-exit-zero",
             "Verify observable output as well as exit status.",
+        );
+    }
+}
+fn empirical(text: &str, flag: &mut impl FnMut(&'static str, &str)) {
+    let proof = ["empirical", "measure", "repro", "benchmark", "sha256", "holdout", "эмпирич", "доказ", "замер"]
+        .iter().any(|s| text.contains(s));
+    let falsify = ["falsif", "counterexample", "negative result", "kill", "revert", "disprove", "фальсиф", "опроверж", "откат"]
+        .iter().any(|s| text.contains(s));
+    if !proof || !falsify {
+        flag(
+            "empirical-proof-contract",
+            "Require empirical proof and honest falsification (falsified_honest/counterexample/revert).",
         );
     }
 }

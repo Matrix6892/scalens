@@ -55,11 +55,7 @@ fn brief_quality_contracts() -> Result {
         ),
         ("t3-review", "Review 10 lines until all defects are found.", 1),
         ("t3-review", "review everything", 1),
-        (
-            "ambition-wave",
-            "target 10x speed; preserve oracle output",
-            0,
-        ),
+        ("ambition-wave", "target 10x speed; preserve oracle output; prove empirically; falsified_honest on failure", 0),
         ("ambition-wave", "target 10x speed", 1),
         ("t3-delegate", "max 2 steps; exit 0", 1),
         ("t3-delegate", "max 2 steps; assert exit 0", 1),

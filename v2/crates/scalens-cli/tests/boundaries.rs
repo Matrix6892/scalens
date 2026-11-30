@@ -151,3 +151,17 @@ fn mixed_role_memory_panel_preserves_reviewer_precision() -> Result {
     assert_eq!(panel.pointer("/panel/0/precision_samples").ok_or("missing precision_samples")?, 1);
     Ok(())
 }
+
+#[test]
+fn ambition_wave_requires_empirical_proof_and_falsification() -> Result {
+    let tmp = tempdir()?;
+    let dir = tmp.path();
+    for bad in ["target 10x speed; preserve oracle output", "target 10x speed; preserve floor; prove empirically"] {
+        fs::write(dir.join("b"), bad)?;
+        let out = cli(dir, &["brief", "lint", "--kind", "ambition-wave", "b"], 1)?;
+        assert_eq!(out.pointer("/findings/0/rule").ok_or("missing rule")?, "empirical-proof-contract");
+    }
+    fs::write(dir.join("b"), "target 10x speed; preserve floor; доказать эмпирически; откат при провале")?;
+    cli(dir, &["brief", "lint", "--kind", "ambition-wave", "b"], 0)?;
+    Ok(())
+}

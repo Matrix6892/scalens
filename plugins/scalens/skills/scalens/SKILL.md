@@ -1,6 +1,6 @@
 ---
 name: scalens
-description: "Orchestrate T3 work from Gemini Neon Root to Astra/Sol Workers and QA. Trigger immediately on «scalens амбициозно» (Stage 0 domain-first goal synthesis, principal-specialist elevation, ceiling probe, empirical Wave 1, dry-run onboard), Rust-first FP onboarding with engineering-discipline and fplint-kit, Neon paranoia triage, and cross-project failure-class learning."
+description: "Orchestrate T3 work from Gemini Neon Root to Astra/Sol Workers and QA. Trigger immediately on «$scalens Амбициозно» / «scalens амбициозно» (case-insensitive: Stage 0 domain-first goal synthesis, principal-specialist elevation, ceiling probe, empirical Wave 1 with mandatory subagent empirical-proof directive, dry-run onboard), Rust-first FP onboarding with engineering-discipline and fplint-kit, Neon paranoia triage, and cross-project failure-class learning."
 ---
 
 # Scalens
@@ -9,11 +9,12 @@ Root owns intent, scope, dispatch, integration, and final acceptance. A Worker
 gets one bounded outcome and returns evidence. [IA-0006](../../../../docs/product/worker-orchestration-intent-amendment-0006-neon-root-and-ambition-engine.md)
 sets the v2 policy. Check actual host capabilities and project authority first.
 
-## Fast trigger: «scalens амбициозно»
+## Fast trigger: «$scalens Амбициозно» / «scalens амбициозно»
 
-When the user says **`scalens амбициозно`** (even with no extra prompt) or a
-project sets `ambition: high`, load [Ambition × Empiricism Engine](references/ambition-engine.md)
-and immediately execute this read-only Stage 0 sequence before asking questions:
+When the user says **`$scalens Амбициозно`** or **`scalens амбициозно`**
+(case-insensitive, even with no extra prompt) or a project sets `ambition: high`,
+load [Ambition × Empiricism Engine](references/ambition-engine.md) and
+immediately execute this read-only Stage 0 sequence before asking questions:
 
 1. Run `scalens-v2 ambition scan --project .` (plus `fplint --map` for Rust)
    and inspect the real codebase, manifests, hot paths, tests, benchmarks, and
@@ -24,8 +25,10 @@ and immediately execute this read-only Stage 0 sequence before asking questions:
 3. Rank goals by real consumer impact and ceiling (**Oracle-Substitution
    Ceiling Probe**), explaining the concrete mechanism and expected delta.
 4. Propose **Wave 1** with a frozen baseline (`input_sha256`), strict
-   falsifiable empirical acceptance criteria, budget, and kill/revert trigger
-   (ready for Astra/Sol delegation via `scalens-v2 brief lint` + `triage`).
+   falsifiable empirical acceptance criteria, budget, kill/revert trigger, and
+   the mandatory **Be Empirical & Prove Empirically** subagent directive from
+   [Neon protocol](references/neon-astra-protocol.md) (checked via
+   `scalens-v2 brief lint --kind ambition-wave` + `packet check`).
 5. If the project fits [engineering-discipline](https://github.com/Matrix6892/engineering-discipline)
    + [fplint-kit](https://github.com/Matrix6892/fplint-kit), also show a
    read-only dry-run of `scalens-v2 onboard` (apply nothing without approval).
@@ -48,13 +51,14 @@ and exact model IDs come from the registry or the host's admitted capabilities.
    [engineering-discipline](https://github.com/Matrix6892/engineering-discipline)
    and Git-pinned fplint-kit via the [Rust FP onboarding](references/rust-fp-onboarding.md)
    flow. Use `scalens-v2 onboard` where available and apply only the authorized delta.
-2. **When the user says «scalens амбициозно» / «амбициозно» or sets `ambition: high`**,
+2. **When the user says «$scalens Амбициозно» / «scalens амбициозно» / «амбициозно» or sets `ambition: high`**,
    run the Fast Trigger above, then drive compounding waves
    (`Baseline → R1 10× → R2 100× → R3 1000×`) via [Ambition × Empiricism Engine](references/ambition-engine.md)
    under the strict Empiricism Lock. Otherwise use the same empirical method at
    the smallest useful scale.
-3. **Before dispatching Astra or Sol**, apply the [Neon protocol](references/neon-astra-protocol.md)
-   and run `scalens-v2 brief lint` on the frozen brief where available. Bind the
+3. **Before dispatching Astra or Sol**, apply the [Neon protocol](references/neon-astra-protocol.md),
+   embed the mandatory **Be Empirical & Prove Empirically** subagent block, and
+   run `scalens-v2 brief lint` on the frozen brief where available. Bind the
    consumer outcome, versions, write paths, resource budget, two-sided quality
    corridor, and acceptance checks. Give each mutable resource one writer.
 4. **After every result**, run Neon Paranoia Triage against the frozen

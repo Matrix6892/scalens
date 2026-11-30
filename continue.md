@@ -4,8 +4,9 @@ Local delivery branch `feat/scalens-v2` (branched from `codex/backlog-sweep-2026
 
 ## Delivered on `feat/scalens-v2`
 
-- **M2 — Durable Attempt Lifecycle + Cross-Project Empirical Report Architecture (`c4c891f`, `dd6405f`, M2-QA closeout):**
+- **M2 — Durable Attempt Lifecycle + Cross-Project Empirical Report Architecture (`c4c891f`, `dd6405f`, `2abb9b0`, empirical-proof patch):**
   - Encoded empirical Battleship 36-delegate orchestration playbook (`FC-9..FC-14`, Golden Hybrid Routing Matrix, Two-Layer Report Architecture, Vint RAM Arena discipline) into [SKILL.md](plugins/scalens/skills/scalens/SKILL.md), [neon-astra-protocol.md](plugins/scalens/skills/scalens/references/neon-astra-protocol.md), and [failure-classes.md](plugins/scalens/skills/scalens/references/failure-classes.md).
+  - Added `$scalens Амбициозно` / `scalens амбициозно` (case-insensitive) trigger, mandatory verbatim **Be Empirical & Prove Empirically** subagent directive in `SKILL.md` / `neon-astra-protocol.md`, and enforced `empirical-proof-contract` in `scalens-v2 brief lint --kind ambition-wave`.
   - Added `scalens-v2 attempt start|finish|recover|status` (exclusive dir lease, duplicate launch refusal, crash-safe `.finish.json.pending` idempotent replay without duplicate ledger rows, receipt binding, wall-clock computation, `auto_redispatch: false`).
   - Extended `memory` ledger schema backward-compatibly (`attempt_id`, `task_class`, `rework_count`, `pending_questions`, `fplint_clean: true|false`, `end_to_end_verified: true|false`, `multiplier`) and added `scalens-v2 report synthesize --state-dir DIR [--project P] [--format json|md] [--out FILE]` (Model × Effort matrix with median/P95 wall time, QA precision, honest-falsified count, Task-Class routing with `verified_rate > 0` guard, and project-scoped Failure-Class promotions).
   - Hardened by independent `Astra 6.2 High` QA (`M2-QA-ASTRA`, 3/3 P1s fixed): blocks `--out` inside `--state-dir` (preserves active ledger), parses explicit `true|false` for boolean telemetry (separating measured failure from unknown), scopes failure-class dedup by `(class, project, attempt_id)`, and returns `recommended: null` when no route has verified runs.
@@ -28,7 +29,7 @@ Local delivery branch `feat/scalens-v2` (branched from `codex/backlog-sweep-2026
 
 ## Verification on Vint Hill (Linux x86_64, `rustc 1.100.1`, RAM Arena)
 
-- `v2/` (`scalens-v2`): **34/34 PASS** in **0.13s** (`boundaries`: 6, `m1`: 7, `m2`: 4, `onboard`: 9, `pin`: 2, `workflows`: 6), `cargo clippy --all-targets -- -D warnings` clean (`2.78s`), Root-pinned `fplint v0.2.1 --pure domain crates` = **`fplint: чисто`**; total `v2/` Rust LOC under 4,800 ceiling (max file `347` lines).
+- `v2/` (`scalens-v2`): **35/35 PASS** in **0.13s** (`boundaries`: 7, `m1`: 7, `m2`: 4, `onboard`: 9, `pin`: 2, `workflows`: 6), `cargo clippy --all-targets -- -D warnings` clean (`3.01s`), Root-pinned `fplint v0.2.1 --pure domain crates` = **`fplint: чисто`**; total `v2/` Rust LOC = **4,788** (≤ 4,800 ceiling; max file `343` lines).
 - `packages/fplint-kit/fplint`: **62/62 PASS** (`55` unit/property + `7` CLI), `cargo clippy --all-targets -- -D warnings` clean, self-dogfood `fplint --pure domain src` = `fplint: чисто`.
 - Legacy CLI headless Linux checks (`bfc3329`): `effort_policy` 14/14 PASS; full Linux `--no-fail-fast` sweep passed **903** legacy tests.
 - **macOS-only checks left unrun until owner decision:** `sandbox-exec` Seatbelt bridge tests, Keychain/darwin binary & `doctor`/`activate --check` checks, `--features gui` (`eframe`) checks, and darwin release build.
@@ -36,7 +37,7 @@ Local delivery branch `feat/scalens-v2` (branched from `codex/backlog-sweep-2026
 ## Installed host artifacts on Vint Hill
 
 - Root-pinned `fplint` v0.2.1: `/srv/agents/agent-home/.local/share/scalens-v2/bin/fplint-v0.2.1` (`636,016` bytes, SHA-256 `f10a98829e1f540cf3d9f20c75758597a8058df6babfce2f7ddc3e8623a8adc1`)
-- Installed `scalens-v2` (M2): `/srv/agents/agent-home/.local/bin/scalens-v2` (`1,598,712` bytes, SHA-256 `746c0a7850424c2bba7f3d2e8cce71996120368098db173fbb8a91d63932fea1`)
+- Installed `scalens-v2` (M2): `/srv/agents/agent-home/.local/bin/scalens-v2` (`1,599,480` bytes, SHA-256 `be45f2853f8e78b5a224aa8b3641de07419ac9831e3afc40de3d4c738f0666ba`)
 - Digest pin manifest: `/srv/agents/agent-home/.local/share/scalens-v2/pins.json` (`scalens-v2 pin verify` = `{"ok": true}`)
 - Skill symlinks: `~/.codex/skills/scalens` and `~/.gemini/config/skills/scalens` → `/srv/agents/agent-home/.t3-vint/projects/scalens/plugins/scalens/skills/scalens`
 - Cross-project empirical memory store: `/srv/agents/agent-home/.local/state/scalens-v2/memory/events.jsonl`

@@ -28,6 +28,13 @@ when the v2 runtime is available.
   known idempotency or confirmed non-execution. For a frozen artifact, prepare
   and verify a minimal versioned delta for any required re-approval.
 
+## Mandatory Subagent Empirical Proof Directive
+
+Embed this contract verbatim (or its Russian equivalent) in every `ambition-wave`
+and implementation/QA subagent brief (enforced by `scalens-v2 brief lint --kind ambition-wave`):
+
+> **Be empirical and prove empirically:** Never claim a speedup, fix, or invariant without executing the pinned command/oracle on the frozen input (`input_sha256` / binary SHA-256). Report negative results or falsified hypotheses **first** as `falsified_honest` with exact counterexamples, denominators, and before/after measurements. Never extrapolate to unmeasured hardware, skip end-to-end consumer checks, or treat `exit 0` alone as proof. Trigger the kill/revert rule immediately if the quality floor regresses.
+
 ## Reverse-Brief Economic Rule
 
 R0 and R1 use zero extra turns. The Worker includes these three lines in its
