@@ -1,0 +1,16 @@
+[package]
+name = "scalens-cli"
+version = "0.1.0"
+edition = "2024"
+
+[[bin]]
+name = "scalens-v2"
+path = "src/main.rs"
+
+[dependencies]
+scalens-core = { path = "../scalens-core" }
+serde_json.workspace = true
+sha2 = "0.10"
+
+[dev-dependencies]
+tempfile = "3"

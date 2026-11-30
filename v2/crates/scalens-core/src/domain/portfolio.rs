@@ -1,0 +1,66 @@
+use serde_json::{Value, json};
+use std::collections::BTreeMap;
+
+#[derive(Default)]
+pub struct Inventory {
+    pub extensions: BTreeMap<String, usize>,
+    pub modules: BTreeMap<String, usize>,
+    pub monoliths: BTreeMap<String, usize>,
+    pub smells: BTreeMap<String, usize>,
+    pub files: usize,
+    pub rust_loc: usize,
+}
+
+impl Inventory {
+    pub fn add(&mut self, path: &str, ext: &str, content: &str) {
+        let lines = content.lines().count();
+        self.files += 1;
+        *self.extensions.entry(ext.into()).or_default() += lines;
+        *self
+            .modules
+            .entry(path.split_once('/').map_or(".", |(head, _)| head).into())
+            .or_default() += lines;
+        if lines > 350 {
+            self.monoliths.insert(path.into(), lines);
+        }
+        if ext == "rs" {
+            self.rust_loc += lines;
+            for (name, needle) in [
+                ("unwrap", ".unwrap("),
+                ("panic", "panic!("),
+                ("unsafe", "unsafe"),
+                ("clone", ".clone("),
+            ] {
+                *self.smells.entry(name.into()).or_default() += content.matches(needle).count();
+            }
+        }
+    }
+
+    pub fn report(self, fixes: Vec<String>) -> Value {
+        let excess = self.monoliths.values().map(|n| n - 350).sum::<usize>();
+        let count = |k: &str| self.smells.get(k).copied().unwrap_or(0);
+        let mut portfolio = [
+            ("10x-speed", count("clone"), "Rust clone call sites"),
+            (
+                "demolition-50pct",
+                excess,
+                "text lines above the 350-line threshold",
+            ),
+            ("bug-to-proptest", fixes.len(), "recent fix or bug commits"),
+            (
+                "implicit-invariants",
+                count("unwrap") + count("panic"),
+                "Rust unwrap and panic sites",
+            ),
+            ("zero-blindspot-o1", count("unsafe"), "Rust unsafe tokens"),
+            (
+                "ceiling-oracle-probe",
+                self.modules.len(),
+                "top-level modules to probe",
+            ),
+        ];
+        portfolio.sort_by_key(|entry| std::cmp::Reverse(entry.1));
+        let ranked:Vec<_>=portfolio.into_iter().map(|(operator,score,basis)|json!({ "operator":operator,"score":score,"basis":basis})).collect();
+        json!({"files":self.files,"loc_by_extension":self.extensions,"loc_by_module":self.modules,"monoliths":self.monoliths,"rust_loc":self.rust_loc,"smells":self.smells,"recent_bug_fixes":fixes,"portfolio":ranked})
+    }
+}

@@ -1,0 +1,77 @@
+mod support;
+use std::fs;
+use support::{Result, cli};
+use tempfile::tempdir;
+
+#[test]
+fn disjoint_patterns_and_canonical_aliases() -> Result {
+    let tmp = tempdir()?;
+    let dir = tmp.path();
+    fs::create_dir(dir.join("source"))?;
+    std::os::unix::fs::symlink(dir.join("source"), dir.join("alias"))?;
+    for (left, right, exit) in [
+        ("source/**/domain/*.rs", "alias/core/domain/lib.rs", 1),
+        ("source/**/domain/*.rs", "source/**/domain/*.md", 1), // either recursive grant can include the other's subtree
+        ("source/*.rs", "alias/*.md", 0),
+        ("source/x?.rs", "alias/x1.rs", 1),
+        ("`source/two words` source/b", "alias/b/deeper", 1),
+    ] {
+        fs::write(dir.join("a"), format!("**WRITABLE:** {left}"))?;
+        fs::write(dir.join("b"), format!("WRITABLE: {right}"))?;
+        cli(
+            dir,
+            &["brief", "lint", "--kind", "codex-cell", "a", "b"],
+            exit,
+        )?;
+    }
+    Ok(())
+}
+
+#[test]
+fn critical_findings_outlive_cap_and_placeholders_are_cut() -> Result {
+    let tmp = tempdir()?;
+    let dir = tmp.path();
+    fs::write(
+        dir.join("review"),
+        r#"{"findings":[{"id":"a","severity":"P0","counterexample":"empty list produces null","decision_changed":true},{"id":"b","severity":"P0","decision_changed":true},{"id":"c","severity":"P2","counterexample":"lost line","decision_changed":false},{"id":"d","severity":"P3","counterexample":"lost byte","decision_changed":true,"value_score":0.9}]}"#,
+    )?;
+    let result = cli(
+        dir,
+        &["triage", "--review", "review", "--max-findings", "0"],
+        0,
+    )?;
+    for (pointer, value) in [
+        ("/kept/0/id", "a"),
+        ("/kept/1/id", "d"),
+        ("/cut/0/reason", "missing_counterexample"),
+        ("/cut/1/reason", "no_decision_impact"),
+    ] {
+        assert_eq!(
+            result.pointer(pointer).and_then(|v| v.as_str()),
+            Some(value)
+        );
+    }
+    Ok(())
+}
+
+#[test]
+fn higher_is_better_holds_until_target() -> Result {
+    let tmp = tempdir()?;
+    let dir = tmp.path();
+    let command = [
+        "ambition",
+        "advance",
+        "--state",
+        "state",
+        "--observation",
+        "obs",
+        "--write",
+    ];
+    for (observed, action) in [(10, "ESCALATE"), (99, "HOLD"), (100, "ESCALATE")] {
+        let obs = serde_json::json!({"baseline":10,"observed":observed,"unit":"items/s","direction":"higher","quality_floor_passed":true,"input_sha256":"1".repeat(64),"repro_cmd":"bench"});
+        fs::write(dir.join("obs"), serde_json::to_vec(&obs)?)?;
+        let out = cli(dir, &command, 0)?;
+        assert_eq!(out.get("decision").and_then(|v| v.as_str()), Some(action));
+    }
+    Ok(())
+}
