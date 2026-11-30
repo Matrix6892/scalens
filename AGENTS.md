@@ -2,7 +2,7 @@
 
 Scalens lets one expensive orchestrator (**Root**) hand bounded tasks to cheaper Workers and accept results without lowering quality. This repository is its staged development source; the runtime is one Rust release binary, `apps/session-command-center-preview/target/release/scalens`.
 
-**Root** is the latest Astra at `high` in Codex, or the latest Opus when the user runs Root in Claude Code (user decision 2026-09-22, [IA-0004](docs/product/worker-orchestration-intent-amendment-0004-root-model-compatibility.md)). Root is the sole orchestrator, planner, verifier, integrator, policy owner and final acceptance authority.
+**Root** is Gemini 4 Neon at `high` in the Scalens v2 workflow, with `xhigh` for consequential math, recovery, or security. GPT-6.2 Sol and Astra at `high` handle implementation and QA. Root alone owns planning, integration, policy and acceptance. [IA-0006](docs/product/worker-orchestration-intent-amendment-0006-neon-root-and-ambition-engine.md) sets the v2 policy. Use the [canonical skill](plugins/scalens/skills/scalens/SKILL.md) for `scalens-v2` dispatch, onboarding, triage and learning.
 
 ## Who follows what
 
@@ -17,7 +17,7 @@ Scalens lets one expensive orchestrator (**Root**) hand bounded tasks to cheaper
 4. For planned Worker Orchestration (H1), follow `LLM-INDEX.md` and [change discipline](docs/architecture/change-discipline.md). Never infer current behavior from planned documents; H1 stays planning-only and bounded P00 grants no H1 authority.
 5. Run `git status --short` before editing; run `./scripts/check.sh` first if the last green gate is not from current HEAD.
 
-## Routing today
+## Existing Rust CLI routing
 
 The versioned `plugins/scalens/assets/capability-profiles.json` owns route configuration and model families. `scalens route select --request FILE` applies the Rust work-class policy to suggest an executor, model and effort; preparation and the selected adapter validate the exact manifest route. Details: [runtime skill](plugins/scalens/skills/scalens/SKILL.md), [route policy](plugins/scalens/skills/scalens/references/route-policy.md), [development guide](docs/DEVELOPMENT.md).
 
@@ -32,7 +32,7 @@ The versioned `plugins/scalens/assets/capability-profiles.json` owns route confi
 - Model/effort updates use [the adaptation reference](plugins/scalens/skills/scalens/references/model-adaptation.md). Sol/low is an explicit bounded response-only candidate; Sol/high can review another laboratory's author. Qualified Luna remains until comparable full-cost evidence supports replacement. `route select --manifest FILE` previews on-disk policy; cycles use its rebuilt embedded copy. A hypothesis never grants production writes.
 - For Opus, `max` needs an explicit user request.
 - At most six Workers run at once, at most three write (isolated worktrees with local builds), at most two are Opus (sharing Root's subscription window); read-only review/research may fill other slots; no nested fan-out.
-- A reviewer is never from the author's model family or vendor (Luna may assist Sol but does not review Sol's work).
+- The existing Rust bridge's independent reviewer must be outside the author's model family and vendor. In the v2 workflow Sol ↔ Astra is same-lab advisory QA. Neon provides cross-lab oversight and checks the acceptance oracle.
 - Use R0/R1/R2 rituals by risk; the [skill task loop](plugins/scalens/skills/scalens/SKILL.md#task-loop) defines them. Model and harness resolution, retired identities, Muse admission, ledger experiments and learning are in the skill and route policy.
 
 ## Non-negotiable invariants

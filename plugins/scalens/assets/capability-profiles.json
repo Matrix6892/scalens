@@ -663,7 +663,7 @@
     "astra": {
       "effortTier": "strong",
       "idPattern": "^gpt-[0-9]+(\\.[0-9]+)*-astra$",
-      "latest": "gpt-6-astra",
+      "latest": "gpt-6.2-astra",
       "provider": "openai",
       "resolver": "codex_catalog",
       "laboratory": "openai"
@@ -717,6 +717,14 @@
       "resolver": "opencode_catalog",
       "laboratory": "meta"
     },
+    "neon": {
+      "effortTier": "strong",
+      "idPattern": "^gemini-[0-9]+(\\.[0-9]+)*-neon$",
+      "latest": "gemini-4-neon",
+      "provider": "antigravity",
+      "resolver": "registry",
+      "laboratory": "google"
+    },
     "opus": {
       "alias": "opus",
       "effortTier": "strong",
@@ -748,7 +756,7 @@
     "sol": {
       "effortTier": "adaptive",
       "idPattern": "^gpt-[0-9]+(\\.[0-9]+)*-sol$",
-      "latest": "gpt-6.1-sol",
+      "latest": "gpt-6.2-sol",
       "provider": "openai",
       "resolver": "codex_catalog",
       "laboratory": "openai"

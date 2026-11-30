@@ -1,11 +1,10 @@
 # LLM reading router
 
-**Root identity:** Astra at `high` in the Codex host, or the latest Opus when
-the user runs Root in Claude Code — one
-host-selected final authority (user decision 2026-09-22).
-[IA-0004](docs/product/worker-orchestration-intent-amendment-0004-root-model-compatibility.md) prospectively supersedes
-Sol-exclusive model wording in older authority documents; historical evidence
-keeps its original author.
+**Root identity in Scalens v2:** Gemini 4 Neon at `high`, or `xhigh` for
+consequential math, recovery, or security. Sol and Astra are Workers and QA.
+[IA-0006](docs/product/worker-orchestration-intent-amendment-0006-neon-root-and-ambition-engine.md) defines the host workflow.
+[IA-0004](docs/product/worker-orchestration-intent-amendment-0004-root-model-compatibility.md)
+continues to define legacy wire compatibility.
 
 **Snapshot:** 2026-10-07. **Current work and open obligations:**
 [continue.md](continue.md), [maintenance backlog](docs/audits/scalens-maintenance-backlog-20260929.md)
@@ -28,7 +27,7 @@ optimization/eval choices, read the [DSPy/GEPA assessment](docs/research/scalens
 The dated entries below preserve the scope and evidence of their own wave.
 Current response-only refusal work: [accepted specification](docs/product/scalens-readonly-failure-receipts-20260930.md)
 and [Opus → Sol evidence](docs/experiments/opus-sol-failure-receipts-20260930.md).
-**Latest accepted intent:** [IA-0005](docs/product/worker-orchestration-intent-amendment-0005-quality-throughput-and-rust.md)
+**Earlier accepted intent:** [IA-0005](docs/product/worker-orchestration-intent-amendment-0005-quality-throughput-and-rust.md)
 adds quality growth, throughput, full-cost learning and owned-workflow Rust.
 Read it before the older product route. The [2026-09-10 wave](docs/product/scalens-wave-quality-and-rust-20260910.md)
 records that wave's Sloy task and proposed Scalens packets, not today's running jobs.
@@ -79,7 +78,18 @@ results; this is not activation of the full proposed controller.
 Do not load every document “for completeness”. The full corpus is evidence on
 demand, not a default prompt. After the three files above, choose one route.
 
-## One runtime entry point
+## Scalens v2
+
+Start with the [canonical skill](plugins/scalens/skills/scalens/SKILL.md).
+Read the playbook for the active trigger. The v2 CLI commands require a host
+with that runtime.
+
+- Frontier experiments → [Ambition × Empiricism](plugins/scalens/skills/scalens/references/ambition-engine.md)
+- Briefs and acceptance → [Neon–Astra/Sol protocol](plugins/scalens/skills/scalens/references/neon-astra-protocol.md)
+- External project attach → [Rust FP onboarding](plugins/scalens/skills/scalens/references/rust-fp-onboarding.md)
+- Incident learning → [Failure classes](plugins/scalens/skills/scalens/references/failure-classes.md)
+
+## Existing Rust runtime entry point
 
 The product commands live in the Rust release binary
 `apps/session-command-center-preview/target/release/scalens`:
@@ -101,14 +111,14 @@ wrappers and are not a second product runtime.
 | Intended work | Load next | Load only if needed |
 | --- | --- | --- |
 | Maintain documentation, shorten the handoff or continue the maintenance audit | [Current handoff](continue.md), [maintenance backlog](docs/audits/scalens-maintenance-backlog-20260929.md), then [development workflow](docs/DEVELOPMENT.md#development-workflow) | `tests/docs_drift.rs` for file-link, command-group and handoff-size checks; dated archive only for the cited historical decision |
-| Orchestrate work through the current Scalens work-class policy (latest Opus/high for substantive work, latest Opus/xhigh for financial, recovery and complex code, latest Luna/max for simple checkable work, latest Luna/max for default read-only review, latest Luna/high for read-only review only on explicit request, Flash reviewers only on explicit request, latest MiMo/high through OpenCode Go for read-only review only on explicit request, Muse/xhigh for explicitly public input only) | [Canonical orchestration skill](plugins/scalens/skills/scalens/SKILL.md), then the model and harness registry | [Route policy](plugins/scalens/skills/scalens/references/route-policy.md), learning mechanism and exact Worker-cell receipts only when the packet needs them |
+| Orchestrate work through the shipped Rust CLI policy (latest Opus/high for substantive work, latest Opus/xhigh for financial, recovery and complex code, latest Luna/max for simple checkable work, latest Luna/max for default read-only review, latest Luna/high for read-only review only on explicit request, Flash reviewers only on explicit request, latest MiMo/high through OpenCode Go for read-only review only on explicit request, Muse/xhigh for explicitly public input only) | [Canonical orchestration skill](plugins/scalens/skills/scalens/SKILL.md), then the model and harness registry | [Route policy](plugins/scalens/skills/scalens/references/route-policy.md), learning mechanism and exact Worker-cell receipts only when the packet needs them |
 | Freeze a shared component boundary or an ambiguous term before parallel Workers | [Boundary and terminology](plugins/scalens/skills/scalens/references/boundary-and-terminology.md), then the source its `evidence` handle names | The Rust packet validator in `apps/session-command-center-preview/src/brief.rs` when the machine-checked fields are in question |
 | Cover a known September 8 failure family in a new packet | [Scoped known failures](plugins/scalens/skills/scalens/references/known-failures-2026-09-08.md) | Only the row that matches the packet; these are historical source-error records, not accepted-execution evidence |
 | Prepare, settle, record, select, activate or evaluate delegation learning evidence | The release binary `apps/session-command-center-preview/target/release/scalens learning ...`, especially `prepare`, `settle` and `evaluate-lessons`; the [current handoff](continue.md) explains the receipt chain | New events/registry are explicitly namespaced; legacy unnamespaced evidence remains a separate historical cohort. Load only cited runtime handles, never commit runtime state or infer cross-project/H1 authority |
 | Judge what the local release already covers before promising a capability | [Current handoff](continue.md), then the «Что уже работает» table in [README](README.md) | [Release status](docs/product/scalens-release-status-20260909.md) as the dated 2026-09-09 baseline and the [drift inventory](docs/audits/scalens-documentation-drift-20260909.md) when a document seems to disagree with the runtime |
 | Plan or account for build caches and Worker cell storage | `scalens storage plan` and `scalens storage cells plan`, then [storage admission](plugins/scalens/skills/scalens/references/learning-and-recovery.md#storage-admission) | The Rust modules `src/storage.rs` and `src/storage/cells.rs` when a budget, class or lifecycle decision is in question |
 | Repair local prerequisites or an early repository-gate failure | Run `scalens doctor [--json] [--repository-root DIR]`, then [pinned local host dependencies](docs/DEVELOPMENT.md#pinned-local-host-dependencies) | Doctor reports local checks and repair guidance; it does not install dependencies or establish complete Worker/provider readiness |
-| Maintain or use the Opus subscription bridge (bounded exact-Opus work plus local durable jobs; broad H00/H1 transport authority is still not established) | [Runtime skill contract](plugins/scalens/skills/scalens/SKILL.md), [development guide](docs/DEVELOPMENT.md), then the directly relevant runtime reference | Existing FUSE audit or source files named by the contract |
+| Maintain or use the Opus subscription bridge (bounded exact-Opus work plus local durable jobs; broad H00/H1 transport authority is still not established) | [Legacy bridge contract](plugins/scalens/skills/scalens/references/legacy-bridge-reference.md), [development guide](docs/DEVELOPMENT.md), then the directly relevant runtime reference | Existing FUSE audit or source files named by the contract |
 | Discuss what Worker Orchestration should be | [Product Alignment v4](docs/product/worker-orchestration-product-alignment.md), accepted [IA-0001](docs/product/worker-orchestration-intent-amendment-0001-plain-language-decisions.md), [IA-0002](docs/product/worker-orchestration-intent-amendment-0002-session-aware-local-product.md) and [IA-0003](docs/product/worker-orchestration-intent-amendment-0003-proof-slice-and-economic-delegation.md) | [PRD](docs/product/worker-orchestration-product-spec.md), relevant ADR and research |
 | Plan Worker Orchestration implementation | Complete the product route, then [agent-native foundation](docs/architecture/agent-native-engineering-foundation.md), [technical specification](docs/architecture/worker-orchestration-technical-spec.md), [executable plan](docs/architecture/worker-orchestration-executable-plan.md) | [Glossary](CONTEXT.md), relevant ADR and source-backed research |
 | Review a decision or understand its motivation | [ADR index](docs/adr/README.md), then the named ADR | The research or challenge/adjudication linked by that ADR |
