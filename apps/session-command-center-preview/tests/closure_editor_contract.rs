@@ -1,10 +1,12 @@
 use std::fs;
 
 use session_command_center_preview::{
-    ClosureDraft, ClosureDraftError, CommandCenterApp, ExecutionState, NativeLocator,
-    PreservationState, ProjectRef, RawHistoryHandle, Registry, SessionClosureReceipt,
-    SessionRecord, SnapshotStore, StableSessionId, stable_session_id,
+    ClosureDraft, ClosureDraftError, ExecutionState, NativeLocator, PreservationState, ProjectRef,
+    RawHistoryHandle, Registry, SessionClosureReceipt, SessionRecord, StableSessionId,
+    stable_session_id,
 };
+#[cfg(feature = "gui")]
+use session_command_center_preview::{CommandCenterApp, SnapshotStore};
 use tempfile::tempdir;
 
 fn record(native_id: &str) -> SessionRecord {
@@ -124,6 +126,7 @@ fn line_lists_are_trimmed_without_reordering() {
     assert_eq!(saved.next_safe_action, "Next");
 }
 
+#[cfg(feature = "gui")]
 #[test]
 fn draft_for_session_a_blocks_retargeting_to_b() {
     let dir = tempdir().unwrap();
@@ -167,6 +170,7 @@ fn saving_closure_does_not_modify_provider_bytes() {
     assert_eq!(fs::read(source).unwrap(), b"provider transcript bytes\n");
 }
 
+#[cfg(feature = "gui")]
 #[test]
 fn corrupt_stored_closure_blocks_editing_instead_of_overwriting() {
     use rusqlite::Connection;

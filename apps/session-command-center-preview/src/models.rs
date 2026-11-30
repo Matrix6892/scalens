@@ -1045,6 +1045,11 @@ mod tests {
         mutate(&|manifest| manifest["modelFamilies"][OPUS]["resolver"] = json!("codex_catalog"));
         mutate(&|manifest| manifest["modelFamilies"][LUNA]["alias"] = json!("luna"));
         mutate(&|manifest| manifest["modelFamilies"][LUNA]["pinned"] = json!(true));
+        mutate(&|manifest| manifest["modelFamilies"]["neon"]["latest"] = json!(latest(SOL)));
+        mutate(&|manifest| {
+            let neon = &mut manifest["modelFamilies"]["neon"];
+            neon["retired"] = json!({ (latest("neon")): "retired in fixture" });
+        });
         mutate(&|manifest| {
             manifest["modelFamilies"]["luna-too"] = manifest["modelFamilies"][LUNA].clone();
         });
@@ -1052,7 +1057,8 @@ mod tests {
 
     fn catalog() -> Value {
         json!([
-            {"slug": "gpt-6-astra", "display_name": "GPT-6 Astra", "priority": 1, "visibility": "list", "upgrade": null},
+            {"slug": latest(ASTRA), "display_name": "Astra", "priority": 1, "visibility": "list", "upgrade": null},
+            {"slug": latest(SOL), "display_name": "Sol", "priority": 1, "visibility": "list", "upgrade": null},
             {"slug": "gpt-6.1-luna", "display_name": "next", "priority": 2, "visibility": "list",
              "upgrade": {"model": "gpt-7-luna", "migration_markdown": "", "retirement_at": "2026-12-01"}},
             {"slug": "gpt-6-luna", "display_name": "GPT-6 Luna", "priority": 3, "visibility": "list", "upgrade": null},
@@ -1076,7 +1082,11 @@ mod tests {
         );
         assert_eq!(
             registry.resolve_codex_catalog(ASTRA, &catalog()).unwrap(),
-            "gpt-6-astra"
+            latest(ASTRA)
+        );
+        assert_eq!(
+            registry.resolve_codex_catalog(SOL, &catalog()).unwrap(),
+            latest(SOL)
         );
         let refused = registry
             .resolve_codex_catalog(LUNA, &json!([{"slug": "gpt-6-luna", "priority": 1, "visibility": "hide", "upgrade": null}]))

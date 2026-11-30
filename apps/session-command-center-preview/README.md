@@ -63,13 +63,13 @@ Provider resume, fork, archive, trash and delete are disabled.
 Run against the current project:
 
 ```sh
-cargo run -- /absolute/project/path
+cargo run --features gui -- /absolute/project/path
 ```
 
 Read-only discovery probe without opening a window:
 
 ```sh
-cargo run -- --probe /absolute/project/path
+cargo run --features gui -- --probe /absolute/project/path
 ```
 
 Compare cold discovery and a repeated refresh without opening a window (temporary

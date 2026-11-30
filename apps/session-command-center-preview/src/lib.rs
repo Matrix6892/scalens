@@ -36,6 +36,7 @@ pub mod runtime_status;
 mod snapshot;
 pub mod storage;
 pub mod trusted_git;
+#[cfg(feature = "gui")]
 pub mod ui;
 pub mod validation;
 pub mod worker;
@@ -47,6 +48,7 @@ pub use lifecycle::{ActionBlocker, RequestedAction, SessionActionPreview};
 pub use refresh::{REFRESH_SOURCES_LABEL, RefreshOutcome, SourceRefresher, apply_refresh};
 pub use registry::{Registry, SearchHit, SearchResults, SessionClosureReceipt, SnapshotBinding};
 pub use snapshot::{CleanupReceipt, RawTranscriptSnapshot, SnapshotStore};
+#[cfg(feature = "gui")]
 pub use ui::{CommandCenterApp, OpenSourceAction, filter_sessions, row_label};
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]

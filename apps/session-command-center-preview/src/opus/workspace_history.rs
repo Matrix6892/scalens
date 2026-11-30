@@ -1048,6 +1048,7 @@ fn create_file_at(parent: &File, name: &str) -> Result<File> {
 
 struct FileFacts(libc::stat);
 impl FileFacts {
+    #[allow(clippy::unnecessary_cast, reason = "macOS uses a narrower mode_t")]
     fn mode(&self) -> u32 {
         self.0.st_mode as u32
     }
@@ -1055,13 +1056,13 @@ impl FileFacts {
         self.0.st_size as u64
     }
     fn is_file(&self) -> bool {
-        self.mode() & libc::S_IFMT as u32 == libc::S_IFREG as u32
+        self.0.st_mode & libc::S_IFMT == libc::S_IFREG
     }
     fn is_dir(&self) -> bool {
-        self.mode() & libc::S_IFMT as u32 == libc::S_IFDIR as u32
+        self.0.st_mode & libc::S_IFMT == libc::S_IFDIR
     }
     fn is_symlink(&self) -> bool {
-        self.mode() & libc::S_IFMT as u32 == libc::S_IFLNK as u32
+        self.0.st_mode & libc::S_IFMT == libc::S_IFLNK
     }
     fn identity(&self) -> Vec<i128> {
         let stat = &self.0;

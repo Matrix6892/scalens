@@ -1,10 +1,15 @@
+#[cfg(feature = "gui")]
 use std::fs;
+#[cfg(feature = "gui")]
 use std::path::{Path, PathBuf};
 
 use session_command_center_preview::{
-    AdapterError, CommandCenterApp, ExecutionState, NativeLocator, PreservationState, ProjectRef,
-    REFRESH_SOURCES_LABEL, RawHistoryHandle, Registry, SessionOperation, SessionRecord,
-    SnapshotStore, SourceRefresher, apply_refresh, stable_session_id,
+    AdapterError, ExecutionState, NativeLocator, PreservationState, ProjectRef, RawHistoryHandle,
+    Registry, SessionOperation, SessionRecord, apply_refresh, stable_session_id,
+};
+#[cfg(feature = "gui")]
+use session_command_center_preview::{
+    CommandCenterApp, REFRESH_SOURCES_LABEL, SnapshotStore, SourceRefresher,
 };
 use tempfile::tempdir;
 
@@ -14,6 +19,7 @@ fn project() -> ProjectRef {
     ProjectRef::new("delegate-to-opus", PROJECT_ROOT)
 }
 
+#[cfg(feature = "gui")]
 fn write_codex_session(root: &Path, id: &str) {
     fs::write(
         root.join(format!("{id}.jsonl")),
@@ -30,6 +36,7 @@ fn write_codex_session(root: &Path, id: &str) {
     .unwrap();
 }
 
+#[cfg(feature = "gui")]
 fn write_deepseek_session(root: &Path, id: &str) {
     let session_dir = root.join(format!("project/{id}"));
     fs::create_dir_all(&session_dir).unwrap();
@@ -68,6 +75,7 @@ fn provider_record(provider: &str, native_id: &str, title: &str) -> SessionRecor
     }
 }
 
+#[cfg(feature = "gui")]
 fn fixture_roots(dir: &Path) -> (PathBuf, PathBuf) {
     let codex_root = dir.join("codex");
     let deepseek_root = dir.join("dsh");
@@ -76,6 +84,7 @@ fn fixture_roots(dir: &Path) -> (PathBuf, PathBuf) {
     (codex_root, deepseek_root)
 }
 
+#[cfg(feature = "gui")]
 #[test]
 fn session_created_after_app_construction_becomes_visible_after_explicit_refresh() {
     let dir = tempdir().unwrap();
@@ -126,6 +135,7 @@ fn partial_failure_imports_success_and_preserves_prior_registry_rows() {
     assert_eq!(registry.list().unwrap().len(), 2);
 }
 
+#[cfg(feature = "gui")]
 #[test]
 fn archived_snapshot_binding_survives_refresh() {
     let dir = tempdir().unwrap();
@@ -165,6 +175,7 @@ fn archived_snapshot_binding_survives_refresh() {
     );
 }
 
+#[cfg(feature = "gui")]
 #[test]
 fn refresh_leaves_provider_source_bytes_unchanged() {
     let dir = tempdir().unwrap();
@@ -192,6 +203,7 @@ fn refresh_leaves_provider_source_bytes_unchanged() {
     assert_eq!(fs::read(&deepseek_path).unwrap(), before_deepseek);
 }
 
+#[cfg(feature = "gui")]
 #[test]
 fn refresh_action_is_exposed_and_unconfigured_apps_fail_closed() {
     assert_eq!(REFRESH_SOURCES_LABEL, "Refresh sources");

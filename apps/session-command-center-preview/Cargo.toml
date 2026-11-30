@@ -5,10 +5,31 @@ edition = "2024"
 license = "MIT"
 default-run = "session-command-center-preview"
 
+[features]
+default = []
+gui = ["dep:eframe"]
+
+[[bin]]
+name = "session-command-center-preview"
+path = "src/main.rs"
+required-features = ["gui"]
+
+[[bin]]
+name = "scalens"
+path = "src/bin/scalens.rs"
+
+[[test]]
+name = "novice_journey"
+required-features = ["gui"]
+
+[[test]]
+name = "ui_contract"
+required-features = ["gui"]
+
 [dependencies]
 anyhow = "1.0"
 chrono = { version = "0.4", default-features = false, features = ["clock", "std", "serde"] }
-eframe = "0.36.1"
+eframe = { version = "0.36.1", optional = true }
 fs2 = "0.4"
 hex = "0.4"
 libc = "0.2"

@@ -111,7 +111,7 @@ impl Shared {
         let mut allowed = 0;
         let _ = self
             .output_count
-            .fetch_update(Ordering::SeqCst, Ordering::SeqCst, |used| {
+            .try_update(Ordering::SeqCst, Ordering::SeqCst, |used| {
                 allowed = size.min(self.output_limit.saturating_sub(used));
                 Some(used + allowed)
             });

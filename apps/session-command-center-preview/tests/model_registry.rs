@@ -136,9 +136,7 @@ impl ExecutionProvider for Controlled {
 }
 
 fn state_dir() -> TempDir {
-    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("target");
-    fs::create_dir_all(&root).expect("fixture root");
-    tempfile::tempdir_in(root).expect("tempdir")
+    tempfile::tempdir_in(env!("CARGO_TARGET_TMPDIR")).expect("tempdir")
 }
 
 /// Run one delegation; `model` is the wire argument, omitted when `None`.
@@ -481,6 +479,11 @@ fn models_status_on_fixtures_prints_drift_without_any_provider_call() {
     assert_eq!(luna["registry_latest"], latest(models::LUNA));
     assert_eq!(luna["host"]["status"], "unavailable");
     assert_eq!(luna["status"], "current");
+    let neon = family("neon");
+    assert_eq!(neon["resolver"], "registry");
+    assert_eq!(neon["registry_latest"], latest("neon"));
+    assert_eq!(neon["host"]["status"], "not_applicable");
+    assert_eq!(neon["status"], "current");
     let shipped: Value = serde_json::from_str(
         &std::fs::read_to_string(shipped_manifest_path()).expect("shipped manifest"),
     )
