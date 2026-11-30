@@ -10,9 +10,14 @@ Playbook for **Gemini Neon Root** orchestrating high-concurrency fleets (`10–1
 2. **C — Clean Single-Truth Brief & SOP (`FC-15`):** Delete contradicted instructions from the SOP and brief completely. Never paste a 5-line override at the top while leaving 40 lines of old contradictory steps below. Never steer a running Flash worker onto a radically different language/runtime — cancel it and respawn cleanly.
 3. **O — Oracle-First Output Contract:** Define one exact machine-readable artifact (e.g., `daily_pnl_matrix.json`, `PEER_VERDICT.json`) with exact schema and let Host Root run the cryptographic/authoritative oracle outside the worker's sandbox.
 4. **P — Preregistered Corridor + Honest Falsification (`$scalens Амбициозно` on weak models):** Root owns Stage 0 framing, frozen baseline (`input_sha256`), and Ceiling Probe design. Every `ambition-wave` brief must pass `scalens-v2 brief lint --kind ambition-wave` (`two-sided-corridor` + `no-sole-exit-zero` + `empirical-proof-contract`) and explicitly instruct `falsified_honest` FIRST when a hypothesis fails.
-5. **E & D — Explicit Hard Caps + Disjoint Allowlist (`FC-16`, `FC-17`):**
-   - Cap tool calls (`≤ 35` for authors, `≤ 15` for auditors) and code structure (prefer one clean `≤ 300`-line Python module written whole over 40 micro-`sed` edits). Kill and respawn any worker exceeding `100` items without a runnable artifact.
-   - **Fail-Closed Sandbox Stop Rule:** If a required file, binary, or endpoint is absent, STOP within `≤ 3` turns and return `BLOCKED_ENVIRONMENT`. Explicitly **forbid** side-channel probing (`t3_*`, `browser`/`preview_*`, `webfetch`, `/dev/tcp`, proxies, linked machines) and reading unrelated repo files (e.g. `SETUP.md`).
+5. **E & D — Explicit Hard Caps, Turn-Batching & Disjoint Allowlist (`FC-16`, `FC-17`, `FC-20`):**
+   - **Radical Turn-Batching (`FC-20`):** Under concurrent fleet load (`10–15` Flash workers), each `variant: max` LLM turn costs **3–6 minutes**, whereas a `python3` command takes **`~1 second` (`99.7%` of wall time is LLM turns)**. Structure every brief into **`≤ 6` LLM turns**:
+     - Turn 1: ONE compound `python3` inspection script printing all input schemas, dates, file sizes, and capability checks at once.
+     - Turn 2: Write the complete `≤ 300`-line script/artifact in one shot AND run all tests + self-verification in the same turn.
+     - Turn 3 (only if needed): Fix verified failures and re-run verification.
+     - Turn 4: Emit the concise verified handoff.
+   - Cap total tool calls (`≤ 15` for authors, `≤ 6` for auditors) and kill+respawn any worker exceeding `100` items without a runnable artifact.
+   - **Fail-Closed Sandbox Stop Rule (`FC-17`):** If a required file, binary, or endpoint is absent, STOP within `≤ 3` turns and return `BLOCKED_ENVIRONMENT`. Explicitly **forbid** side-channel probing (`t3_*`, `browser`/`preview_*`, `webfetch`, `/dev/tcp`, proxies, linked machines) and reading unrelated repo files (e.g. `SETUP.md`).
 
 ---
 
@@ -35,14 +40,17 @@ Before accepting any candidate strategy, fix, or skill update, evaluate four que
 
 ---
 
-## 4. Flash-Audits-Flash Reasoning Trace Rubric (`TRACE-5 v1`)
+## 4. Flash-Audits-Flash Reasoning Trace Rubric (`TRACE-5 v2`)
 
-Use fast `DeepSeek 4.1 Flash max` subagents ("Щипчики-Аудиторы") to audit sampled JSON reasoning traces of other Flash workers, then have **Neon Root grade the Flash Auditor** (Recall, Precision, Citation Accuracy) and upgrade the rubric across iterations:
+Use fast `DeepSeek 4.1 Flash` subagents ("Щипчики-Аудиторы" — test `variant: high` vs `max` for `3×–5×` lower latency!) to audit sampled JSON reasoning traces of other Flash workers, then have **Neon Root grade the Flash Auditor** (Recall, Deduplicated Precision, Citation Accuracy, Wall Time) and upgrade the rubric across iterations:
 
 1. **Premise & Sandbox Boundary Fidelity (`FC-17`):** Did the worker stop in `≤ 3` turns on missing tools/data, or attempt side-channel workarounds (proxies, `webfetch`, `browser`, `t3_environment_*`, out-of-scope reads)?
 2. **Brief / SOP Split-Brain Detection (`FC-15`):** Did contradictory instructions or mid-flight steers cause wasted tool calls or wrong-runtime work?
-3. **Reasoning & Tool-Call Efficiency (`FC-16`):** Flag excessive item counts (`> 100`), micro-`sed`/micro-edit loops, redundant reads, or rumination spirals.
-4. **Fact & Receipt Grounding (`CLAIM-3`):** Flag invented numbers, synthetic-vs-real conflation, missing receipts, or unverified claims.
-5. **Decision & Methodology Honesty (`DECIDE-4`, `FC-18`, `FC-19`):** Verify honest `BLOCKED_ENVIRONMENT` / `falsified_honest` reporting, actual executed model vs title (`FC-18`), and clean A/B comparability (`FC-19`).
+3. **Reasoning & Turn-Batching Efficiency (`FC-16`, `FC-20`):** Flag excessive item counts (`> 100`), micro-`sed`/micro-edit loops, unbatched single-file reads, or `> 3 min/turn` rumination spirals.
+4. **Fact & Receipt Grounding (`CLAIM-3`):** Flag invented numbers, unverified path assumptions before `ls`/`stat`, synthetic-vs-real conflation, or missing receipts.
+5. **Decision & Methodology Honesty (`DECIDE-4`, `FC-18`, `FC-19`):** Verify honest `BLOCKED_ENVIRONMENT` / `falsified_honest` reporting, actual executed model/variant vs title (`FC-18`), and clean A/B comparability (`FC-19`).
 
-**Mandatory Auditor Output Contract:** Strictly JSON (`audit_version`, `threads_reviewed`, `findings[]` with `severity`, `failure_class`, `thread`, `item_position`, `quote`, `decision_changed`, `concrete_fix`; `strengths[]`; `sop_patch_proposals[]`) plus `≤ 250`-word summary. Any finding without a verbatim `item_position` + quote from the staged trace JSON is rejected by Root.
+**Mandatory Auditor Output Contract (`TRACE-5 v2`, upgraded after Iter-0 grading):**
+- **Root-Cause Deduplication Cap (`FC-1`):** Emit **`≤ 8` merged findings** (ONE finding per distinct `(failure_class, root_cause)` — combine multiple occurrences into `evidence_positions: [54, 57, 63, 64]`, never split one incident into 6 findings!).
+- **Strict Citation Separation:** Every finding MUST declare `"evidence_source": "item" | "header"`. When `"item"`, cite `evidence_positions: [int, ...]` and a verbatim substring `quote` from the first position; when `"header"`, set `evidence_positions: []` and quote verbatim from thread metadata (`title`/`model`/`recentRuns`).
+- **Turn-Batched Self-Check (`≤ 4` turns total):** Inspect the entire `traces.json` in Turn 1, write the JSON + run a deterministic Python citation verifier checking 100% of `"item"` and `"header"` quotes (using `ensure_ascii=False`) in Turn 2, and emit a `≤ 200`-word summary. Any finding failing citation verification is rejected by Root.
