@@ -4,7 +4,7 @@
 pub mod args;
 pub mod diff;
 mod effects;
-mod items;
+pub mod items;
 pub mod json;
 pub mod lexer;
 pub mod lints;

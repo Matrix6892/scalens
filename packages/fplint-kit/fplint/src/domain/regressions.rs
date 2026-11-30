@@ -103,12 +103,80 @@ fn failed_clippy(line: u32, stderr: &str) {
         r#"{{"reason":"compiler-message","message":{{"level":"warning","message":"unused","spans":[{{"is_primary":true,"file_name":"src/x.rs","line_start":{line}}}]}}}}"#
     );
     let mut report = Report::default();
-    add_diagnostics(&mut report, &json, None);
+    let saw_error = add_diagnostics(&mut report, &json, None);
+    assert!(!saw_error);
     assert_eq!(report.warnings.len(), 1);
-    let failure = clippy_failure(false, &report, stderr).unwrap();
+    let failure = clippy_failure(false, saw_error, &report, stderr).unwrap();
     assert!(failure.contains(stderr.lines().last().unwrap()));
     report.tool_problems.push(failure);
     assert_eq!(verdict(&report), Verdict::ToolFailure);
+}
+
+#[test]
+fn denied_table_lint_exits_violations_not_tool_failure() {
+    let json = r#"{"reason":"compiler-message","message":{"level":"error","code":{"code":"clippy::todo"},"message":"not yet implemented","spans":[{"is_primary":true,"file_name":"src/x.rs","line_start":3}]}}"#;
+    let mut report = Report::default();
+    let saw_error = add_diagnostics(&mut report, json, None);
+    assert!(saw_error);
+    assert!(clippy_failure(false, saw_error, &report, "aborting due to 1 previous error").is_none());
+    assert_eq!(report.findings.len(), 1);
+    assert_eq!(verdict(&report), Verdict::Violations);
+}
+
+#[test]
+fn test_gated_struct_field_preserves_following_production_fn() {
+    let src = "\
+pub struct Config {
+    #[cfg(all(unix, test))]
+    pub debug: bool,
+    pub ok: bool,
+}
+pub fn effect() {
+    println!(\"production\");
+}
+";
+    assert_eq!(pure_lines(src), [7]);
+    let map = super::map::extract("src/domain/cfg.rs", src);
+    assert!(map.contains("pub fn effect()"), "{map}");
+}
+
+#[test]
+fn try_from_with_where_clause_still_triggers_serde_bypass() {
+    let src = "\
+#[derive(serde::Deserialize)]
+pub struct Email(String);
+impl TryFrom<String> for Email where String: Clone {
+    type Error = ();
+    fn try_from(v: String) -> Result<Self, ()> { Ok(Self(v)) }
+}
+";
+    let opts = Options {
+        pure_names: vec!["domain".into()],
+        chain_limit: 4,
+        max_lines: 350,
+    };
+    let findings = check("src/domain/email.rs", src, &opts);
+    assert!(findings.iter().any(|f| f.rule == "serde-bypass"), "{findings:?}");
+}
+
+#[test]
+fn path_in_set_does_not_match_other_crate_suffix() {
+    let set = BTreeSet::from(["src/domain/x.rs".into()]);
+    assert!(path_in_set("src/domain/x.rs", &set));
+    assert!(!path_in_set("crates/other/src/domain/x.rs", &set));
+    assert!(!path_in_set("domain/x.rs", &set));
+}
+
+#[test]
+fn external_test_modules_resolve_file_and_dir_targets() {
+    let tokens = super::lexer::lex("#[cfg(test)]\nmod tests;\nmod prod;\n");
+    assert_eq!(super::items::external_test_modules(&tokens), vec!["tests"]);
+    let (file, dir) = super::scope::test_module_targets("src/domain/x.rs", "tests");
+    assert_eq!(file, "src/domain/x/tests.rs");
+    assert_eq!(dir, "src/domain/x/tests");
+    let (lib_file, lib_dir) = super::scope::test_module_targets("src/lib.rs", "tests");
+    assert_eq!(lib_file, "src/tests.rs");
+    assert_eq!(lib_dir, "src/tests");
 }
 
 #[test]

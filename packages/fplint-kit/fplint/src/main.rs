@@ -5,11 +5,16 @@ mod domain;
 
 use domain::args::{self, Command, Config};
 use domain::diff;
+use domain::items;
+use domain::lexer;
 use domain::lints;
 use domain::map;
 use domain::report::{self, Notice, Report, Verdict};
 use domain::rules::{self, Options};
-use domain::scope::{git_paths, path_in_set, selection, Selection};
+use domain::scope::{
+    git_paths, is_excluded_test_module, path_in_set, selection, test_module_targets,
+    with_git_prefix, Selection,
+};
 use std::collections::BTreeSet;
 use std::path::Path;
 use std::process::ExitCode;
@@ -34,7 +39,7 @@ fn main() -> ExitCode {
 
 fn run_map(paths: &[String]) -> Result<ExitCode, String> {
     let mut blocks: Vec<String> = Vec::new();
-    for file in rust_files(paths)? {
+    for file in production_rust_files(paths)? {
         let src = std::fs::read_to_string(&file).map_err(|e| format!("{file}: {e}"))?;
         let skeleton = map::extract(&file, &src);
         if !skeleton.is_empty() {
@@ -62,7 +67,11 @@ fn run(config: &Config) -> Result<ExitCode, String> {
             None
         }
     };
-    let mut files = rust_files(&config.paths)?;
+    let clippy_changed = changed.as_ref().map(|set| {
+        let prefix = git_show_prefix().unwrap_or_default();
+        with_git_prefix(set, &prefix)
+    });
+    let mut files = production_rust_files(&config.paths)?;
     if let Some(set) = &changed {
         files.retain(|file| path_in_set(file, set));
     }
@@ -76,7 +85,7 @@ fn run(config: &Config) -> Result<ExitCode, String> {
         }
     }
     if config.run_clippy {
-        check_clippy(&mut report, &config.cargo_args, changed.as_ref());
+        check_clippy(&mut report, &config.cargo_args, clippy_changed.as_ref());
     }
     if let Some(changes) = git_diff(&config.base) {
         report.notices.extend(diff::changed_checks(&changes));
@@ -106,9 +115,14 @@ fn check_clippy(report: &mut Report, cargo_args: &[String], changed: Option<&BTr
     }
     match clippy_output(cargo_args) {
         Ok(output) => {
-            report::add_diagnostics(report, &String::from_utf8_lossy(&output.stdout), changed);
+            let saw_error_level = report::add_diagnostics(
+                report,
+                &String::from_utf8_lossy(&output.stdout),
+                changed,
+            );
             if let Some(problem) = report::clippy_failure(
                 output.status.success(),
+                saw_error_level,
                 report,
                 &String::from_utf8_lossy(&output.stderr),
             ) {
@@ -117,6 +131,34 @@ fn check_clippy(report: &mut Report, cargo_args: &[String], changed: Option<&BTr
         }
         Err(problem) => report.tool_problems.push(problem),
     }
+}
+
+/// Все `.rs` под заданными путями, исключая внешние `#[cfg(test)] mod name;` файлы.
+fn production_rust_files(roots: &[String]) -> Result<Vec<String>, String> {
+    let files = rust_files(roots)?;
+    let mut excluded_files: BTreeSet<String> = BTreeSet::new();
+    let mut excluded_dirs: BTreeSet<String> = BTreeSet::new();
+    for file in &files {
+        let Ok(src) = std::fs::read_to_string(file) else {
+            continue;
+        };
+        let tokens = lexer::lex(&src);
+        for module in items::external_test_modules(&tokens) {
+            let (target_file, target_dir) = test_module_targets(file, &module);
+            excluded_files.insert(target_file);
+            excluded_dirs.insert(target_dir);
+        }
+    }
+    Ok(files
+        .into_iter()
+        .filter(|file| !is_excluded_test_module(file, &excluded_files, &excluded_dirs))
+        .collect())
+}
+
+fn git_show_prefix() -> Option<String> {
+    git(&["rev-parse", "--show-prefix"])
+        .ok()
+        .map(|raw| String::from_utf8_lossy(&raw).trim().to_owned())
 }
 
 fn has_clippy_config() -> bool {

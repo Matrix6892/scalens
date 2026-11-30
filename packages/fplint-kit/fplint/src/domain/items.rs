@@ -92,9 +92,44 @@ pub(crate) fn without_test_code(tokens: Vec<Token>) -> Vec<Token> {
     kept
 }
 
-/// Позиция после элемента, начинающегося на `from`: после его блока `{…}` либо после `;`.
+/// Позиция после элемента, начинающегося на `from`: для объявлений верхнего уровня —
+/// после `{…}` или `;`, для полей/вариантов — после `,`/`;` или перед закрывающей скобкой.
 fn item_end(tokens: &[Token], from: usize) -> usize {
-    let mut at = from;
+    let head = skip_attrs_and_vis(tokens, from);
+    if is_item_keyword(tokens.get(head)) {
+        return top_item_end(tokens, head);
+    }
+    member_end(tokens, head)
+}
+
+fn skip_attrs_and_vis(tokens: &[Token], mut at: usize) -> usize {
+    loop {
+        let is_attr = tokens.get(at).is_some_and(|t| t.is_punct('#'))
+            && tokens.get(at + 1).is_some_and(|t| t.is_punct('['));
+        if is_attr {
+            at = matching_close(tokens, at + 1) + 1;
+            continue;
+        }
+        if tokens.get(at).is_some_and(|t| t.is_ident("pub")) {
+            at += 1;
+            if tokens.get(at).is_some_and(|t| t.is_punct('(')) {
+                at = matching_close(tokens, at) + 1;
+            }
+            continue;
+        }
+        return at;
+    }
+}
+
+fn is_item_keyword(token: Option<&Token>) -> bool {
+    const KEYWORDS: &[&str] = &[
+        "fn", "struct", "enum", "trait", "impl", "mod", "type", "const", "static", "use",
+        "extern", "macro_rules", "async", "unsafe",
+    ];
+    token.and_then(Token::ident).is_some_and(|word| KEYWORDS.contains(&word))
+}
+
+fn top_item_end(tokens: &[Token], mut at: usize) -> usize {
     while let Some(token) = tokens.get(at) {
         match token.punct() {
             Some('(' | '[') => at = matching_close(tokens, at),
@@ -105,4 +140,39 @@ fn item_end(tokens: &[Token], from: usize) -> usize {
         at += 1;
     }
     tokens.len()
+}
+
+fn member_end(tokens: &[Token], mut at: usize) -> usize {
+    while let Some(token) = tokens.get(at) {
+        match token.punct() {
+            Some('(' | '[' | '{') => at = matching_close(tokens, at),
+            Some(',' | ';') => return at + 1,
+            Some(')' | ']' | '}') => return at,
+            _ => {}
+        }
+        at += 1;
+    }
+    tokens.len()
+}
+
+/// Имена внешних модулей, объявленных как `#[cfg(test)] mod name;`.
+pub fn external_test_modules(tokens: &[Token]) -> Vec<String> {
+    let mut found: Vec<String> = Vec::new();
+    let mut at = 0;
+    while at < tokens.len() {
+        let Some(attr_len) = test_attr_len(tokens, at) else {
+            at += 1;
+            continue;
+        };
+        let head = skip_attrs_and_vis(tokens, at + attr_len);
+        let is_ext_mod = tokens.get(head).is_some_and(|t| t.is_ident("mod"))
+            && tokens.get(head + 2).is_some_and(|t| t.is_punct(';'));
+        if is_ext_mod {
+            if let Some(name) = tokens.get(head + 1).and_then(Token::ident) {
+                found.push(name.to_owned());
+            }
+        }
+        at = item_end(tokens, at + attr_len);
+    }
+    found
 }

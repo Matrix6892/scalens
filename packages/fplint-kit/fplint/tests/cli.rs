@@ -137,3 +137,28 @@ exit 101
     assert!(out.contains("fixture linker failure") && out.contains("unused"));
     assert!(!out.contains("fplint: чисто"));
 }
+
+#[test]
+fn external_cfg_test_module_is_excluded_from_lint_and_map() {
+    let repo = Repo::new("ext-test-mod");
+    repo.write("src/domain/x.rs", "pub fn ok() {}\n#[cfg(test)]\nmod tests;\n");
+    repo.write("src/domain/x/tests.rs", "pub fn helper() { println!(); }\n");
+    let lint_out = repo.run(&["--no-clippy"], 0);
+    assert!(lint_out.contains("fplint: чисто"), "{lint_out}");
+    let map_out = repo.run(&["--map"], 0);
+    assert!(map_out.contains("pub fn ok()"), "{map_out}");
+    assert!(!map_out.contains("helper"), "{map_out}");
+}
+
+#[test]
+fn changed_does_not_leak_across_crates_with_matching_suffix() {
+    let repo = Repo::new("changed-exact");
+    repo.git(&["init", "-q"]);
+    repo.write("src/domain/x.rs", "pub fn clean() {}\n");
+    repo.write("crates/other/src/domain/x.rs", "pub fn dirty() { println!(); }\n");
+    repo.git(&["add", "."]);
+    repo.git(&["commit", "-qm", "init"]);
+    repo.write("src/domain/x.rs", "pub fn clean() -> u32 { 1 }\n");
+    let out = repo.run(&["--changed", "--no-clippy"], 0);
+    assert!(out.contains("fplint: чисто"), "{out}");
+}

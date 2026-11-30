@@ -283,7 +283,7 @@ fn try_from_targets(tokens: &[Token]) -> Vec<&str> {
         let path = tokens
             .iter()
             .skip(after + 1)
-            .take_while(|t| t.ident().is_some() || t.is_punct(':'));
+            .take_while(|t| t.ident().is_some_and(|word| word != "where") || t.is_punct(':'));
         if let Some(name) = path.filter_map(Token::ident).last() {
             targets.push(name);
         }
