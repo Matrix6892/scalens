@@ -116,22 +116,78 @@ fn docs_clean(body: &str) -> bool {
     denied
 }
 
+fn time_or_effort_unit(raw: &str) -> bool {
+    matches!(
+        raw.trim_end_matches(['.', ',', ':', ';', ')', '`']),
+        "probes"
+            | "probe"
+            | "steps"
+            | "step"
+            | "turns"
+            | "turn"
+            | "minutes"
+            | "minute"
+            | "mins"
+            | "min"
+            | "seconds"
+            | "second"
+            | "secs"
+            | "hours"
+            | "hour"
+            | "шагов"
+            | "минут"
+    )
+}
+
+fn output_unit(raw: &str) -> bool {
+    matches!(
+        raw.trim_end_matches(['.', ',', ':', ';', ')', '`']),
+        "words"
+            | "word"
+            | "lines"
+            | "line"
+            | "findings"
+            | "finding"
+            | "items"
+            | "item"
+            | "defects"
+            | "defect"
+            | "слов"
+            | "строк"
+            | "находок"
+    )
+}
+
+fn positive_number(raw: &str) -> bool {
+    raw.trim_matches(['.', ',', ':', ';', ')', '`'])
+        .parse::<u32>()
+        .is_ok_and(|n| n > 0)
+}
+
 fn budget(words: &[&str]) -> bool {
-    words.windows(2).any(|pair| {
-        let [first, second] = pair else {
+    let qualifier = |s: &str| {
+        matches!(
+            s,
+            "<=" | "≤" | "top" | "max" | "maximum" | "cap" | "limit" | "most" | "до" | "не"
+        )
+    };
+    words.iter().enumerate().any(|(i, w)| {
+        let prefixed = w.strip_prefix("<=").or_else(|| w.strip_prefix('≤'));
+        let (is_num, inline_qual) = match prefixed {
+            Some(rest) if positive_number(rest) => (true, true),
+            _ => (positive_number(w), false),
+        };
+        if !is_num {
             return false;
-        };
-        let number = |s: &str| {
-            s.trim_matches(['.', ',', ':', ';', ')', '`'])
-                .parse::<u32>()
-                .is_ok_and(|n| n > 0)
-        };
-        (matches!(*first, "<=" | "≤" | "top" | "max" | "maximum") && number(second))
-            || (number(first)
-                && matches!(
-                    second.trim_end_matches(['.', ',']),
-                    "minutes" | "seconds" | "probes" | "steps" | "words"
-                ))
+        }
+        let next = words.get(i + 1).copied();
+        let next2 = words.get(i + 2).copied();
+        let has_time_unit = next.is_some_and(time_or_effort_unit);
+        let has_output_unit = next.is_some_and(output_unit) || next2.is_some_and(output_unit);
+        let has_qual = inline_qual
+            || (i >= 1 && words.get(i - 1).is_some_and(|q| qualifier(q)))
+            || (i >= 2 && words.get(i - 2).is_some_and(|q| qualifier(q)));
+        has_time_unit || (has_qual && has_output_unit)
     })
 }
 

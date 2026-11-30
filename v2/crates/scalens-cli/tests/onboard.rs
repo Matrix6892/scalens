@@ -176,3 +176,56 @@ fn rejects_unsafe_backup_and_symlink() -> Result {
     assert_eq!(fs::read_to_string(p.join("foreign"))?, "safe");
     Ok(())
 }
+
+#[test]
+fn rejects_unmanaged_guidance_overwrite_and_preserves_local_subsections() -> Result {
+    let tmp = tempdir()?;
+    let p = tmp.path();
+    fs::create_dir_all(p.join("project/docs/engineering"))?;
+    fs::write(
+        p.join("project/AGENTS.md"),
+        "# Rust: правила работы\nUse fplint.\n## Порядок\nSteps.\n## Local exceptions\nKeep this rule.\n",
+    )?;
+    fs::write(p.join("project/docs/engineering/guide.md"), "local")?;
+    fs::create_dir(p.join("engineering"))?;
+    fs::write(p.join("engineering/guide.md"), "upstream")?;
+    cli(
+        p,
+        &[
+            "onboard",
+            "--project",
+            "project",
+            "--engineering-dir",
+            "engineering",
+            "--backup-dir",
+            "backup",
+            "--apply",
+        ],
+        2,
+    )?;
+    assert_eq!(
+        fs::read_to_string(p.join("project/docs/engineering/guide.md"))?,
+        "local"
+    );
+    fs::create_dir(p.join("kit"))?;
+    fs::write(p.join("kit/AGENTS.md"), "# Rust: правила работы\nKit v2.\n")?;
+    fs::write(p.join("kit/clippy.toml"), "# kit\n")?;
+    cli(
+        p,
+        &[
+            "onboard",
+            "--project",
+            "project",
+            "--fplint-dir",
+            "kit",
+            "--backup-dir",
+            "backup",
+            "--apply",
+        ],
+        0,
+    )?;
+    let body = fs::read_to_string(p.join("project/AGENTS.md"))?;
+    assert!(body.contains("Kit v2."));
+    assert!(body.contains("## Local exceptions\nKeep this rule."));
+    Ok(())
+}

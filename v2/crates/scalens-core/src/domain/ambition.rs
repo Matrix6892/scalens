@@ -72,6 +72,11 @@ fn validate(obs: &Observation) -> Result<(), String> {
     Ok(())
 }
 pub fn advance(mut state: State, obs: Observation) -> Result<Transition, String> {
+    if state.stage != Stage::Baseline
+        && (state.input_sha256.is_none() || state.reference.is_none())
+    {
+        return Err("stages beyond Baseline require frozen input_sha256 and reference".into());
+    }
     validate(&obs)?;
     let digest = obs.input_sha256.to_ascii_lowercase();
     let drift = state

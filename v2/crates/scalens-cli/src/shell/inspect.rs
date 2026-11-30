@@ -12,6 +12,33 @@ use std::{
     process::Command,
 };
 
+fn reject_symlink_under(dir: &Path, recursive: bool) -> Result<()> {
+    if !dir.is_dir() {
+        return Ok(());
+    }
+    for entry in fs::read_dir(dir)? {
+        let entry = entry?;
+        let ty = entry.file_type()?;
+        if ty.is_symlink() {
+            return Err(format!(
+                "ambiguous glob scope can traverse symlink {}",
+                entry.path().display()
+            )
+            .into());
+        }
+        if recursive
+            && ty.is_dir()
+            && !matches!(
+                entry.file_name().to_str(),
+                Some(".git" | "target" | "node_modules")
+            )
+        {
+            reject_symlink_under(&entry.path(), true)?;
+        }
+    }
+    Ok(())
+}
+
 fn canonical_scope(raw: &str) -> Result<PathBuf> {
     if raw.contains(['[', ']', '{', '}']) {
         return Err(format!("ambiguous write scope {raw}; declare a file or directory").into());
@@ -24,7 +51,13 @@ fn canonical_scope(raw: &str) -> Result<PathBuf> {
                 absolute.pop();
             }
             Component::CurDir => (),
-            Component::Normal(s) => absolute = disk::resolved(&absolute.join(s))?,
+            Component::Normal(s) => {
+                let text = s.to_string_lossy();
+                if text.contains(['*', '?']) {
+                    reject_symlink_under(&absolute, true)?;
+                }
+                absolute = disk::resolved(&absolute.join(s))?;
+            }
             Component::Prefix(_) => return Err("unsupported path prefix".into()),
         }
     }

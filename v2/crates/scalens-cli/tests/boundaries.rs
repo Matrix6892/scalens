@@ -75,3 +75,52 @@ fn higher_is_better_holds_until_target() -> Result {
     }
     Ok(())
 }
+
+#[test]
+fn qa_regressions_symlink_glob_advanced_state_and_unknown_root_cause() -> Result {
+    let tmp = tempdir()?;
+    let dir = tmp.path();
+    fs::create_dir_all(dir.join("canon"))?;
+    fs::create_dir_all(dir.join("source"))?;
+    std::os::unix::fs::symlink(dir.join("canon"), dir.join("source/ext"))?;
+    fs::write(dir.join("a"), "WRITABLE: source/*/lib.rs\n")?;
+    fs::write(dir.join("b"), "WRITABLE: canon/lib.rs\n")?;
+    cli(dir, &["brief", "lint", "--kind", "codex-cell", "a", "b"], 2)?;
+
+    fs::write(dir.join("bad_state"), r#"{"stage":"R3_1000x"}"#)?;
+    let obs = serde_json::json!({"baseline":1000,"observed":1,"unit":"ms","quality_floor_passed":true,"input_sha256":"a".repeat(64),"repro_cmd":"bench"});
+    fs::write(dir.join("obs"), serde_json::to_vec(&obs)?)?;
+    cli(
+        dir,
+        &[
+            "ambition",
+            "advance",
+            "--state",
+            "bad_state",
+            "--observation",
+            "obs",
+        ],
+        2,
+    )?;
+
+    fs::write(
+        dir.join("review"),
+        r#"{"findings":[{"id":"p0-a","severity":"P0","root_cause":"unknown","counterexample":"crashes on empty input","decision_changed":true},{"id":"p0-b","severity":"P0","root_cause":"unknown","counterexample":"drops symlink validation","decision_changed":true}]}"#,
+    )?;
+    let triaged = cli(
+        dir,
+        &["triage", "--review", "review", "--max-findings", "0"],
+        0,
+    )?;
+    let kept = triaged
+        .pointer("/kept")
+        .and_then(|v| v.as_array())
+        .ok_or("missing kept")?;
+    let merged = triaged
+        .pointer("/merged")
+        .and_then(|v| v.as_array())
+        .ok_or("missing merged")?;
+    assert_eq!(kept.len(), 2);
+    assert_eq!(merged.len(), 0);
+    Ok(())
+}

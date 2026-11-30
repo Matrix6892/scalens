@@ -50,10 +50,30 @@ fn legacy(text: &str) -> Option<(usize, usize)> {
         .find(|(i, _)| *i == 0 || text[..*i].ends_with('\n'))?
         .0;
     let rest = &text[start..];
-    let end = rest.find("\n# ").unwrap_or(rest.len());
-    rest[..end]
-        .contains("fplint")
-        .then_some((start, start + rest[..end].trim_end().len()))
+    let h1_end = rest.find("\n# ").unwrap_or(rest.len());
+    let block = &rest[..h1_end];
+    if !block.contains("fplint") {
+        return None;
+    }
+    let end = first_local_subsection(block).unwrap_or(h1_end);
+    Some((start, start + rest[..end].trim_end().len()))
+}
+
+fn first_local_subsection(block: &str) -> Option<usize> {
+    const KNOWN: &[&str] = &[
+        "## Порядок",
+        "## Принципы",
+        "## Чего анализатор не видит",
+        "## Состав",
+        "## Установка и запуск",
+        "## Что проверяется",
+        "## Настройка",
+        "## Ограничения",
+    ];
+    block.match_indices("\n## ").find_map(|(pos, _)| {
+        let heading = block[pos + 1..].lines().next().unwrap_or("").trim();
+        (!KNOWN.contains(&heading)).then_some(pos)
+    })
 }
 
 pub fn template<'a>(source: &'a str, tags: &[&str]) -> Result<&'a str, String> {

@@ -47,6 +47,13 @@ fn brief_quality_contracts() -> Result {
     let p = tmp.path();
     for (kind, text, code) in [
         ("t3-review", "top 4 findings", 0),
+        ("t3-review", "top 5 P0/P1 findings", 0),
+        (
+            "t3-review",
+            "Model context: max 128 tokens. Review until all defects are found.",
+            1,
+        ),
+        ("t3-review", "Review 10 lines until all defects are found.", 1),
         ("t3-review", "review everything", 1),
         (
             "ambition-wave",
@@ -54,11 +61,11 @@ fn brief_quality_contracts() -> Result {
             0,
         ),
         ("ambition-wave", "target 10x speed", 1),
-        ("t3-delegate", "max 2; exit 0", 1),
-        ("t3-delegate", "max 2; assert exit 0", 1),
+        ("t3-delegate", "max 2 steps; exit 0", 1),
+        ("t3-delegate", "max 2 steps; assert exit 0", 1),
         (
             "t3-delegate",
-            "max 2; exit 0 and assert output equals ABC",
+            "max 2 steps; exit 0 and assert output equals ABC",
             0,
         ),
         ("docs-only", "Do not run the full gate or tests", 0),

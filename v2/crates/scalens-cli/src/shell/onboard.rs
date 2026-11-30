@@ -172,13 +172,41 @@ struct Change {
     new: Vec<u8>,
 }
 
+fn managed_digests(root: &Path) -> Result<BTreeMap<String, String>> {
+    let lock_path = safe(root, Path::new(".scalens/discipline.lock.json"))?;
+    let Some(raw) = disk::read(&lock_path)? else {
+        return Ok(BTreeMap::new());
+    };
+    let doc: Value = serde_json::from_slice(&raw)?;
+    let mut map = BTreeMap::new();
+    if let Some(files) = doc.get("files").and_then(Value::as_object) {
+        for (k, v) in files {
+            if let Some(hash) = v.as_str() {
+                map.insert(k.clone(), hash.to_owned());
+            }
+        }
+    }
+    Ok(map)
+}
+
 fn changes(plan: &mut Plan) -> Result<Vec<Change>> {
+    let managed = managed_digests(&plan.root)?;
     let mut result = Vec::new();
     for (rel, new) in std::mem::take(&mut plan.files) {
         let path = safe(&plan.root, &rel)?;
         let old = disk::read(&path)?;
         if old.as_ref() == Some(&new) {
             continue;
+        }
+        if let Some(existing) = &old {
+            let rel_str = rel.to_string_lossy();
+            let is_guidance = rel.starts_with("docs/engineering");
+            if is_guidance && managed.get(rel_str.as_ref()) != Some(&digest(existing)) {
+                return Err(format!(
+                    "conflict: local or unmanaged edits in {rel_str}; reconcile before applying"
+                )
+                .into());
+            }
         }
         let backup = old
             .as_ref()

@@ -73,7 +73,7 @@ pub fn triage(mut findings: Vec<Finding>, max: usize) -> Result<Value, String> {
             .root_cause
             .as_deref()
             .map(str::trim)
-            .filter(|s| !s.is_empty());
+            .filter(|s| concrete(s));
         if let Some(id) = root.and_then(|r| groups.get(r)) {
             merged.push(json!({"id":f.id,"merged_into":id}));
             continue;
