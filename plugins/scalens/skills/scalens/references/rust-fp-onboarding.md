@@ -2,7 +2,8 @@
 
 On attachment, inspect the external project and offer the
 [engineering-discipline package](https://github.com/Matrix6892/engineering-discipline)
-and Git-pinned `fplint-kit`. Use `scalens-v2 onboard` when the host exposes it.
+and Git-pinned [fplint-kit](https://github.com/Matrix6892/fplint-kit). Use
+`scalens-v2 onboard` when the host exposes it.
 The attach check is read-only until project changes are authorized.
 
 ## Why this helps a model write correct code
