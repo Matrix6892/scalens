@@ -1,4 +1,38 @@
-# Current: accepted bounded T3-derived upgrade, 2026-10-07
+# Current: Scalens v2 (Neon Root + Ambition Engine + fplint-kit v2.1), 2026-11-30
+
+Local delivery branch `feat/scalens-v2` (branched from `codex/backlog-sweep-20261002` @ `d14d161`, HEAD `460cb31`) upgrades Scalens for the **Gemini 4 Neon (High/XHigh) Root + GPT-6.2 Sol/Astra (High/XHigh) Worker/QA** stack defined in [IA-0006](docs/product/worker-orchestration-intent-amendment-0006-neon-root-and-ambition-engine.md). No remote push, PR creation, or external publication was performed.
+
+## Delivered on `feat/scalens-v2`
+
+- **Thin canonical skill & progressive disclosure (`34f244d`):** Shrank [SKILL.md](plugins/scalens/skills/scalens/SKILL.md) 10.0× (**641 lines / 43,372 bytes → 68 lines / 4,318 bytes**), added 4 focused playbooks (`ambition-engine.md`, `neon-astra-protocol.md`, `rust-fp-onboarding.md`, `failure-classes.md`), preserved legacy bridge docs in `legacy-bridge-reference.md`, and updated [capability-profiles.json](plugins/scalens/assets/capability-profiles.json) (`neon` = `gemini-4-neon`, `astra.latest` = `gpt-6.2-astra`, `sol.latest` = `gpt-6.2-sol`).
+- **Standalone hardened `packages/fplint-kit/` v0.2.1 (`e63e321`, `1dae572`, `460cb31`):** Zero-dependency pure-FP Rust crate ready for standalone Git publishing (`Matrix6892/fplint-kit`). Fixed all 6 Wave-1 defects + 10 independent QA findings + 1 ceiling probe catch across Unicode `--changed`, absolute paths, string/raw-string/comment lexing, `#[cfg(...)]` boolean algebra & raw-ident struct fields, external test modules, `TryFrom` where-clauses, and fail-closed Clippy propagation.
+- **Standalone pure-FP `v2/` (`scalens-v2`) engine (`fbac213`, `af2f110`, `d25a94d`, `460cb31`):** 2,504 LOC across 20 files (all ≤350 lines; only `serde`, `serde_json`, `sha2`). Implements `brief lint`, `onboard` (fail-closed lockfile conflict guard + 4 real sibling layouts verified in dry-run), `ambition scan|advance`, `memory record|query|compress|panel`, and `triage`.
+- **Legacy Linux CLI unblock (`659b90b`):** Gated `eframe` behind optional `gui` feature (`default = []`) in `apps/session-command-center-preview/Cargo.toml` so headless `--bin scalens` builds and validates on Linux without GUI deps.
+
+## Verification on Vint Hill (Linux x86_64, `rustc 1.100.1`)
+
+- `packages/fplint-kit/fplint`: **62/62 PASS** (`55` unit/property + `7` CLI), `cargo clippy --all-targets -- -D warnings` clean, self-dogfood `fplint --pure domain src` = `fplint: чисто`.
+- `v2/` (`scalens-v2`): **19/19 PASS** (`6` boundaries + `7` onboard + `6` workflows), `cargo clippy --all-targets -- -D warnings` clean, dogfood `fplint --pure domain crates -- --manifest-path Cargo.toml --all-targets` = `fplint: чисто`.
+- Legacy CLI headless checks (on `659b90b`): all 4 validators (`profiles validate`, `validate skill`, `validate json`, `validate repository`) exit `0`; `model_registry` (10/10) + `routing` (5/5) + `scalens_routes` (30/30) = `45/45` PASS (plus `192/192` lib tests in W2-D).
+- Independent QA & A/B benchmark (`W3-QA-1`, `W3-QA-2`, `W3-QA-3`, `W3-BENCH`): `gpt-6.2-sol (high)` achieved **15/15 = 100% precision** across 3 bounded QA passes (all 15 P1s fixed with permanent tests); `W3-BENCH` verified 14-case A/B corpus (`6ab6d7d5...`), `46.4 ms` median `ambition scan` on 122,407 LOC, and 0 P0/P1 ceiling defects before Neon applied Paranoia Cutoff.
+- **Unverified on Linux:** macOS-only `./scripts/check.sh` (`sandbox-exec`, Keychain, darwin vendor binaries) and legacy `docs_drift::local_markdown_links_resolve` (92 pre-existing `/Users/mshkurat` links in historical research docs).
+
+## Installed host artifacts on Vint Hill
+
+- `/srv/agents/agent-home/.cargo/bin/fplint` (`622 KB`, SHA-256 `f10a98829e1f540cf3d9f20c75758597a8058df6babfce2f7ddc3e8623a8adc1`; prior v2.0 backup at `~/.local/state/scalens-v2/backups/fplint-v2.0-5583689a.bak`, SHA-256 `5583689a...`)
+- `/srv/agents/agent-home/.local/bin/scalens-v2` (`1002 KB`, SHA-256 `a602794a1de12578e221de527dfe49ffd5ec0bb53fa2cd89a518b5b7970cd0cb`)
+- Skill symlinks: `~/.codex/skills/scalens` and `~/.gemini/config/skills/scalens` → `/srv/agents/agent-home/.t3-vint/projects/scalens/plugins/scalens/skills/scalens`
+- Cross-project memory store seeded with directly observed session events: `~/.local/state/scalens-v2/memory/events.jsonl`
+
+## Next safe action
+
+1. On owner approval, push `feat/scalens-v2` and open a PR, and optionally publish `packages/fplint-kit/` to standalone `Matrix6892/fplint-kit` (`git subtree split --prefix=packages/fplint-kit -b fplint-kit-release`).
+2. On macOS, run `./scripts/check.sh` to verify the full darwin gate (`sandbox-exec`, Keychain, `gui` feature).
+3. In new external projects, invoke `scalens-v2 onboard --project <DIR> --fplint-dir <SCALENS>/packages/fplint-kit` (dry-run first, then `--apply` after owner approval).
+
+---
+
+# Previous: accepted bounded T3-derived upgrade, 2026-10-07
 
 The owner authorized the mandatory five-point Worker decision frame, five
 packages from the T3 research plan, isolated Git work and host compatibility.
