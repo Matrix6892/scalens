@@ -45,7 +45,7 @@ fn gate(started: &Value, passed: bool) -> Value {
 
 fn finish(p: &Path, outcome: &str, code: i32) -> Result<Value> {
     attempt(p, "finish", &["--attempt-id","a","--outcome",outcome,"--receipt","receipt",
-        "--rework-count","3","--pending-questions","2"], code)
+        "--rework-count","3","--pending-questions","2","--fplint-clean","false","--end-to-end-verified","true"], code)
 }
 
 #[test]
@@ -82,10 +82,12 @@ fn lifecycle_and_bound_receipts() -> Result {
     attempt(p, "recover", &["--attempt-id", "a"], 2)?;
     assert_eq!(at(&attempt(p, "status", &[], 0)?, "/attempts"), json!([done]));
     let events = cmd(p, "memory", "query", &[], 0)?;
-    assert_eq!(at(&events, "/events/0/rework_count"), 3);
-    assert_eq!(at(&events, "/events/0/pending_questions"), 2);
-    assert_eq!(at(&events, "/events/0/attempt_id"), "a");
-    assert_eq!(at(&events, "/events").as_array().map(Vec::len), Some(1));
+    assert_eq!(
+        (at(&events,"/events/0/rework_count"),at(&events,"/events/0/pending_questions"),
+         at(&events,"/events/0/attempt_id"),at(&events,"/events/0/fplint_clean"),
+         at(&events,"/events/0/end_to_end_verified"),at(&events,"/events").as_array().map(Vec::len)),
+        (json!(3), json!(2), json!("a"), json!(false), json!(true), Some(1)),
+    );
     Ok(())
 }
 
@@ -145,14 +147,17 @@ fn empirical_reports_include_legacy_rows_and_unique_incidents() -> Result {
         &["--model","sol","--effort","high","--role","reviewer","--task-class","qa","--failure-class","FC-9"][..],
         args].concat(),0);
     record(&["--project","alpha","--attempt-id","a","--outcome","verified","--wall-secs","1",
-        "--verified-bugs","2","--paranoia-cut","1","--pending-questions","2","--multiplier","2","--fplint-clean"])?;
-    record(&["--project","beta","--attempt-id","a","--outcome","falsified_honest","--wall-secs","2"])?;
+        "--verified-bugs","2","--paranoia-cut","1","--pending-questions","2","--multiplier","2",
+        "--fplint-clean","true","--end-to-end-verified","true"])?;
+    record(&["--project","alpha","--attempt-id","a","--outcome","falsified_honest","--wall-secs","2"])?;
     assert_eq!(at(&cmd(p,"memory","compress",&[],0)?, "/recommendations"),json!([]));
-    record(&["--project","beta","--attempt-id","b","--outcome","blocked","--wall-secs","3",
-        "--verified-bugs","1","--paranoia-cut","0","--end-to-end-verified"])?;
+    record(&["--project","beta","--attempt-id","a","--outcome","blocked","--wall-secs","3",
+        "--verified-bugs","1","--paranoia-cut","0","--fplint-clean","false","--end-to-end-verified","false"])?;
+    cmd(p,"memory","record",&["--project","beta","--model","sol","--effort","high","--role","author",
+        "--task-class","unverified","--outcome","failed","--wall-secs","4"],0)?;
     use std::io::Write;
     let mut ledger = fs::OpenOptions::new().append(true).open(p.join("state/events.jsonl"))?;
-    for wall in 4..=20 {
+    for wall in 5..=20 {
         writeln!(ledger,"{}",json!({"project":"beta","model":"sol","effort":"high","role":"reviewer",
             "outcome":"rework","wall_secs":wall}))?;
     }
@@ -161,19 +166,23 @@ fn empirical_reports_include_legacy_rows_and_unique_incidents() -> Result {
         "honest_falsified":1,"verified":1,"blocked_or_crashed":1}));
     assert_eq!(at(&report, "/model_matrix/0"),json!({"model":"sol","effort":"high","runs":20,"verified_rate":0.05,
         "honest_falsified":1,"blocked_or_crashed":1,"median_wall_secs":10.5,"p95_wall_secs":19.0,
-        "qa_precision":0.75,"qa_samples":2,"pending_questions_total":2,"fplint_clean_rate":1.0,"end_to_end_verified_rate":1.0}));
+        "qa_precision":0.75,"qa_samples":2,"pending_questions_total":2,"fplint_clean_rate":0.5,"end_to_end_verified_rate":0.5}));
     assert_eq!(at(&report, "/task_class_routing/0/recommended"),json!({"model":"sol","effort":"high","sample_size":3}));
+    assert_eq!(at(&report, "/task_class_routing/1/recommended"), Value::Null);
     assert_eq!(at(&report, "/failure_promotions/0/recommendation"),"update_agents_override");
     assert_eq!(at(&report, "/failure_promotions/0/incidents"),2);
     let filtered = cmd(p, "report", "synthesize", &["--project", "alpha"], 0)?;
-    assert_eq!(at(&filtered, "/summary/total_events"), 1);
+    assert_eq!(at(&filtered, "/summary/total_events"), 2);
     let out = Command::new(env!("CARGO_BIN_EXE_scalens-v2")).current_dir(p)
         .args(["report","synthesize","--state-dir","state","--format","md","--out","report.md"]).output()?;
     assert!(out.status.success());
     let md = fs::read_to_string(p.join("report.md"))?;
-    assert!(md.contains("| sol | high | 20 | 0.05 | 1 | 1 | 10.5 | 19.0 | 0.75 | 2 | 2 | 1.0 | 1.0 |"));
+    assert!(md.contains("| sol | high | 20 | 0.05 | 1 | 1 | 10.5 | 19.0 | 0.75 | 2 | 2 | 0.5 | 0.5 |"));
     assert!(md.contains("| FC-9 | 2 | alpha, beta | update_agents_override |"));
     symlink("report.md",p.join("alias"))?;
     cmd(p,"report","synthesize",&["--out","alias"],2)?;
+    cmd(p,"report","synthesize",&["--out","state/events.jsonl"],2)?;
+    assert_eq!(at(&cmd(p,"memory","query",&[],0)?,"/events").as_array().map(Vec::len),Some(20));
+    cmd(p,"memory","record",&["--project","a","--model","sol","--effort","high","--role","author","--outcome","failed","--fplint-clean","maybe"],2)?;
     Ok(())
 }

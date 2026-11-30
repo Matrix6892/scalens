@@ -66,7 +66,7 @@ pub(super) fn recommendations<'a>(events: impl IntoIterator<Item = &'a Event>) -
     let mut seen = BTreeSet::new();
     for e in events {
         if let Some(class) = e.failure_class.as_deref()
-            && e.attempt_id.as_deref().is_none_or(|id| seen.insert((class, id)))
+            && e.attempt_id.as_deref().is_none_or(|id| seen.insert((class, e.project.as_str(), id)))
         {
             groups.entry(class).or_default().push(e);
         }

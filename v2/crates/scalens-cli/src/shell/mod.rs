@@ -133,7 +133,7 @@ ambition advance --state FILE (--receipt FILE | --observation FILE) [--write]
 memory record --state-dir DIR --event FILE
   Or pass --project --model --effort --role --outcome plus optional --failure-class,
   --verified-bugs, --paranoia-cut, --steps, --wall-secs, --attempt-id, --task-class,
-  --rework-count, --pending-questions, --multiplier, --fplint-clean and --end-to-end-verified.
+  --rework-count, --pending-questions, --multiplier, --fplint-clean true|false and --end-to-end-verified true|false.
 memory query --state-dir DIR [--project P] [--model M] [--effort E] [--role R] [--failure-class C] [--outcome O]
 memory compress --state-dir DIR
 memory panel --state-dir DIR

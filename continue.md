@@ -1,47 +1,51 @@
 # Current: Scalens v2 (Neon Root + Ambition Engine + fplint-kit v2.1), 2026-11-30
 
-Local delivery branch `feat/scalens-v2` (branched from `codex/backlog-sweep-20261002` @ `d14d161`, HEAD `460cb31`) upgrades Scalens for the **Gemini 4 Neon (High/XHigh) Root + GPT-6.2 Sol/Astra (High/XHigh) Worker/QA** stack defined in [IA-0006](docs/product/worker-orchestration-intent-amendment-0006-neon-root-and-ambition-engine.md). No remote push, PR creation, or external publication was performed.
+Local delivery branch `feat/scalens-v2` (branched from `codex/backlog-sweep-20261002` @ `d14d161`) upgrades Scalens for the **Gemini 4 Neon (High/XHigh) Root + GPT-6.2 Sol/Astra (High/XHigh) Worker/QA** stack defined in [IA-0006](docs/product/worker-orchestration-intent-amendment-0006-neon-root-and-ambition-engine.md). No remote push, PR creation, or external publication was performed after initial `86e6e8c`.
 
 ## Delivered on `feat/scalens-v2`
 
-- **M1 — Typed Contract → Root-Owned Runner → Self-Verifying Receipts → Red/Green Gate (`370afa1`, latest):**
+- **M2 — Durable Attempt Lifecycle + Cross-Project Empirical Report Architecture (`c4c891f`, `dd6405f`, M2-QA closeout):**
+  - Encoded empirical Battleship 36-delegate orchestration playbook (`FC-9..FC-14`, Golden Hybrid Routing Matrix, Two-Layer Report Architecture, Vint RAM Arena discipline) into [SKILL.md](plugins/scalens/skills/scalens/SKILL.md), [neon-astra-protocol.md](plugins/scalens/skills/scalens/references/neon-astra-protocol.md), and [failure-classes.md](plugins/scalens/skills/scalens/references/failure-classes.md).
+  - Added `scalens-v2 attempt start|finish|recover|status` (exclusive dir lease, duplicate launch refusal, crash-safe `.finish.json.pending` idempotent replay without duplicate ledger rows, receipt binding, wall-clock computation, `auto_redispatch: false`).
+  - Extended `memory` ledger schema backward-compatibly (`attempt_id`, `task_class`, `rework_count`, `pending_questions`, `fplint_clean: true|false`, `end_to_end_verified: true|false`, `multiplier`) and added `scalens-v2 report synthesize --state-dir DIR [--project P] [--format json|md] [--out FILE]` (Model × Effort matrix with median/P95 wall time, QA precision, honest-falsified count, Task-Class routing with `verified_rate > 0` guard, and project-scoped Failure-Class promotions).
+  - Hardened by independent `Astra 6.2 High` QA (`M2-QA-ASTRA`, 3/3 P1s fixed): blocks `--out` inside `--state-dir` (preserves active ledger), parses explicit `true|false` for boolean telemetry (separating measured failure from unknown), scopes failure-class dedup by `(class, project, attempt_id)`, and returns `recommended: null` when no route has verified runs.
+- **M1 — Typed Contract → Root-Owned Runner → Self-Verifying Receipts → Red/Green Gate (`370afa1`, `8b21846`):**
   - Added `scalens-v2 packet check FILE...` (typed `WorkPacket` schema v1, canonical `packet_sha256`, 4-class validation, read-only reviewer invariant, `max_rework <= 2`, multi-packet disjoint-writer & symlink rejection).
   - Added `scalens-v2 gate run` & `scalens-v2 gate verify-fix` built over `pin` (verifies SHA-256 pre-exec, enforces `wall_ms` ms-unit matching, prevents `--baseline` loosening `criterion.floor`, enforces `quality_floor_passed` against `criterion.floor`, handles zero-loss `observed == 0.0`, rejects empty/disjoint fixture dirs and exit 126/127 setup errors, seals `receipt_sha256`).
   - Upgraded `ambition advance --receipt FILE` (verifies `receipt_sha256`, blocks tampered/failed receipts, enforces `HOLD_DUPLICATE` idempotency against double-counting) and hardened `triage` (rejects placeholder counterexamples like `"fixture"`, deduplicates by `(criterion_id, fixture_hash)` with order-independent proof preservation).
-  - Verified on Vint Hill: **30/30 tests** (incl. 12/12 bad rejected, 12/12 controls accepted, all 5 Astra M1-QA P1 regressions), `clippy -D warnings` clean, Root-pinned `fplint v0.2.1` = `fplint: чисто`.
 - **M0 — Baseline `B` & Digest-Pinned Trust Lock (`b670f95`, `0e63dc5`):**
   - Added `scalens-v2 pin verify|run --pins FILE --tool NAME [-- args...]` with SHA-256 verification before spawn, empty-manifest and symlink rejection (including symlinked `--pins`), `$PATH` immunity, and structured JSON receipts (`sha256`, `wall_ms`, `stdout_sha256`, `stderr_sha256`, preserved exit code).
   - Installed Root-controlled `fplint` v0.2.1 in `~/.local/share/scalens-v2/bin/fplint-v0.2.1` (`0700` dir, SHA-256 `f10a9882...`) + `~/.local/share/scalens-v2/pins.json` — isolated from shared `~/.cargo/bin/fplint` (which was overwritten on 2026-11-30 14:10 UTC by another Vint Hill project). Verified `scalens-v2 pin run` defeats poisoned `$PATH` live in `2 ms` (exit `2`).
   - Fixed `ambition scan` (excluded lockfiles/generated/markdown from code monoliths: `126 → 99` code monoliths on Scalens; excluded fixture/archive READMEs from `manifest_signals`) and made `onboard` workspace-aware for nested `Cargo.toml` manifests (excluding `tests/fixtures/archive/examples/testdata`).
   - Froze M0 incumbent baseline `B` (`input_sha256: 310648e9...`, 6 R0/R1/R2 tasks + Amdahl ceilings + `3/3` false-green denominator) in [scalens-v2-m0-baseline-20261130.md](docs/audits/scalens-v2-m0-baseline-20261130.md).
-- **Thin canonical skill & Stage 0 Goal Synthesis (`34f244d`, `bfc3329`, `e060255`):** Shrank [SKILL.md](plugins/scalens/skills/scalens/SKILL.md) (**641 lines / 43,372 bytes → 90 lines / 5,851 bytes**) with `Fast trigger: «scalens амбициозно»`, Stage 0 domain-first goal synthesis, principal-specialist elevation, and 4 focused playbooks; updated [capability-profiles.json](plugins/scalens/assets/capability-profiles.json) (`neon` = `gemini-4-neon`, `astra.latest` = `gpt-6.2-astra`, `sol.latest` = `gpt-6.2-sol`).
-- **Owner Build/Test Policy (`AGENTS.md`):** All Scalens Rust builds, `clippy`, `fplint`, and Linux-supported tests run on **VPS Vint Hill**; no local Cargo builds or test runs on Mikhail's MacBook Air without explicit owner approval for macOS-only checks.
+- **Thin canonical skill & Stage 0 Goal Synthesis (`34f244d`, `bfc3329`, `e060255`):** Shrank [SKILL.md](plugins/scalens/skills/scalens/SKILL.md) (**641 lines / 43,372 bytes → 92 lines**) with `Fast trigger: «scalens амбициозно»`, Stage 0 domain-first goal synthesis, principal-specialist elevation, and 4 focused playbooks; updated [capability-profiles.json](plugins/scalens/assets/capability-profiles.json) (`neon` = `gemini-4-neon`, `astra.latest` = `gpt-6.2-astra`, `sol.latest` = `gpt-6.2-sol`).
+- **Owner Build/Test Policy (`AGENTS.md`):** All Scalens Rust builds, `clippy`, `fplint`, and Linux-supported tests run on **VPS Vint Hill** (RAM arena `/mnt/vint-build-arena/agent/scalens/<slug>`, `CARGO_BUILD_JOBS=3`, cleaned on exit); no local Cargo builds or test runs on Mikhail's MacBook Air without explicit owner approval for macOS-only checks.
 - **Published external artifacts (2026-11-30):**
   - Standalone public repo **`https://github.com/Matrix6892/fplint-kit`** (`main` @ `71581f2`, tag `v0.2.1`) — reachable from Vint Hill without credentials.
-  - Branch **`feat/scalens-v2`** pushed to `Matrix6892/scalens` (note: subsequent Vint-only Stage 0 + `effort_policy` + `AGENTS.md` commit pending push on owner go-ahead).
-- **Standalone hardened `packages/fplint-kit/` v0.2.1 (`e63e321`, `1dae572`, `460cb31`):** Zero-dependency pure-FP Rust crate. Fixed all 6 Wave-1 defects + 10 independent QA findings + 1 ceiling probe catch across Unicode `--changed`, absolute paths, string/raw-string/comment lexing, `#[cfg(...)]` boolean algebra & raw-ident struct fields, external test modules, `TryFrom` where-clauses, and fail-closed Clippy propagation.
-- **Standalone pure-FP `v2/` (`scalens-v2`) engine (`fbac213`, `af2f110`, `d25a94d`, `460cb31`, latest):** Pure-FP workspace (all files ≤350 lines; only `serde`, `serde_json`, `sha2`). Implements `brief lint`, `onboard` (fail-closed lockfile conflict guard + 4 real sibling layouts verified in dry-run), `ambition scan|advance` (now emitting `manifest_signals` + non-exhaustive `goal_synthesis` Stage 0 contract), `memory record|query|compress|panel`, and `triage`.
-- **Legacy Linux CLI unblock (`659b90b`, latest):** Gated `eframe` behind optional `gui` feature (`default = []`) in `apps/session-command-center-preview/Cargo.toml` so headless `--bin scalens` builds and validates on Linux; updated `tests/effort_policy.rs` to include `"neon"` in the `"strong"` tier assertion.
+  - Branch **`feat/scalens-v2`** initially pushed at `86e6e8c` to `Matrix6892/scalens` (subsequent M0/M1/M2 commits remain local pending explicit owner push approval).
+- **Standalone hardened `packages/fplint-kit/` v0.2.1 (`e63e321`, `1dae572`, `460cb31`):** Zero-dependency pure-FP Rust crate.
+- **Legacy Linux CLI unblock (`659b90b`, `bfc3329`):** Gated `eframe` behind optional `gui` feature (`default = []`) in `apps/session-command-center-preview/Cargo.toml` and added `"neon"` to `"strong"` tier in `tests/effort_policy.rs`.
 
-## Verification on Vint Hill (Linux x86_64, `rustc 1.100.1`)
+## Verification on Vint Hill (Linux x86_64, `rustc 1.100.1`, RAM Arena)
 
+- `v2/` (`scalens-v2`): **34/34 PASS** in **0.13s** (`boundaries`: 6, `m1`: 7, `m2`: 4, `onboard`: 9, `pin`: 2, `workflows`: 6), `cargo clippy --all-targets -- -D warnings` clean (`2.78s`), Root-pinned `fplint v0.2.1 --pure domain crates` = **`fplint: чисто`**; total `v2/` Rust LOC under 4,800 ceiling (max file `347` lines).
 - `packages/fplint-kit/fplint`: **62/62 PASS** (`55` unit/property + `7` CLI), `cargo clippy --all-targets -- -D warnings` clean, self-dogfood `fplint --pure domain src` = `fplint: чисто`.
-- `v2/` (`scalens-v2`): **19/19 PASS** (`6` boundaries + `7` onboard + `6` workflows), `cargo clippy --all-targets -- -D warnings` clean, dogfood `fplint --pure domain crates -- --manifest-path Cargo.toml --all-targets` = `fplint: чисто`.
-- Legacy CLI headless Linux checks: `cargo fmt --check`, `git diff --check`, 0 non-Rust product runtime files, `evals.xml` **167/167** unique IDs, `cargo clippy --all-targets -- -D warnings`, `cargo build --release --bin scalens`, all 4 validators (`profiles validate`, `validate skill`, `validate json`, `validate repository`) exit `0`; `effort_policy` passes (`10/10`) after `"neon"` tier fix; full Linux `--no-fail-fast` sweep passed **903** legacy tests (with 20 darwin/host-fixture/timing failures and 6 suites exceeding 90s cap under heavy concurrent Vint I/O).
-- **macOS-only checks left unrun until owner decision:** `sandbox-exec` Seatbelt bridge tests (`opus_execution_service`, `opus_claude`, `opus_delivery`, `opus_mcp`), Keychain/darwin binary & `doctor`/`activate --check` checks, `deepseek_host` + `worker_cache` cell fixture tests, `docs_drift::local_markdown_links_resolve` (92 pre-existing `/Users/mshkurat` links), `--features gui` (`eframe`) runtime/UI checks, and darwin release build.
+- Legacy CLI headless Linux checks (`bfc3329`): `effort_policy` 14/14 PASS; full Linux `--no-fail-fast` sweep passed **903** legacy tests.
+- **macOS-only checks left unrun until owner decision:** `sandbox-exec` Seatbelt bridge tests, Keychain/darwin binary & `doctor`/`activate --check` checks, `--features gui` (`eframe`) checks, and darwin release build.
 
 ## Installed host artifacts on Vint Hill
 
-- `/srv/agents/agent-home/.cargo/bin/fplint` (`622 KB`, SHA-256 `f10a98829e1f540cf3d9f20c75758597a8058df6babfce2f7ddc3e8623a8adc1`; prior v2.0 backup at `~/.local/state/scalens-v2/backups/fplint-v2.0-5583689a.bak`, SHA-256 `5583689a...`)
-- `/srv/agents/agent-home/.local/bin/scalens-v2` (`1002 KB`, SHA-256 `a602794a1de12578e221de527dfe49ffd5ec0bb53fa2cd89a518b5b7970cd0cb`)
+- Root-pinned `fplint` v0.2.1: `/srv/agents/agent-home/.local/share/scalens-v2/bin/fplint-v0.2.1` (`636,016` bytes, SHA-256 `f10a98829e1f540cf3d9f20c75758597a8058df6babfce2f7ddc3e8623a8adc1`)
+- Installed `scalens-v2` (M2): `/srv/agents/agent-home/.local/bin/scalens-v2` (`1,598,712` bytes, SHA-256 `746c0a7850424c2bba7f3d2e8cce71996120368098db173fbb8a91d63932fea1`)
+- Digest pin manifest: `/srv/agents/agent-home/.local/share/scalens-v2/pins.json` (`scalens-v2 pin verify` = `{"ok": true}`)
 - Skill symlinks: `~/.codex/skills/scalens` and `~/.gemini/config/skills/scalens` → `/srv/agents/agent-home/.t3-vint/projects/scalens/plugins/scalens/skills/scalens`
-- Cross-project memory store seeded with directly observed session events: `~/.local/state/scalens-v2/memory/events.jsonl`
+- Cross-project empirical memory store: `/srv/agents/agent-home/.local/state/scalens-v2/memory/events.jsonl`
 
 ## Next safe action
 
-1. On owner approval, push `feat/scalens-v2` and open a PR, and optionally publish `packages/fplint-kit/` to standalone `Matrix6892/fplint-kit` (`git subtree split --prefix=packages/fplint-kit -b fplint-kit-release`).
-2. On macOS, run `./scripts/check.sh` to verify the full darwin gate (`sandbox-exec`, Keychain, `gui` feature).
-3. In new external projects, invoke `scalens-v2 onboard --project <DIR> --fplint-dir <SCALENS>/packages/fplint-kit` (dry-run first, then `--apply` after owner approval).
+1. Proceed to **M3** (cross-project portfolio wave runner / automatic attempt-backed `$scalens амбициозно` telemetry collection) or **M4** (final 10× holdout proof against frozen Baseline `B` `310648e9...`), on owner go-ahead.
+2. On owner approval, push `feat/scalens-v2` and open a PR.
+3. On macOS (only when owner authorizes local darwin checks), run `./scripts/check.sh`.
 
 ---
 

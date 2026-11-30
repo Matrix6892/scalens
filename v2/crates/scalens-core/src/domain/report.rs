@@ -55,9 +55,13 @@ fn routing(classes: BTreeMap<&str, Vec<&Event>>) -> Vec<Value> {
                     r["runs"].as_u64().unwrap_or_default(),
                 )
             };
-            let best = routes.iter().rev().max_by(|a, b| {
-                score(a).partial_cmp(&score(b)).unwrap_or(std::cmp::Ordering::Equal)
-            });
+            let best = routes
+                .iter()
+                .rev()
+                .filter(|r| r["verified_rate"].as_f64().unwrap_or_default() > 0.)
+                .max_by(|a, b| {
+                    score(a).partial_cmp(&score(b)).unwrap_or(std::cmp::Ordering::Equal)
+                });
             json!({"task_class": class, "routes": routes, "recommended": best.map(|r|
             json!({"model":r["model"], "effort":r["effort"], "sample_size":r["runs"]}))})
         })

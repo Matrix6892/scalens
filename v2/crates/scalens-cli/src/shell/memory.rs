@@ -9,14 +9,13 @@ use std::{
     path::{Path, PathBuf},
 };
 
-pub const TELEMETRY: &str = "wall-secs steps verified-bugs paranoia-cut failure-class task-class rework-count pending-questions multiplier !fplint-clean !end-to-end-verified";
+pub const TELEMETRY: &str = "wall-secs steps verified-bugs paranoia-cut failure-class task-class rework-count pending-questions multiplier fplint-clean end-to-end-verified";
 
 pub fn fields(args: &Args, schema: &str, obj: &mut Map<String, Value>) -> Result<()> {
-    for field in schema.split_whitespace() {
-        let key = field.trim_start_matches('!');
+    for key in schema.split_whitespace() {
         if let Some(val) = args.opt(key) {
             let value = match key {
-                "fplint-clean" | "end-to-end-verified" => json!(true),
+                "fplint-clean" | "end-to-end-verified" => json!(val.parse::<bool>()?),
                 "wall-secs" | "steps" | "verified-bugs" | "paranoia-cut" | "rework-count"
                 | "pending-questions" | "multiplier" => Value::Number(serde_json::from_str(val)?),
                 _ => json!(val),
@@ -128,6 +127,9 @@ pub fn write_report(args: &Args) -> Result<()> {
     if let Some(file) = args.opt("out") {
         let path = Path::new(file);
         disk::reject_symlinks(path)?;
+        if disk::resolved(path)?.starts_with(disk::resolved(Path::new(args.get("state-dir")?))?) {
+            return Err("refusing to write report inside --state-dir".into());
+        }
         return disk::replace(path, output.as_bytes());
     }
     io::stdout().lock().write_all(output.as_bytes())?;
