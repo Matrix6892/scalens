@@ -68,7 +68,7 @@ impl GateReceipt {
     }
 }
 
-pub fn verify_gate(r: &GateReceipt) -> Result<(), String> {
+pub fn verify_gate_digest(r: &GateReceipt) -> Result<(), String> {
     if r.version != 1 || r.kind != "gate_run" {
         return Err("expected version 1 gate_run receipt".into());
     }
@@ -91,6 +91,11 @@ pub fn verify_gate(r: &GateReceipt) -> Result<(), String> {
     if payload_hash(&r.payload()?).map_err(|err| err.to_string())? != r.receipt_sha256 {
         return Err("receipt_sha256 mismatch".into());
     }
+    Ok(())
+}
+
+pub fn verify_gate(r: &GateReceipt) -> Result<(), String> {
+    verify_gate_digest(r)?;
     if !r.quality_floor_passed {
         return Err("quality floor failed".into());
     }

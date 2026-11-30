@@ -1,7 +1,8 @@
 use super::Result;
 use std::{
-    fs::{self, File, OpenOptions},
+    fs::{self, File, Permissions},
     io::{ErrorKind, Write},
+    os::unix::fs::PermissionsExt,
     path::{Path, PathBuf},
 };
 
@@ -38,20 +39,30 @@ pub fn reject_symlinks(path: &Path) -> Result<()> {
 pub fn replace(path: &Path, bytes: &[u8]) -> Result<()> {
     let dir = parent(path);
     fs::create_dir_all(dir)?;
-    let temp = dir.join(format!(".scalens-tmp-{}", std::process::id()));
-    let mut f = OpenOptions::new().write(true).create_new(true).open(&temp)?;
-    let mut write = || -> Result<()> {
-        if let Ok(meta) = path.metadata() {
-            f.set_permissions(meta.permissions())?;
+    let mut f = tempfile::Builder::new()
+        .prefix(".scalens-tmp-")
+        .permissions(Permissions::from_mode(0o666))
+        .tempfile_in(dir)?;
+    if let Ok(meta) = path.metadata() {
+        f.as_file().set_permissions(meta.permissions())?;
+    }
+    f.write_all(bytes)?;
+    f.as_file().sync_all()?;
+    f.persist(path)?;
+    File::open(dir)?.sync_all()?;
+    Ok(())
+}
+
+pub fn mkdir(path: &Path) -> Result<()> {
+    if !path.try_exists()? {
+        let dir = parent(path);
+        mkdir(dir)?;
+        match fs::create_dir(path) {
+            Ok(()) => (),
+            Err(e) if e.kind() == ErrorKind::AlreadyExists && path.is_dir() => (),
+            Err(e) => return Err(e.into()),
         }
-        f.write_all(bytes)?;
-        f.sync_all()?;
-        fs::rename(&temp, path)?;
-        Ok(())
-    };
-    if let Err(e) = write() {
-        fs::remove_file(temp)?;
-        return Err(e);
+        File::open(dir)?.sync_all()?;
     }
     Ok(())
 }

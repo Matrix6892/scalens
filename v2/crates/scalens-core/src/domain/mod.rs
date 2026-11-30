@@ -1,4 +1,5 @@
 pub mod ambition;
+pub mod attempt;
 pub mod brief;
 pub mod ledger;
 pub mod migration;
@@ -6,5 +7,6 @@ pub mod packet;
 pub mod pin;
 pub mod portfolio;
 pub mod receipt;
+pub mod report;
 pub mod scope;
 pub mod triage;

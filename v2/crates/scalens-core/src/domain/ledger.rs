@@ -2,7 +2,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet};
 
-#[derive(Debug, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Role {
     Author,
@@ -10,7 +10,7 @@ pub enum Role {
     Orchestrator,
 }
 
-#[derive(Debug, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Event {
     pub project: String,
@@ -23,6 +23,20 @@ pub struct Event {
     pub steps: Option<u32>,
     pub wall_secs: Option<f64>,
     pub outcome: String,
+    #[serde(default)]
+    pub attempt_id: Option<String>,
+    #[serde(default)]
+    pub task_class: Option<String>,
+    #[serde(default)]
+    pub rework_count: Option<u8>,
+    #[serde(default)]
+    pub pending_questions: Option<u32>,
+    #[serde(default)]
+    pub fplint_clean: Option<bool>,
+    #[serde(default)]
+    pub end_to_end_verified: Option<bool>,
+    #[serde(default)]
+    pub multiplier: Option<f64>,
 }
 
 impl Event {
@@ -36,14 +50,24 @@ impl Event {
         if self.wall_secs.is_some_and(|v| !v.is_finite() || v < 0.) {
             return Err("invalid wall_secs".into());
         }
+        if self.multiplier.is_some_and(|v| !super::receipt::non_negative(v)) {
+            return Err("invalid multiplier".into());
+        }
         Ok(())
     }
 }
 
 pub fn compress(events: &[Event]) -> Value {
+    json!({"recommendations":recommendations(events)})
+}
+
+pub(super) fn recommendations<'a>(events: impl IntoIterator<Item = &'a Event>) -> Vec<Value> {
     let mut groups: BTreeMap<&str, Vec<&Event>> = BTreeMap::new();
+    let mut seen = BTreeSet::new();
     for e in events {
-        if let Some(class) = e.failure_class.as_deref() {
+        if let Some(class) = e.failure_class.as_deref()
+            && e.attempt_id.as_deref().is_none_or(|id| seen.insert((class, id)))
+        {
             groups.entry(class).or_default().push(e);
         }
     }
@@ -53,11 +77,13 @@ pub fn compress(events: &[Event]) -> Value {
         if projects.len() < 2 && rows.len() < 3 {
             continue;
         }
-        let recommendation = if rows
-            .iter()
-            .all(|e| e.outcome == "retired" || e.outcome == "stale")
+        let recommendation = if rows.iter().all(|e| e.outcome == "retired" || e.outcome == "stale")
         {
             "retire_stale"
+        } else if class.eq_ignore_ascii_case("FC-9")
+            || class.to_ascii_lowercase().contains("agents")
+        {
+            "update_agents_override"
         } else if class.contains("fplint") || class.contains("rust") {
             "promote_to_fplint"
         } else if class.contains("brief") || class.contains("scope") {
@@ -67,20 +93,23 @@ pub fn compress(events: &[Event]) -> Value {
         };
         recommendations.push(json!({"failure_class":class,"incidents":rows.len(),"projects":projects,"recommendation":recommendation}));
     }
-    json!({"recommendations":recommendations})
+    recommendations
 }
 
 fn median(mut values: Vec<f64>) -> Option<f64> {
     values.sort_by(f64::total_cmp);
+    sorted_median(&values)
+}
+
+pub(super) fn sorted_median(values: &[f64]) -> Option<f64> {
     let hi = values.len() / 2;
     let lo = values.len().checked_sub(1)? / 2;
     Some(values.get(lo)? / 2. + values.get(hi)? / 2.)
 }
 
-fn summary(rows: &[&Event], model: &str, effort: &str) -> Value {
+pub(super) fn qa(rows: &[&Event]) -> (Option<f64>, usize) {
     let (mut bugs, mut cuts, mut samples) = (0.0, 0.0, 0usize);
     let mut partial = false;
-    let mut failures = BTreeMap::new();
     for e in rows {
         match (e.verified_bugs, e.paranoia_cut) {
             (Some(b), Some(c)) => {
@@ -91,26 +120,36 @@ fn summary(rows: &[&Event], model: &str, effort: &str) -> Value {
             (None, None) => {}
             _ => partial = true,
         }
-        *failures
-            .entry(e.failure_class.as_deref().unwrap_or("unknown"))
-            .or_insert(0usize) += 1;
     }
     let precision = if !partial && samples > 0 && bugs + cuts > 0.0 {
         Some(bugs / (bugs + cuts))
     } else {
         None
     };
+    (precision, samples)
+}
+
+fn summary(rows: &[&Event], model: &str, effort: &str) -> Value {
+    let (precision, samples) = qa(rows);
+    let mut failures = BTreeMap::new();
+    for e in rows {
+        *failures.entry(e.failure_class.as_deref().unwrap_or("unknown")).or_insert(0usize) += 1;
+    }
     let steps = rows.iter().filter_map(|e| e.steps.map(f64::from)).collect();
     let seconds = rows.iter().filter_map(|e| e.wall_secs).collect();
     json!({"model":model,"effort":effort,"precision":precision,"precision_samples":samples,"median_steps":median(steps),"median_wall_secs":median(seconds),"failure_classes":failures,"events":rows.len()})
 }
 
-pub fn panel(events: &[Event]) -> Value {
-    let mut groups: BTreeMap<(&str, &str), Vec<&Event>> = BTreeMap::new();
+pub(super) fn routes<'a>(events: impl IntoIterator<Item = &'a Event>) -> BTreeMap<(&'a str, &'a str), Vec<&'a Event>> {
+    let mut groups = BTreeMap::<_, Vec<_>>::new();
     for e in events {
-        groups.entry((&e.model, &e.effort)).or_default().push(e);
+        groups.entry((e.model.as_str(), e.effort.as_str())).or_default().push(e);
     }
-    let rows: Vec<_> = groups
+    groups
+}
+
+pub fn panel(events: &[Event]) -> Value {
+    let rows: Vec<_> = routes(events)
         .into_iter()
         .map(|((model, effort), events)| summary(&events, model, effort))
         .collect();

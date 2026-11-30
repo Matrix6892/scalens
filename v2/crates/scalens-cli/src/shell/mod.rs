@@ -1,5 +1,6 @@
 mod ambition;
 mod args;
+mod attempt;
 mod disk;
 mod gate;
 mod inspect;
@@ -39,10 +40,27 @@ fn parse(key: (&str, &str), tokens: impl Iterator<Item = OsString>) -> Result<Ar
         ("ambition", "advance") => "state observation receipt !write",
         ("triage", "") => "review max-findings",
         ("memory", "record") => {
-            "state-dir event project model effort role failure-class verified-bugs paranoia-cut steps wall-secs outcome"
+            return Args::parse(
+                tokens,
+                &format!(
+                    "state-dir event project model effort role outcome attempt-id {}",
+                    memory::TELEMETRY
+                ),
+                Tail::None,
+            );
         }
         ("memory", "query") => "state-dir project model effort role failure-class outcome",
         ("memory", "compress" | "panel") => "state-dir",
+        ("attempt", "start") => "state-dir packet project task-class worktree",
+        ("attempt", "recover" | "status") => "state-dir attempt-id",
+        ("attempt", "finish") => {
+            return Args::parse(
+                tokens,
+                &format!("state-dir attempt-id outcome receipt {}", memory::TELEMETRY),
+                Tail::None,
+            );
+        }
+        ("report", "synthesize") => "state-dir project format out",
         ("packet", "check") => "",
         ("gate", "run") => "pins packet tool criterion metric-from baseline out",
         ("gate", "verify-fix") => "pins tool before-dir after-dir mutant-dir out",
@@ -58,18 +76,14 @@ fn parse(key: (&str, &str), tokens: impl Iterator<Item = OsString>) -> Result<Ar
 }
 
 pub fn run(mut tokens: impl Iterator<Item = OsString>) -> Result<u8> {
-    let command = args::text(
-        tokens
-            .next()
-            .ok_or("expected brief, onboard, ambition, memory, triage, pin, packet or gate")?,
-    )?;
+    let command = args::text(tokens.next().ok_or("expected a command; see --help")?)?;
     if matches!(command.as_str(), "-h" | "--help") {
         io::stdout().lock().write_all(HELP.as_bytes())?;
         return Ok(0);
     }
     let action = if matches!(
         command.as_str(),
-        "brief" | "ambition" | "memory" | "pin" | "packet" | "gate"
+        "brief" | "ambition" | "memory" | "pin" | "packet" | "gate" | "attempt" | "report"
     ) {
         args::text(tokens.next().ok_or("missing subcommand")?)?
     } else {
@@ -77,12 +91,17 @@ pub fn run(mut tokens: impl Iterator<Item = OsString>) -> Result<u8> {
     };
     let key = (command.as_str(), action.as_str());
     let a = parse(key, tokens)?;
+    if key.0 == "report" {
+        memory::write_report(&a)?;
+        return Ok(0);
+    }
     let (value, code) = match key {
         ("brief", _) => inspect::brief(&a)?,
         ("onboard", _) => (onboard::run(&a)?, 0),
         ("ambition", "scan") => (inspect::scan(&a)?, 0),
         ("ambition", "advance") => (ambition::advance(&a)?, 0),
         ("memory", sub) => (memory::run(sub, &a)?, 0),
+        ("attempt", sub) => (attempt::run(sub, &a)?, 0),
         ("pin", "run") => pin::run(&a)?,
         ("pin", "verify") => (pin::verify(&a)?, 0),
         ("packet", "check") => (packet::check(&a)?, 0),
@@ -113,10 +132,18 @@ ambition advance --state FILE (--receipt FILE | --observation FILE) [--write]
   repro_cmd, input_sha256 and quality_floor_passed. Set direction to higher for throughput.
 memory record --state-dir DIR --event FILE
   Or pass --project --model --effort --role --outcome plus optional --failure-class,
-  --verified-bugs, --paranoia-cut, --steps and --wall-secs, each with a value.
+  --verified-bugs, --paranoia-cut, --steps, --wall-secs, --attempt-id, --task-class,
+  --rework-count, --pending-questions, --multiplier, --fplint-clean and --end-to-end-verified.
 memory query --state-dir DIR [--project P] [--model M] [--effort E] [--role R] [--failure-class C] [--outcome O]
 memory compress --state-dir DIR
 memory panel --state-dir DIR
+attempt start --state-dir DIR --packet FILE --project P [--task-class C] [--worktree PATH]
+attempt recover --state-dir DIR --attempt-id ID
+attempt finish --state-dir DIR --attempt-id ID --outcome OUTCOME [--receipt FILE]
+  Accepts the telemetry options above except --attempt-id, which is required.
+  Outcomes: verified, falsified_honest, rework, blocked, crashed, failed.
+attempt status --state-dir DIR [--attempt-id ID]
+report synthesize --state-dir DIR [--project P] [--format json|md] [--out FILE]
 pin verify --pins FILE [--tool NAME]
 pin run --pins FILE --tool NAME [-- args...]
   Run the verified absolute path and emit a JSON receipt. Preserve the tool's

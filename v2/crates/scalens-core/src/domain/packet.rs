@@ -85,15 +85,18 @@ fn validate_criteria(criteria: &[Criterion]) -> Result<(), String> {
     Ok(())
 }
 
+pub fn valid_attempt_id(id: &str) -> bool {
+    !id.is_empty()
+        && id.len() <= 128
+        && id.bytes().all(|b| b.is_ascii_alphanumeric() || b".-_".contains(&b))
+}
+
 impl WorkPacket {
     pub fn compile(mut self) -> Result<(Self, String), String> {
         if self.version != 1 {
             return Err("expected packet version 1".into());
         }
-        if self.attempt_id.is_empty()
-            || self.attempt_id.len() > 128
-            || !self.attempt_id.bytes().all(|b| b.is_ascii_alphanumeric() || b".-_".contains(&b))
-        {
+        if !valid_attempt_id(&self.attempt_id) {
             return Err("invalid attempt_id".into());
         }
         self.route.model = self.route.model.trim().into();

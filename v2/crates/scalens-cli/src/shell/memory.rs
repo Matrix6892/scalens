@@ -1,45 +1,42 @@
-use super::{Result, args::Args, disk, read_json};
-use scalens_core::domain::ledger::{self, Event};
-use serde_json::{Value, json};
+use super::{Result, args::Args, attempt, disk, read_json};
+use scalens_core::domain::{
+    ledger::{self, Event},
+    report,
+};
+use serde_json::{Map, Value, json};
 use std::{
-    fs::{self, OpenOptions},
-    io::Write,
-    path::Path,
+    io::{self, Write},
+    path::{Path, PathBuf},
 };
 
-fn record(args: &Args) -> Result<Event> {
-    let mut obj = serde_json::Map::new();
-    for key in [
-        "project",
-        "model",
-        "effort",
-        "role",
-        "outcome",
-        "failure-class",
-        "verified-bugs",
-        "paranoia-cut",
-        "steps",
-        "wall-secs",
-    ] {
+pub const TELEMETRY: &str = "wall-secs steps verified-bugs paranoia-cut failure-class task-class rework-count pending-questions multiplier !fplint-clean !end-to-end-verified";
+
+pub fn fields(args: &Args, schema: &str, obj: &mut Map<String, Value>) -> Result<()> {
+    for field in schema.split_whitespace() {
+        let key = field.trim_start_matches('!');
         if let Some(val) = args.opt(key) {
             let value = match key {
-                "verified-bugs" | "paranoia-cut" | "steps" | "wall-secs" => {
-                    serde_json::from_str(val)?
-                }
+                "fplint-clean" | "end-to-end-verified" => json!(true),
+                "wall-secs" | "steps" | "verified-bugs" | "paranoia-cut" | "rework-count"
+                | "pending-questions" | "multiplier" => Value::Number(serde_json::from_str(val)?),
                 _ => json!(val),
             };
             obj.insert(key.replace('-', "_"), value);
         }
     }
-    let data = if let Some(file) = args.opt("event") {
-        if !obj.is_empty() {
-            return Err("supply an event file or individual fields".into());
-        }
-        read_json(file)?
-    } else {
-        Value::Object(obj)
+    Ok(())
+}
+
+fn record(args: &Args) -> Result<Event> {
+    let mut obj = Map::new();
+    fields(args, "project model effort role outcome attempt-id", &mut obj)?;
+    fields(args, TELEMETRY, &mut obj)?;
+    let value = match args.opt("event") {
+        Some(file) if obj.is_empty() => read_json(file)?,
+        Some(_) => return Err("supply an event file or individual fields".into()),
+        None => Value::Object(obj),
     };
-    let event: Event = serde_json::from_value(data)?;
+    let event: Event = serde_json::from_value(value)?;
     event.validate()?;
     Ok(event)
 }
@@ -59,49 +56,80 @@ fn matches(e: &Event, args: &Args) -> bool {
     args.opt("role").is_none_or(|role| json!(e.role) == role)
 }
 
+pub struct Ledger {
+    path: PathBuf,
+    bytes: Vec<u8>,
+    pub rows: Vec<Event>,
+}
+
+impl Ledger {
+    pub fn load(dir: &Path) -> Result<Self> {
+        let path = dir.join("events.jsonl");
+        disk::reject_symlinks(&path)?;
+        let bytes = disk::read(&path)?.unwrap_or_default();
+        let mut rows = Vec::new();
+        for (i, line) in std::str::from_utf8(&bytes)?.lines().enumerate() {
+            let event: Event =
+                serde_json::from_str(line).map_err(|e| format!("ledger line {}: {e}", i + 1))?;
+            event.validate()?;
+            rows.push(event);
+        }
+        Ok(Self { path, bytes, rows })
+    }
+
+    pub fn append(mut self, event: &Event) -> Result<()> {
+        if !self.bytes.is_empty() && !self.bytes.ends_with(b"\n") {
+            self.bytes.push(b'\n');
+        }
+        serde_json::to_writer(&mut self.bytes, event)?;
+        self.bytes.push(b'\n');
+        disk::replace(&self.path, &self.bytes)
+    }
+}
+
 pub fn run(sub: &str, args: &Args) -> Result<Value> {
     let dir = Path::new(args.get("state-dir")?);
-    let new = if sub == "record" {
-        Some(record(args)?)
-    } else {
-        None
-    };
+    disk::reject_symlinks(dir)?;
+    let new = (sub == "record").then(|| record(args)).transpose()?;
     if new.is_some() {
-        fs::create_dir_all(dir)?;
+        disk::mkdir(dir)?;
     }
-    let _lock = if dir.try_exists()? {
-        Some(disk::lock(dir)?)
+    let rows = if dir.try_exists()? {
+        let _lock = disk::lock(dir)?;
+        attempt::replay(dir)?;
+        let ledger = Ledger::load(dir)?;
+        if let Some(event) = new {
+            ledger.append(&event)?;
+            return Ok(json!({"recorded":event}));
+        }
+        ledger.rows
     } else {
-        None
+        Vec::new()
     };
-    let path = dir.join("events.jsonl");
-    let bytes = disk::read(&path)?.unwrap_or_default();
-    let mut rows = Vec::new();
-    for (i, line) in std::str::from_utf8(&bytes)?.lines().enumerate() {
-        let event: Event =
-            serde_json::from_str(line).map_err(|e| format!("ledger line {}: {e}", i + 1))?;
-        event.validate()?;
-        rows.push(event);
-    }
-    if let Some(event) = new {
-        let mut line = Vec::new();
-        if !bytes.is_empty() && !bytes.ends_with(b"\n") {
-            line.push(b'\n');
-        }
-        serde_json::to_writer(&mut line, &event)?;
-        line.push(b'\n');
-        let mut file = OpenOptions::new().append(true).create(true).open(path)?;
-        let offset = file.metadata()?.len();
-        if let Err(error) = file.write_all(&line).and_then(|()| file.sync_data()) {
-            file.set_len(offset)?;
-            file.sync_data()?;
-            return Err(error.into());
-        }
-        return Ok(json!({"recorded":event}));
-    }
     Ok(match sub {
         "panel" => ledger::panel(&rows),
         "compress" => ledger::compress(&rows),
+        "synthesize" => report::synthesize(&rows, args.opt("project")),
         _ => json!({"events":rows.iter().filter(|e|matches(e,args)).collect::<Vec<_>>()}),
     })
+}
+
+pub fn write_report(args: &Args) -> Result<()> {
+    let format = args.opt("format").unwrap_or("json");
+    if !matches!(format, "json" | "md") {
+        return Err("expected --format json or md".into());
+    }
+    let value = run("synthesize", args)?;
+    let output = match format {
+        "md" => report::markdown(&value),
+        _ if args.has("json") => format!("{}\n", serde_json::to_string(&value)?),
+        _ => format!("{}\n", serde_json::to_string_pretty(&value)?),
+    };
+    if let Some(file) = args.opt("out") {
+        let path = Path::new(file);
+        disk::reject_symlinks(path)?;
+        return disk::replace(path, output.as_bytes());
+    }
+    io::stdout().lock().write_all(output.as_bytes())?;
+    Ok(())
 }
