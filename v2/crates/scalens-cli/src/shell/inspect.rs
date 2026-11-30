@@ -1,7 +1,7 @@
 use super::{Result, args::Args, disk};
 use scalens_core::domain::{
     brief::{self, Diagnostic},
-    portfolio::Inventory,
+    portfolio::{Inventory, is_generated},
     scope,
 };
 use serde_json::{Value, json};
@@ -114,6 +114,9 @@ fn visit(root: &Path, dir: &Path, inventory: &mut Inventory) -> Result<()> {
                 visit(root, &path, inventory)?;
             }
         } else if ty.is_file() && entry.file_name() != ".git" {
+            if is_generated(&entry.file_name().to_string_lossy()) {
+                continue;
+            }
             let mut reader = BufReader::new(fs::File::open(&path)?);
             if reader.fill_buf()?.contains(&0) {
                 continue;

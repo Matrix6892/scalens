@@ -3,10 +3,12 @@ mod disk;
 mod inspect;
 mod memory;
 mod onboard;
-use args::Args;
+mod pin;
+use args::{Args, Tail};
 use scalens_core::domain::{ambition, triage};
 use serde_json::{Value, json};
 use std::{
+    ffi::OsString,
     fs,
     io::{self, Write},
     path::Path,
@@ -50,20 +52,7 @@ fn review(a: &Args) -> Result<Value> {
     Ok(triage::triage(serde_json::from_value(rows.clone())?, max)?)
 }
 
-pub fn run(mut tokens: impl Iterator<Item = String>) -> Result<u8> {
-    let command = tokens
-        .next()
-        .ok_or("expected brief, onboard, ambition, memory or triage")?;
-    if matches!(command.as_str(), "-h" | "--help") {
-        io::stdout().lock().write_all(HELP.as_bytes())?;
-        return Ok(0);
-    }
-    let action = if matches!(command.as_str(), "brief" | "ambition" | "memory") {
-        tokens.next().ok_or("missing subcommand")?
-    } else {
-        String::new()
-    };
-    let key = (command.as_str(), action.as_str());
+fn parse(key: (&str, &str), tokens: impl Iterator<Item = OsString>) -> Result<Args> {
     let schema = match key {
         ("brief", "lint") => "kind",
         ("onboard", "") => "project !apply !rust-first engineering-dir fplint-dir backup-dir",
@@ -75,15 +64,42 @@ pub fn run(mut tokens: impl Iterator<Item = String>) -> Result<u8> {
         }
         ("memory", "query") => "state-dir project model effort role failure-class outcome",
         ("memory", "compress" | "panel") => "state-dir",
-        _ => return Err(format!("unknown command {command} {action}").into()),
+        ("pin", "verify" | "run") => "pins tool",
+        (command, action) => return Err(format!("unknown command {command} {action}").into()),
     };
-    let a = Args::parse(tokens, schema, key == ("brief", "lint"))?;
+    let tail = match key {
+        ("brief", "lint") => Tail::Files,
+        ("pin", "run") => Tail::Forwarded,
+        _ => Tail::None,
+    };
+    Args::parse(tokens, schema, tail)
+}
+
+pub fn run(mut tokens: impl Iterator<Item = OsString>) -> Result<u8> {
+    let command = args::text(
+        tokens
+            .next()
+            .ok_or("expected brief, onboard, ambition, memory, triage or pin")?,
+    )?;
+    if matches!(command.as_str(), "-h" | "--help") {
+        io::stdout().lock().write_all(HELP.as_bytes())?;
+        return Ok(0);
+    }
+    let action = if matches!(command.as_str(), "brief" | "ambition" | "memory" | "pin") {
+        args::text(tokens.next().ok_or("missing subcommand")?)?
+    } else {
+        String::new()
+    };
+    let key = (command.as_str(), action.as_str());
+    let a = parse(key, tokens)?;
     let (value, code) = match key {
         ("brief", _) => inspect::brief(&a)?,
         ("onboard", _) => (onboard::run(&a)?, 0),
         ("ambition", "scan") => (inspect::scan(&a)?, 0),
         ("ambition", "advance") => (advance(&a)?, 0),
         ("memory", sub) => (memory::run(sub, &a)?, 0),
+        ("pin", "run") => pin::run(&a)?,
+        ("pin", "verify") => (pin::verify(&a)?, 0),
         _ => (review(&a)?, 0),
     };
     let mut out = io::stdout().lock();
@@ -113,6 +129,10 @@ memory record --state-dir DIR --event FILE
 memory query --state-dir DIR [--project P] [--model M] [--effort E] [--role R] [--failure-class C] [--outcome O]
 memory compress --state-dir DIR
 memory panel --state-dir DIR
+pin verify --pins FILE [--tool NAME]
+pin run --pins FILE --tool NAME [-- args...]
+  Run the verified absolute path and emit a JSON receipt. Preserve the tool's
+  exit code (clamped to 0–255). A signal or gate error returns 2.
 triage --review FILE [--max-findings N]
   Supply an array or an object containing findings. Default discretionary cap is 2.
   Credible P0 findings and discretionary findings scoring at least 0.8 survive the cap.

@@ -12,7 +12,36 @@ pub struct Inventory {
     pub rust_loc: usize,
 }
 
+pub fn is_generated(base: &str) -> bool {
+    matches!(
+        base,
+        "Cargo.lock"
+            | "package-lock.json"
+            | "yarn.lock"
+            | "pnpm-lock.yaml"
+            | "poetry.lock"
+            | "uv.lock"
+    ) || base.ends_with(".min.js")
+        || base.ends_with(".snap")
+}
+
+fn is_source(ext: &str) -> bool {
+    "rs py ts tsx js jsx go c cc cpp h hpp java kt swift rb sh zsh sql"
+        .split_ascii_whitespace()
+        .any(|source| source == ext)
+}
+
 fn is_signal_file(path: &str) -> bool {
+    if [
+        ("tests/fixtures/", "/tests/fixtures/"),
+        ("docs/archive/", "/docs/archive/"),
+        ("docs/adr/", "/docs/adr/"),
+    ]
+    .iter()
+    .any(|(prefix, nested)| path.starts_with(prefix) || path.contains(nested))
+    {
+        return false;
+    }
     let base = path.rsplit('/').next().unwrap_or(path);
     matches!(
         base,
@@ -41,7 +70,7 @@ impl Inventory {
         if is_signal_file(path) && self.manifest_signals.len() < 32 {
             self.manifest_signals.push(path.into());
         }
-        if lines > 350 {
+        if lines > 350 && is_source(ext) {
             self.monoliths.insert(path.into(), lines);
         }
         if ext == "rs" {

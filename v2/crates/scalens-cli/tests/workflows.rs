@@ -157,19 +157,22 @@ fn scan_counts_sources_skips_generated() -> Result {
     fs::write(p.join("target/ignored.rs"), "unsafe")?;
     fs::write(p.join("Cargo.toml"), "[package]\nname = \"x\"\n")?;
     fs::write(p.join("main.rs"), "let z = x.unwrap();\n".repeat(351))?;
+    for file in ["Cargo.lock", "docs/spec.md", "tests/fixtures/README.md"] {
+        let path = p.join(file);
+        fs::create_dir_all(path.parent().ok_or("missing fixture parent")?)?;
+        fs::write(path, "fixture\n".repeat(401))?;
+    }
     let v = cli(p, &["ambition", "scan", "--project", "."], 0)?;
     assert_eq!(v.pointer("/rust_loc").ok_or("missing field")?, 351);
     assert_eq!(v.pointer("/smells/unwrap").ok_or("missing field")?, 351);
-    assert_eq!(v.pointer("/monoliths/main.rs").ok_or("missing field")?, 351);
+    assert_eq!(v.get("monoliths"), Some(&json!({"main.rs":351})));
+    assert_eq!(v.get("files").and_then(Value::as_u64), Some(4));
     assert_eq!(
         v.pointer("/goal_synthesis/starter_operators_exhaustive")
             .ok_or("missing field")?,
         false
     );
-    assert_eq!(
-        v.pointer("/manifest_signals/0").ok_or("missing field")?,
-        "Cargo.toml"
-    );
+    assert_eq!(v.get("manifest_signals"), Some(&json!(["Cargo.toml"])));
     assert_eq!(
         v.pointer("/portfolio")
             .ok_or("missing field")?

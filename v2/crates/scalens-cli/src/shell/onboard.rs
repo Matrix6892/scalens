@@ -113,6 +113,31 @@ fn guides(dir: Option<&Path>, root: &Path, files: &mut Files) -> Result<Option<S
         .transpose()
         .map_err(Into::into)
 }
+
+fn find_cargo(root: &Path, rel: &Path, depth: u8, manifests: &mut Vec<PathBuf>) -> Result<()> {
+    for entry in fs::read_dir(root.join(rel))? {
+        let entry = entry?;
+        let name = entry.file_name();
+        let ty = entry.file_type()?;
+        if ty.is_file() && name == "Cargo.toml" {
+            manifests.push(rel.join(name));
+        } else if depth > 0
+            && ty.is_dir()
+            && !matches!(name.to_str(), Some(".git" | "target" | "node_modules"))
+        {
+            find_cargo(root, &rel.join(name), depth - 1, manifests)?;
+        }
+    }
+    Ok(())
+}
+
+fn cargo_manifests(root: &Path) -> Result<Vec<PathBuf>> {
+    let mut manifests = Vec::new();
+    find_cargo(root, Path::new(""), 3, &mut manifests)?;
+    manifests.sort_unstable_by(|left, right| left.as_os_str().cmp(right.as_os_str()));
+    Ok(manifests)
+}
+
 fn prepare(root: PathBuf, a: &Args) -> Result<Plan> {
     let git = disk::git_root(&root)?;
     let backup = backup_dir(&root, git.as_deref().unwrap_or(&root), a)?;
@@ -131,8 +156,8 @@ fn prepare(root: PathBuf, a: &Args) -> Result<Plan> {
         .as_ref()
         .map(|dir| fs::read_to_string(dir.join("AGENTS.md")))
         .transpose()?;
-    let cargo = root.join("Cargo.toml").is_file();
-    let rust = cargo || a.has("rust-first") || kit.is_some();
+    let cargo_manifests = cargo_manifests(&root)?;
+    let rust = !cargo_manifests.is_empty() || a.has("rust-first") || kit.is_some();
     let (body, layout) = migration::agents(
         agents,
         rust,
@@ -154,7 +179,7 @@ fn prepare(root: PathBuf, a: &Args) -> Result<Plan> {
         ".scalens/discipline.lock.json".into(),
         serde_json::to_vec_pretty(&lock)?,
     );
-    let detected = json!({"cargo":cargo,"agents":old.is_some(),"engineering":root.join("docs/engineering").is_dir(),"clippy":root.join("clippy.toml").is_file(),"standalone":local});
+    let detected = json!({"cargo":!cargo_manifests.is_empty(),"cargo_manifests":serde_json::to_value(&cargo_manifests)?,"agents":old.is_some(),"engineering":root.join("docs/engineering").is_dir(),"clippy":root.join("clippy.toml").is_file(),"standalone":local});
     Ok(Plan {
         root,
         git,

@@ -3,6 +3,35 @@ use std::{fs, path::Path, process::Command};
 use support::{Result, cli};
 use tempfile::tempdir;
 
+#[test]
+fn detects_nested_cargo_manifests() -> Result {
+    let tmp = tempdir()?;
+    let root = tmp.path();
+    for dir in [
+        "crates/sub",
+        "crates/a/member",
+        "crates/a/member/deep",
+        "target/cache",
+    ] {
+        fs::create_dir_all(root.join(dir))?;
+        fs::write(root.join(dir).join("Cargo.toml"), "[package]\n")?;
+    }
+    std::os::unix::fs::symlink(root.join("crates/sub"), root.join("alias"))?;
+    let report = cli(root, &["onboard", "--project", "."], 0)?;
+    assert_eq!(
+        report.pointer("/detected/cargo").and_then(|v| v.as_bool()),
+        Some(true)
+    );
+    assert_eq!(
+        report.pointer("/detected/cargo_manifests"),
+        Some(&serde_json::json!([
+            "crates/a/member/Cargo.toml",
+            "crates/sub/Cargo.toml"
+        ]))
+    );
+    Ok(())
+}
+
 fn twice(p: &Path, extra: &[&str]) -> Result<serde_json::Value> {
     let mut args = vec!["onboard", "--project", "project", "--backup-dir", "backup"];
     args.extend_from_slice(extra);
