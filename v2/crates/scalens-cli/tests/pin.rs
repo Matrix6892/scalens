@@ -115,6 +115,10 @@ fn rejects_invalid_pin_manifests() -> Result {
             json!({"version":2,"tools":{}}),
             "unsupported pin manifest version",
         ),
+        (
+            json!({"version":1,"tools":{}}),
+            "at least one tool",
+        ),
         (manifest("", "/tool", sha.as_str()), "empty pin tool name"),
         (manifest("tool", "tool", &sha), "absolute path"),
         (manifest("tool", "/a/../tool", &sha), "absolute path"),
@@ -131,5 +135,9 @@ fn rejects_invalid_pin_manifests() -> Result {
         fs::write(root.join("pins.json"), doc.to_string())?;
         rejected(invoke(root, "verify", &[])?, reason)?;
     }
+    fs::write(root.join("real-pins.json"), manifest("tool", "/tool", &sha).to_string())?;
+    fs::remove_file(root.join("pins.json"))?;
+    symlink(root.join("real-pins.json"), root.join("pins.json"))?;
+    rejected(invoke(root, "verify", &[])?, "symlink")?;
     Ok(())
 }

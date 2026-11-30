@@ -20,6 +20,9 @@ impl Manifest {
         if self.version != 1 {
             return Err(format!("unsupported pin manifest version {}", self.version));
         }
+        if self.tools.is_empty() {
+            return Err("pin manifest must declare at least one tool".into());
+        }
         for (name, tool) in &self.tools {
             if name.is_empty() {
                 return Err("empty pin tool name".into());

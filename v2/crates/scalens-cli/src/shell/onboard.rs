@@ -123,7 +123,19 @@ fn find_cargo(root: &Path, rel: &Path, depth: u8, manifests: &mut Vec<PathBuf>) 
             manifests.push(rel.join(name));
         } else if depth > 0
             && ty.is_dir()
-            && !matches!(name.to_str(), Some(".git" | "target" | "node_modules"))
+            && !matches!(
+                name.to_str(),
+                Some(
+                    ".git"
+                        | "target"
+                        | "node_modules"
+                        | "tests"
+                        | "fixtures"
+                        | "archive"
+                        | "examples"
+                        | "testdata"
+                )
+            )
         {
             find_cargo(root, &rel.join(name), depth - 1, manifests)?;
         }

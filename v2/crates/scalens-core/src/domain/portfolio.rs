@@ -33,6 +33,8 @@ fn is_source(ext: &str) -> bool {
 
 fn is_signal_file(path: &str) -> bool {
     if [
+        ("fixtures/", "/fixtures/"),
+        ("archive/", "/archive/"),
         ("tests/fixtures/", "/tests/fixtures/"),
         ("docs/archive/", "/docs/archive/"),
         ("docs/adr/", "/docs/adr/"),

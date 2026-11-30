@@ -291,3 +291,20 @@ fn preserves_h3_local_subsection_immediately_under_legacy_rust_heading() -> Resu
     assert!(body.contains("### Local\nKeep local."));
     Ok(())
 }
+
+#[test]
+fn fixture_cargo_manifest_does_not_enable_rust_onboarding() -> Result {
+    let tmp = tempdir()?;
+    let p = tmp.path();
+    fs::create_dir_all(p.join("project/tests/fixtures"))?;
+    fs::write(p.join("project/package.json"), "{}\n")?;
+    fs::write(p.join("project/tests/fixtures/Cargo.toml"), "[workspace]\n")?;
+    let report = cli(p, &["onboard", "--project", "project"], 0)?;
+    assert_eq!(report.pointer("/detected/cargo"), Some(&serde_json::json!(false)));
+    assert_eq!(
+        report.pointer("/detected/cargo_manifests"),
+        Some(&serde_json::json!([]))
+    );
+    assert_eq!(report.pointer("/layout"), Some(&serde_json::json!("none")));
+    Ok(())
+}

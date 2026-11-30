@@ -7,6 +7,9 @@ use std::{collections::BTreeMap, fs, io, path::Path, process::Command, time::Ins
 fn load(a: &Args) -> Result<BTreeMap<String, Tool>> {
     let file = a.get("pins")?;
     let read = || -> Result<_> {
+        if fs::symlink_metadata(file)?.file_type().is_symlink() {
+            return Err("refusing symlink pin manifest".into());
+        }
         let manifest: Manifest = serde_json::from_slice(&fs::read(file)?)?;
         Ok(manifest.validate()?)
     };
