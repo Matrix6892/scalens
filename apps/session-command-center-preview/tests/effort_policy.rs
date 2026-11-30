@@ -37,7 +37,7 @@ fn shipped_manifest_has_a_valid_tier_for_every_family() {
         assert!(tier.allowed().contains(&tier.default().to_owned()));
         assert_eq!(
             family.effort_tier_name(),
-            if [models::OPUS, models::FABLE, models::ASTRA].contains(&family.name()) {
+            if [models::OPUS, models::FABLE, models::ASTRA, "neon"].contains(&family.name()) {
                 "strong"
             } else if family.name() == models::SOL {
                 "adaptive"

@@ -29,8 +29,13 @@ and exact model IDs come from the registry or the host's admitted capabilities.
    flow. Use `scalens-v2 onboard` where available and apply only the authorized delta.
 2. **When the user says «амбициозно» or the project sets `ambition: high`**,
    load the [Ambition × Empiricism Engine](references/ambition-engine.md).
-   Run baseline → 10× → 100× → 1000× under its evidence and budget gates.
-   Otherwise use the same empirical method at the smallest useful scale.
+   First run **Stage 0 (Project-First Frontier Goal Synthesis)**: inspect the
+   actual repository to derive project-native quality axes and elevate goals
+   into principal-specialist mechanisms beyond the user's vocabulary (the six
+   generic operators are only a starter floor, never a closed menu). Then drive
+   compounding waves (baseline → 10× → 100× → 1000×) under the strict
+   Empiricism Lock. Otherwise use the same empirical method at the smallest
+   useful scale.
 3. **Before dispatching Astra or Sol**, apply the [Neon protocol](references/neon-astra-protocol.md)
    and run `scalens-v2 brief lint` on the frozen brief where available. Bind the
    consumer outcome, versions, write paths, resource budget, two-sided quality

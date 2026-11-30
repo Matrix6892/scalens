@@ -71,12 +71,21 @@ The versioned `plugins/scalens/assets/capability-profiles.json` owns route confi
 - Record live Opus feedback only after Root independently reviews the result.
 - Keep `continue.md` current before handing the repository to another agent.
 
-## Validation (Root only)
+## Validation (Root only — VPS Vint Hill by default)
+
+**Owner directive (2026-11-30):** Run all Scalens Rust builds, `clippy`, `fplint`, and Linux-supported tests on **VPS Vint Hill** — **do NOT run local Cargo builds or test suites on Mikhail's MacBook Air** (causes thermal load) without explicit owner approval for macOS-only checks.
 
 ```bash
+# On VPS Vint Hill (default):
+cargo test --manifest-path packages/fplint-kit/fplint/Cargo.toml --locked
+cargo test --manifest-path v2/Cargo.toml --locked
+cargo clippy --manifest-path apps/session-command-center-preview/Cargo.toml --all-targets -- -D warnings
+cargo build --release --bin scalens --manifest-path apps/session-command-center-preview/Cargo.toml
+
+# macOS-only gate (ONLY on explicit owner approval):
 ./scripts/bootstrap.sh   # first checkout or dependency change
-./scripts/check.sh       # normal full gate
+./scripts/check.sh       # full darwin gate (sandbox-exec, Keychain, darwin vendor binaries, .app paths, --features gui)
 apps/session-command-center-preview/target/release/scalens activate --check
 ```
 
-The full gate must finish green before claiming completion; quote fresh test and eval counts. `./scripts/check.sh` stays local because tests use macOS-only `sandbox-exec`, Keychain, darwin vendor binaries and `.app` paths, and the release binary must be the Mac one. Its dev/test profiles use `debug=0`, `incremental=false`. Do not copy this repository to the VPS without the user's confirmation.
+Quote fresh test and eval counts separately for Linux-verified checks vs macOS-only checks left unrun until owner decision. Legacy dev/test profiles use `debug=0`, `incremental=false`.

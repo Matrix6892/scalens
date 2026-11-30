@@ -155,11 +155,21 @@ fn scan_counts_sources_skips_generated() -> Result {
     let p = tmp.path();
     fs::create_dir(p.join("target"))?;
     fs::write(p.join("target/ignored.rs"), "unsafe")?;
+    fs::write(p.join("Cargo.toml"), "[package]\nname = \"x\"\n")?;
     fs::write(p.join("main.rs"), "let z = x.unwrap();\n".repeat(351))?;
     let v = cli(p, &["ambition", "scan", "--project", "."], 0)?;
     assert_eq!(v.pointer("/rust_loc").ok_or("missing field")?, 351);
     assert_eq!(v.pointer("/smells/unwrap").ok_or("missing field")?, 351);
     assert_eq!(v.pointer("/monoliths/main.rs").ok_or("missing field")?, 351);
+    assert_eq!(
+        v.pointer("/goal_synthesis/starter_operators_exhaustive")
+            .ok_or("missing field")?,
+        false
+    );
+    assert_eq!(
+        v.pointer("/manifest_signals/0").ok_or("missing field")?,
+        "Cargo.toml"
+    );
     assert_eq!(
         v.pointer("/portfolio")
             .ok_or("missing field")?

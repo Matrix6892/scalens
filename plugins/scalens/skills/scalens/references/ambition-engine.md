@@ -4,7 +4,44 @@ Use for «амбициозно» or project policy `ambition: high`. The multipl
 a question about the original baseline. Optimize the consumer outcome and
 count full cost, including preparation, verification, recovery, and review.
 
-## Six orthogonal frontier operators
+## Stage 0 — Project-First Frontier Goal Synthesis
+
+Never treat the starter operators below as a closed checklist or limit goals
+to the words the user typed. Before picking any target, inspect the project
+itself and synthesize goals at the highest specialist depth the system rewards:
+
+1. **Discover project-native quality axes.** Read the real artifact — code,
+   manifests, entrypoints, hot paths, I/O boundaries, tests, benchmarks, and
+   consumer outputs (`scalens-v2 ambition scan` plus `fplint --map` for Rust).
+   Derive 5–10 orthogonal product and engineering axes that actually govern
+   this project's value (for example: end-to-end throughput or tail latency,
+   memory/cache footprint, numerical or statistical fidelity, determinism and
+   reproducibility, crash durability and recovery, security and fail-closed
+   invariants, operational uptime, cognitive simplicity and smaller codebase
+   surface, ergonomics and time-to-first-value). Never hardcode a fixed domain
+   template; let the codebase and consumer decide which axes matter most.
+2. **Principal-specialist elevation (bridge expertise gaps).** Users often
+   know the desired product leap without knowing the deepest specialist levers
+   in the underlying stack. Translate product intent into staff/principal
+   engineering hypotheses using exact domain mechanisms (CPU microarchitecture,
+   cache locality, branch prediction, SIMD/data-oriented layout, zero-copy I/O,
+   OS/kernel syscalls, compiler/type-level state machines, lock-free or
+   deterministic concurrency, storage atomicity, numerical stability, formal
+   invariants, or domain-native algorithms). Name the concrete physical or
+   mathematical lever and its expected measurable delta — never empty jargon.
+3. **Compounding quality avalanche (Amdahl re-ranking).** Do not stop after
+   improving one axis. After every verified win, re-profile the whole system:
+   once one bottleneck shrinks 10×–100×, the next dominant constraint (safety,
+   simplicity, memory, reliability, UX, test fidelity, or a newly exposed hot
+   path) becomes the highest-leverage frontier. Re-rank axes in whatever order
+   compounds consumer value fastest so the product grows smaller, clearer,
+   faster, safer, and more reliable wave after wave.
+4. **Anti-hallucination anchor.** Higher ambition never lowers proof rigor.
+   Every synthesized specialist goal must pass the Empiricism Lock below
+   before implementation: observable metric and unit, frozen workload
+   (`input_sha256`), ceiling probe, real consumer check, and kill/revert rule.
+
+## Six starter frontier operators (floor, not ceiling)
 
 | Operator | First discriminating experiment |
 | --- | --- |

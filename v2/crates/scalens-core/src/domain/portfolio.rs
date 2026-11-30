@@ -7,8 +7,26 @@ pub struct Inventory {
     pub modules: BTreeMap<String, usize>,
     pub monoliths: BTreeMap<String, usize>,
     pub smells: BTreeMap<String, usize>,
+    pub manifest_signals: Vec<String>,
     pub files: usize,
     pub rust_loc: usize,
+}
+
+fn is_signal_file(path: &str) -> bool {
+    let base = path.rsplit('/').next().unwrap_or(path);
+    matches!(
+        base,
+        "Cargo.toml"
+            | "package.json"
+            | "pyproject.toml"
+            | "go.mod"
+            | "CMakeLists.txt"
+            | "Makefile"
+            | "Dockerfile"
+            | "README.md"
+            | "AGENTS.md"
+    ) || path.contains("/benches/")
+        || path.starts_with("benches/")
 }
 
 impl Inventory {
@@ -20,6 +38,9 @@ impl Inventory {
             .modules
             .entry(path.split_once('/').map_or(".", |(head, _)| head).into())
             .or_default() += lines;
+        if is_signal_file(path) && self.manifest_signals.len() < 32 {
+            self.manifest_signals.push(path.into());
+        }
         if lines > 350 {
             self.monoliths.insert(path.into(), lines);
         }
@@ -61,6 +82,26 @@ impl Inventory {
         ];
         portfolio.sort_by_key(|entry| std::cmp::Reverse(entry.1));
         let ranked:Vec<_>=portfolio.into_iter().map(|(operator,score,basis)|json!({ "operator":operator,"score":score,"basis":basis})).collect();
-        json!({"files":self.files,"loc_by_extension":self.extensions,"loc_by_module":self.modules,"monoliths":self.monoliths,"rust_loc":self.rust_loc,"smells":self.smells,"recent_bug_fixes":fixes,"portfolio":ranked})
+        let goal_synthesis = json!({
+            "starter_operators_exhaustive": false,
+            "required_stage_0": [
+                "discover_project_native_axes",
+                "elevate_to_principal_specialist_mechanisms",
+                "rank_by_real_consumer_impact_and_amdahl_ceiling",
+                "bind_falsifiable_metric_input_sha256_and_kill_trigger"
+            ]
+        });
+        json!({
+            "files": self.files,
+            "loc_by_extension": self.extensions,
+            "loc_by_module": self.modules,
+            "manifest_signals": self.manifest_signals,
+            "monoliths": self.monoliths,
+            "rust_loc": self.rust_loc,
+            "smells": self.smells,
+            "recent_bug_fixes": fixes,
+            "goal_synthesis": goal_synthesis,
+            "portfolio": ranked
+        })
     }
 }
