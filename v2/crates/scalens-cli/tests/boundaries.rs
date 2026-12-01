@@ -130,7 +130,7 @@ fn qa_regressions_triage_unknown_root_and_mixed_role_panel() -> Result {
 fn mixed_role_memory_panel_preserves_reviewer_precision() -> Result {
     let tmp = tempdir()?;
     let dir = tmp.path();
-    let author = ["memory", "record", "--state-dir", "mem", "--project", "scalens", "--model", "sol", "--effort", "high", "--role", "author", "--outcome", "verified"];
+    let author = ["memory", "record", "--state-dir", "mem", "--project", "scalens", "--model", "sol", "--effort", "high", "--role", "author", "--outcome", "verified", "--verified-bugs", "4"];
     let reviewer = ["memory", "record", "--state-dir", "mem", "--project", "scalens", "--model", "sol", "--effort", "high", "--role", "reviewer", "--outcome", "verified", "--verified-bugs", "5", "--paranoia-cut", "0"];
     cli(dir, &author, 0)?;
     cli(dir, &reviewer, 0)?;

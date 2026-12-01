@@ -118,7 +118,8 @@ pub(super) fn qa(rows: &[&Event]) -> (Option<f64>, usize) {
                 samples += 1;
             }
             (None, None) => {}
-            _ => partial = true,
+            _ if e.role == Role::Reviewer => partial = true,
+            _ => {}
         }
     }
     let precision = if !partial && samples > 0 && bugs + cuts > 0.0 {
