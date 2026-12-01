@@ -103,6 +103,19 @@ cases to correct misunderstandings before release of authorized execution.
    provenance line, TOP-5 `decision_changed` findings only). Synthesize the
    cross-project playbook via `scalens-v2 report synthesize`.
 
+## Astra → Luna Hierarchical Delegation Default (Owner Policy 2026-12-01)
+
+Whenever the user requests an **Astra** (`gpt-6.2-astra`) fleet — even without naming **Luna** (`gpt-6-luna`) — Root and Astra automatically evaluate whether attaching bounded child **`GPT-6 Luna` (`high`/`xhigh`)** workers adds net speed/quality (**owner default: spawn automatically when beneficial, no extra user ask**):
+
+- **Split of responsibility:** Astra owns architecture, math, strict invariants, integration, and final synthesis; child `GPT-6 Luna` (`high`/`xhigh`, proven `2.6×` faster at `xhigh` than `max` at identical `fplint`-clean Rust) handles high-volume/routine Rust implementation, data harvesters, sweep runners, and boilerplate scaffolding. Skip Luna on small single-file proofs/audits where delegation overhead exceeds work.
+- **Hard invariants (non-negotiable):**
+  1. **Depth `<= 1`:** Astra may delegate ONLY to leaf `codex-pro20/gpt-6-luna` (`high` or `xhigh`) workers; Luna MUST NEVER spawn grandchildren.
+  2. **Narrow-only authority:** Astra may subdivide its own frozen packet, budget, and write allowlist, NEVER widen intent, quality floor, write boundaries, or approval authority. **Root remains sole final acceptance authority.**
+  3. **Disjoint ownership & isolated Vint RAM Arena:** Zero overlapping writable paths between Astra and any Luna child; every child uses a unique `CARGO_TARGET_DIR=/mnt/vint-build-arena/agent/<project>/<child-slug>/target` + `TMPDIR=.../tmp` (`CARGO_BUILD_JOBS=3`, `RAYON_NUM_THREADS=4`, `trap 'rm -rf "$ARENA"' EXIT`), zero local MacBook Air builds, default `<= 2` concurrent Luna children per Astra lead within host CPU/RAM and `codex-pro20` quota.
+- **Mandatory T3 Brief Clause for Astra** (required because T3 forbids a child from spawning subagents unless its task explicitly authorizes it):
+
+> **Hierarchical delegation authorized (owner default 2026-12-01):** You are explicitly authorized to invoke `delegate_task` on `codex-pro20` model `gpt-6-luna` (`high` or `xhigh`, max 2 concurrent children, depth=1 only) for bounded routine/volume Rust implementation, data harvesters, sweep runners, or boilerplate scaffolding whenever it materially improves throughput or quality — without asking the user. You own architecture, math, strict invariants, and synthesis. Enforce: (1) strict disjoint writable paths per child, (2) unique `/mnt/vint-build-arena/agent/<project>/<child-slug>/{target,tmp}` with `CARGO_BUILD_JOBS=3` and `trap 'rm -rf "$ARENA"' EXIT` (zero Mac builds), (3) instruct each Luna child verbatim: *"Start NO subagents"*, and (4) never widen intent, quality floor, or write scope — Root retains final acceptance.
+
 ## Codex verification phrasing
 
 Use literal terms for authorized QA, such as “independent QA,” “false

@@ -29,8 +29,9 @@ Calibrated from `/srv/agents/agent-home/.local/state/scalens-v2/memory/events.js
 ### Tier C — Frontier Engines (`codex-pro20`, Vint RAM Arena builds `1.2–1.4s`)
 - **`gpt-6-luna` (`xhigh` DEFAULT; `max` only for large engine expansions):**
   - Direct A/B on `quant-shock`: **`xhigh` = `1,970s` (`275` steps, `18/18` tests, `fplint`-clean)** vs **`max` = `5,050s` (`770` steps, `26/26` tests, `fplint`-clean)**. `xhigh` is **`2.56×` faster** at identical code/oracle quality!
-- **`gpt-6.2-astra` (`high` DEFAULT; `xhigh` for formal proofs):**
-  - Premier **Lab Toolsmith & Semantic Arbiter**: built the entire `desk_lab/` (`staged_loader.py`, `lab_verify.py`, `20/20` tests incl. negative tests, 3-track smoke) in **`355s` (`5.9m`)**; `100%` QA precision (`9/9`).
+- **`gpt-6.2-astra` (`high` DEFAULT; `xhigh` for formal proofs) + Auto `Astra → Luna` Hierarchical Delegation (Owner Default `2026-12-01`):**
+  - Premier **Lead Architect, Lab Toolsmith & Semantic Arbiter**: built the entire `desk_lab/` (`staged_loader.py`, `lab_verify.py`, `20/20` tests incl. negative tests, 3-track smoke) in **`355s` (`5.9m`)**; `100%` QA precision (`9/9`).
+  - **Automatic `Astra → Luna` Pairing:** When an Astra fleet is requested — even without naming Luna — Root and Astra automatically evaluate spawning bounded leaf `codex-pro20/gpt-6-luna` (`high`/`xhigh`, `<= 2` concurrent children per Astra, `depth=1`) for volume Rust engines, data harvesters, sweep runners, and scaffolding (no extra user ask needed!). Root MUST embed the explicit `delegate_task` authorization clause from core `neon-astra-protocol.md` in Astra's brief (disjoint writable paths, unique `/mnt/vint-build-arena/agent/<project>/<slug>/{target,tmp}`, `CARGO_BUILD_JOBS=3`, `Start NO subagents` for Luna; Root owns final acceptance).
 - **`gpt-6.2-sol` (`high`):**
   - Primary **Complex Backtest, Non-Wiener MC & Integration Engineer**: `100%` `fplint`-clean, `100%` QA precision (`28/28`), `22–25m` median.
 - **`gpt-6.1-terra` (`max` Pilot + 6 Receipted Checkpoints DoD — Anti-Bailout Rule `FC-31`, `SOL62-03`):**
