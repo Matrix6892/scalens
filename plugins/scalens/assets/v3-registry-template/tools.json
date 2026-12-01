@@ -1,0 +1,26 @@
+{
+  "version": 1,
+  "tools": [
+    {
+      "id": "broxy",
+      "binary": "broxy",
+      "primitives": [
+        "hash_provenance",
+        "json_schema_syntax",
+        "file_diff_verify",
+        "log_slice_noise"
+      ],
+      "domains": ["all"],
+      "pin_tool": null,
+      "invoke_hint": "Use broxy (sha256/checksum, json/yaml/toml/sql validate, exact diff, log slice) instead of manual char/hash counting or noisy log re-runs."
+    },
+    {
+      "id": "fplint",
+      "binary": "fplint",
+      "primitives": ["rust_fp_lint"],
+      "domains": ["rust", "all"],
+      "pin_tool": "fplint",
+      "invoke_hint": "Run pinned fplint (--pure domain crates) via scalens-v2 pin run before claiming Rust FP compliance."
+    }
+  ]
+}

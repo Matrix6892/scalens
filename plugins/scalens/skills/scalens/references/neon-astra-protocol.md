@@ -118,6 +118,12 @@ Whenever the user requests an **Astra** (`gpt-6.2-astra`) fleet — even without
 
 > **Hierarchical delegation authorized (owner default 2026-12-01):** You are explicitly authorized to invoke `delegate_task` on `<codex_provider_id>` model `gpt-6-luna` (`high` or `xhigh`, max 2 concurrent children, depth=1 only) for bounded routine/volume Rust implementation, data harvesters, sweep runners, or boilerplate scaffolding whenever it materially improves throughput or quality — without asking the user. You own architecture, math, strict invariants, and synthesis. Enforce: (1) strict disjoint writable paths per child, (2) unique `${SCALENS_BUILD_ARENA:-${TMPDIR:-/tmp}/scalens-arena}/<project>/<child-slug>/{target,tmp}` with `CARGO_BUILD_JOBS=3` and `trap 'rm -rf "$ARENA"' EXIT`, (3) instruct each Luna child verbatim: *"Start NO subagents"*, and (4) never widen intent, quality floor, or write scope — Root retains final acceptance.
 
+### `Astra → DeepSeek Flash` Hierarchical Sweep & QA Clause (Depth=1)
+
+When Astra acts as Architect/Toolsmith over high-volume sweeps, JSON harvesting, or independent verification (see [Pair Playbooks](pair-playbooks.md)), substitute `<fast_provider_id>` from `orchestrator_capabilities` and include:
+
+> **Fast-fleet sweep/QA delegation authorized (`Astra → DeepSeek`, depth=1):** After you build and pin the deterministic oracle/verifier (`SHA256SUMS` + bound `broxy`/CLI tool), you may invoke `delegate_task` on `<fast_provider_id>` model `opencode-go/deepseek-v4.1-flash` (`high`, max 4 concurrent leaf workers, staying within the host `<= 8–10` adaptive slot cap) for bounded parameter sweeps, harvesting, or offline verification. Run `scalens-v2 admit` + `scalens-v2 brief compile --coordinator gpt-6.2-astra --model deepseek-v4.1-flash` (`<= 250` tokens `L2+L3`) for every child, forbid hand-rolling oracle math, enforce `<= 6` turns, `python3 -B`, workspace `.tmp` scratch, *"Start NO subagents"*, and `FC-28` public-only privacy on any free/contributor endpoint. Root retains final acceptance.
+
 ## Codex / Astra Neutral Verification Phrasing (`FC-8` False-Positive Prevention)
 
 OpenAI's Codex/Astra cybersecurity classifier frequently false-triggers on adversarial or red-team metaphors in legitimate QA, fuzzing, and mutation-testing briefs (wasting launches and tokens). Before dispatching ANY Astra/Sol/Luna QA brief, write in literal **formal-verification & independent-QA** terminology and run `scalens-v2 brief lint` (which automatically checks `codex-neutral-qa-phrasing` before dispatch!):

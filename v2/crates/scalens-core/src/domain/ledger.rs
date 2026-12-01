@@ -28,6 +28,7 @@ pub struct Event {
     pub project: String,
     pub model: String,
     pub effort: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")] pub coordinator: Option<String>,
     pub role: Role,
     pub failure_class: Option<String>,
     pub verified_bugs: Option<u32>,
@@ -159,7 +160,7 @@ pub(super) fn recommendations<'a>(events: impl IntoIterator<Item = &'a Event>) -
     recommendations
 }
 
-fn median(mut values: Vec<f64>) -> Option<f64> {
+pub(super) fn median(mut values: Vec<f64>) -> Option<f64> {
     values.sort_by(f64::total_cmp);
     sorted_median(&values)
 }

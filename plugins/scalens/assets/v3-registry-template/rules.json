@@ -1,0 +1,79 @@
+{
+  "version": 1,
+  "rules": [
+    {
+      "id": "L0-safety-scope",
+      "layer": "L0",
+      "domain": "all",
+      "status": "active",
+      "text": "Stay strictly within declared writable paths; never run live external orders, leak credentials, or commit runtime telemetry. Use an isolated build arena and clean temporary scratch on exit."
+    },
+    {
+      "id": "L2-empirical-proof",
+      "layer": "L2",
+      "domain": "all",
+      "task_class": "ambition-wave",
+      "status": "active",
+      "added_fc": "FC-3",
+      "text": "Be empirical and prove empirically: record exact commands, exit codes, and SHA-256 digests; include a negative/falsification control and revert if the quality floor regresses."
+    },
+    {
+      "id": "L2-rust-fp",
+      "layer": "L2",
+      "domain": "rust",
+      "status": "active",
+      "added_fc": "FC-14",
+      "text": "Keep Rust files <= 350 lines, clippy -D warnings clean, fplint pure-domain clean, and verify pinned tool SHA-256 before gates."
+    },
+    {
+      "id": "L3-astra-neutral-qa",
+      "layer": "L3",
+      "model": "gpt-6.2-astra",
+      "release": "2026-12",
+      "status": "active",
+      "added_fc": "FC-8",
+      "canary_cmd": "scalens-v2 brief lint --kind t3-review",
+      "text": "Use neutral formal-verification QA wording (negative-compilation, fault-injection simulation, mutation coverage, loopback mock fixtures) instead of adversarial metaphors."
+    },
+    {
+      "id": "L3-terra-max-dod",
+      "layer": "L3",
+      "model": "gpt-6.1-terra",
+      "release": "2026-12",
+      "effort": "max",
+      "status": "active",
+      "added_fc": "FC-31",
+      "canary_cmd": "terra_6_checkpoint_canary",
+      "text": "Complete all 6 receipted DoD checkpoints with explicit missing-field fallback; exit with typed BLOCKED_* rather than partial closeout."
+    },
+    {
+      "id": "L3-deepseek-turn-batch",
+      "layer": "L3",
+      "model": "deepseek-v4.1-flash",
+      "release": "1017",
+      "status": "active",
+      "added_fc": "FC-20",
+      "canary_cmd": "deepseek_scoped5_canary",
+      "text": "Batch work into <= 6 turns (1 compound read, 1 full write+test+self-check, 1 fix if needed, 1 summary). Use python3 -B and workspace .tmp scratch with trap cleanup; never code-golf LOC."
+    },
+    {
+      "id": "L3-pair-astra-luna",
+      "layer": "L3",
+      "coordinator": "gpt-6.2-astra",
+      "model": "gpt-6-luna",
+      "release": "2026-12",
+      "status": "active",
+      "text": "Leaf Luna worker (depth=1): start NO subagents, edit only Astra-assigned disjoint paths, build in isolated arena, and return runnable code + test/fplint receipt."
+    },
+    {
+      "id": "L3-pair-astra-deepseek",
+      "layer": "L3",
+      "coordinator": "gpt-6.2-astra",
+      "model": "deepseek-v4.1-flash",
+      "release": "1017",
+      "status": "active",
+      "added_fc": "FC-16",
+      "text": "Leaf sweep/QA worker under Astra architect (depth=1): never re-implement Astra's compiled oracle; invoke pinned binaries/broxy in <= 6 turns and return exact SHA-256 sealed outputs."
+    }
+  ]
+}

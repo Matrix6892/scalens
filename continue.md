@@ -1,9 +1,20 @@
-# Current: Scalens v2 (Neon Root + Ambition Engine + fplint-kit v2.1), 2026-11-30
+# Current: Scalens v3 (Failure-to-Tool Compiler + Pair Playbooks + Auto-Inbox), 2026-12-01
 
-Local delivery branch `feat/scalens-v2` (branched from `codex/backlog-sweep-20261002` @ `d14d161`) upgrades Scalens for the **Gemini 4 Neon (High/XHigh) Root + GPT-6.2 Sol/Astra (High/XHigh) Worker/QA** stack defined in [IA-0006](docs/product/worker-orchestration-intent-amendment-0006-neon-root-and-ambition-engine.md). No remote push, PR creation, or external publication was performed after initial `86e6e8c`.
+Local delivery branch `feat/scalens-v2` (synced with `main`, branched from `codex/backlog-sweep-20261002` @ `d14d161`) upgrades Scalens from v2 to **Scalens v3**: the **Failure-to-Tool Compiler**, version/pair-scoped `<= 250`-token brief compilation, zero-token `< 5 ms` preflight admission, Canary rule retirement, **Coordinator → Worker Pair Playbooks**, and automatic cross-project inbox reporting. No remote push, PR creation, or external publication was performed after initial `86e6e8c`.
 
 ## Delivered on `main` & `feat/scalens-v2`
 
+- **Scalens v3 — Failure-to-Tool Compiler, Pair Telemetry, Admit & Auto-Inbox (`SOL62-V3` + independent `ASTRA62-V3-QA` 6/6 P1 fixes):**
+  - Added pure-FP v3 domain & CLI modules in `v2/` (`domain/{admit,compiler,inbox,rules}.rs`, `shell/{admit,compiler,inbox}.rs`, `tests/v3_compiler.rs`, zero new Cargo dependencies, every `.rs` file `<= 350` lines):
+    1. **Pair Telemetry:** backward-compatible `coordinator` field on `Event`, `--coordinator` on `memory record`/`attempt finish`/`memory query`, and `pair_matrix` (`Coordinator → Worker`) in `report synthesize` (JSON + Markdown).
+    2. **`scalens-v3 tool suggest`** (`scalens-v2 tool suggest`): deterministic Struggle-to-Tool Detector over `events.jsonl` + `PEER_VERDICT*.json` (`0` false positives on clean controls); Branch A `bind_existing` (`broxy`, `fplint`, `quant-okx`, `staged-loader`) and Branch B `toolsmith_proposal` (`Astra high` / `Luna xhigh` contract). Verified live on `198` events + `25` `crypto-shock` verdicts: bound `5` existing tools (`option_math` 19, `hash_provenance` 13, `file_diff_verify` 2, `confirm_filter` 1, `log_slice_noise` 1) and emitted `1` P0 `toolsmith_proposal` for `fee_currency_nav` (`7` incidents).
+    3. **`scalens-v3 brief compile`**: 4-layer (`L0..L3`) version- & pair-scoped brief compiler with hard `<= 250` token `L2+L3` cap (`OVER_TOKEN_BUDGET_CRYSTALLIZE_TO_TOOL`), strict domain/model/release/effort/pair isolation, deterministic `brief_sha256`, and built-in `FC-8` `codex-neutral-qa-phrasing` lint.
+    4. **`scalens-v3 rule audit`**: computes deduped `repeat_fc_rate_per_10_runs` and before/after median latency per `(coordinator, model, effort, task_class)` (`ROLLBACK_RULE`, `CRYSTALLIZE_TO_TOOL`, `CANARY_RETIREMENT_DUE` 3-probe holdout on `--new-release`, `KEEP_ACTIVE`).
+    5. **`scalens-v3 admit`**: `< 5 ms` (`2.1–2.8 ms` measured) zero-token preflight checking `FC-17` dead endpoints, `FC-28` private-by-default privacy lock, `FC-30` free-tier QA headroom, `FC-21` slot cap, `depth <= 1`, `FC-31` mandatory Terra `max`, `FC-14` pinned tools, and `FC-25` scratch free space (`>= 64 MiB`).
+    6. **`scalens-v3 inbox register|emit|list|drain`**: automatic cross-project reporting via host-local `coordinator.json`, atomic sanitized `inbox/pending/*.json` with collision rejection & ledger dedup, `should_notify` escalation (novel, `FC-8`, blocked/crashed/failed, or `>= 2` repeats) vs quiet clean runs, and aggregated drain + `tool suggest`.
+  - Independent `ASTRA62-V3-QA` (`GPT-6.2 Astra high`) caught `6/6` real P1s (`QA-1..QA-6`: incomplete `--pins`/`--tools`, Terra omitted effort, L2 narrow selector leakage, audit incident dedup, cross-coordinator collateral bleed, cross-project `incident_id` collision); all `6` fixed and locked by `astra_qa_regressions_qa1_through_qa6`.
+  - Upgraded canonical skills ([SKILL.md](plugins/scalens/skills/scalens/SKILL.md), [pair-playbooks.md](plugins/scalens/skills/scalens/references/pair-playbooks.md), [neon-astra-protocol.md](plugins/scalens/skills/scalens/references/neon-astra-protocol.md), [scalens-trading-research/SKILL.md](plugins/scalens-trading-research/skills/scalens-trading-research/SKILL.md)) and added portable [v3-registry-template/](plugins/scalens/assets/v3-registry-template/tools.json) with `0` host/account hardcodes.
+  - Consolidated historical split ledger (`165 + 32` → `195` unique canonical rows; archived legacy `memory/` under `backups/`), registered this T3 coordinator thread in `~/.local/state/scalens-v2/coordinator.json`, and seeded host `~/.local/state/scalens-v2/registry/{tools.json,rules.json}`.
 - **`FC-8` Codex Cyber-Filter Prevention + Active Skill Portability Cleanup:**
   - Upgraded `scalens-v2 brief lint` ([brief.rs](v2/crates/scalens-core/src/domain/brief.rs)) rule `codex-neutral-qa-phrasing` (for `t3-delegate`, `t3-review`, `ambition-wave`) to flag the full empirically observed trigger lexicon (`sabotage`, `bypass`, `hole hunt`, `forge illegal`, `poisoned`, `tamper fuzz`, `taint sweep`, `adversarial probe/deserial`, `exploit`, `attack vector`, `red team`, `pentest`, `exfiltrat`) in a single zero-token pass before dispatch, plus regression coverage in [boundaries.rs](v2/crates/scalens-cli/tests/boundaries.rs). Verified live on the real `okx-order-rail` Astra #2 briefs: rejected brief exits `1` listing all `8` matched triggers; neutral accepted brief exits `0` (`{"findings": []}`).
   - Added neutral formal-verification phrasing guidance & 6-row `Avoid → Use Instead` table in [SKILL.md](plugins/scalens/skills/scalens/SKILL.md), [neon-astra-protocol.md](plugins/scalens/skills/scalens/references/neon-astra-protocol.md), and [failure-classes.md](plugins/scalens/skills/scalens/references/failure-classes.md).
@@ -41,7 +52,7 @@ Local delivery branch `feat/scalens-v2` (branched from `codex/backlog-sweep-2026
 
 ## Verification on Vint Hill (Linux x86_64, `rustc 1.100.1`, RAM Arena)
 
-- `v2/` (`scalens-v2`): **39/39 PASS** (`boundaries`: 8, `m1`: 7, `m2`: 4, `onboard`: 9, `pin`: 2, `v2c_telemetry`: 3, `workflows`: 6), `cargo clippy --all-targets -- -D warnings` clean, Root-pinned `fplint v0.2.1 --pure domain crates` = **`fplint: чисто`**; total `v2/` Rust LOC = **5,096** (max file `343 ≤ 350` lines).
+- `v2/` (`scalens-v2` / `scalens-v3`): **47/47 PASS** (`boundaries`: 8, `m1`: 7, `m2`: 4, `onboard`: 9, `pin`: 2, `v2c_telemetry`: 3, `v3_compiler`: 8, `workflows`: 6), `cargo clippy --all-targets -- -D warnings` clean, Root-pinned `fplint v0.2.1 --pure domain crates` = **`fplint: чисто`**; total `v2/` Rust LOC = **6,848** (max file `343 ≤ 350` lines).
 - `packages/fplint-kit/fplint`: **62/62 PASS** (`55` unit/property + `7` CLI), `cargo clippy --all-targets -- -D warnings` clean, self-dogfood `fplint --pure domain src` = `fplint: чисто`.
 - Legacy CLI headless Linux checks (`bfc3329`): `effort_policy` 14/14 PASS; full Linux `--no-fail-fast` sweep passed **903** legacy tests.
 - **macOS-only checks left unrun until owner decision:** `sandbox-exec` Seatbelt bridge tests, Keychain/darwin binary & `doctor`/`activate --check` checks, `--features gui` (`eframe`) checks, and darwin release build.
@@ -49,10 +60,10 @@ Local delivery branch `feat/scalens-v2` (branched from `codex/backlog-sweep-2026
 ## Installed host artifacts on Vint Hill
 
 - Root-pinned `fplint` v0.2.1: `/srv/agents/agent-home/.local/share/scalens-v2/bin/fplint-v0.2.1` (`636,016` bytes, SHA-256 `f10a98829e1f540cf3d9f20c75758597a8058df6babfce2f7ddc3e8623a8adc1`)
-- Installed `scalens-v2` (M2 + `SOL62-03` causal telemetry + `V2-C` `G09`/`G03` + `FC-8` `codex-neutral-qa-phrasing` multi-trigger lint): `/srv/agents/agent-home/.local/bin/scalens-v2` (`1,782,232` bytes, SHA-256 `a1939cd7d7626ea2e949f0400bc89f90c4e244fd8bf3cc658b1274a25d4936c3`)
+- Installed `scalens-v2` + symlink `scalens-v3 -> scalens-v2` (Scalens v3 Failure-to-Tool Compiler, Pair Telemetry, Admit, Auto-Inbox + `ASTRA62-V3-QA` 6/6 fixes): `/srv/agents/agent-home/.local/bin/scalens-v2` (`2,090,016` bytes, SHA-256 `9d1364ef2e128c42c1ae43376c3579e3dfb68574a0c8300b52583b23e31c3bb5`)
 - Digest pin manifest: `/srv/agents/agent-home/.local/share/scalens-v2/pins.json` (`scalens-v2 pin verify` = `{"ok": true}`)
 - Skill symlinks: `~/.codex/skills/{scalens,scalens-trading-research}` and `~/.gemini/config/skills/{scalens,scalens-trading-research}` → canonical `plugins/` sources
-- Cross-project empirical memory store: `/srv/agents/agent-home/.local/state/scalens-v2/memory/events.jsonl`
+- Cross-project canonical state dir (`SCALENS_CANONICAL_STATE_DIR`): `/srv/agents/agent-home/.local/state/scalens-v2/` (`events.jsonl`, `coordinator.json`, `registry/{tools.json,rules.json}`, `inbox/{pending,processed}/`)
 
 ## Next safe action
 

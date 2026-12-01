@@ -9,7 +9,7 @@ use std::{
     path::{Path, PathBuf},
 };
 
-pub const TELEMETRY: &str = "wall-secs steps verified-bugs paranoia-cut failure-class task-class rework-count pending-questions multiplier fplint-clean end-to-end-verified ts campaign-id wave-id incident-id protocol-version sop-sha256 block-reason activated-gates eligible-failure-classes";
+pub const TELEMETRY: &str = "wall-secs steps verified-bugs paranoia-cut failure-class task-class rework-count pending-questions multiplier fplint-clean end-to-end-verified ts campaign-id wave-id incident-id protocol-version sop-sha256 block-reason activated-gates eligible-failure-classes coordinator";
 
 pub fn fields(args: &Args, schema: &str, obj: &mut Map<String, Value>) -> Result<()> {
     for key in schema.split_whitespace() {
@@ -27,7 +27,7 @@ pub fn fields(args: &Args, schema: &str, obj: &mut Map<String, Value>) -> Result
     Ok(())
 }
 
-fn record(args: &Args) -> Result<Event> {
+pub fn record(args: &Args) -> Result<Event> {
     let mut obj = Map::new();
     fields(args, "project model effort role outcome attempt-id", &mut obj)?;
     fields(args, TELEMETRY, &mut obj)?;
@@ -45,6 +45,7 @@ fn matches(e: &Event, args: &Args) -> bool {
     for (k, v) in [
         ("project", Some(e.project.as_str())),
         ("model", Some(e.model.as_str())),
+        ("coordinator", e.coordinator.as_deref()),
         ("effort", Some(e.effort.as_str())),
         ("outcome", Some(e.outcome.as_str())),
         ("failure-class", e.failure_class.as_deref()),
@@ -67,8 +68,7 @@ pub struct Ledger {
 impl Ledger {
     pub fn load(dir: &Path) -> Result<Self> {
         let path = dir.join("events.jsonl");
-        disk::reject_symlinks(&path)?;
-        let bytes = disk::read(&path)?.unwrap_or_default();
+        let bytes = disk::read_regular(&path)?.unwrap_or_default();
         let mut rows = Vec::new();
         for (i, line) in std::str::from_utf8(&bytes)?.lines().enumerate() {
             let event: Event =

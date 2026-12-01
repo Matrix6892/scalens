@@ -1,8 +1,11 @@
+mod admit;
 mod ambition;
 mod args;
 mod attempt;
+mod compiler;
 mod disk;
 mod gate;
+mod inbox;
 mod inspect;
 mod memory;
 mod onboard;
@@ -42,12 +45,20 @@ fn review(a: &Args) -> Result<Value> {
 fn parse(key: (&str, &str), tokens: impl Iterator<Item = OsString>) -> Result<Args> {
     let schema = match key {
         ("brief", "lint") => "kind",
+        ("brief", "compile") => "model coordinator release effort task-class domain registry state-dir base-brief kind max-tokens out",
+        ("tool", "suggest") => "state-dir verdicts-dir registry",
+        ("rule", "audit") => "state-dir registry new-release",
+        ("admit", "") => "model coordinator effort role data-class active-slots slot-cap free-qa-headroom pins tools scratch-dir depth",
+        ("inbox", "register") => "state-dir thread-id environment-id",
+        ("inbox", "emit") => return Args::parse(tokens, &format!("state-dir project model effort role outcome summary !novel !record-ledger {}", memory::TELEMETRY), Tail::None),
+        ("inbox", "list") => "state-dir",
+        ("inbox", "drain") => "state-dir registry !apply",
         ("onboard", "") => "project !apply !rust-first engineering-dir fplint-dir backup-dir",
         ("ambition", "scan") => "project",
         ("ambition", "advance") => "state observation receipt !write",
         ("triage", "") => "review max-findings",
         ("memory", "record") => return Args::parse(tokens, &format!("state-dir event project model effort role outcome attempt-id {}", memory::TELEMETRY), Tail::None),
-        ("memory", "query") => "state-dir project model effort role failure-class outcome campaign-id block-reason",
+        ("memory", "query") => "state-dir project model coordinator effort role failure-class outcome campaign-id block-reason",
         ("memory", "compress" | "panel") => "state-dir",
         ("attempt", "start") => "state-dir packet project task-class worktree",
         ("attempt", "recover" | "status") => "state-dir attempt-id",
@@ -77,7 +88,7 @@ pub fn run(tokens: impl Iterator<Item = OsString>) -> Result<u8> {
     let command = args::text(tokens.next().ok_or("expected a command; see --help")?)?;
     let action = if matches!(
         command.as_str(),
-        "brief" | "ambition" | "memory" | "pin" | "packet" | "gate" | "attempt" | "report"
+        "brief" | "ambition" | "memory" | "pin" | "packet" | "gate" | "attempt" | "report" | "tool" | "rule" | "inbox"
     ) {
         args::text(tokens.next().ok_or("missing subcommand")?)?
     } else {
@@ -90,7 +101,12 @@ pub fn run(tokens: impl Iterator<Item = OsString>) -> Result<u8> {
         return Ok(0);
     }
     let (value, code) = match key {
-        ("brief", _) => inspect::brief(&a)?,
+        ("brief", "lint") => inspect::brief(&a)?,
+        ("brief", "compile") => compiler::compile(&a)?,
+        ("tool", "suggest") => (compiler::tool(&a)?, 0),
+        ("rule", "audit") => (compiler::audit(&a)?, 0),
+        ("admit", _) => admit::run(&a)?,
+        ("inbox", sub) => (inbox::run(sub, &a)?, 0),
         ("onboard", _) => (onboard::run(&a)?, 0),
         ("ambition", "scan") => (inspect::scan(&a)?, 0),
         ("ambition", "advance") => (ambition::advance(&a)?, 0),
@@ -118,6 +134,18 @@ const HELP:&str="scalens-v2 supports --json on every command.
 brief lint --kind KIND FILE...
   Kinds: t3-delegate, t3-review, ambition-wave, bridge-job, codex-cell, docs-only.
   Exit 0 for clean, 1 for findings, 2 for input errors. Writable paths use the current directory.
+brief compile --model M [--coordinator C] [--release R] [--effort E] [--task-class T]
+  [--domain D] [--registry DIR] [--state-dir DIR] [--base-brief FILE] [--kind K] [--max-tokens N] [--out FILE]
+tool suggest --state-dir DIR [--verdicts-dir DIR] [--registry DIR]
+rule audit --state-dir DIR [--registry DIR] [--new-release MODEL:RELEASE]
+admit --model M [--coordinator C] [--effort E] [--role R] [--data-class public|private]
+  [--active-slots N] [--slot-cap N] [--free-qa-headroom N] [--pins FILE] [--tools T1,T2]
+  [--scratch-dir DIR] [--depth N]
+inbox register --state-dir DIR --thread-id ID [--environment-id ENV]
+inbox emit --state-dir DIR --project P --model M --effort E --role R --outcome O
+  [--summary TEXT] [--novel] [--record-ledger] [telemetry options]
+inbox list --state-dir DIR
+inbox drain --state-dir DIR [--registry DIR] [--apply]
 onboard --project DIR [--apply] [--rust-first] [--engineering-dir DIR] [--fplint-dir DIR] [--backup-dir DIR]
   Preview changes by default. The fplint kit supplies AGENTS.md and clippy.toml.
 ambition scan --project DIR
@@ -126,9 +154,9 @@ ambition advance --state FILE (--receipt FILE | --observation FILE) [--write]
   repro_cmd, input_sha256 and quality_floor_passed. Set direction to higher for throughput.
 memory record --state-dir DIR --event FILE
   Or pass --project --model --effort --role --outcome plus optional --failure-class,
-  --verified-bugs, --paranoia-cut, --steps, --wall-secs, --attempt-id, --task-class,
+  --verified-bugs, --paranoia-cut, --steps, --wall-secs, --attempt-id, --task-class, --coordinator,
   --rework-count, --pending-questions, --multiplier, --fplint-clean true|false and --end-to-end-verified true|false.
-memory query --state-dir DIR [--project P] [--model M] [--effort E] [--role R] [--failure-class C] [--outcome O]
+memory query --state-dir DIR [--project P] [--model M] [--coordinator C] [--effort E] [--role R] [--failure-class C] [--outcome O]
 memory compress --state-dir DIR
 memory panel --state-dir DIR
 attempt start --state-dir DIR --packet FILE --project P [--task-class C] [--worktree PATH]

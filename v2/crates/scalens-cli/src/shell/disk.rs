@@ -38,6 +38,23 @@ pub fn reject_symlinks(path: &Path) -> Result<()> {
     Ok(())
 }
 
+pub fn check_path(path: &Path) -> Result<()> {
+    if path.as_os_str().is_empty() || path.components().any(|c| c == Component::ParentDir) {
+        return Err(format!("invalid path {}", path.display()).into());
+    }
+    reject_symlinks(path)
+}
+
+pub fn read_regular(path: &Path) -> Result<Option<Vec<u8>>> {
+    check_path(path)?;
+    match fs::symlink_metadata(path) {
+        Ok(meta) if meta.is_file() => read(path),
+        Ok(_) => Err(format!("expected regular file {}", path.display()).into()),
+        Err(e) if e.kind() == ErrorKind::NotFound => Ok(None),
+        Err(e) => Err(e.into()),
+    }
+}
+
 pub fn replace(path: &Path, bytes: &[u8]) -> Result<()> {
     let dir = parent(path);
     fs::create_dir_all(dir)?;

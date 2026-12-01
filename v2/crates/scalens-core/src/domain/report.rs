@@ -97,6 +97,23 @@ fn routing(classes: BTreeMap<&str, Vec<&Event>>) -> Vec<Value> {
         .collect()
 }
 
+fn pairs(rows: &[&Event]) -> Vec<Value> {
+    let mut groups = BTreeMap::<_, Vec<_>>::new();
+    for &e in rows {
+        groups.entry(e.coordinator.as_deref().unwrap_or("unattributed")).or_default().push(e);
+    }
+    groups.into_iter().flat_map(|(coordinator, events)| {
+        matrix(events, true).into_iter().map(move |row| {
+            let fields = ["model", "effort", "runs", "verified_rate", "median_wall_secs",
+                "qa_precision", "blocked_or_crashed"];
+            let mut pair: Map<_, _> = fields.into_iter().filter_map(|k|
+                row.get(k).map(|v| (k.into(), v.clone()))).collect();
+            pair.insert("coordinator".into(), json!(coordinator));
+            Value::Object(pair)
+        })
+    }).collect()
+}
+
 type Stratum<'a> = (&'a str, &'a str, &'a str);
 type IncidentKey<'a> = (Option<&'a str>, usize);
 
@@ -127,7 +144,8 @@ pub fn synthesize(events: &[Event], project: Option<&str>) -> Value {
     let mut classes: BTreeMap<_, Vec<_>> = BTreeMap::new();
     for &e in &rows { if let Some(class) = e.task_class.as_deref() { classes.entry(class).or_default().push(e); } }
     json!({"summary":{"total_events":rows.len(),"projects":projects,"models":models,"honest_falsified":honest,"verified":verified,"blocked_or_crashed":blocked},
-        "model_matrix":matrix(rows.iter().copied(), true), "task_class_routing":routing(classes),
+        "model_matrix":matrix(rows.iter().copied(), true), "pair_matrix":pairs(&rows), "task_class_routing":routing(classes),
+        "has_attributed_pairs":rows.iter().any(|e| e.coordinator.is_some()),
         "failure_promotions":ledger::recommendations(rows.iter().copied()), "repeat_rates":repeat_rates(&rows)})
 }
 
@@ -156,6 +174,9 @@ pub fn markdown(report: &Value) -> String {
     let rows = |key: &str| report[key].as_array().into_iter().flatten().cloned();
     table(&mut md, "Summary", "total_events projects models verified honest_falsified blocked_or_crashed", [report["summary"].clone()]);
     table(&mut md, "Model × Effort matrix", "model effort runs verified_rate honest_falsified blocked_or_crashed median_wall_secs p95_wall_secs qa_precision qa_samples pending_questions_total fplint_clean_rate end_to_end_verified_rate", rows("model_matrix"));
+    if report["has_attributed_pairs"] == true {
+        table(&mut md, "Pair matrix (Coordinator → Worker)", "coordinator model effort runs verified_rate median_wall_secs qa_precision blocked_or_crashed", rows("pair_matrix"));
+    }
     let routes = rows("task_class_routing").flat_map(|class| {
         let mut routes = class.get("routes").and_then(Value::as_array).cloned().unwrap_or_default();
         for route in routes.iter_mut().filter_map(Value::as_object_mut) {
