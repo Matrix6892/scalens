@@ -3,6 +3,7 @@ use super::{
     types::{InputDigest, NonEmpty, NonNegativeFinite, PacketDigest, PositiveFinite, ReceiptDigest},
 };
 use serde::{Deserialize, Serialize};
+use std::collections::BTreeSet;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Stage {
@@ -46,6 +47,13 @@ pub struct RawAmbitionState {
 impl TryFrom<RawAmbitionState> for State {
     type Error = String;
     fn try_from(raw: RawAmbitionState) -> Result<Self, String> {
+        if raw.packet_sha256.is_some() && raw.seen_receipts.is_empty() {
+            return Err("packet_sha256 requires receipt history".into());
+        }
+        let mut seen = BTreeSet::new();
+        if raw.seen_receipts.iter().any(|digest| !seen.insert(digest.as_str())) {
+            return Err("duplicate digest in receipt history".into());
+        }
         match (raw.input_sha256, raw.reference) {
             (Some(input_sha256), Some(reference)) => {
                 PositiveFinite::try_from(f64::from_bits(reference.baseline_bits))?;

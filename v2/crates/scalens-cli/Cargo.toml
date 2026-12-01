@@ -12,3 +12,6 @@ scalens-core = { path = "../scalens-core" }
 serde_json.workspace = true
 sha2 = "0.10"
 tempfile = "3"
+
+[build-dependencies]
+sha2 = "0.10"

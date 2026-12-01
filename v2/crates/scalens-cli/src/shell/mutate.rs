@@ -1,9 +1,11 @@
 use super::{Result, args::Args, disk, gate, pin};
 use scalens_core::domain::{
-    mutate::{MutantManifest, MutationReport, apply_variant},
+    mutate::{MutantManifest, MutationProvenance, MutationReport, VariantRun, apply_variant},
     pin::Tool,
+    types::InputDigest,
 };
-use std::{env, fs, path::Path};
+use sha2::{Digest, Sha256};
+use std::{env, fs, io, path::Path};
 
 fn copy_tree(source: &Path, dest: &Path, scratch: &Path) -> Result<()> {
     for entry in fs::read_dir(source)? {
@@ -33,7 +35,7 @@ fn run_copy(
     checker: &Tool,
     args: &Args,
     patch: Option<(&str, &str)>,
-) -> Result<i32> {
+) -> Result<(i32, String)> {
     let copy = tempfile::tempdir_in(scratch)?;
     copy_tree(snapshot, copy.path(), scratch)?;
     if let Some((file, text)) = patch {
@@ -47,7 +49,24 @@ fn run_copy(
     if matches!(code, 126 | 127) {
         return Err(format!("checker setup failed with exit {code}").into());
     }
-    Ok(code)
+    let combined = format!(
+        "{}\n{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    Ok((code, combined))
+}
+
+fn snapshot_digest(snapshot: &Path) -> Result<InputDigest> {
+    let mut digest = Sha256::new();
+    for relative in gate::source_files(snapshot)? {
+        let mut file_digest = Sha256::new();
+        io::copy(&mut fs::File::open(snapshot.join(&relative))?, &mut file_digest)?;
+        digest.update(relative.as_os_str().as_encoded_bytes());
+        digest.update([0]);
+        digest.update(file_digest.finalize());
+    }
+    Ok(format!("{:x}", digest.finalize()).parse()?)
 }
 
 fn prepare_patches<'a>(
@@ -69,7 +88,13 @@ fn prepare_patches<'a>(
 pub fn run(args: &Args) -> Result<(serde_json::Value, bool)> {
     let manifest =
         disk::read_regular(Path::new(args.get("manifest")?))?.ok_or("missing mutant manifest")?;
+    let manifest_sha256 = InputDigest::hash(&manifest);
     let manifest: MutantManifest = serde_json::from_slice(&manifest)?;
+    let expected = args.opt("expect-failure-contains");
+    if expected.is_some_and(|text| text.trim().is_empty()) {
+        return Err("expected a nonempty --expect-failure-contains".into());
+    }
+    let argv = gate::argv(args)?;
     let source = gate::directory(args.get("source-dir")?)?;
     let base = match args.opt("scratch-dir") {
         Some(path) => gate::directory(path)?,
@@ -88,22 +113,40 @@ pub fn run(args: &Args) -> Result<(serde_json::Value, bool)> {
     let snapshot = scratch.path().join("source");
     fs::create_dir(&snapshot)?;
     copy_tree(&source, &snapshot, scratch.path())?;
+    let source_sha256 = snapshot_digest(&snapshot)?;
 
-    let patches = prepare_patches(&snapshot, &manifest)?;
-    let clean_exit = run_copy(&snapshot, scratch.path(), &checker, args, None)?;
-    let mut exits = Vec::new();
+    let (clean_exit, runs) = run_variants(&snapshot, scratch.path(), &checker, args, &manifest)?;
+    let provenance = MutationProvenance {
+        argv,
+        expect_failure_contains: expected.map(str::to_owned),
+        manifest_sha256,
+        source_sha256,
+        tool: args.get("tool")?.into(),
+        tool_sha256: sha256,
+    };
+    let report = MutationReport::seal(provenance, manifest, clean_exit, runs)?;
+    Ok((serde_json::to_value(&report)?, report.passed()))
+}
+
+fn run_variants(
+    snapshot: &Path,
+    scratch: &Path,
+    checker: &Tool,
+    args: &Args,
+    manifest: &MutantManifest,
+) -> Result<(i32, Vec<VariantRun>)> {
+    let patches = prepare_patches(snapshot, manifest)?;
+    let (clean_exit, _) = run_copy(snapshot, scratch, checker, args, None)?;
+    let mut runs = Vec::new();
     if clean_exit == 0 {
         for (file, patch) in patches {
-            // Discard the entire run copy before applying the next variant.
-            exits.push(run_copy(
-                &snapshot,
-                scratch.path(),
-                &checker,
-                args,
-                Some((file, &patch)),
-            )?);
+            let (exit_code, output) = run_copy(snapshot, scratch, checker, args, Some((file, &patch)))?;
+            runs.push(VariantRun {
+                exit_code,
+                output,
+                patched_sha256: InputDigest::hash(patch.as_bytes()),
+            });
         }
     }
-    let report = MutationReport::seal(args.get("tool")?, sha256, manifest, clean_exit, exits)?;
-    Ok((serde_json::to_value(&report)?, report.passed()))
+    Ok((clean_exit, runs))
 }

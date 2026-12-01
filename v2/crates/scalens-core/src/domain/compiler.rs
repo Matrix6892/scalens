@@ -4,7 +4,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 #[derive(Deserialize)]
 #[serde(try_from = "RawToolManifest")]
-pub struct ToolManifest(pub Vec<Tool>);
+pub struct ToolManifest(Vec<Tool>);
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -17,7 +17,23 @@ impl TryFrom<RawToolManifest> for ToolManifest {
     type Error = &'static str;
     fn try_from(raw: RawToolManifest) -> Result<Self, Self::Error> {
         if raw.version != 1 { return Err("unsupported tools.json version"); }
+        let mut ids = BTreeSet::new();
+        for tool in &raw.tools {
+            if tool.id.trim().is_empty() || !ids.insert(&tool.id) || tool.binary.trim().is_empty() {
+                return Err("tool requires a unique nonempty id and a nonempty binary");
+            }
+        }
         Ok(Self(raw.tools))
+    }
+}
+
+impl ToolManifest {
+    pub fn tools(&self) -> &[Tool] {
+        &self.0
+    }
+
+    pub fn into_tools(self) -> Vec<Tool> {
+        self.0
     }
 }
 
@@ -33,21 +49,11 @@ pub struct Tool {
     pub invoke_hint: String,
 }
 
-#[derive(Deserialize, Serialize)]
-#[serde(untagged)]
-pub enum VerdictValue {
-    Null,
-    Bool(bool),
-    Number(serde_json::Number),
-    String(String),
-    Array(Vec<Self>),
-    Object(BTreeMap<String, Self>),
-}
-
-impl VerdictValue {
-    fn get(&self, key: &str) -> Option<&Self> {
-        if let Self::Object(fields) = self { fields.get(key) } else { None }
-    }
+pub struct VerdictDefect {
+    pub source: String,
+    pub id: String,
+    pub text: String,
+    pub is_p0: bool,
 }
 
 #[derive(Serialize)]
@@ -178,6 +184,14 @@ const PRIMITIVES: &[(&str, &[&str])] = &[
             "too_many_lines",
         ],
     ),
+    (
+        "rust_ironclad",
+        &["ironclad", "compile_fail", "proptest", "exhaustive bfs", "shadow model", "scalens-gate", "try_from"],
+    ),
+    (
+        "mutation_coverage",
+        &["mutation_coverage", "mutate-check", "missed variant", "mutant", "fault-injected"],
+    ),
 ];
 
 pub fn outcome_starts(outcome: &str, prefixes: &[&str]) -> bool {
@@ -240,36 +254,9 @@ impl Evidence {
         }
     }
 
-    pub fn verdict(&mut self, source: &str, verdict: &VerdictValue) {
-        for key in ["p0_bugs", "p1_notes", "findings", "defects"] {
-            let Some(VerdictValue::Array(items)) = verdict.get(key) else {
-                continue;
-            };
-            for (index, item) in items.iter().enumerate() {
-                let p0 = key == "p0_bugs"
-                    || ["severity", "priority"].iter().any(|field| {
-                        matches!(item.get(field), Some(VerdictValue::String(v)) if v.eq_ignore_ascii_case("p0"))
-                    });
-                self.defect(source, &format!("{key}:{index}"), item, p0);
-            }
-        }
-    }
-
-    fn defect(&mut self, source: &str, id: &str, item: &VerdictValue, p0: bool) {
-        match item {
-            VerdictValue::String(text) => self.add(source, id, text, p0),
-            VerdictValue::Array(items) => {
-                for item in items {
-                    self.defect(source, id, item, p0);
-                }
-            }
-            VerdictValue::Object(fields) => {
-                for (key, value) in fields {
-                    self.add(source, id, key, p0);
-                    self.defect(source, id, value, p0);
-                }
-            }
-            VerdictValue::Null | VerdictValue::Bool(_) | VerdictValue::Number(_) => (),
+    pub fn verdict(&mut self, defects: &[VerdictDefect]) {
+        for defect in defects {
+            self.add(&defect.source, &defect.id, &defect.text, defect.is_p0);
         }
     }
 

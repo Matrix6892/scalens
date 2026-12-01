@@ -53,7 +53,7 @@ impl Metric {
     }
 }
 
-fn argv(a: &Args) -> Result<Vec<String>> {
+pub(super) fn argv(a: &Args) -> Result<Vec<String>> {
     a.forwarded.iter().cloned().map(args::text).collect()
 }
 
@@ -145,18 +145,19 @@ fn collect_files(root: &Path, dir: &Path, out: &mut BTreeSet<PathBuf>) -> Result
     Ok(())
 }
 
+pub(super) fn source_files(dir: &Path) -> Result<BTreeSet<PathBuf>> {
+    let mut set = BTreeSet::new();
+    collect_files(dir, dir, &mut set)?;
+    Ok(set)
+}
+
 fn check_fixtures(before: &Path, after: &Path, mutant: Option<&Path>) -> Result<()> {
-    let list = |dir: &Path| -> Result<BTreeSet<PathBuf>> {
-        let mut set = BTreeSet::new();
-        collect_files(dir, dir, &mut set)?;
-        Ok(set)
-    };
-    let (bf, af) = (list(before)?, list(after)?);
+    let (bf, af) = (source_files(before)?, source_files(after)?);
     if bf.is_empty() || af.is_empty() || bf.is_disjoint(&af) {
         return Err("before-dir and after-dir must be non-empty and share at least one file".into());
     }
     if let Some(m) = mutant {
-        let mf = list(m)?;
+        let mf = source_files(m)?;
         if mf.is_empty() || mf.is_disjoint(&af) {
             return Err("mutant-dir must be non-empty and share at least one file with after-dir".into());
         }

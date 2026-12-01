@@ -1,7 +1,7 @@
 use super::{Result, args::Args, disk, inspect, memory::read_events};
 use scalens_core::domain::{
     brief,
-    compiler::{Evidence, Tool, ToolManifest, ToolSuggestion},
+    compiler::{Evidence, Tool, ToolManifest, ToolSuggestion, VerdictDefect},
     hygiene::HygieneConfig,
     rules::{self, Rule, RuleManifest, Scope},
 };
@@ -34,7 +34,7 @@ pub fn tools(dir: Option<&Path>) -> Result<Vec<Tool>> {
         return Ok(Vec::new());
     };
     let manifest: ToolManifest = serde_json::from_slice(&raw)?;
-    Ok(manifest.0)
+    Ok(manifest.into_tools())
 }
 
 fn rule_list(dir: Option<&Path>) -> Result<Vec<Rule>> {
@@ -45,7 +45,7 @@ fn rule_list(dir: Option<&Path>) -> Result<Vec<Rule>> {
         return Ok(Vec::new());
     };
     let manifest: RuleManifest = serde_json::from_slice(&raw)?;
-    Ok(manifest.0)
+    Ok(manifest.into_rules())
 }
 
 fn executable(path: &Path) -> bool {
@@ -71,6 +71,50 @@ pub fn suggest(evidence: &Evidence, tools: &[Tool]) -> Vec<ToolSuggestion> {
     evidence.suggest(tools, &present)
 }
 
+fn defect_text<'a>(value: &'a Value, fragments: &mut Vec<&'a str>) {
+    match value {
+        Value::String(text) => fragments.push(text),
+        Value::Array(items) => {
+            for item in items {
+                defect_text(item, fragments);
+            }
+        }
+        Value::Object(fields) => {
+            for (key, value) in fields {
+                fragments.push(key);
+                defect_text(value, fragments);
+            }
+        }
+        Value::Null | Value::Bool(_) | Value::Number(_) => {}
+    }
+}
+
+fn verdict_defects(source: &str, verdict: &Value) -> Option<Vec<VerdictDefect>> {
+    let mut found = false;
+    let mut defects = Vec::new();
+    for key in ["p0_bugs", "p1_notes", "findings", "defects"] {
+        let Some(items) = verdict.get(key) else { continue };
+        found = true;
+        for (index, item) in items.as_array().into_iter().flatten().enumerate() {
+            let is_p0 = key == "p0_bugs"
+                || ["severity", "priority"].iter().any(|field| {
+                    item.get(field).and_then(Value::as_str).is_some_and(|v| v.eq_ignore_ascii_case("p0"))
+                });
+            let mut fragments = Vec::new();
+            defect_text(item, &mut fragments);
+            let id = format!("{key}:{index}");
+            // Keep fragments separate so a pattern cannot span two JSON fields.
+            defects.extend(fragments.into_iter().map(|text| VerdictDefect {
+                source: source.into(),
+                id: id.clone(),
+                text: text.into(),
+                is_p0,
+            }));
+        }
+    }
+    found.then_some(defects)
+}
+
 fn scan_verdicts(dir: &Path, depth: u8, evidence: &mut Evidence) -> Result<usize> {
     let mut scanned = 0;
     for entry in fs::read_dir(dir)? {
@@ -87,8 +131,11 @@ fn scan_verdicts(dir: &Path, depth: u8, evidence: &mut Evidence) -> Result<usize
             let name = entry.file_name().to_string_lossy().to_lowercase();
             if name.ends_with(".json") && (name.contains("verdict") || name.contains("audit")) {
                 let raw = disk::read_regular(&path)?.ok_or("verdict disappeared during scan")?;
-                evidence.verdict(&path.to_string_lossy(), &serde_json::from_slice(&raw)?);
-                scanned += 1;
+                let value = serde_json::from_slice(&raw)?;
+                if let Some(defects) = verdict_defects(&path.to_string_lossy(), &value) {
+                    evidence.verdict(&defects);
+                    scanned += 1;
+                }
             }
         }
     }

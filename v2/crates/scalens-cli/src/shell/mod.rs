@@ -68,7 +68,7 @@ fn parse(key: (&str, &str), tokens: impl Iterator<Item = OsString>) -> Result<Ar
         ("packet", "check") => "",
         ("gate", "run") => "pins packet tool criterion metric-from baseline out",
         ("gate", "verify-fix") => "pins tool before-dir after-dir mutant-dir out",
-        ("gate", "mutate-check") => "manifest pins tool source-dir scratch-dir out",
+        ("gate", "mutate-check") => "manifest pins tool source-dir scratch-dir out expect-failure-contains",
         ("pin", "verify" | "run") => "pins tool",
         (command, action) => return Err(format!("unknown command {command} {action}").into()),
     };
@@ -80,10 +80,22 @@ fn parse(key: (&str, &str), tokens: impl Iterator<Item = OsString>) -> Result<Ar
     Args::parse(tokens, schema, tail)
 }
 
+fn informational(args: &[OsString]) -> Result<bool> {
+    if matches!(args, [flag] if flag == "--build-digest") {
+        let value = serde_json::json!({"source_sha256": env!("SCALENS_CLI_SOURCE_SHA256")});
+        writeln!(io::stdout().lock(), "{value}")?;
+        return Ok(true);
+    }
+    if args.iter().take_while(|t| *t != "--").any(|t| t == "-h" || t == "--help") {
+        io::stdout().lock().write_all(HELP.as_bytes())?;
+        return Ok(true);
+    }
+    Ok(false)
+}
+
 pub fn run(tokens: impl Iterator<Item = OsString>) -> Result<u8> {
     let list: Vec<_> = tokens.collect();
-    if list.iter().take_while(|t| *t != "--").any(|t| t == "-h" || t == "--help") {
-        io::stdout().lock().write_all(HELP.as_bytes())?;
+    if informational(&list)? {
         return Ok(0);
     }
     let mut tokens = list.into_iter();
@@ -134,6 +146,7 @@ pub fn run(tokens: impl Iterator<Item = OsString>) -> Result<u8> {
 
 const HELP:&str="scalens-v2 supports --json on every command.
 
+--build-digest prints the compiled CLI source SHA-256 as JSON.
 brief lint --kind KIND [--privacy-terms FILE] [--allow-network-ip] FILE...
   Kinds: t3-delegate, t3-review, ambition-wave, bridge-job, codex-cell, docs-only, fast-fleet, public-only.
   Exit 0 for clean, 1 for findings, 2 for input errors. Writable paths use the current directory.
@@ -182,7 +195,7 @@ gate run --pins FILE --packet FILE --tool NAME --criterion ID
 gate verify-fix --pins FILE --tool NAME --before-dir DIR --after-dir DIR
   [--mutant-dir DIR] [--out FILE] [-- args...]
 gate mutate-check --manifest FILE --pins FILE --tool NAME --source-dir DIR
-  [--scratch-dir DIR] [--out FILE] [-- args...]
+  [--expect-failure-contains TEXT] [--scratch-dir DIR] [--out FILE] [-- args...]
   Run a clean control and each version 1 variant in separate source copies.
   Exit 0 for full coverage, 1 for a failed control or missed variant, 2 for invalid inputs or tool errors.
 triage --review FILE [--max-findings N]

@@ -61,6 +61,9 @@ impl UnsealedGateReceipt {
         if self.version != 1 || self.kind != "gate_run" {
             return Err("expected version 1 gate_run receipt".into());
         }
+        if [&self.criterion_id, &self.unit, &self.tool].iter().any(|label| label.trim().is_empty()) {
+            return Err("receipt requires a nonempty criterion_id, unit and tool".into());
+        }
         if self.quality_floor_passed && self.exit_code != 0 {
             return Err("inconsistent quality_floor_passed and exit_code".into());
         }

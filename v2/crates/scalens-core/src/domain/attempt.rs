@@ -7,6 +7,8 @@ use super::{
 use serde::{Deserialize, Serialize};
 use std::{ops::Deref, str::FromStr, time::Duration};
 
+mod pending;
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 enum Status {
@@ -58,7 +60,7 @@ impl FromStr for AttemptOutcome {
     }
 }
 
-#[derive(Clone)]
+#[derive(Clone, PartialEq)]
 enum Phase {
     Started,
     Ambiguous,
@@ -66,7 +68,7 @@ enum Phase {
     Quarantined(Terminal),
 }
 
-#[derive(Clone)]
+#[derive(Clone, PartialEq)]
 struct Terminal {
     finished_unix_ms: Millis,
     wall_secs: NonNegativeFinite,
@@ -74,14 +76,14 @@ struct Terminal {
     receipt_sha256: Option<ReceiptDigest>,
 }
 
-#[derive(Clone, Deserialize, Serialize)]
+#[derive(Clone, PartialEq, Deserialize, Serialize)]
 #[serde(try_from = "RawAttemptRecord", into = "RawAttemptRecord")]
 pub struct AttemptRecord {
     details: Details,
     phase: Phase,
 }
 
-#[derive(Clone, Deserialize, Serialize)]
+#[derive(Clone, PartialEq, Deserialize, Serialize)]
 pub struct Details {
     pub version: u32,
     pub attempt_id: AttemptId,
@@ -277,28 +279,6 @@ impl AttemptRecord {
         } else {
             Err("telemetry-event identity or outcome mismatches open attempt".into())
         }
-    }
-
-    pub fn check_pending_intent(&self, event: &Event, existing: Option<&Self>) -> Result<(), String> {
-        let outcome = match &self.phase {
-            Phase::Completed(t) | Phase::Quarantined(t) => t.outcome,
-            Phase::Started | Phase::Ambiguous => return Err("pending finish intent must be terminal".into()),
-        };
-        if !self.matches_event(event, outcome) {
-            return Err("pending finish record mismatches intent event".into());
-        }
-        if let Some(prior) = existing
-            && (prior.attempt_id != self.attempt_id
-                || prior.project != self.project
-                || prior.packet_sha256 != self.packet_sha256
-                || prior.input_sha256 != self.input_sha256
-                || prior.model != self.model
-                || prior.effort != self.effort
-                || prior.role != self.role)
-        {
-            return Err("pending finish record mismatches stored attempt".into());
-        }
-        Ok(())
     }
 }
 

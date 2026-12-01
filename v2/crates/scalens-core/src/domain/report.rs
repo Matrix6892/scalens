@@ -216,7 +216,10 @@ fn joined(strings: &BTreeSet<String>) -> String {
 }
 
 fn number(value: Option<f64>) -> String {
-    value.and_then(serde_json::Number::from_f64).map_or_else(|| "—".into(), |n| n.to_string())
+    value
+        .filter(|n| n.is_finite())
+        .and_then(|n| serde_json::to_string(&n).ok())
+        .unwrap_or_else(|| "—".into())
 }
 
 fn table<const N: usize>(md: &mut String, title: &str, columns: &str, rows: impl IntoIterator<Item = [String; N]>) {

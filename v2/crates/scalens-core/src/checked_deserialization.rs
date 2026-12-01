@@ -6,7 +6,7 @@ use crate::domain::{
     ledger::{Event, FplintScope},
     packet::WorkPacket,
     pin::Manifest,
-    receipt::{self, GateReceipt},
+    receipt::{self, GateReceipt, UnsealedGateReceipt},
     rules::RuleManifest,
     types::{AttemptId, InputDigest, NonEmpty, NonNegativeFinite, OutcomeClass, PositiveFinite},
 };
@@ -103,6 +103,12 @@ fn gate_receipt_checks_signed_payload_and_invariants() {
         let mut bad = payload.clone();
         bad[key] = value;
         assert!(serde_json::from_str::<GateReceipt>(&seal_fixture(bad).to_string()).is_err(), "{key}");
+    }
+    for key in ["criterion_id", "unit", "tool"] {
+        let mut empty = payload.clone();
+        empty[key] = json!(" \t");
+        assert!(serde_json::from_value::<UnsealedGateReceipt>(empty.clone()).unwrap().seal().is_err());
+        assert!(serde_json::from_value::<GateReceipt>(seal_fixture(empty)).is_err());
     }
     let mut failed = payload;
     failed["quality_floor_passed"] = json!(false);
@@ -202,6 +208,30 @@ fn ambition_state_checks_frozen_reference() {
             ("/reference/baseline_bits", json!(f64::NAN.to_bits())),
             ("/reference/unit", json!("")),
             ("/seen_receipts", json!(["bad"])),
+            ("/seen_receipts", json!([HASH,HASH.to_ascii_uppercase()])),
+            ("/packet_sha256", json!(HASH)),
+        ],
+    );
+}
+
+#[test]
+fn registry_manifest_entries_are_unique_and_nonempty() {
+    let tool = json!({"id":"checker","binary":"check","primitives":[],"domains":[],"invoke_hint":""});
+    invalid::<ToolManifest>(
+        json!({"version":1,"tools":[tool]}),
+        &[
+            ("/tools/0/id", json!("")),
+            ("/tools/0/binary", json!(" ")),
+            ("/tools", json!([tool,tool])),
+        ],
+    );
+    let rule = json!({"id":"check","layer":"L0","text":"Run checker.","status":"active"});
+    invalid::<RuleManifest>(
+        json!({"version":1,"rules":[rule]}),
+        &[
+            ("/rules/0/id", json!(" ")),
+            ("/rules/0/text", json!("")),
+            ("/rules", json!([rule,rule])),
         ],
     );
 }

@@ -82,7 +82,9 @@ fn finalize(dir: &Path, ledger: Ledger, intent: &(AttemptRecord, Event, usize)) 
         Some(existing) if existing == event => fs::File::open(disk::parent(dir))?.sync_all()?,
         _ => return Err("pending finish conflicts with ledger".into()),
     }
-    disk::replace(&path, &serde_json::to_vec(record)?)?;
+    if existing.as_ref() != Some(record) {
+        disk::replace(&path, &serde_json::to_vec(record)?)?;
+    }
     fs::remove_file(dir.join(INTENT))?;
     fs::File::open(dir)?.sync_all()?;
     Ok(())

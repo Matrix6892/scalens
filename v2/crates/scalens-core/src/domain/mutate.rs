@@ -1,4 +1,4 @@
-use super::types::{ReceiptDigest, ToolDigest};
+use super::types::{InputDigest, ReceiptDigest, ToolDigest};
 use serde::{Deserialize, Serialize};
 use std::{collections::BTreeSet, fmt};
 
@@ -20,6 +20,9 @@ pub struct MutantVariant {
     pub file: String,
     pub target: String,
     pub replacement: String,
+    #[serde(default)]
+    pub allow_compile_error: bool,
+    pub expect_failure_contains: Option<String>,
 }
 
 impl TryFrom<RawMutantManifest> for MutantManifest {
@@ -47,6 +50,9 @@ impl TryFrom<RawMutantManifest> for MutantManifest {
                     "{}: expected a nonempty target and a distinct replacement",
                     variant.id
                 ));
+            }
+            if variant.expect_failure_contains.as_deref().is_some_and(|text| text.trim().is_empty()) {
+                return Err(format!("{}: expected a nonempty failure signal", variant.id));
             }
         }
         Ok(Self(raw.variants))
@@ -91,6 +97,51 @@ pub fn apply_variant(source: &str, variant: &MutantVariant) -> Result<String, St
     Ok(patched)
 }
 
+pub struct MutationProvenance {
+    pub argv: Vec<String>,
+    pub expect_failure_contains: Option<String>,
+    pub manifest_sha256: InputDigest,
+    pub source_sha256: InputDigest,
+    pub tool: String,
+    pub tool_sha256: ToolDigest,
+}
+
+pub struct VariantRun {
+    pub exit_code: i32,
+    pub output: String,
+    pub patched_sha256: InputDigest,
+}
+
+#[derive(PartialEq, Serialize)]
+#[serde(rename_all = "snake_case")]
+enum VariantStatus {
+    Detected,
+    Missed,
+    CompileError,
+}
+
+fn classify(variant: &MutantVariant, run: &VariantRun, expected: Option<&str>) -> VariantStatus {
+    if matches!(run.exit_code, 0 | 126 | 127) {
+        return VariantStatus::Missed;
+    }
+    if !variant.allow_compile_error
+        && ["error[E", "could not compile", "aborting due to"]
+            .iter()
+            .any(|marker| run.output.contains(marker))
+    {
+        return VariantStatus::CompileError;
+    }
+    if [expected, variant.expect_failure_contains.as_deref()]
+        .into_iter()
+        .flatten()
+        .all(|signal| run.output.contains(signal))
+    {
+        VariantStatus::Detected
+    } else {
+        VariantStatus::Missed
+    }
+}
+
 // Sorted keys define the compact JSON payload covered by the receipt digest.
 #[derive(Serialize)]
 struct VariantResult {
@@ -98,17 +149,37 @@ struct VariantResult {
     exit_code: i32,
     file: String,
     id: String,
+    patched_sha256: InputDigest,
+    status: VariantStatus,
+}
+
+impl VariantResult {
+    fn new(variant: MutantVariant, run: VariantRun, expected: Option<&str>) -> Self {
+        let status = classify(&variant, &run, expected);
+        Self {
+            detected: status == VariantStatus::Detected,
+            exit_code: run.exit_code,
+            file: variant.file,
+            id: variant.id,
+            patched_sha256: run.patched_sha256,
+            status,
+        }
+    }
 }
 
 #[derive(Serialize)]
 struct MutationSummary {
+    argv: Vec<String>,
     clean_exit: i32,
     clean_passed: bool,
     detected: u32,
     detection_rate: f64,
+    expect_failure_contains: Option<String>,
     kind: &'static str,
+    manifest_sha256: InputDigest,
     missed: Vec<String>,
     passed: bool,
+    source_sha256: InputDigest,
     tool: String,
     tool_sha256: ToolDigest,
     total: u32,
@@ -125,27 +196,21 @@ pub struct MutationReport {
 
 impl MutationReport {
     pub fn seal(
-        tool: &str,
-        tool_sha256: ToolDigest,
+        provenance: MutationProvenance,
         manifest: MutantManifest,
         clean_exit: i32,
-        exits: Vec<i32>,
+        runs: Vec<VariantRun>,
     ) -> Result<Self, String> {
         let clean_passed = clean_exit == 0;
         let total = manifest.variants().len();
-        if exits.len() != if clean_passed { total } else { 0 } {
+        if runs.len() != if clean_passed { total } else { 0 } {
             return Err("variant exits do not match the clean control and manifest".into());
         }
         let variants: Vec<_> = manifest
             .0
             .into_iter()
-            .zip(exits)
-            .map(|(variant, exit_code)| VariantResult {
-                detected: exit_code != 0 && !matches!(exit_code, 126 | 127),
-                exit_code,
-                file: variant.file,
-                id: variant.id,
-            })
+            .zip(runs)
+            .map(|(variant, run)| VariantResult::new(variant, run, provenance.expect_failure_contains.as_deref()))
             .collect();
         let missed: Vec<_> = variants
             .iter()
@@ -156,15 +221,19 @@ impl MutationReport {
         let detected = count(variants.len() - missed.len())?;
         let total = count(total)?;
         let summary = MutationSummary {
+            argv: provenance.argv,
             clean_exit,
             clean_passed,
             detected,
             detection_rate: f64::from(detected) / f64::from(total),
+            expect_failure_contains: provenance.expect_failure_contains,
             kind: "mutation_coverage",
+            manifest_sha256: provenance.manifest_sha256,
             passed: clean_passed && missed.is_empty(),
             missed,
-            tool: tool.into(),
-            tool_sha256,
+            source_sha256: provenance.source_sha256,
+            tool: provenance.tool,
+            tool_sha256: provenance.tool_sha256,
             total,
             variants,
             version: 1,
@@ -193,6 +262,8 @@ pub const IRONCLAD_CHECKLIST: &str = r#"# Ironclad verification
 - [ ] F. Populate `mutants.json` with version 1 variants containing `id`, `file`,
   `target`, and `replacement`. Give each variant a unique ID, a repository-relative
   file, and a target that occurs exactly once in the clean source.
+  Use `expect_failure_contains` to require a diagnostic. Compiler errors count
+  only for variants with `allow_compile_error: true`.
   Run `scalens-v2 gate mutate-check --manifest mutants.json --pins PINS --tool CHECKER --source-dir . -- ARGS`
   with a pinned checker and project-relative arguments. Record the clean control,
   per-variant results, and receipt digest.

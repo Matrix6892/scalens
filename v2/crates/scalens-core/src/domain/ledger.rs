@@ -139,8 +139,18 @@ pub(super) fn median(mut values: Vec<f64>) -> Option<f64> {
 
 pub(super) fn sorted_median(values: &[f64]) -> Option<f64> {
     let hi = values.len() / 2;
+    if !values.len().is_multiple_of(2) {
+        return values.get(hi).copied();
+    }
     let lo = values.len().checked_sub(1)? / 2;
-    Some(values.get(lo)? / 2. + values.get(hi)? / 2.)
+    Some(f64::midpoint(*values.get(lo)?, *values.get(hi)?))
+}
+
+#[test]
+fn median_preserves_subnormal_values() {
+    assert_eq!(sorted_median(&[5e-324]), Some(5e-324));
+    assert_eq!(sorted_median(&[5e-324, 5e-324]), Some(5e-324));
+    assert_eq!(sorted_median(&[10.0, 20.0]), Some(15.0));
 }
 
 pub(super) fn qa(rows: &[&Event]) -> (Option<f64>, usize) {

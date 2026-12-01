@@ -102,6 +102,9 @@ fn emit(state: &Path, a: &Args) -> Result<Value> {
         event, a.opt("summary").map(inbox::sanitize_summary),
         a.has("novel"), a.has("record-ledger"),
     )?;
+    if candidate.record_ledger {
+        ledger_contains(&ledger, &candidate)?;
+    }
     let (path, incident) = if let Some(existing) = load(&done_path)? {
         if existing != candidate {
             return Err("incident id conflicts with existing incident".into());
@@ -127,23 +130,31 @@ fn emit(state: &Path, a: &Args) -> Result<Value> {
     )
 }
 
+fn ledger_contains(ledger: &Ledger, incident: &Incident) -> Result<bool> {
+    let e = &incident.event;
+    let mut found = false;
+    for existing in ledger
+        .rows
+        .iter()
+        .filter(|r| r.project == e.project && r.incident_id == e.incident_id)
+    {
+        if existing != e {
+            return Err("incident id conflicts with existing ledger event".into());
+        }
+        found = true;
+    }
+    Ok(found)
+}
+
 // The pending incident is the durable intent. Retry and drain can complete its append.
 fn record(state: &Path, ledger: Ledger, incident: &Incident) -> Result<bool> {
     if !incident.record_ledger {
         return Ok(false);
     }
-    let e = &incident.event;
-    if let Some(existing) = ledger
-        .rows
-        .iter()
-        .find(|r| r.project == e.project && r.incident_id == e.incident_id)
-    {
-        if existing != e {
-            return Err("incident id conflicts with existing ledger event".into());
-        }
+    if ledger_contains(&ledger, incident)? {
         fs::File::open(state)?.sync_all()?;
     } else {
-        ledger.append(e)?;
+        ledger.append(&incident.event)?;
     }
     Ok(true)
 }

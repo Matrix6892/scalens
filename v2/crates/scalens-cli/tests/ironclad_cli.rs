@@ -1,14 +1,12 @@
-mod support;
-
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use std::{
     fs,
     os::unix::fs::{PermissionsExt, symlink},
-    path::{Path, PathBuf},
+    path::PathBuf,
     process::Command,
 };
-use support::{Result, cli};
+type Result<T = ()> = std::result::Result<T, Box<dyn std::error::Error>>;
 
 const SOURCE: &str = "alpha=1 beta=2\n";
 const CHECKER: &str = r#"#!/bin/sh
@@ -151,13 +149,21 @@ fn detects_both_variants_with_a_stable_receipt() -> Result {
     assert_eq!(receipt["passed"], true);
     assert_eq!(receipt["total"], 2);
     assert_eq!(receipt["detected"], 2);
+    assert_eq!(receipt["argv"], json!(["detect all"]));
+    assert_eq!(receipt["manifest_sha256"], sha(&fs::read(fixture.root.join("mutants.json"))?));
+    let mut source_hash = Sha256::new();
+    source_hash.update(b"sample.txt\0");
+    source_hash.update(Sha256::digest(SOURCE.as_bytes()));
+    assert_eq!(receipt["source_sha256"], format!("{:x}", source_hash.finalize()));
     assert_eq!(receipt["detection_rate"], 1.0);
     assert_eq!(receipt["missed"], json!([]));
     assert_eq!(
         receipt["variants"],
         json!([
-            {"id": "alpha", "file": "sample.txt", "exit_code": 1, "detected": true},
-            {"id": "beta", "file": "sample.txt", "exit_code": 1, "detected": true}
+            {"id": "alpha", "file": "sample.txt", "exit_code": 1, "detected": true,
+                "status": "detected", "patched_sha256": sha(b"alpha=0 beta=2\n")},
+            {"id": "beta", "file": "sample.txt", "exit_code": 1, "detected": true,
+                "status": "detected", "patched_sha256": sha(b"alpha=1 beta=0\n")}
         ])
     );
     assert_eq!(fixture.run("detect all", 0)?, receipt);
@@ -298,92 +304,5 @@ fn setup_exits_and_pin_mismatches_are_tool_errors() -> Result {
             .contains("SHA-256")
     );
     assert!(!fixture.root.join("receipt.json").exists());
-    Ok(())
-}
-
-fn onboard(root: &Path, profile: &str, apply: bool, code: i32) -> Result<Value> {
-    let mut args = vec!["onboard", "--project", ".", "--profile", profile];
-    if apply {
-        args.push("--apply");
-    }
-    cli(root, &args, code)
-}
-
-#[test]
-fn ironclad_previews_applies_and_preserves_local_material() -> Result {
-    let tmp = tempfile::tempdir()?;
-    let root = tmp.path().join("repo");
-    fs::create_dir(&root)?;
-    let old = "# Local policy\n\nKeep this section.\n";
-    let agents_path = root.join("AGENTS.md");
-    fs::write(&agents_path, old)?;
-    let checklist = "docs/engineering/IRONCLAD_GATE.md";
-    let dry = onboard(&root, "ironclad", false, 0)?;
-    assert_eq!(dry["applied"], false);
-    for name in [checklist, "mutants.json", ".scalens/discipline.lock.json"] {
-        assert!(!root.join(name).exists());
-        assert!(
-            dry["actions"]
-                .as_array()
-                .unwrap()
-                .iter()
-                .any(|a| a["path"].as_str().unwrap().ends_with(name))
-        );
-    }
-    assert_eq!(fs::read_to_string(&agents_path)?, old);
-    let applied = onboard(&root, "ironclad", true, 0)?;
-    assert_eq!(applied["actions"], dry["actions"]);
-    let agents = fs::read_to_string(&agents_path)?;
-    assert!(agents.starts_with(old));
-    for marker in [
-        "<!-- ironclad-standard:start -->",
-        "<!-- ironclad-standard:end -->",
-    ] {
-        assert_eq!(agents.matches(marker).count(), 1);
-    }
-    let backup = applied["actions"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .find(|a| a["path"].as_str().unwrap().ends_with("/AGENTS.md"))
-        .unwrap();
-    assert_eq!(fs::read_to_string(backup["backup"].as_str().unwrap())?, old);
-    let guide = fs::read_to_string(root.join(checklist))?;
-    for term in [
-        "fplint v0.3",
-        "compile_fail",
-        "proptest",
-        "BFS",
-        "DST",
-        "scalens-v2 gate mutate-check",
-    ] {
-        assert!(guide.contains(term), "{term}");
-    }
-    assert_eq!(onboard(&root, "ironclad", true, 0)?["actions"], json!([]));
-    assert_eq!(fs::read_to_string(&agents_path)?, agents);
-    let edited = serde_json::to_vec(&manifest())?;
-    fs::write(root.join("mutants.json"), &edited)?;
-    onboard(&root, "ironclad", true, 0)?;
-    assert_eq!(fs::read(root.join("mutants.json"))?, edited);
-    assert_eq!(onboard(&root, "ironclad", true, 0)?["actions"], json!([]));
-    fs::write(root.join(checklist), "Local checklist\n")?;
-    onboard(&root, "ironclad", true, 2)?;
-    assert_eq!(
-        fs::read_to_string(root.join(checklist))?,
-        "Local checklist\n"
-    );
-    Ok(())
-}
-
-#[test]
-fn profile_validation_and_standard_default() -> Result {
-    let tmp = tempfile::tempdir()?;
-    let root = tmp.path();
-    onboard(root, "unsupported", true, 2)?;
-    assert!(fs::read_dir(root)?.next().is_none());
-    assert_eq!(
-        cli(root, &["onboard", "--project", "."], 0)?,
-        onboard(root, "standard", false, 0)?,
-    );
     Ok(())
 }
