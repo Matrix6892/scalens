@@ -109,7 +109,7 @@ fn run(config: &Config) -> Result<ExitCode, String> {
 }
 
 fn check_clippy(report: &mut Report, cargo_args: &[String], changed: Option<&BTreeSet<String>>) {
-    if !has_clippy_config() {
+    if !has_clippy_config(cargo_args) {
         report.notices.push(Notice {
             file: "clippy.toml".to_string(),
             message: "файл не найден рядом с проектом → запреты P2/P5 и пороги P3/P7 не активны".to_string(),
@@ -179,16 +179,21 @@ fn git_show_prefix() -> Option<String> {
         .map(|raw| String::from_utf8_lossy(&raw).trim().to_owned())
 }
 
-fn has_clippy_config() -> bool {
-    let candidates = [
-        "clippy.toml",
-        ".clippy.toml",
-        "../clippy.toml",
-        "../.clippy.toml",
-        "../../clippy.toml",
-        "../../.clippy.toml",
-    ];
-    candidates.iter().any(|path| Path::new(path).exists())
+fn has_clippy_config(cargo_args: &[String]) -> bool {
+    let manifest = cargo_args.iter().enumerate().find_map(|(at, arg)| {
+        if arg == "--manifest-path" {
+            cargo_args.get(at + 1).map(String::as_str)
+        } else {
+            arg.strip_prefix("--manifest-path=")
+        }
+    });
+    let has_config = |dir: &Path| {
+        ["clippy.toml", ".clippy.toml"].iter().any(|name| dir.join(name).is_file())
+    };
+    manifest
+        .and_then(|path| Path::new(path).parent())
+        .is_some_and(|dir| dir.ancestors().take(3).any(has_config))
+        || [".", "..", "../.."].iter().any(|dir| has_config(Path::new(dir)))
 }
 
 /// Все `.rs` под заданными путями, кроме сборочных и тестовых каталогов.

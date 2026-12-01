@@ -11,6 +11,11 @@ pub mod lints;
 pub mod map;
 #[cfg(test)]
 mod regressions;
+#[cfg(test)]
+mod static_rule_tests;
+mod serde_checks;
+mod syntax;
+mod untyped;
 pub mod report;
 pub mod rules;
 pub mod scope;

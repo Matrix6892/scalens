@@ -1,6 +1,6 @@
-# fplint-kit v2.1
+# fplint-kit v0.3.0
 
-`fplint` (crate 0.2.1) checks Rust code with Clippy and a zero-dependency source scanner. It prints a location, principle and suggested fix for each finding. The map command prints type and function signatures for quick navigation.
+`fplint` (crate 0.3.0) checks Rust code with Clippy and a zero-dependency source scanner. It prints a location, principle and suggested fix for each finding. The map command prints type and function signatures for quick navigation.
 
 Build with `cargo build --release --locked --manifest-path fplint/Cargo.toml`. For project setup and upgrades, see [INSTALL.md](INSTALL.md). Run the installed binary from the Rust project root.
 
@@ -14,7 +14,7 @@ fplint --pure domain src -- --manifest-path Cargo.toml
 | --- | --- |
 | P1 | Finish every contract. Clippy flags `todo!` and `unimplemented!`. |
 | P2 | Return failures as values. Check panics, unwraps, indexing and discarded results. |
-| P3 | Represent valid states with types. Check excess flags and deserialization that bypasses `TryFrom`. |
+| P3 | Represent valid states with types. Check excess flags, untyped containers in pure paths and deserialization that bypasses validation. |
 | P4 | Use checked numeric conversions and appropriate float comparisons. |
 | P5 | Give state an owner. Check shared mutation, unsafe code and borrowed fields. |
 | P6 | Pass effects into pure modules. The source scanner flags recognized I/O, clock and randomness APIs. |
@@ -35,3 +35,6 @@ fplint --pure domain src -- --manifest-path Cargo.toml
 Exit **0** means clean or map completed, **1** means findings, denied lints or compiler errors, and **2** means invalid arguments, incomplete input or tool failure. An ordinary compiler warning alone permits exit 0.
 
 Source rules operate on tokens and skip recognized test items. To document an exception, put `// fplint: allow(rule): reason` on the finding line or directly above it. Run the project's behavior tests separately.
+
+- `pure-untyped-container` flags uses of `serde_json::Value`, `serde_json::Map`, `toml::Value`, `serde_yaml::Value`, `serde_yml::Value` and `json!` in pure paths. The scanner follows imports in the same file, including grouped imports and aliases. Put the exception on or above the use.
+- `serde-bypass` flags a `Deserialize` derive when the same file implements `TryFrom` for the type. In pure paths it also flags a derive when an inherent impl has `validate`, `compile`, `verify`, `check` or a public `new` returning `Result`. Use `#[serde(try_from = "WireType")]` to deserialize through a checked conversion. Put an exception on or above the type declaration.

@@ -176,3 +176,52 @@ fn changed_accepts_absolute_unicode_path() {
     let out = repo.run(&["--changed", "--no-clippy", &abs_str], 1);
     assert!(out.contains("pure-io"), "{out}");
 }
+
+#[test]
+fn pure_domain_reports_both_p3_violations() {
+    let repo = Repo::new("static-positive");
+    repo.write(
+        "src/domain/checked.rs",
+        "use serde_json::Value;\ntype Dynamic = Value;\n#[derive(Deserialize)]\nstruct Checked(String);\nimpl Checked { fn verify(&self) {} }",
+    );
+    let out = repo.run(&["--no-clippy", "--pure", "domain"], 1);
+    assert!(out.contains("src/domain/checked.rs:2 P3 pure-untyped-container"), "{out}");
+    assert!(out.contains("src/domain/checked.rs:4 P3 serde-bypass"), "{out}");
+}
+
+#[test]
+fn pure_core_clean_control_skips_dto_and_external_test_items() {
+    let repo = Repo::new("static-negative");
+    repo.write(
+        "src/core/record.rs",
+        "struct Value;\n#[derive(Deserialize)]\nstruct Dto(Value);\n#[cfg(test)] mod fixtures;",
+    );
+    repo.write(
+        "src/core/record/fixtures.rs",
+        "type T = serde_json::Value;\n#[derive(Deserialize)]\nstruct Checked;\nimpl Checked { fn verify(&self) {} }",
+    );
+    repo.write("src/other/version.rs", "type T = serde_json::Value;");
+    let out = repo.run(&["--no-clippy", "--pure", "core"], 0);
+    assert_eq!(out.trim(), "fplint: чисто");
+}
+
+#[cfg(unix)]
+#[test]
+fn clippy_config_found_near_forwarded_manifest() {
+    use std::os::unix::fs::PermissionsExt;
+    let repo = Repo::new("manifest-clippy-config");
+    repo.write("tools/kit/clippy.toml", "");
+    repo.write("tools/kit/fplint/Cargo.toml", "");
+    repo.write("cargo", "#!/bin/sh\nexit 0\n");
+    fs::set_permissions(repo.0.join("cargo"), fs::Permissions::from_mode(0o700)).unwrap();
+    let path = std::env::var_os("PATH").unwrap();
+    let paths = std::iter::once(repo.0.clone()).chain(std::env::split_paths(&path));
+    let path = std::env::join_paths(paths).unwrap();
+    for args in [
+        vec!["--manifest-path", "tools/kit/fplint/Cargo.toml"],
+        vec!["--manifest-path=tools/kit/fplint/Cargo.toml"],
+    ] {
+        let out = check(repo.command().env("PATH", &path).arg("--").args(args).output().unwrap(), 0);
+        assert_eq!(out.trim(), "fplint: чисто");
+    }
+}

@@ -78,9 +78,13 @@ pub fn check(path: &str, src: &str, options: &Options) -> Vec<Finding> {
     hits.extend(struct_lifetimes(&tokens));
     hits.extend(long_chains(&tokens, options.chain_limit));
     hits.extend(file_too_long(&tokens, options.max_lines));
-    hits.extend(serde_bypass(&tokens));
-    if is_pure_path(path, &options.pure_names) {
+    let pure = is_pure_path(path, &options.pure_names);
+    let scopes = super::syntax::Scopes::new(&tokens);
+    let uses = super::syntax::use_items(&tokens);
+    hits.extend(super::serde_checks::serde_bypass(&tokens, &scopes, &uses, pure));
+    if pure {
         hits.extend(super::effects::pure_io(&tokens));
+        hits.extend(super::untyped::pure_untyped(&tokens, &scopes, &uses));
     }
     hits.extend(allows.iter().filter(|allow| !allow.has_reason).map(|allow| Hit {
         line: allow.line,
@@ -250,81 +254,6 @@ fn close_level(counts: &mut Vec<usize>, ends_chain: bool) {
     if ends_chain {
         reset_top(counts);
     }
-}
-
-// ---------- P3: десериализация в обход проверяющего конструктора ----------
-
-fn serde_bypass(tokens: &[Token]) -> Vec<Hit> {
-    let checked = try_from_targets(tokens);
-    derived_without_try_from(tokens)
-        .into_iter()
-        .filter(|(name, _)| checked.contains(name))
-        .map(|(name, line)| Hit {
-            line,
-            rule: "serde-bypass",
-            principle: Principle::P3,
-            hint: format!("`Deserialize` создаёт `{name}` в обход `TryFrom` → `#[serde(try_from = \"…\")]`"),
-        })
-        .collect()
-}
-
-/// Имена типов, для которых в файле есть `impl TryFrom<…> for Имя`.
-fn try_from_targets(tokens: &[Token]) -> Vec<&str> {
-    let mut targets: Vec<&str> = Vec::new();
-    for (index, token) in tokens.iter().enumerate() {
-        let has_generics = tokens.get(index + 1).is_some_and(|t| t.is_punct('<'));
-        if !(token.is_ident("TryFrom") && has_generics) {
-            continue;
-        }
-        let after = matching_close(tokens, index + 1) + 1;
-        if !tokens.get(after).is_some_and(|t| t.is_ident("for")) {
-            continue;
-        }
-        let path = tokens
-            .iter()
-            .skip(after + 1)
-            .take_while(|t| t.ident().is_some_and(|word| word != "where") || t.is_punct(':'));
-        if let Some(name) = path.filter_map(Token::ident).last() {
-            targets.push(name);
-        }
-    }
-    targets
-}
-
-/// Структуры с `derive(Deserialize)` без `#[serde(try_from = …)]`: имя и строка.
-fn derived_without_try_from(tokens: &[Token]) -> Vec<(&str, usize)> {
-    let mut found: Vec<(&str, usize)> = Vec::new();
-    let mut attrs: Vec<&[Token]> = Vec::new();
-    let mut at = 0;
-    while let Some(token) = tokens.get(at) {
-        let opens_attr = token.is_punct('#') && tokens.get(at + 1).is_some_and(|t| t.is_punct('['));
-        if opens_attr {
-            let close = matching_close(tokens, at + 1);
-            attrs.push(tokens.get(at + 2..close).unwrap_or(&[]));
-            at = close + 1;
-            continue;
-        }
-        if token.is_ident("struct") {
-            let derives = attr_mentions(&attrs, "derive", "Deserialize");
-            let converts = attr_mentions(&attrs, "serde", "try_from");
-            if let (Some(name), true, false) = (tokens.get(at + 1).and_then(Token::ident), derives, converts) {
-                found.push((name, token.line));
-            }
-        }
-        // Атрибуты относятся к ближайшему элементу: за его пределами они сбрасываются.
-        if matches!(token.punct(), Some(';' | '{' | '}' | ',')) {
-            attrs.clear();
-        }
-        at += 1;
-    }
-    found
-}
-
-fn attr_mentions(attrs: &[&[Token]], attr_name: &str, word: &str) -> bool {
-    attrs.iter().any(|attr| {
-        let is_named = attr.first().is_some_and(|t| t.is_ident(attr_name));
-        is_named && attr.iter().any(|t| t.is_ident(word))
-    })
 }
 
 #[cfg(test)]
