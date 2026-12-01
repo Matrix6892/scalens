@@ -1,6 +1,6 @@
 use serde::{Deserialize, Serialize};
 pub use super::fplint::FplintScope;
-use super::types::{EventOutcome, NonNegativeFinite};
+use super::types::{EventOutcome, LogDigest, NonNegativeFinite};
 use std::ops::Deref;
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -34,7 +34,7 @@ pub struct RawEvent {
     #[serde(default)] pub wave_id: Option<String>,
     #[serde(default)] pub incident_id: Option<String>,
     #[serde(default)] pub protocol_version: Option<String>,
-    #[serde(default)] pub sop_sha256: Option<String>,
+    #[serde(default)] pub sop_sha256: Option<LogDigest>,
     #[serde(default)] pub block_reason: Option<String>,
     #[serde(default)] pub activated_gates: Option<Vec<String>>,
     #[serde(default)] pub eligible_failure_classes: Option<Vec<String>>,

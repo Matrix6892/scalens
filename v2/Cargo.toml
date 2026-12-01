@@ -1,5 +1,5 @@
 [workspace]
-members = ["crates/scalens-core", "crates/scalens-cli"]
+members = ["crates/scalens-core", "crates/scalens-cli", "crates/scalens-gate"]
 resolver = "2"
 
 [workspace.dependencies]

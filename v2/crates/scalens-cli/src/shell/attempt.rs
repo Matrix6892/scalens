@@ -75,6 +75,8 @@ fn status(dir: &Path, args: &Args) -> Result<Value> {
 fn finalize(dir: &Path, ledger: Ledger, intent: &(AttemptRecord, Event, usize)) -> Result<()> {
     let (record, event, offset) = intent;
     let path = path(dir, &record.attempt_id)?;
+    let existing = path.try_exists()?.then(|| load(dir, &record.attempt_id)).transpose()?;
+    record.check_pending_intent(event, existing.as_ref())?;
     match ledger.rows.get(*offset) {
         None if ledger.rows.len() == *offset => ledger.append(event)?,
         Some(existing) if existing == event => fs::File::open(disk::parent(dir))?.sync_all()?,

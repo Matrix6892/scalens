@@ -278,6 +278,28 @@ impl AttemptRecord {
             Err("telemetry-event identity or outcome mismatches open attempt".into())
         }
     }
+
+    pub fn check_pending_intent(&self, event: &Event, existing: Option<&Self>) -> Result<(), String> {
+        let outcome = match &self.phase {
+            Phase::Completed(t) | Phase::Quarantined(t) => t.outcome,
+            Phase::Started | Phase::Ambiguous => return Err("pending finish intent must be terminal".into()),
+        };
+        if !self.matches_event(event, outcome) {
+            return Err("pending finish record mismatches intent event".into());
+        }
+        if let Some(prior) = existing
+            && (prior.attempt_id != self.attempt_id
+                || prior.project != self.project
+                || prior.packet_sha256 != self.packet_sha256
+                || prior.input_sha256 != self.input_sha256
+                || prior.model != self.model
+                || prior.effort != self.effort
+                || prior.role != self.role)
+        {
+            return Err("pending finish record mismatches stored attempt".into());
+        }
+        Ok(())
+    }
 }
 
 pub fn finish(
