@@ -96,7 +96,7 @@ fn promote_proof(kept: &mut [Finding], target_id: &str, proof: Option<String>, v
     }
 }
 
-pub fn triage(mut findings: Vec<Finding>, max: usize) -> Result<Value, String> {
+fn sort_findings(findings: &mut [Finding]) {
     findings.sort_by(|a, b| {
         a.severity
             .cmp(&b.severity)
@@ -104,12 +104,15 @@ pub fn triage(mut findings: Vec<Finding>, max: usize) -> Result<Value, String> {
             .then_with(|| b.value_score.unwrap_or(0.).total_cmp(&a.value_score.unwrap_or(0.)))
             .then_with(|| a.id.cmp(&b.id))
     });
+}
+
+pub fn triage(mut findings: Vec<Finding>, max: usize) -> Result<Value, String> {
+    sort_findings(&mut findings);
     let mut ids = BTreeSet::new();
     let mut groups: BTreeMap<String, String> = BTreeMap::new();
     let mut fixtures: BTreeMap<(String, String), String> = BTreeMap::new();
     let (mut kept, mut cuts, mut merged) = (Vec::new(), Vec::new(), Vec::new());
-    let mut discretionary = 0;
-    let mut verified_regressions = 0;
+    let (mut discretionary, mut verified_regressions) = (0, 0);
     for f in findings {
         if f.id.trim().is_empty() || !ids.insert(f.id.clone()) {
             return Err("empty or duplicate finding id".into());
@@ -145,5 +148,7 @@ pub fn triage(mut findings: Vec<Finding>, max: usize) -> Result<Value, String> {
         verified_regressions += usize::from(has_proof(&f));
         kept.push(f);
     }
-    Ok(json!({"kept":kept,"cut":cuts,"merged":merged,"verified_regressions":verified_regressions}))
+    let paranoia_cut_count = cuts.iter().filter(|c| c.get("decision") == Some(&json!("PARANOIA_CUT"))).count();
+    let discretionary_cap_count = cuts.len() - paranoia_cut_count;
+    Ok(json!({"kept":kept,"cut":cuts,"merged":merged,"verified_regressions":verified_regressions,"paranoia_cut_count":paranoia_cut_count,"discretionary_cap_count":discretionary_cap_count}))
 }

@@ -151,9 +151,10 @@ fn ambition_wave_requires_empirical_proof_and_falsification() -> Result {
     }
     fs::write(dir.join("b"), "target 10x speed; preserve floor; доказать эмпирически; откат при провале")?;
     cli(dir, &["brief", "lint", "--kind", "ambition-wave", "b"], 0)?;
-    fs::write(dir.join("trace5"), r#"{"findings":[{"severity":"P0","location":"run.py:65","quote":"range(i+1, end)","evidence":"Entry bar stop-loss skipped in simulator","decision_changed":"Changes Train PnL by -51%","failure_class":"REPORT_MISMATCH"}]}"#)?;
-    let triaged = cli(dir, &["triage", "--review", "trace5"], 0)?;
+    fs::write(dir.join("trace5"), r#"{"findings":[{"severity":"P0","location":"run.py:65","quote":"range(i+1, end)","evidence":"Entry bar stop-loss skipped in simulator","decision_changed":"Changes Train PnL by -51%","failure_class":"REPORT_MISMATCH"},{"severity":"P1","evidence":"Extra P1 finding capped at max=0","decision_changed":true}]}"#)?;
+    let triaged = cli(dir, &["triage", "--review", "trace5", "--max-findings", "0"], 0)?;
     assert_eq!(triaged.pointer("/kept/0/id").and_then(|v| v.as_str()), Some("F-01"));
+    assert_eq!((triaged.pointer("/paranoia_cut_count").and_then(|v| v.as_u64()), triaged.pointer("/discretionary_cap_count").and_then(|v| v.as_u64())), (Some(0), Some(1)));
     assert!(std::process::Command::new(env!("CARGO_BIN_EXE_scalens-v2")).args(["memory", "record", "--help"]).output()?.status.success());
     Ok(())
 }

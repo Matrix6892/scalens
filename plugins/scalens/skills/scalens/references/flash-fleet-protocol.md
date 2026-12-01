@@ -29,7 +29,10 @@ Playbook for **Gemini Neon Root** orchestrating high-concurrency fleets (`10–1
 Every quantitative or behavioral claim in a Flash report or audit must satisfy three links:
 1. **Provenance Chain (`Claim → Command / Position → Saved Artifact SHA-256`):** Any headline number without a saved artifact or exact trace `position` is `UNVERIFIED` (`P0` reject).
 2. **Four-Bucket Epistemic Separation:** Separate `Observations` (raw data), `Assumptions` (fees/fills/slippage), `Model Output` (exact script/oracle receipts), and `Verdict` (`falsified_honest / KILL` vs `CANDIDATE`).
-3. **Non-Trivial Causal, Boundary & Null Checks (`FC-22`, `FC-23`):** Confirm future-mutation invariance mutates **raw input bars/files** strictly after `t` (never precomputed feature/event rows!) and changes decisions at `t` by `< 1e-12`; test entry-bar stop/TP handling (`range(entry_index, exit_index)`) and enforce exact event-study horizon spans; compare against a trade-count-matched, additive null control (`train + holdout == full`). Never extrapolate short holdouts or unmeasured hardware.
+3. **Non-Trivial Causal, Execution & Accounting Invariants (`FC-22`, `FC-23`, quant `ERR-21..26`):**
+   - **Causal invariance (`FC-22`):** mutate **raw input bars/files** strictly after `t` with **non-cancelling additive/bar-varying shocks** (never uniform `*1.37` which cancels in return ratios, and never precomputed rows!) and assert past decisions change `< 1e-12` while future output changes `> 0`.
+   - **Execution & accounting (`FC-23`):** verify sign-aware short/long barriers (shorts must not stop on profit), per-asset bar lookup (never indexing `bars[COINS[0]]`), exact daily-vs-trade-ledger + single-count funding reconciliation, entry-bar stop/TP (`range(entry_index, exit_index)`), and enforced horizon spans.
+   - **Controls & splits:** compare against an **equal-risk cash/leverage-matched** AND **trade-count-matched additive null control** (`train + holdout == full`), and verify performance on **funded-only** days separately from zero-funding gaps. Never extrapolate short holdouts or unmeasured hardware.
 
 ---
 
