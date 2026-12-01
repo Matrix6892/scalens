@@ -44,8 +44,8 @@ fn review(a: &Args) -> Result<Value> {
 
 fn parse(key: (&str, &str), tokens: impl Iterator<Item = OsString>) -> Result<Args> {
     let schema = match key {
-        ("brief", "lint") => "kind",
-        ("brief", "compile") => "model coordinator release effort task-class domain registry state-dir base-brief kind max-tokens out",
+        ("brief", "lint") => "kind privacy-terms !allow-network-ip",
+        ("brief", "compile") => "model coordinator release effort task-class domain registry state-dir base-brief kind max-tokens out privacy-terms !allow-network-ip",
         ("tool", "suggest") => "state-dir verdicts-dir registry",
         ("rule", "audit") => "state-dir registry new-release",
         ("admit", "") => "model coordinator effort role data-class active-slots slot-cap free-qa-headroom pins tools scratch-dir depth",
@@ -131,11 +131,12 @@ pub fn run(tokens: impl Iterator<Item = OsString>) -> Result<u8> {
 
 const HELP:&str="scalens-v2 supports --json on every command.
 
-brief lint --kind KIND FILE...
-  Kinds: t3-delegate, t3-review, ambition-wave, bridge-job, codex-cell, docs-only.
+brief lint --kind KIND [--privacy-terms FILE] [--allow-network-ip] FILE...
+  Kinds: t3-delegate, t3-review, ambition-wave, bridge-job, codex-cell, docs-only, fast-fleet, public-only.
   Exit 0 for clean, 1 for findings, 2 for input errors. Writable paths use the current directory.
 brief compile --model M [--coordinator C] [--release R] [--effort E] [--task-class T]
-  [--domain D] [--registry DIR] [--state-dir DIR] [--base-brief FILE] [--kind K] [--max-tokens N] [--out FILE]
+  [--domain D] [--registry DIR] [--state-dir DIR] [--base-brief FILE] [--kind K] [--max-tokens N]
+  [--privacy-terms FILE] [--allow-network-ip] [--out FILE]
 tool suggest --state-dir DIR [--verdicts-dir DIR] [--registry DIR]
 rule audit --state-dir DIR [--registry DIR] [--new-release MODEL:RELEASE]
 admit --model M [--coordinator C] [--effort E] [--role R] [--data-class public|private]

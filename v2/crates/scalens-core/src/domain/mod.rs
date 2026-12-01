@@ -3,6 +3,7 @@ pub mod ambition;
 pub mod attempt;
 pub mod brief;
 pub mod compiler;
+pub mod hygiene;
 pub mod inbox;
 pub mod ledger;
 pub mod migration;

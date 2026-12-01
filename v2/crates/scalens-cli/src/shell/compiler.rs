@@ -1,7 +1,8 @@
-use super::{Result, args::Args, attempt, disk, memory::Ledger};
+use super::{Result, args::Args, attempt, disk, inspect, memory::Ledger};
 use scalens_core::domain::{
     brief,
     compiler::{Evidence, Tool, ToolManifest},
+    hygiene::HygieneConfig,
     ledger::Event,
     rules::{self, Rule, RuleManifest, Scope},
 };
@@ -178,44 +179,59 @@ pub fn compile(a: &Args) -> Result<(Value, u8)> {
     finish_compile(a, state.as_deref(), &compiled, model)
 }
 
-fn finish_compile(
+fn lint_compiled(
     a: &Args,
     state: Option<&Path>,
-    compiled: &rules::Compiled,
+    body: &str,
     model: &str,
-) -> Result<(Value, u8)> {
-    let codex = ["astra", "sol", "luna", "terra", "codex"]
+) -> Result<(Vec<brief::Diagnostic>, bool)> {
+    let lower = model.to_ascii_lowercase();
+    let codex = ["astra", "sol", "luna", "terra", "codex"].iter().any(|m| lower.contains(m));
+    let fast = ["deepseek", "-free", "big-pickle", "muse", "contributor", "flint", "mimo"]
         .iter()
-        .any(|m| model.to_ascii_lowercase().contains(m));
-    let kind = a.opt("kind").or(codex.then_some("t3-delegate"));
+        .any(|m| lower.contains(m));
+    let kind = a.opt("kind").or(fast.then_some("fast-fleet")).or(codex.then_some("t3-delegate"));
     if kind.is_some_and(|k| {
         !matches!(
             k,
-            "t3-delegate"
-                | "t3-review"
-                | "ambition-wave"
-                | "bridge-job"
-                | "codex-cell"
-                | "docs-only"
+            "t3-delegate" | "t3-review" | "ambition-wave" | "bridge-job"
+                | "codex-cell" | "docs-only" | "fast-fleet" | "public-only"
         )
     }) {
         return Err("invalid --kind".into());
     }
-    let body = &compiled.compiled_markdown;
-    let mut findings = kind.map_or_else(Vec::new, |k| brief::lint(k, "compiled brief", body));
+    let cfg = HygieneConfig {
+        strict_public: fast || matches!(kind, Some("fast-fleet" | "public-only")),
+        allow_network_ip: a.has("allow-network-ip"),
+        extra_terms: inspect::load_privacy_terms(a, state)?,
+    };
+    let mut findings =
+        kind.map_or_else(Vec::new, |k| brief::lint_configured(k, "compiled brief", body, &cfg));
     let neutral = "codex-neutral-qa-phrasing";
     if codex
         && !findings.iter().any(|f| f.rule == neutral)
         && !matches!(kind, Some("t3-delegate" | "t3-review" | "ambition-wave"))
     {
         findings.extend(
-            brief::lint("t3-delegate", "compiled brief", body)
+            brief::lint_configured("t3-delegate", "compiled brief", body, &cfg)
                 .into_iter()
                 .filter(|f| f.rule == neutral),
         );
     }
-    let blocked =
-        findings.iter().any(|f| f.rule == neutral) || (a.has("kind") && !findings.is_empty());
+    let blocked = findings.iter().any(|f| {
+        matches!(f.rule, "codex-neutral-qa-phrasing" | "pragmatic-pii-hygiene" | "receiver-first-hygiene")
+    }) || (a.has("kind") && !findings.is_empty());
+    Ok((findings, blocked))
+}
+
+fn finish_compile(
+    a: &Args,
+    state: Option<&Path>,
+    compiled: &rules::Compiled,
+    model: &str,
+) -> Result<(Value, u8)> {
+    let body = &compiled.compiled_markdown;
+    let (findings, blocked) = lint_compiled(a, state, body, model)?;
     if let Some(file) = a.opt("out") {
         let path = Path::new(file);
         disk::check_path(path)?;

@@ -4,6 +4,11 @@ Local delivery branch `feat/scalens-v2` (synced with `main`, branched from `code
 
 ## Delivered on `main` & `feat/scalens-v2`
 
+- **Receiver-First Brief Engineering & Pragmatic PII Hygiene (`Owner Policy 2026-12-01`, verified firsthand in `okx-tradekit` `pos 3683`):**
+  - Added pure-FP [hygiene.rs](v2/crates/scalens-core/src/domain/hygiene.rs) wired into `scalens-v2 brief lint` (`--kind fast-fleet|public-only`, `--privacy-terms FILE`, `--allow-network-ip`) and `scalens-v2 brief compile` (auto-enforced in strict mode for `deepseek`/`-free`/`big-pickle`/`muse`/`contributor`/`flint`/`mimo`):
+    - `pragmatic-pii-hygiene`: catches custom host-local privacy terms (`chmod 600 ~/.local/state/scalens-v2/privacy-terms.txt`, outside Git), personal OS home dirs (`/Users/<name>/`, `/home/<name>/`), personal device names, exchange/account UIDs, emails, external IPv4s (opt-in `--allow-network-ip` / `network-ip-required` on local briefs, hard-fail on `fast-fleet`/`public-only`), and host paths (`/srv/`, `/mnt/`) on `fast-fleet`/`public-only`, while keeping domain tickers, test sizes (`$1k`/`$2k`/`$4k`), loopback `127.0.0.1`, RFC 5737, and repo-relative paths clean (`0` false positives on real accepted Astra #2 brief).
+    - `receiver-first-hygiene`: catches RU/EN coordinator chat-replay dumps and bloated/unstructured prompts (`> 1,000` words on `fast-fleet`/`public-only`, `> 1,200` unheaded or `> 2,500` total on standard briefs).
+  - Updated [SKILL.md](plugins/scalens/skills/scalens/SKILL.md), [neon-astra-protocol.md](plugins/scalens/skills/scalens/references/neon-astra-protocol.md), [flash-fleet-protocol.md](plugins/scalens/skills/scalens/references/flash-fleet-protocol.md), and [scalens-trading-research/SKILL.md](plugins/scalens-trading-research/skills/scalens-trading-research/SKILL.md) (100% portable, `0` hardcoded personal names in Git) + added [hygiene.rs](v2/crates/scalens-cli/tests/hygiene.rs) integration tests.
 - **Scalens v3 — Failure-to-Tool Compiler, Pair Telemetry, Admit & Auto-Inbox (`SOL62-V3` + independent `ASTRA62-V3-QA` 6/6 P1 fixes):**
   - Added pure-FP v3 domain & CLI modules in `v2/` (`domain/{admit,compiler,inbox,rules}.rs`, `shell/{admit,compiler,inbox}.rs`, `tests/v3_compiler.rs`, zero new Cargo dependencies, every `.rs` file `<= 350` lines):
     1. **Pair Telemetry:** backward-compatible `coordinator` field on `Event`, `--coordinator` on `memory record`/`attempt finish`/`memory query`, and `pair_matrix` (`Coordinator → Worker`) in `report synthesize` (JSON + Markdown).
@@ -53,7 +58,7 @@ Local delivery branch `feat/scalens-v2` (synced with `main`, branched from `code
 
 ## Verification on Vint Hill (Linux x86_64, `rustc 1.100.1`, RAM Arena)
 
-- `v2/` (`scalens-v2` / `scalens-v3`): **47/47 PASS** (`boundaries`: 8, `m1`: 7, `m2`: 4, `onboard`: 9, `pin`: 2, `v2c_telemetry`: 3, `v3_compiler`: 8, `workflows`: 6), `cargo clippy --all-targets -- -D warnings` clean, Root-pinned `fplint v0.2.1 --pure domain crates` = **`fplint: чисто`**; total `v2/` Rust LOC = **6,848** (max file `343 ≤ 350` lines).
+- `v2/` (`scalens-v2` / `scalens-v3`): **49/49 PASS** (`boundaries`: 8, `hygiene`: 2, `m1`: 7, `m2`: 4, `onboard`: 9, `pin`: 2, `v2c_telemetry`: 3, `v3_compiler`: 8, `workflows`: 6), `cargo clippy --all-targets -- -D warnings` clean, Root-pinned `fplint v0.2.1 --pure domain crates` = **`fplint: чисто`**; total `v2/` Rust LOC = **7,285** (max file `343 ≤ 350` lines).
 - `packages/fplint-kit/fplint`: **62/62 PASS** (`55` unit/property + `7` CLI), `cargo clippy --all-targets -- -D warnings` clean, self-dogfood `fplint --pure domain src` = `fplint: чисто`.
 - Legacy CLI headless Linux checks (`bfc3329`): `effort_policy` 14/14 PASS; full Linux `--no-fail-fast` sweep passed **903** legacy tests.
 - **macOS-only checks left unrun until owner decision:** `sandbox-exec` Seatbelt bridge tests, Keychain/darwin binary & `doctor`/`activate --check` checks, `--features gui` (`eframe`) checks, and darwin release build.
@@ -61,10 +66,10 @@ Local delivery branch `feat/scalens-v2` (synced with `main`, branched from `code
 ## Installed host artifacts on Vint Hill
 
 - Root-pinned `fplint` v0.2.1: `/srv/agents/agent-home/.local/share/scalens-v2/bin/fplint-v0.2.1` (`636,016` bytes, SHA-256 `f10a98829e1f540cf3d9f20c75758597a8058df6babfce2f7ddc3e8623a8adc1`)
-- Installed `scalens-v2` + symlink `scalens-v3 -> scalens-v2` (Scalens v3 Failure-to-Tool Compiler, Pair Telemetry, Admit, Auto-Inbox + `ASTRA62-V3-QA` 6/6 fixes): `/srv/agents/agent-home/.local/bin/scalens-v2` (`2,090,016` bytes, SHA-256 `9d1364ef2e128c42c1ae43376c3579e3dfb68574a0c8300b52583b23e31c3bb5`)
+- Installed `scalens-v2` + symlink `scalens-v3 -> scalens-v2` (Scalens v3 + Receiver-First & Pragmatic PII Hygiene): `/srv/agents/agent-home/.local/bin/scalens-v2` (`2,122,728` bytes, SHA-256 `15f1ef87a0406791776f1f04ba7ec1a269eded26b2901fc2dc778a8a39c0ff82`)
 - Digest pin manifest: `/srv/agents/agent-home/.local/share/scalens-v2/pins.json` (`scalens-v2 pin verify` = `{"ok": true}`)
 - Skill symlinks: `~/.codex/skills/{scalens,scalens-trading-research}` and `~/.gemini/config/skills/{scalens,scalens-trading-research}` → canonical `plugins/` sources
-- Cross-project canonical state dir (`SCALENS_CANONICAL_STATE_DIR`): `/srv/agents/agent-home/.local/state/scalens-v2/` (`events.jsonl`, `coordinator.json`, `registry/{tools.json,rules.json}`, `inbox/{pending,processed}/`)
+- Cross-project canonical state dir (`SCALENS_CANONICAL_STATE_DIR`): `/srv/agents/agent-home/.local/state/scalens-v2/` (`events.jsonl`, `coordinator.json`, `privacy-terms.txt` [mode 0600, outside Git], `registry/{tools.json,rules.json}`, `inbox/{pending,processed}/`)
 
 ## Next safe action
 

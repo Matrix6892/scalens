@@ -138,3 +138,16 @@ OpenAI's Codex/Astra cybersecurity classifier frequently false-triggers on adver
 | vague `verify/test/check security` without assertions | explicit loopback mock scope + observable `expected` / `assert` / `counterexample` criteria |
 
 Always state explicitly when HTTP/credential checks target **local loopback mock servers (`127.0.0.1` / `[::1]`) and synthetic test fixtures only**, with zero external hosts or live secrets. Record any genuine safety refusal verbatim and stop the affected route.
+
+## Receiver-First Brief Engineering & Pragmatic PII Hygiene (Owner Policy 2026-12-01)
+
+Maximize the receiver model's reasoning signal while minimizing unnecessary context and identity leakage:
+
+1. **Receiver-First Brief Engineering (No Sender-Dump / Minimum-Necessary Signal):**
+   - Draft every brief and thread title strictly from the **receiver model's perspective**: exact objective, input contracts (hashes, schemas, repo-relative paths), known technical traps (`DATA_TRAPS`), safety boundaries, and falsifiable `DoD`.
+   - Cut coordinator stream-of-consciousness, chat-history recaps (*"earlier the user said..."*, *"in the last wave we tried..."*), and facts that change **zero lines of code or math** for the receiver. Ask: *"If I remove this detail, does the receiver's code/math correctness change?"* If no — delete it.
+   - Pass bulky logs and artifacts via file paths or `broxy` (`log slice` / `validate`), never raw walls of text inside the prompt (enforced by `scalens-v2 brief lint` rule `receiver-first-hygiene`).
+2. **Pragmatic PII & Host Hygiene (No Fanaticism):**
+   - **Strip by default when irrelevant to execution:** personal owner names (never in thread titles, crate/module names, track slugs, or briefs — use neutral domain names like `bb15_trend_tp_lab_rs`, `owner`/`operator`), personal device names, exchange/account UIDs, emails, non-loopback IPv4 addresses (opt-in `--allow-network-ip` or `network-ip-required` ONLY for genuine networking tasks), and personal OS home paths (`/Users/<name>/`, `/home/<name>/`). Users may list personal names/handles in host-local `chmod 600 ${SCALENS_STATE_DIR}/privacy-terms.txt` (outside Git) for automatic detection by `brief lint` / `brief compile` (`pragmatic-pii-hygiene`).
+   - **Keep intact (never over-redact domain signal):** asset tickers/instruments (`BTC`, `SPCX`, `ANTHROPIC`, `GOOGL`), synthetic/test deposit sizes (`$1k`, `$2k`, `$4k`), fees, strategy parameters, technical specs, loopback `127.0.0.1`, and repo-relative paths.
+   - **Strict `Zero-PII / Public-Market-Only` mode (`FC-28+`) for `DeepSeek` / `fast-fleet` / `public-only`:** hard fail on ANY personal name, live balance/UID/position, external IP (no opt-in), personal device name, or host/home absolute path (`/Users/`, `/home/`, `/srv/`, `/mnt/`), plus `<= 1,000`-word prompt ceiling. Enforced automatically by `scalens-v2 brief lint --kind fast-fleet` and `brief compile --model deepseek*`.
