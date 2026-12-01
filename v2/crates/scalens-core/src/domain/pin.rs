@@ -1,9 +1,14 @@
+use super::types::ToolDigest;
 use serde::Deserialize;
 use std::collections::BTreeMap;
 
 #[derive(Deserialize)]
+#[serde(try_from = "RawManifest")]
+pub struct Manifest(BTreeMap<String, Tool>);
+
+#[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
-pub struct Manifest {
+struct RawManifest {
     version: u32,
     tools: BTreeMap<String, Tool>,
 }
@@ -12,31 +17,30 @@ pub struct Manifest {
 #[serde(deny_unknown_fields)]
 pub struct Tool {
     pub path: String,
-    pub sha256: String,
+    pub sha256: ToolDigest,
 }
 
-impl Manifest {
-    pub fn validate(self) -> Result<BTreeMap<String, Tool>, String> {
-        if self.version != 1 {
-            return Err(format!("unsupported pin manifest version {}", self.version));
+impl TryFrom<RawManifest> for Manifest {
+    type Error = String;
+    fn try_from(raw: RawManifest) -> Result<Self, String> {
+        if raw.version != 1 {
+            return Err(format!("unsupported pin manifest version {}", raw.version));
         }
-        if self.tools.is_empty() {
+        if raw.tools.is_empty() {
             return Err("pin manifest must declare at least one tool".into());
         }
-        for (name, tool) in &self.tools {
+        for (name, tool) in &raw.tools {
             if name.is_empty() {
                 return Err("empty pin tool name".into());
             }
             if !tool.path.starts_with('/') || tool.path.split('/').any(|part| part == "..") {
-                return Err(format!(
-                    "{name}: expected absolute path without '..', got {:?}",
-                    tool.path
-                ));
-            }
-            if tool.sha256.len() != 64 || !tool.sha256.bytes().all(|b| b.is_ascii_hexdigit()) {
-                return Err(format!("{name}: expected a 64-character hex SHA-256"));
+                return Err(format!("{name}: expected absolute path without '..', got {:?}", tool.path));
             }
         }
-        Ok(self.tools)
+        Ok(Self(raw.tools))
     }
+}
+
+impl Manifest {
+    pub fn into_tools(self) -> BTreeMap<String, Tool> { self.0 }
 }

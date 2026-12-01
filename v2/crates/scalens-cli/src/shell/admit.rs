@@ -1,5 +1,5 @@
 use super::{Result, args::Args, disk, pin};
-use scalens_core::domain::admit::{self, Request};
+use scalens_core::domain::admit::{self, DataClass, PinSelection, Request};
 use serde_json::Value;
 use std::{path::Path, process::Command};
 
@@ -44,14 +44,10 @@ pub fn run(a: &Args) -> Result<(Value, u8)> {
     if model.trim().is_empty() {
         return Err("empty --model".into());
     }
-    let public_data = match a.opt("data-class") {
-        Some("public") => true,
-        None | Some("private") => false,
-        Some(_) => return Err("expected --data-class public or private".into()),
-    };
+    let data_class = DataClass::parse(a.opt("data-class"))?;
     let mut report = admit::preflight(&Request {
         model: model.into(),
-        public_data,
+        data_class,
         effort: a.opt("effort").map(str::to_owned),
         role: a.opt("role").map(str::to_owned),
         active_slots: number(a, "active-slots")?.unwrap_or_default(),
@@ -59,18 +55,16 @@ pub fn run(a: &Args) -> Result<(Value, u8)> {
         free_qa_headroom: number(a, "free-qa-headroom")?.unwrap_or_default(),
         depth: number(a, "depth")?.unwrap_or_default(),
     });
-    if a.opt("pins").is_none() && a.opt("tools").is_some() {
-        return Err("--tools requires --pins".into());
-    }
+    let pins = PinSelection::parse(a.opt("pins"), a.opt("tools"))?;
     if report.allowed() {
-        match (a.opt("pins"), a.opt("tools")) {
-            (Some(file), Some(names)) => report.pins(pin::verify_names(file, names).is_ok()),
-            (Some(file), None) => report.pins(pin::verify_all(file).is_ok()),
-            (None, _) => (),
+        match pins {
+            PinSelection::Named(file, names) => report.pins(pin::verify_names(&file, &names).is_ok()),
+            PinSelection::All(file) => report.pins(pin::verify_all(&file).is_ok()),
+            PinSelection::None => (),
         }
         if let Some(path) = a.opt("scratch-dir") {
             report.scratch(check_scratch(path).is_ok_and(|ok| ok));
         }
     }
-    Ok((report.report(), u8::from(!report.allowed())))
+    Ok((serde_json::to_value(report.report())?, u8::from(!report.allowed())))
 }

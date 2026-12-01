@@ -219,5 +219,5 @@ pub fn scan(a: &Args) -> Result<Value> {
             .map(str::to_owned)
             .collect();
     }
-    Ok(inventory.report(fixes))
+    Ok(serde_json::to_value(inventory.report(fixes))?)
 }

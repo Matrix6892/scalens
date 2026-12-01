@@ -39,7 +39,7 @@ fn review(a: &Args) -> Result<Value> {
             }
         }
     }
-    Ok(triage::triage(serde_json::from_value(rows)?, a.opt("max-findings").unwrap_or("2").parse()?)?)
+    Ok(serde_json::to_value(triage::triage(serde_json::from_value(rows)?, a.opt("max-findings").unwrap_or("2").parse()?)?)?)
 }
 
 fn parse(key: (&str, &str), tokens: impl Iterator<Item = OsString>) -> Result<Args> {

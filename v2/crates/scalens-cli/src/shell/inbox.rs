@@ -7,7 +7,7 @@ use super::{
 use scalens_core::domain::{
     compiler::Evidence,
     inbox::{self, Coordinator, Incident},
-    packet::valid_attempt_id,
+    types::AttemptId,
 };
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
@@ -18,7 +18,7 @@ use std::{
 };
 
 fn incident_path(dir: &Path, id: &str) -> Result<PathBuf> {
-    if !valid_attempt_id(id) || matches!(id, "." | "..") {
+    if id.parse::<AttemptId>().is_err() {
         return Err("invalid --incident-id".into());
     }
     let path = dir.join(format!("{id}.json"));
@@ -31,7 +31,6 @@ fn load(path: &Path) -> Result<Option<Incident>> {
         return Ok(None);
     };
     let incident: Incident = serde_json::from_slice(&bytes)?;
-    incident.event.validate()?;
     let id = incident
         .event
         .incident_id
@@ -59,46 +58,18 @@ fn pending(dir: &Path) -> Result<Vec<Incident>> {
         .collect()
 }
 
-fn valid_route_id(id: &str) -> bool {
-    !id.is_empty()
-        && id.len() <= 160
-        && !id.contains("..")
-        && id
-            .bytes()
-            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.' | b':'))
-}
-
 fn coordinator(state: &Path) -> Result<Option<Coordinator>> {
     disk::read_regular(&state.join("coordinator.json"))?
-        .map(|raw| {
-            let record: Coordinator = serde_json::from_slice(&raw)?;
-            if record.version != 1
-                || !valid_route_id(&record.thread_id)
-                || record
-                    .environment_id
-                    .as_deref()
-                    .is_some_and(|id| !valid_route_id(id))
-            {
-                return Err("invalid coordinator registration".into());
-            }
-            Ok(record)
-        })
+        .map(|raw| Ok(serde_json::from_slice(&raw)?))
         .transpose()
 }
 
 fn register(state: &Path, a: &Args) -> Result<Value> {
     let thread = a.get("thread-id")?;
     let environment = a.opt("environment-id");
-    if !valid_route_id(thread) || environment.is_some_and(|id| !valid_route_id(id)) {
-        return Err("invalid coordinator thread or environment ID".into());
-    }
+    let record = Coordinator::new(thread.into(), environment.map(str::to_owned))?;
     let path = state.join("coordinator.json");
     disk::check_path(&path)?;
-    let record = Coordinator {
-        version: 1,
-        thread_id: thread.into(),
-        environment_id: environment.map(str::to_owned),
-    };
     let bytes = serde_json::to_vec(&record)?;
     disk::replace(&path, &bytes)?;
     Ok(serde_json::to_value(record)?)
@@ -110,7 +81,7 @@ fn paths(state: &Path) -> (PathBuf, PathBuf) {
 
 fn emit(state: &Path, a: &Args) -> Result<Value> {
     let mut event = memory::record(a)?;
-    let id = match event.incident_id.take() {
+    let id = match event.incident_id.clone() {
         Some(id) => id,
         None => {
             let time = SystemTime::now().duration_since(UNIX_EPOCH)?.as_nanos();
@@ -120,19 +91,17 @@ fn emit(state: &Path, a: &Args) -> Result<Value> {
             )
         }
     };
-    event.incident_id = Some(id.clone());
+    event.set_incident_id(id.clone());
     let (pending_dir, processed_dir) = paths(state);
     let queue_path = incident_path(&pending_dir, &id)?;
     let done_path = incident_path(&processed_dir, &id)?;
     let prior = pending(&pending_dir)?;
     let route = coordinator(state)?;
     let ledger = Ledger::load(state)?;
-    let candidate = Incident {
-        event,
-        summary: a.opt("summary").map(inbox::sanitize_summary),
-        novel: a.has("novel"),
-        record_ledger: a.has("record-ledger"),
-    };
+    let candidate = Incident::new(
+        event, a.opt("summary").map(inbox::sanitize_summary),
+        a.has("novel"), a.has("record-ledger"),
+    )?;
     let (path, incident) = if let Some(existing) = load(&done_path)? {
         if existing != candidate {
             return Err("incident id conflicts with existing incident".into());
@@ -154,7 +123,7 @@ fn emit(state: &Path, a: &Args) -> Result<Value> {
     Ok(
         json!({"emitted":path, "incident_id":id, "recorded_ledger":recorded,
         "should_notify":notify, "notify_thread":route.as_ref().map(|r| &r.thread_id),
-        "notify_environment":route.and_then(|r| r.environment_id), "suggested_ping":ping}),
+        "notify_environment":route.as_ref().and_then(|r| r.environment_id.as_deref()), "suggested_ping":ping}),
     )
 }
 
@@ -187,7 +156,7 @@ fn drain(state: &Path, a: &Args, incidents: &[Incident]) -> Result<Value> {
     for incident in incidents {
         evidence.event(&incident.event, "", incident.summary.as_deref());
     }
-    let mut result = inbox::aggregate(incidents);
+    let mut result = serde_json::to_value(inbox::aggregate(incidents))?;
     if a.has("apply") && !incidents.is_empty() {
         move_to_processed(state, incidents)?;
     }

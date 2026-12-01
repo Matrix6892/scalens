@@ -1,6 +1,5 @@
-use super::receipt::valid_digest;
+use super::types::ReceiptDigest;
 use serde::{Deserialize, Serialize};
-use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet};
 
 #[derive(Debug, Ord, PartialOrd, Eq, PartialEq, Serialize, Deserialize)]
@@ -81,11 +80,11 @@ fn cut(f: &Finding) -> Option<&'static str> {
 }
 
 fn has_proof(f: &Finding) -> bool {
-    f.proof_receipt_sha256.as_deref().is_some_and(valid_digest)
+    f.proof_receipt_sha256.as_deref().is_some_and(|d| d.parse::<ReceiptDigest>().is_ok())
 }
 
 fn promote_proof(kept: &mut [Finding], target_id: &str, proof: Option<String>, verified: &mut usize) {
-    let Some(digest) = proof.filter(|d| valid_digest(d)) else {
+    let Some(digest) = proof.filter(|d| d.parse::<ReceiptDigest>().is_ok()) else {
         return;
     };
     if let Some(entry) = kept.iter_mut().find(|item| item.id == target_id)
@@ -106,7 +105,31 @@ fn sort_findings(findings: &mut [Finding]) {
     });
 }
 
-pub fn triage(mut findings: Vec<Finding>, max: usize) -> Result<Value, String> {
+#[derive(Serialize)]
+pub struct TriageReport {
+    kept: Vec<Finding>,
+    cut: Vec<Cut>,
+    merged: Vec<Merge>,
+    verified_regressions: usize,
+    paranoia_cut_count: usize,
+    discretionary_cap_count: usize,
+}
+
+#[derive(Serialize)]
+struct Cut {
+    id: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    decision: Option<&'static str>,
+    reason: &'static str,
+}
+
+#[derive(Serialize)]
+struct Merge {
+    id: String,
+    merged_into: String,
+}
+
+pub fn triage(mut findings: Vec<Finding>, max: usize) -> Result<TriageReport, String> {
     sort_findings(&mut findings);
     let mut ids = BTreeSet::new();
     let mut groups: BTreeMap<String, String> = BTreeMap::new();
@@ -118,7 +141,7 @@ pub fn triage(mut findings: Vec<Finding>, max: usize) -> Result<Value, String> {
             return Err("empty or duplicate finding id".into());
         }
         if let Some(reason) = cut(&f) {
-            cuts.push(json!({"id":f.id,"decision":"PARANOIA_CUT","reason":reason}));
+            cuts.push(Cut { id: f.id, decision: Some("PARANOIA_CUT"), reason });
             continue;
         }
         let root = f.root_cause.as_deref().map(str::trim).filter(|s| concrete(s));
@@ -129,12 +152,12 @@ pub fn triage(mut findings: Vec<Finding>, max: usize) -> Result<Value, String> {
             .cloned();
         if let Some(id) = duplicate {
             promote_proof(&mut kept, &id, f.proof_receipt_sha256, &mut verified_regressions);
-            merged.push(json!({"id":f.id,"merged_into":id}));
+            merged.push(Merge { id: f.id, merged_into: id });
             continue;
         }
         if f.severity != Severity::P0 {
             if discretionary >= max && f.value_score.unwrap_or(0.) < 0.8 {
-                cuts.push(json!({"id":f.id,"reason":"discretionary_cap"}));
+                cuts.push(Cut { id: f.id, decision: None, reason: "discretionary_cap" });
                 continue;
             }
             discretionary += 1;
@@ -148,7 +171,7 @@ pub fn triage(mut findings: Vec<Finding>, max: usize) -> Result<Value, String> {
         verified_regressions += usize::from(has_proof(&f));
         kept.push(f);
     }
-    let paranoia_cut_count = cuts.iter().filter(|c| c.get("decision") == Some(&json!("PARANOIA_CUT"))).count();
+    let paranoia_cut_count = cuts.iter().filter(|c| c.decision.is_some()).count();
     let discretionary_cap_count = cuts.len() - paranoia_cut_count;
-    Ok(json!({"kept":kept,"cut":cuts,"merged":merged,"verified_regressions":verified_regressions,"paranoia_cut_count":paranoia_cut_count,"discretionary_cap_count":discretionary_cap_count}))
+    Ok(TriageReport { kept, cut: cuts, merged, verified_regressions, paranoia_cut_count, discretionary_cap_count })
 }

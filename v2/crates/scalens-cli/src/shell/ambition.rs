@@ -1,5 +1,5 @@
 use super::{Result, args::Args, disk};
-use scalens_core::domain::ambition;
+use scalens_core::domain::{ambition, receipt::GateReceipt};
 use serde_json::{Value, json};
 use std::{fs, path::Path};
 
@@ -14,7 +14,8 @@ pub fn advance(a: &Args) -> Result<Value> {
         (Some(file), None) => ambition::advance(state, serde_json::from_slice(&fs::read(file)?)?)?,
         (None, Some(file)) => {
             disk::reject_symlinks(Path::new(file))?;
-            ambition::advance_receipt(state, serde_json::from_slice(&fs::read(file)?)?)?
+            let receipt: GateReceipt = serde_json::from_slice(&fs::read(file)?)?;
+            ambition::advance_receipt(state, receipt.verify_floor()?)?
         }
         _ => return Err("provide exactly one of --observation or --receipt".into()),
     };

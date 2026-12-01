@@ -43,6 +43,13 @@ fn gate(started: &Value, passed: bool) -> Value {
         "quality_floor_passed":passed})
 }
 
+// Build the pre-refactor sorted-key payload independently of GateReceipt.
+fn seal_gate_fixture(mut payload: Value) -> Result<Value> {
+    let digest = receipt::sha256(&serde_json::to_vec(&payload)?);
+    payload["receipt_sha256"] = json!(digest);
+    Ok(payload)
+}
+
 fn finish(p: &Path, outcome: &str, code: i32) -> Result<Value> {
     attempt(p, "finish", &["--attempt-id","a","--outcome",outcome,"--receipt","receipt",
         "--rework-count","3","--pending-questions","2","--fplint-clean","false","--end-to-end-verified","true"], code)
@@ -55,6 +62,8 @@ fn lifecycle_and_bound_receipts() -> Result {
     packet(p)?;
     let started = attempt(p, "start", START, 0)?;
     attempt(p, "start", START, 2)?;
+    attempt(p, "finish", &["--attempt-id", "a", "--outcome", "verified"], 2)?;
+    assert_eq!(attempt(p, "status", &["--attempt-id", "a"], 0)?, started);
     let recovered = attempt(p, "recover", &["--attempt-id", "a"], 0)?;
     assert_eq!(at(&recovered, "/status"), "ambiguous");
     assert_eq!(at(&recovered, "/outcome"), "pending_reconciliation");
@@ -65,12 +74,12 @@ fn lifecycle_and_bound_receipts() -> Result {
     for (field, bad) in [("attempt_id",json!("other")),("packet_sha256",json!("b".repeat(64)))] {
         let mut wrong = gate(&started, true);
         wrong.as_object_mut().ok_or("expected gate object")?.insert(field.into(), bad);
-        write(p,"receipt",&receipt::seal(wrong)?)?;
+        write(p,"receipt",&seal_gate_fixture(wrong)?)?;
         finish(p,"verified",2)?;
     }
-    write(p, "receipt", &receipt::seal(gate(&started, false))?)?;
+    write(p, "receipt", &seal_gate_fixture(gate(&started, false))?)?;
     finish(p, "verified", 2)?;
-    let sealed = receipt::seal(gate(&started, true))?;
+    let sealed = seal_gate_fixture(gate(&started, true))?;
     write(p, "receipt", &sealed)?;
     let done = finish(p, "verified", 0)?;
     assert_eq!(at(&done, "/status"), "completed");
@@ -119,7 +128,7 @@ fn interrupted_finish_replays_once() -> Result {
     let p = tmp.path();
     packet(p)?;
     let started = attempt(p, "start", START, 0)?;
-    write(p, "receipt", &receipt::seal(gate(&started, false))?)?;
+    write(p, "receipt", &seal_gate_fixture(gate(&started, false))?)?;
     let done = finish(p, "blocked", 0)?;
     assert_eq!(at(&done, "/status"), "quarantined");
     let ledger = p.join("state/events.jsonl");

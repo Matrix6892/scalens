@@ -1,5 +1,5 @@
 use super::{Result, args::Args, disk};
-use scalens_core::domain::pin::{Manifest, Tool};
+use scalens_core::domain::{pin::{Manifest, Tool}, types::ToolDigest};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use std::{
@@ -16,7 +16,7 @@ fn load(file: &str) -> Result<BTreeMap<String, Tool>> {
             return Err("refusing symlink pin manifest".into());
         }
         let manifest: Manifest = serde_json::from_slice(&fs::read(file)?)?;
-        Ok(manifest.validate()?)
+        Ok(manifest.into_tools())
     };
     read().map_err(|err| format!("{file}: {err}").into())
 }
@@ -92,12 +92,12 @@ pub fn verify(a: &Args) -> Result<Value> {
     Ok(json!({"ok":true,"tools":rows}))
 }
 
-pub fn selected(a: &Args) -> Result<(Tool, String)> {
+pub fn selected(a: &Args) -> Result<(Tool, ToolDigest)> {
     let name = a.get("tool")?;
     let mut tools = load(a.get("pins")?)?;
     let pin = tools.remove(name).ok_or_else(|| format!("tool {name:?} is not pinned"))?;
     let (sha256, _) = verified(name, &pin)?;
-    Ok((pin, sha256))
+    Ok((pin, sha256.parse()?))
 }
 
 pub fn execute(pin: &Tool, a: &Args, dir: Option<&Path>) -> Result<(Output, Duration)> {

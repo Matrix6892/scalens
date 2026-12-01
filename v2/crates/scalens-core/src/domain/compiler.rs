@@ -1,15 +1,28 @@
 use super::ledger::Event;
-use serde::Deserialize;
-use serde_json::{Value, json};
+use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 
 #[derive(Deserialize)]
-pub struct ToolManifest {
-    pub version: u32,
-    pub tools: Vec<Tool>,
+#[serde(try_from = "RawToolManifest")]
+pub struct ToolManifest(pub Vec<Tool>);
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RawToolManifest {
+    version: u32,
+    tools: Vec<Tool>,
+}
+
+impl TryFrom<RawToolManifest> for ToolManifest {
+    type Error = &'static str;
+    fn try_from(raw: RawToolManifest) -> Result<Self, Self::Error> {
+        if raw.version != 1 { return Err("unsupported tools.json version"); }
+        Ok(Self(raw.tools))
+    }
 }
 
 #[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct Tool {
     pub id: String,
     pub binary: String,
@@ -18,6 +31,65 @@ pub struct Tool {
     #[serde(default)]
     pub pin_tool: Option<String>,
     pub invoke_hint: String,
+}
+
+#[derive(Deserialize, Serialize)]
+#[serde(untagged)]
+pub enum VerdictValue {
+    Null,
+    Bool(bool),
+    Number(serde_json::Number),
+    String(String),
+    Array(Vec<Self>),
+    Object(BTreeMap<String, Self>),
+}
+
+impl VerdictValue {
+    fn get(&self, key: &str) -> Option<&Self> {
+        if let Self::Object(fields) = self { fields.get(key) } else { None }
+    }
+}
+
+#[derive(Serialize)]
+#[serde(tag = "action", rename_all = "snake_case")]
+pub enum ToolSuggestion {
+    BindExisting {
+        #[serde(flatten)]
+        evidence: SuggestionEvidence,
+        tool_id: String,
+        binary: String,
+        binary_present: bool,
+        invoke_hint: String,
+    },
+    ToolsmithProposal {
+        #[serde(flatten)]
+        evidence: SuggestionEvidence,
+        recommended_builder: &'static str,
+        contract: ToolContract,
+    },
+}
+
+#[derive(Serialize)]
+pub struct SuggestionEvidence {
+    primitive: &'static str,
+    incidents: usize,
+    has_p0: bool,
+    sources: BTreeSet<String>,
+}
+
+#[derive(Serialize)]
+pub struct ToolContract {
+    requires_positive_and_negative_mutant_test: Required,
+    requires_sha256_pin: Required,
+    delete_prose_rule_after_pin: Required,
+}
+
+struct Required;
+
+impl Serialize for Required {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.serialize_bool(true)
+    }
 }
 
 const PRIMITIVES: &[(&str, &[&str])] = &[
@@ -158,7 +230,7 @@ impl Evidence {
             event.failure_class.as_deref(),
             event.task_class.as_deref(),
             event.block_reason.as_deref(),
-            Some(&event.outcome),
+            Some(event.outcome.as_str()),
             summary,
         ]
         .into_iter()
@@ -168,57 +240,55 @@ impl Evidence {
         }
     }
 
-    pub fn verdict(&mut self, source: &str, verdict: &Value) {
+    pub fn verdict(&mut self, source: &str, verdict: &VerdictValue) {
         for key in ["p0_bugs", "p1_notes", "findings", "defects"] {
-            let Some(items) = verdict.get(key).and_then(Value::as_array) else {
+            let Some(VerdictValue::Array(items)) = verdict.get(key) else {
                 continue;
             };
             for (index, item) in items.iter().enumerate() {
                 let p0 = key == "p0_bugs"
                     || ["severity", "priority"].iter().any(|field| {
-                        item.get(field)
-                            .and_then(Value::as_str)
-                            .is_some_and(|v| v.eq_ignore_ascii_case("p0"))
+                        matches!(item.get(field), Some(VerdictValue::String(v)) if v.eq_ignore_ascii_case("p0"))
                     });
                 self.defect(source, &format!("{key}:{index}"), item, p0);
             }
         }
     }
 
-    fn defect(&mut self, source: &str, id: &str, item: &Value, p0: bool) {
+    fn defect(&mut self, source: &str, id: &str, item: &VerdictValue, p0: bool) {
         match item {
-            Value::String(text) => self.add(source, id, text, p0),
-            Value::Array(items) => {
+            VerdictValue::String(text) => self.add(source, id, text, p0),
+            VerdictValue::Array(items) => {
                 for item in items {
                     self.defect(source, id, item, p0);
                 }
             }
-            Value::Object(fields) => {
+            VerdictValue::Object(fields) => {
                 for (key, value) in fields {
                     self.add(source, id, key, p0);
                     self.defect(source, id, value, p0);
                 }
             }
-            Value::Null | Value::Bool(_) | Value::Number(_) => (),
+            VerdictValue::Null | VerdictValue::Bool(_) | VerdictValue::Number(_) => (),
         }
     }
 
-    pub fn suggest(&self, tools: &[Tool], present: &BTreeSet<&str>) -> Vec<Value> {
+    pub fn suggest(&self, tools: &[Tool], present: &BTreeSet<&str>) -> Vec<ToolSuggestion> {
         self.primitives.iter().filter_map(|(&primitive, hits)| {
             let incidents = hits.incidents.len();
-            let sources: BTreeSet<_> = hits.incidents.iter().map(|(source, _)| source).collect();
-            let has_p0 = hits.has_p0;
+            let sources = hits.incidents.iter().map(|(source, _)| source.clone()).collect();
+            let evidence = SuggestionEvidence { primitive, incidents, has_p0: hits.has_p0, sources };
             if let Some(tool) = tools.iter().find(|t| t.primitives.iter().any(|p| p == primitive)) {
-                return Some(json!({"action":"bind_existing", "primitive":primitive,
-                    "tool_id":tool.id, "binary":tool.binary, "binary_present":present.contains(tool.binary.as_str()),
-                    "invoke_hint":tool.invoke_hint, "incidents":incidents, "has_p0":has_p0, "sources":sources}));
+                return Some(ToolSuggestion::BindExisting { evidence, tool_id: tool.id.clone(),
+                    binary: tool.binary.clone(), binary_present: present.contains(tool.binary.as_str()),
+                    invoke_hint: tool.invoke_hint.clone() });
             }
-            (has_p0 || (incidents >= 2 && sources.len() >= 2)).then(|| json!({
-                "action":"toolsmith_proposal", "primitive":primitive, "incidents":incidents, "has_p0":has_p0,
-                "recommended_builder":"gpt-6.2-astra:high / gpt-6-luna:xhigh", "sources":sources,
-                "contract":{"requires_positive_and_negative_mutant_test":true, "requires_sha256_pin":true,
-                    "delete_prose_rule_after_pin":true}
-            }))
+            (hits.has_p0 || (incidents >= 2 && evidence.sources.len() >= 2)).then_some(
+                ToolSuggestion::ToolsmithProposal { evidence,
+                    recommended_builder: "gpt-6.2-astra:high / gpt-6-luna:xhigh",
+                    contract: ToolContract { requires_positive_and_negative_mutant_test: Required,
+                        requires_sha256_pin: Required, delete_prose_rule_after_pin: Required },
+                })
         }).collect()
     }
 }

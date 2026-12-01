@@ -1,4 +1,4 @@
-use super::{Result, args::Args, attempt, disk, read_json};
+use super::{Result, args::Args, attempt, disk};
 use scalens_core::domain::{
     ledger::{self, Event},
     report,
@@ -31,14 +31,11 @@ pub fn record(args: &Args) -> Result<Event> {
     let mut obj = Map::new();
     fields(args, "project model effort role outcome attempt-id", &mut obj)?;
     fields(args, TELEMETRY, &mut obj)?;
-    let value = match args.opt("event") {
-        Some(file) if obj.is_empty() => read_json(file)?,
-        Some(_) => return Err("supply an event file or individual fields".into()),
-        None => Value::Object(obj),
-    };
-    let event: Event = serde_json::from_value(value)?;
-    event.validate()?;
-    Ok(event)
+    match args.opt("event") {
+        Some(file) if obj.is_empty() => Ok(serde_json::from_slice(&std::fs::read(file)?)?),
+        Some(_) => Err("supply an event file or individual fields".into()),
+        None => Ok(serde_json::from_value(Value::Object(obj))?),
+    }
 }
 
 fn matches(e: &Event, args: &Args) -> bool {
@@ -73,7 +70,6 @@ impl Ledger {
         for (i, line) in std::str::from_utf8(&bytes)?.lines().enumerate() {
             let event: Event =
                 serde_json::from_str(line).map_err(|e| format!("ledger line {}: {e}", i + 1))?;
-            event.validate()?;
             rows.push(event);
         }
         Ok(Self { path, bytes, rows })
@@ -89,34 +85,27 @@ impl Ledger {
     }
 }
 
+pub fn read_events(dir: &Path) -> Result<Vec<Event>> {
+    if !dir.try_exists()? { return Ok(Vec::new()); }
+    let _lock = disk::lock(dir)?;
+    attempt::replay(dir)?;
+    Ok(Ledger::load(dir)?.rows)
+}
+
 pub fn run(sub: &str, args: &Args) -> Result<Value> {
     let dir = disk::state_root(args.get("state-dir")?)?;
-    let new = (sub == "record").then(|| record(args)).transpose()?;
-    if new.is_some() {
+    if sub == "record" {
+        let event = record(args)?;
         disk::mkdir(&dir)?;
-    }
-    let rows = if dir.try_exists()? {
         let _lock = disk::lock(&dir)?;
         attempt::replay(&dir)?;
-        let ledger = Ledger::load(&dir)?;
-        if let Some(event) = new {
-            ledger.append(&event)?;
-            return Ok(json!({"recorded":event}));
-        }
-        ledger.rows
-    } else {
-        Vec::new()
-    };
+        Ledger::load(&dir)?.append(&event)?;
+        return Ok(json!({"recorded":event}));
+    }
+    let rows = read_events(&dir)?;
     Ok(match sub {
-        "panel" => ledger::panel(&rows),
-        "compress" => ledger::compress(&rows),
-        "synthesize" => {
-            let mut value = report::synthesize(&rows, args.opt("project"));
-            if let Some(obj) = value.as_object_mut() {
-                obj.insert("ledger_path".into(), json!(dir.join("events.jsonl").display().to_string()));
-            }
-            value
-        }
+        "panel" => serde_json::to_value(ledger::panel(&rows))?,
+        "compress" => serde_json::to_value(ledger::compress(&rows))?,
         _ => json!({"events":rows.iter().filter(|e|matches(e,args)).collect::<Vec<_>>()}),
     })
 }
@@ -127,11 +116,16 @@ pub fn write_report(args: &Args) -> Result<()> {
         return Err("expected --format json or md".into());
     }
     let state = disk::state_root(args.get("state-dir")?)?;
-    let value = run("synthesize", args)?;
+    let rows = read_events(&state)?;
+    let report = report::synthesize(&rows, args.opt("project"));
     let output = match format {
-        "md" => report::markdown(&value),
-        _ if args.has("json") => format!("{}\n", serde_json::to_string(&value)?),
-        _ => format!("{}\n", serde_json::to_string_pretty(&value)?),
+        "md" => report::markdown(&report),
+        _ => {
+            let mut value = serde_json::to_value(report)?;
+            value.as_object_mut().ok_or("expected report object")?.insert("ledger_path".into(), json!(state.join("events.jsonl").display().to_string()));
+            if args.has("json") { format!("{}\n", serde_json::to_string(&value)?) }
+            else { format!("{}\n", serde_json::to_string_pretty(&value)?) }
+        }
     };
     if let Some(file) = args.opt("out") {
         let path = Path::new(file);

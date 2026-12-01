@@ -1,4 +1,4 @@
-use serde_json::{Value, json};
+use serde::Serialize;
 use std::collections::BTreeMap;
 
 #[derive(Default)]
@@ -10,6 +10,33 @@ pub struct Inventory {
     pub manifest_signals: Vec<String>,
     pub files: usize,
     pub rust_loc: usize,
+}
+
+#[derive(Serialize)]
+pub struct PortfolioReport {
+    files: usize,
+    loc_by_extension: BTreeMap<String, usize>,
+    loc_by_module: BTreeMap<String, usize>,
+    manifest_signals: Vec<String>,
+    monoliths: BTreeMap<String, usize>,
+    rust_loc: usize,
+    smells: BTreeMap<String, usize>,
+    recent_bug_fixes: Vec<String>,
+    goal_synthesis: GoalSynthesis,
+    portfolio: Vec<Operator>,
+}
+
+#[derive(Serialize)]
+struct GoalSynthesis {
+    starter_operators_exhaustive: bool,
+    required_stage_0: [&'static str; 4],
+}
+
+#[derive(Serialize)]
+struct Operator {
+    operator: &'static str,
+    score: usize,
+    basis: &'static str,
 }
 
 pub fn is_generated(base: &str) -> bool {
@@ -88,7 +115,7 @@ impl Inventory {
         }
     }
 
-    pub fn report(self, fixes: Vec<String>) -> Value {
+    pub fn report(self, fixes: Vec<String>) -> PortfolioReport {
         let excess = self.monoliths.values().map(|n| n - 350).sum::<usize>();
         let count = |k: &str| self.smells.get(k).copied().unwrap_or(0);
         let mut portfolio = [
@@ -112,27 +139,20 @@ impl Inventory {
             ),
         ];
         portfolio.sort_by_key(|entry| std::cmp::Reverse(entry.1));
-        let ranked:Vec<_>=portfolio.into_iter().map(|(operator,score,basis)|json!({ "operator":operator,"score":score,"basis":basis})).collect();
-        let goal_synthesis = json!({
-            "starter_operators_exhaustive": false,
-            "required_stage_0": [
-                "discover_project_native_axes",
-                "elevate_to_principal_specialist_mechanisms",
-                "rank_by_real_consumer_impact_and_amdahl_ceiling",
-                "bind_falsifiable_metric_input_sha256_and_kill_trigger"
-            ]
-        });
-        json!({
-            "files": self.files,
-            "loc_by_extension": self.extensions,
-            "loc_by_module": self.modules,
-            "manifest_signals": self.manifest_signals,
-            "monoliths": self.monoliths,
-            "rust_loc": self.rust_loc,
-            "smells": self.smells,
-            "recent_bug_fixes": fixes,
-            "goal_synthesis": goal_synthesis,
-            "portfolio": ranked
-        })
+        let portfolio = portfolio.into_iter().map(|(operator, score, basis)| Operator { operator, score, basis }).collect();
+        PortfolioReport {
+            files: self.files, loc_by_extension: self.extensions, loc_by_module: self.modules,
+            manifest_signals: self.manifest_signals, monoliths: self.monoliths, rust_loc: self.rust_loc,
+            smells: self.smells, recent_bug_fixes: fixes, portfolio,
+            goal_synthesis: GoalSynthesis {
+                starter_operators_exhaustive: false,
+                required_stage_0: [
+                    "discover_project_native_axes",
+                    "elevate_to_principal_specialist_mechanisms",
+                    "rank_by_real_consumer_impact_and_amdahl_ceiling",
+                    "bind_falsifiable_metric_input_sha256_and_kill_trigger",
+                ],
+            },
+        }
     }
 }

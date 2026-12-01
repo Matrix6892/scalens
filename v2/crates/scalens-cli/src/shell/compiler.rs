@@ -1,9 +1,8 @@
-use super::{Result, args::Args, attempt, disk, inspect, memory::Ledger};
+use super::{Result, args::Args, disk, inspect, memory::read_events};
 use scalens_core::domain::{
     brief,
-    compiler::{Evidence, Tool, ToolManifest},
+    compiler::{Evidence, Tool, ToolManifest, ToolSuggestion},
     hygiene::HygieneConfig,
-    ledger::Event,
     rules::{self, Rule, RuleManifest, Scope},
 };
 use serde_json::{Value, json};
@@ -35,10 +34,7 @@ pub fn tools(dir: Option<&Path>) -> Result<Vec<Tool>> {
         return Ok(Vec::new());
     };
     let manifest: ToolManifest = serde_json::from_slice(&raw)?;
-    if manifest.version != 1 {
-        return Err("unsupported tools.json version".into());
-    }
-    Ok(manifest.tools)
+    Ok(manifest.0)
 }
 
 fn rule_list(dir: Option<&Path>) -> Result<Vec<Rule>> {
@@ -49,10 +45,7 @@ fn rule_list(dir: Option<&Path>) -> Result<Vec<Rule>> {
         return Ok(Vec::new());
     };
     let manifest: RuleManifest = serde_json::from_slice(&raw)?;
-    if manifest.version != 1 {
-        return Err("unsupported rules.json version".into());
-    }
-    Ok(manifest.rules)
+    Ok(manifest.0)
 }
 
 fn executable(path: &Path) -> bool {
@@ -69,22 +62,13 @@ fn binary_present(binary: &str) -> bool {
             .is_some_and(|paths| env::split_paths(&paths).any(|dir| executable(&dir.join(path))))
 }
 
-pub fn suggest(evidence: &Evidence, tools: &[Tool]) -> Vec<Value> {
+pub fn suggest(evidence: &Evidence, tools: &[Tool]) -> Vec<ToolSuggestion> {
     let present = tools
         .iter()
         .filter(|t| binary_present(&t.binary))
         .map(|t| t.binary.as_str())
         .collect();
     evidence.suggest(tools, &present)
-}
-
-fn events(dir: &Path) -> Result<Vec<Event>> {
-    if dir.try_exists()? {
-        let _lock = disk::lock(dir)?;
-        attempt::replay(dir)?;
-        return Ok(Ledger::load(dir)?.rows);
-    }
-    Ok(Vec::new())
 }
 
 fn scan_verdicts(dir: &Path, depth: u8, evidence: &mut Evidence) -> Result<usize> {
@@ -114,7 +98,7 @@ fn scan_verdicts(dir: &Path, depth: u8, evidence: &mut Evidence) -> Result<usize
 pub fn tool(a: &Args) -> Result<Value> {
     let state = disk::state_root(a.get("state-dir")?)?;
     let registry = registry(a, Some(&state))?;
-    let events = events(&state)?;
+    let events = read_events(&state)?;
     let mut evidence = Evidence::default();
     evidence.events(&events);
     let scanned = if let Some(raw) = a.opt("verdicts-dir") {
@@ -141,11 +125,11 @@ pub fn audit(a: &Args) -> Result<Value> {
                 .ok_or("expected --new-release MODEL:RELEASE")
         })
         .transpose()?;
-    Ok(rules::audit(
+    Ok(serde_json::to_value(rules::audit(
         &rule_list(registry.as_deref())?,
-        &events(&state)?,
+        &read_events(&state)?,
         release,
-    ))
+    ))?)
 }
 
 pub fn compile(a: &Args) -> Result<(Value, u8)> {

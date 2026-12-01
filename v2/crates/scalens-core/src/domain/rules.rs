@@ -3,14 +3,26 @@ use super::{
     ledger::{self, Event},
 };
 use serde::{Deserialize, Serialize};
-use serde_json::{Map, Value, json};
 use sha2::{Digest, Sha256};
 use std::collections::BTreeSet;
 
 #[derive(Deserialize)]
-pub struct RuleManifest {
-    pub version: u32,
-    pub rules: Vec<Rule>,
+#[serde(try_from = "RawRuleManifest")]
+pub struct RuleManifest(pub Vec<Rule>);
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RawRuleManifest {
+    version: u32,
+    rules: Vec<Rule>,
+}
+
+impl TryFrom<RawRuleManifest> for RuleManifest {
+    type Error = &'static str;
+    fn try_from(raw: RawRuleManifest) -> Result<Self, Self::Error> {
+        if raw.version != 1 { return Err("unsupported rules.json version"); }
+        Ok(Self(raw.rules))
+    }
 }
 
 #[derive(Clone, Copy, Deserialize, PartialEq, Eq, PartialOrd, Ord)]
@@ -234,13 +246,13 @@ fn audit_stats(rule: &Rule, events: &[Event]) -> AuditStats {
         let activated = e.activated_gates.as_ref().is_some_and(|ids| ids.contains(&rule.id));
         let later = e.ts.as_ref().zip(rule.created_at.as_ref()).is_some_and(|(ts, c)| ts >= c);
         if activated || later {
-            after.extend(e.wall_secs);
+            after.extend(e.wall_secs.map(f64::from));
             collateral |= e.failure_class.as_ref().is_some_and(|fc| {
                 fc == "FC-26" || rule.collateral_fcs.contains(fc)
                     || (activated && Some(fc) != rule.added_fc.as_ref())
             });
         } else {
-            before.extend(e.wall_secs);
+            before.extend(e.wall_secs.map(f64::from));
         }
         if let Some(fc) = &rule.added_fc
             && e.eligible_failure_classes.as_ref().is_none_or(|c| c.contains(fc))
@@ -262,7 +274,34 @@ fn audit_stats(rule: &Rule, events: &[Event]) -> AuditStats {
     AuditStats { before: ledger::median(before), after: ledger::median(after), collateral, incidents: inc, repeat_rate }
 }
 
-fn audit_rule(rule: &Rule, events: &[Event], new_release: Option<(&str, &str)>) -> Value {
+#[derive(Serialize)]
+pub struct AuditReport {
+    audited_rules: usize,
+    results: Vec<AuditResult>,
+}
+
+#[derive(Serialize)]
+struct AuditResult {
+    rule_id: String,
+    verdict: &'static str,
+    incidents: u32,
+    repeat_fc_rate_per_10_runs: Option<f64>,
+    before_median_wall_secs: Option<f64>,
+    after_median_wall_secs: Option<f64>,
+    collateral_failure: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    canary_holdout: Option<CanaryHoldout>,
+}
+
+#[derive(Serialize)]
+struct CanaryHoldout {
+    probes: u8,
+    disable_rule: String,
+    retire_if_passed: u8,
+    canary_cmd: Option<String>,
+}
+
+fn audit_rule(rule: &Rule, events: &[Event], new_release: Option<(&str, &str)>) -> AuditResult {
     let AuditStats {
         before,
         after,
@@ -290,32 +329,20 @@ fn audit_rule(rule: &Rule, events: &[Event], new_release: Option<(&str, &str)>) 
     } else {
         "KEEP_ACTIVE"
     };
-    let mut result: Map<_, _> = [
-        ("rule_id".into(), json!(rule.id)),
-        ("verdict".into(), json!(verdict)),
-        ("incidents".into(), json!(incidents)),
-        ("repeat_fc_rate_per_10_runs".into(), json!(repeat_rate)),
-        ("before_median_wall_secs".into(), json!(before)),
-        ("after_median_wall_secs".into(), json!(after)),
-        ("collateral_failure".into(), json!(collateral)),
-    ]
-    .into_iter()
-    .collect();
-    if verdict == "CANARY_RETIREMENT_DUE" {
-        result.insert(
-            "canary_holdout".into(),
-            json!({"probes":3, "disable_rule":rule.id,
-            "retire_if_passed":3, "canary_cmd":rule.canary_cmd}),
-        );
+    AuditResult {
+        rule_id: rule.id.clone(), verdict, incidents, repeat_fc_rate_per_10_runs: repeat_rate,
+        before_median_wall_secs: before, after_median_wall_secs: after, collateral_failure: collateral,
+        canary_holdout: (verdict == "CANARY_RETIREMENT_DUE").then_some(CanaryHoldout {
+            probes: 3, disable_rule: rule.id.clone(), retire_if_passed: 3, canary_cmd: rule.canary_cmd.clone(),
+        }),
     }
-    Value::Object(result)
 }
 
-pub fn audit(rules: &[Rule], events: &[Event], release: Option<(&str, &str)>) -> Value {
+pub fn audit(rules: &[Rule], events: &[Event], release: Option<(&str, &str)>) -> AuditReport {
     let results: Vec<_> = rules
         .iter()
         .filter(|r| r.status == Status::Active)
         .map(|r| audit_rule(r, events, release))
         .collect();
-    json!({"audited_rules":results.len(), "results":results})
+    AuditReport { audited_rules: results.len(), results }
 }

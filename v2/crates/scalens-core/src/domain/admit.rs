@@ -1,10 +1,54 @@
-use serde_json::{Value, json};
+use serde::Serialize;
+
+#[derive(Clone, Copy)]
+pub enum DataClass { Public, Private }
+
+impl DataClass {
+    pub fn parse(raw: Option<&str>) -> Result<Self, &'static str> {
+        match raw {
+            Some("public") => Ok(Self::Public),
+            None | Some("private") => Ok(Self::Private),
+            Some(_) => Err("expected --data-class public or private"),
+        }
+    }
+}
+
+pub enum PinSelection {
+    None,
+    All(String),
+    Named(String, String),
+}
+
+impl PinSelection {
+    pub fn parse(pins: Option<&str>, tools: Option<&str>) -> Result<Self, &'static str> {
+        match (pins, tools) {
+            (Some(file), Some(names)) => Ok(Self::Named(file.into(), names.into())),
+            (Some(file), None) => Ok(Self::All(file.into())),
+            (None, None) => Ok(Self::None),
+            (None, Some(_)) => Err("--tools requires --pins"),
+        }
+    }
+}
+
+#[derive(Serialize)]
+pub struct AdmissionReport {
+    admitted: bool,
+    block_reason: Option<&'static str>,
+    checks: Vec<CheckReport>,
+}
+
+#[derive(Serialize)]
+struct CheckReport {
+    check: &'static str,
+    ok: bool,
+    failure_class: Option<&'static str>,
+}
 
 pub struct Request {
     pub model: String,
     pub effort: Option<String>,
     pub role: Option<String>,
-    pub public_data: bool,
+    pub data_class: DataClass,
     pub active_slots: u32,
     pub slot_cap: Option<u32>,
     pub free_qa_headroom: u32,
@@ -51,17 +95,16 @@ impl Admission {
         self.checks.iter().all(|check| check.ok)
     }
 
-    pub fn report(&self) -> Value {
+    pub fn report(&self) -> AdmissionReport {
         let blocked = self.checks.iter().find(|c| !c.ok);
         let checks: Vec<_> = self
             .checks
             .iter()
             .map(|c| {
-                json!({"check":c.name, "ok":c.ok,
-            "failure_class":if c.ok { None } else { c.failure_class }})
+                CheckReport { check: c.name, ok: c.ok, failure_class: if c.ok { None } else { c.failure_class } }
             })
             .collect();
-        json!({"admitted":blocked.is_none(), "block_reason":blocked.map(|c| c.block_reason), "checks":checks})
+        AdmissionReport { admitted: blocked.is_none(), block_reason: blocked.map(|c| c.block_reason), checks }
     }
 }
 
@@ -96,7 +139,7 @@ pub fn preflight(request: &Request) -> Admission {
         "privacy",
         Some("FC-28"),
         "BLOCKED_PRIVACY",
-        !training || request.public_data,
+        !training || matches!(request.data_class, DataClass::Public),
     );
     report.check(
         "qa_headroom",
