@@ -36,10 +36,12 @@ immediately execute this read-only Stage 0 sequence before asking questions:
 | T3 role | Model and effort | Job |
 | --- | --- | --- |
 | Root | Gemini 4 Neon High / XHigh | Stage 0 goal synthesis, pre-override stale `AGENTS.md`, adjudicate, integrate |
-| Default Worker & Mandatory QA | GPT-6.2 Sol High | 3×–5× faster implementation, applied breakthroughs, UX/E2E, and mandatory `Expectation-First` QA before merging Astra |
-| Specialist Critic / Formal Proofs | GPT-6.2 Astra High / XHigh | Hard formal proofs, mathematical bounds, and deep oracle/security critique (requires split build/bench locks & explicit delete-list) |
-| High-Concurrency Fast Fleet | DeepSeek 4.1 Flash (`max` / `high`), MiMo, Muse/stealth (public-only `FC-28`) | Bounded empirical research, compact scripts, peer-QA, `TRACE-5` post-mortem audits, and `WATCHDOG-5` mid-flight drift watch under [Flash Fleet Protocol](references/flash-fleet-protocol.md) (`SCOPED-5`, `CLAIM-3`, `DECIDE-4`) |
+| Default Worker & Mandatory QA | GPT-6.2 Sol High (or GPT-6 Luna XHigh for heavy standalone Rust engines) | 3×–5× faster implementation, applied breakthroughs, UX/E2E, and mandatory `Expectation-First` QA before merging Astra (`Luna xhigh` is `2.6×` faster than `max` at identical `fplint`-clean Rust) |
+| Specialist Critic / Toolsmith | GPT-6.2 Astra High / XHigh | Fast lab/verification toolsmith (`high`), hard formal proofs, mathematical bounds, and deep oracle/security critique (requires split build/bench locks & explicit delete-list) |
+| High-Concurrency Fast Fleet | `big-pickle` / `hy4-flash-free` (`opencode/*` burst) → DeepSeek 4.1 Flash (`high` / `max`), `muse-spark-1.3` (public-only `FC-28`) | Bounded empirical probes, narrow roles, 4-step cheap QA loops, `TRACE-5` post-mortem audits, and `WATCHDOG-5` mid-flight drift watch under [Flash Fleet Protocol](references/flash-fleet-protocol.md) (`SCOPED-5`, `CLAIM-3`, `DECIDE-4`) |
 | Exploration or triage | Neon subagent at cheapest admitted effort | Read-only exploration and ranking when authorized |
+
+> **Domain Extension Packs:** Keep core `scalens` domain-clean. For quantitative trading, derivatives/options risk, or backtest campaigns, load the sibling **`scalens-trading-research`** skill (`plugins/scalens-trading-research/skills/scalens-trading-research/SKILL.md`). For `GPT-6.1 Terra` pilots, ALWAYS use `max` + `5–7` explicit DoD criteria (`FC-31`).
 
 Reserve XHigh for consequential math, recovery, or security decisions. Neon
 supplies Google-versus-OpenAI oversight. Sol ↔ Astra is same-lab adversarial
@@ -68,7 +70,7 @@ and exact model IDs come from the registry or the host's admitted capabilities.
 5. **After triage**, close the attempt and collect telemetry via
    `scalens-v2 attempt finish`, `scalens-v2 memory compress`, and
    `scalens-v2 report synthesize` where available. Keep sanitized cross-project
-   evidence (timings, outcomes, failure classes `FC-1..FC-29`) so every wave
+   evidence (timings, outcomes, failure classes `FC-1..FC-31`) so every wave
    automatically updates the empirical routing playbook.
 
 | Risk | Required ritual |

@@ -4,11 +4,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
-pub enum Role {
-    Author,
-    Reviewer,
-    Orchestrator,
-}
+pub enum Role { Author, Reviewer, Orchestrator, Watchdog, Autofix }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -118,7 +114,7 @@ pub(super) fn qa(rows: &[&Event]) -> (Option<f64>, usize) {
                 samples += 1;
             }
             (None, None) => {}
-            _ if e.role == Role::Reviewer => partial = true,
+            _ if matches!(e.role, Role::Reviewer | Role::Watchdog) => partial = true,
             _ => {}
         }
     }

@@ -1,0 +1,41 @@
+---
+name: scalens-trading-research
+description: "Quantitative trading, derivatives, risk, and backtest research module for Scalens. Orchestrates narrow cheap-model roles (Data/JSON Harvester, Rust-Engine Sweep Runner, Forensic QA Sniper, WATCHDOG-5 Observer, Autonomous Auto-Fixer) over deterministic desk_lab/ loaders, compiled Rust oracles (quant-okx, quant-shock, empirical-mc), and offline lab_verify.py gates, plus empirically calibrated frontier routing (Sol 6.2 high, Luna xhigh, Astra high toolsmith, Terra max + 5-7 DoD)."
+---
+
+# Scalens Trading Research (`scalens-trading-research`)
+
+Modular quantitative research pack built on top of core **`scalens`** (`SCOPED-5`, `CLAIM-3`, `DECIDE-4`, `TRACE-5`, `WATCHDOG-5`, `FC-1..FC-31`). Load this skill ONLY in quantitative trading, options/derivatives, risk-simulation, or backtest campaigns so non-trading projects stay domain-clean.
+
+## Non-Negotiable Trading Safety Invariants
+
+1. **ZERO LIVE ORDERS / ZERO SECRETS:** Line 1 of every `REPORT.md`, `PEER_REVIEW.md`, and handoff MUST read:
+   `0 live orders executed. No OKX/DEX funds, keys, or live H100 GridBot files were touched.`
+2. **Public-Only Privacy Lock (`FC-28`):** Training-enabled endpoints (`muse-spark-1.3-contributor`, `*-contributor*`, free tiers) run **ONLY** on explicitly public market/exchange snapshots — NEVER on live balances, keys, private strategies, or private repo traces.
+3. **Deterministic Local Tooling First (`desk_lab/` + Rust CLI):** Cheap models assemble inputs and requests; compiled Rust engines (`bin/quant-okx`, `bin/quant-shock`, `bin/empirical-mc`) and `desk_lab/staged_loader.py` compute exact stats, option geometry, and candle filtering. Never hand-roll approximations of a compiled engine.
+4. **Offline Gate Before Review (`lab_verify.py`):** Every cheap-model track MUST pass `desk_lab/lab_verify.py <track> --run-verify` (exit `0` inside offline bubblewrap, `/lab/.tmp` `<= 64 MiB`, `150s` cap, verified `SHA256SUMS` + `INPUT_SHA256SUMS` + replayed `resultSha256`) BEFORE human/frontier synthesis.
+
+## Narrow Role Routing (Quick Map)
+
+Full 159-event empirical matrix, fallback rules, and dead-endpoint blacklist: [roles-and-routing.md](references/roles-and-routing.md).
+
+| Narrow Role | Primary Executor | Fallback / Escalation | Contract & Output |
+| --- | --- | --- | --- |
+| **Data / JSON Harvester** | `opencode/big-pickle` or `hy4-flash-free` (`high`) while free quota lasts | `opencode-go/deepseek-v4.1-flash` (`high`, `<= 8–10` cap) | Uses `desk_lab/staged_loader.py` (`confirm="1"` only, explicit `OptionQuote` currency/multiplier, `INPUT_SHA256SUMS`) |
+| **Rust-Engine Sweep Runner** | `opencode-go/deepseek-v4.1-flash` (`high`; `max` for deep framing) or `hy4-flash-free` | `opencode/flint-40b-free` (`high`); avoid `mimo`/`beam`/`iceman` | Batched JSON calls to `bin/quant-okx`, `bin/quant-shock`, `bin/empirical-mc`; seals `request`/`args` + `resultSha256` |
+| **Forensic QA Sniper** | `opencode/big-pickle` or `hy4-flash-free` (`high`) → `opencode-go/muse-spark-1.3-contributor` (`high`, public-only) or `deepseek-v4.1-flash` (`high`) | Escalate surviving candidates / disputes to **`GPT-6.2 Sol high`** or **`GPT-6.2 Astra high`** | Runs `desk_lab/lab_verify.py --run-verify`, recomputes `>= 5` raw numbers, attacks `ERR-16..27`, writes `PEER_VERDICT.json` |
+| **WATCHDOG-5 Observer** | `opencode/hy4-flash-free` (`high`) or `deepseek-v4.1-flash` (`high`) | Root (`Gemini Neon`) adjudicates | Wakes at `items >= 40` / `wall >= 20m` / `>= 3` error loops; `advisory` during A/B (`FC-19`), opt-in 1-steer `bounded_steer` otherwise |
+| **Rust Engine & Ground Truth** | **`GPT-6 Luna xhigh`** (`2.6×` faster than `max`, identical `fplint`-clean Rust) | `Luna max` only for huge multi-module engine expansions | Builds in Vint RAM arena (`/mnt/vint-build-arena`), `clippy -D warnings`, `fplint`, deterministic receipts |
+| **Lab Toolsmith & Semantic Arbiter** | **`GPT-6.2 Astra high`** (`desk_lab/` built in `355s`, `20/20` tests) | `Astra xhigh` for formal proofs | Builds/hardens `staged_loader.py`, `lab_verify.py`, resolves author-vs-QA disputes |
+| **Complex Backtests & Integration** | **`GPT-6.2 Sol high`** (`100%` `fplint` & QA precision) | — | Heavy non-Wiener MC, multi-track integration, anti-rake telemetry audits |
+| **Controlled Pilot (`Terra`)** | **`GPT-6.1 Terra max`** ONLY + **`5–7` explicit DoD criteria** | Never run `Terra` at `high` without DoD (`FC-31` 61s bailout) | Explicit fallback behavior for missing fields (e.g. funding = sensitivity sweep, never abort) |
+
+## Execution Loop
+
+1. **Freeze `desk_lab/` & Inputs:** Verify `desk_lab/SHA256SUMS`, staged Rust binaries (`bin/quant-okx`, `bin/quant-shock`, `bin/empirical-mc`), and immutable `staged_data/` hashes. Details: [desk-lab-contract.md](references/desk-lab-contract.md).
+2. **Run Autonomous 4-Step Cheap Acceptance Loop (Zero Frontier Tokens):**
+   `Author (narrow role + SOP) → Forensic QA v1 (lab_verify.py + 5 raw recomputations) → Autonomous Auto-Fix (role: autofix) → Re-Audit v2 (ACCEPT_CLEAN)`.
+   Proven end-to-end in **`10.2 min`** (`215s + 176s + 143s + 76s`). Details: [autonomous-qa-loop.md](references/autonomous-qa-loop.md).
+3. **Guard Concurrency & Mid-Flight Drift:** Keep sustained `opencode-go/*` concurrency **`<= 8–10`** threads across all orchestrators (`FC-21`); switch seamlessly from exhausted `opencode/*` free-tier models (`FC-30`) to the `opencode-go` pool; attach `WATCHDOG-5` (`role: watchdog`) on long tracks.
+4. **Escalate ONLY Survivors to Frontier:** Only `ACCEPT_CLEAN` candidates escalate to `GPT-6.2 Sol high` / `GPT-6 Luna xhigh` / GPU WRC/SPA multiple-testing gates.
+5. **Close the Anti-Rake Loop:** Record every attempt with canonical `role` (`author`, `reviewer`, `autofix`, `watchdog`, `orchestrator`), exact `model`, `effort`, `task_class`, `failure_class`, and `attempt_id` in `scalens-v2 memory`, then verify recurrence drops across waves via `scalens-v2 report synthesize`.

@@ -46,9 +46,9 @@ pub struct Criterion {
 
 fn validate_paths(role: &Role, paths: &[String]) -> Result<(), String> {
     match role {
-        Role::Reviewer if !paths.is_empty() => return Err("reviewers cannot write".into()),
-        Role::Author if paths.is_empty() => return Err("authors require writable paths".into()),
-        Role::Author | Role::Reviewer | Role::Orchestrator => {}
+        Role::Reviewer | Role::Watchdog if !paths.is_empty() => return Err("reviewers cannot write".into()),
+        Role::Author | Role::Autofix if paths.is_empty() => return Err("authors require writable paths".into()),
+        Role::Author | Role::Autofix | Role::Reviewer | Role::Watchdog | Role::Orchestrator => {}
     }
     for path in paths {
         if path.trim().is_empty()

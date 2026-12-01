@@ -2,8 +2,12 @@ use super::ledger::{self, Event};
 use serde_json::{Map, Value, json};
 use std::collections::{BTreeMap, BTreeSet};
 
+fn is_outcome(s: &str, base: &str) -> bool {
+    s == base || s.starts_with(base) && s.as_bytes().get(base.len()) == Some(&b'_')
+}
+
 fn counts(rows: &[&Event]) -> (usize, usize, usize) {
-    let count = |outcome| rows.iter().filter(|e| e.outcome == outcome).count();
+    let count = |outcome| rows.iter().filter(|e| is_outcome(&e.outcome, outcome)).count();
     (count("verified"), count("falsified_honest"), count("blocked") + count("crashed"))
 }
 
@@ -21,7 +25,7 @@ fn matrix<'a>(events: impl IntoIterator<Item = &'a Event>, full: bool) -> Vec<Va
             let (precision, samples) = ledger::qa(&rows);
             let mut row: Map<String, Value> = [
                 ("model".into(), json!(model)), ("effort".into(), json!(effort)), ("runs".into(), json!(rows.len())),
-                ("verified_rate".into(), json!(rate(rows.iter().map(|e| e.outcome == "verified")))),
+                ("verified_rate".into(), json!(rate(rows.iter().map(|e| is_outcome(&e.outcome, "verified"))))),
                 ("median_wall_secs".into(), json!(ledger::sorted_median(&wall))), ("qa_precision".into(), json!(precision)),
             ].into_iter().collect();
             if full {
@@ -111,18 +115,8 @@ fn table(md: &mut String, title: &str, columns: &str, rows: impl IntoIterator<It
 pub fn markdown(report: &Value) -> String {
     let mut md = "# Scalens empirical playbook\n".to_owned();
     let rows = |key: &str| report[key].as_array().into_iter().flatten().cloned();
-    table(
-        &mut md,
-        "Summary",
-        "total_events projects models verified honest_falsified blocked_or_crashed",
-        [report["summary"].clone()],
-    );
-    table(
-        &mut md,
-        "Model × Effort matrix",
-        "model effort runs verified_rate honest_falsified blocked_or_crashed median_wall_secs p95_wall_secs qa_precision qa_samples pending_questions_total fplint_clean_rate end_to_end_verified_rate",
-        rows("model_matrix"),
-    );
+    table(&mut md, "Summary", "total_events projects models verified honest_falsified blocked_or_crashed", [report["summary"].clone()]);
+    table(&mut md, "Model × Effort matrix", "model effort runs verified_rate honest_falsified blocked_or_crashed median_wall_secs p95_wall_secs qa_precision qa_samples pending_questions_total fplint_clean_rate end_to_end_verified_rate", rows("model_matrix"));
     let routes = rows("task_class_routing").flat_map(|class| {
         let mut routes = class.get("routes").and_then(Value::as_array).cloned().unwrap_or_default();
         for route in routes.iter_mut().filter_map(Value::as_object_mut) {
@@ -135,17 +129,7 @@ pub fn markdown(report: &Value) -> String {
         }
         routes
     });
-    table(
-        &mut md,
-        "Task-Class routing",
-        "task_class model effort runs verified_rate median_wall_secs qa_precision recommended_sample_size",
-        routes,
-    );
-    table(
-        &mut md,
-        "Failure-Class promotions",
-        "failure_class incidents projects recommendation",
-        rows("failure_promotions"),
-    );
+    table(&mut md, "Task-Class routing", "task_class model effort runs verified_rate median_wall_secs qa_precision recommended_sample_size", routes);
+    table(&mut md, "Failure-Class promotions", "failure_class incidents projects recommendation", rows("failure_promotions"));
     md
 }

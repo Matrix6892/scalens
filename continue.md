@@ -4,6 +4,10 @@ Local delivery branch `feat/scalens-v2` (branched from `codex/backlog-sweep-2026
 
 ## Delivered on `main` & `feat/scalens-v2`
 
+- **Modular `scalens-trading-research` Plugin + `scalens-v2` `Watchdog`/`Autofix` Upgrade (159-event calibration with `okx-tradekit`):**
+  - Added sibling domain pack [plugins/scalens-trading-research/](plugins/scalens-trading-research/skills/scalens-trading-research/SKILL.md) (with `.codex-plugin/plugin.json`, [roles-and-routing.md](plugins/scalens-trading-research/skills/scalens-trading-research/references/roles-and-routing.md), [autonomous-qa-loop.md](plugins/scalens-trading-research/skills/scalens-trading-research/references/autonomous-qa-loop.md), [desk-lab-contract.md](plugins/scalens-trading-research/skills/scalens-trading-research/references/desk-lab-contract.md)), symlinked into `~/.gemini/config/skills/scalens-trading-research` and `~/.codex/skills/scalens-trading-research` while keeping core `scalens` domain-clean.
+  - Added `WATCHDOG-5` mid-flight trace corrector, `FC-28` (training-endpoint public-only privacy lock), `FC-29` (mid-flight drift/over-steering), `FC-30` (free-tier quota cliff failover), `FC-31` (`GPT-6.1 Terra` mandatory `max` + `5–7` DoD criteria), and updated `FC-21` sustained `opencode-go` concurrency cap (`<= 8–10`).
+  - Upgraded `scalens-v2` (`Role::Watchdog` read-only + `Role::Autofix` writer + underscore-scoped `verified_*`/`blocked_*` outcome aggregation): **`36/36` PASS**, `4,795` LOC (≤ 4,800), `clippy -D warnings` clean, `fplint: чисто`, live `159/159`-event `report synthesize` verified.
 - **Overnight Flash-Fleet Orchestration Evolution (`3a67c7a` → `8f53cc5`, Iter 0–4 with `okx-tradekit`):**
   - Created [flash-fleet-protocol.md](plugins/scalens/skills/scalens/references/flash-fleet-protocol.md) (`SCOPED-5`, `CLAIM-3`, `DECIDE-4`, `TRACE-5 v1 → v4`) and codified **`FC-15..FC-27`** in [failure-classes.md](plugins/scalens/skills/scalens/references/failure-classes.md) (split-brain SOP, micro-edit spiral, sandbox-escape probing, model-tier drift, contaminated A/B, `max`-turn latency, OpenCode Go concurrency cap `<= 13`, shallow/cancelling causal test, entry-bar stop blindspot, eligible-cohort admission, `16 MiB` `/` tmpfs vs workspace `.tmp` scratch, rigid `300 LOC` code-golf, and coordinator queue starvation).
   - Upgraded `scalens-v2` CLI (`bf187aa`, `5e9257c`, `8d707b7`; `4,799` LOC ≤ `4,800`, `35/35` PASS, `clippy -D warnings` clean, Root-pinned `fplint v0.2.1` = `fplint: чисто`): native `TRACE-5`/`PEER_VERDICT.json` ingestion in `triage`, `--help`/`-h` on all subcommands, reviewer `qa_precision` preservation on partial author rows, and explicit `paranoia_cut_count` + `discretionary_cap_count` outputs.
@@ -33,7 +37,7 @@ Local delivery branch `feat/scalens-v2` (branched from `codex/backlog-sweep-2026
 
 ## Verification on Vint Hill (Linux x86_64, `rustc 1.100.1`, RAM Arena)
 
-- `v2/` (`scalens-v2`): **35/35 PASS** in **0.13s** (`boundaries`: 7, `m1`: 7, `m2`: 4, `onboard`: 9, `pin`: 2, `workflows`: 6), `cargo clippy --all-targets -- -D warnings` clean (`2.93s`), Root-pinned `fplint v0.2.1 --pure domain crates` = **`fplint: чисто`**; total `v2/` Rust LOC = **4,799** (≤ 4,800 ceiling; max file `343` lines).
+- `v2/` (`scalens-v2`): **36/36 PASS** in **0.13s** (`boundaries`: 8, `m1`: 7, `m2`: 4, `onboard`: 9, `pin`: 2, `workflows`: 6), `cargo clippy --all-targets -- -D warnings` clean, Root-pinned `fplint v0.2.1 --pure domain crates` = **`fplint: чисто`**; total `v2/` Rust LOC = **4,795** (≤ 4,800 ceiling; max file `343` lines).
 - `packages/fplint-kit/fplint`: **62/62 PASS** (`55` unit/property + `7` CLI), `cargo clippy --all-targets -- -D warnings` clean, self-dogfood `fplint --pure domain src` = `fplint: чисто`.
 - Legacy CLI headless Linux checks (`bfc3329`): `effort_policy` 14/14 PASS; full Linux `--no-fail-fast` sweep passed **903** legacy tests.
 - **macOS-only checks left unrun until owner decision:** `sandbox-exec` Seatbelt bridge tests, Keychain/darwin binary & `doctor`/`activate --check` checks, `--features gui` (`eframe`) checks, and darwin release build.
@@ -41,9 +45,9 @@ Local delivery branch `feat/scalens-v2` (branched from `codex/backlog-sweep-2026
 ## Installed host artifacts on Vint Hill
 
 - Root-pinned `fplint` v0.2.1: `/srv/agents/agent-home/.local/share/scalens-v2/bin/fplint-v0.2.1` (`636,016` bytes, SHA-256 `f10a98829e1f540cf3d9f20c75758597a8058df6babfce2f7ddc3e8623a8adc1`)
-- Installed `scalens-v2` (M2 + Iter-1/2/3 `TRACE-5`/`--help`/`qa_precision`/`triage` cut counters): `/srv/agents/agent-home/.local/bin/scalens-v2` (`1,606,568` bytes, SHA-256 `9070f7e8f124f6f5833fac4f467b6a8fd7cbad3d7898c1ba3f16fd62ea725efc`)
+- Installed `scalens-v2` (M2 + `TRACE-5`/`triage` counters + `Watchdog`/`Autofix` roles & scoped outcomes): `/srv/agents/agent-home/.local/bin/scalens-v2` (`1,607,352` bytes, SHA-256 `864e1b39f2e8d500a7d00aa4edfb925b52a73dfbd9497f9f9a9ed73e4e93e837`)
 - Digest pin manifest: `/srv/agents/agent-home/.local/share/scalens-v2/pins.json` (`scalens-v2 pin verify` = `{"ok": true}`)
-- Skill symlinks: `~/.codex/skills/scalens` and `~/.gemini/config/skills/scalens` → `/srv/agents/agent-home/.t3-vint/projects/scalens/plugins/scalens/skills/scalens`
+- Skill symlinks: `~/.codex/skills/{scalens,scalens-trading-research}` and `~/.gemini/config/skills/{scalens,scalens-trading-research}` → canonical `plugins/` sources
 - Cross-project empirical memory store: `/srv/agents/agent-home/.local/state/scalens-v2/memory/events.jsonl`
 
 ## Next safe action

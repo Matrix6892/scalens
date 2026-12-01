@@ -158,3 +158,19 @@ fn ambition_wave_requires_empirical_proof_and_falsification() -> Result {
     assert!(std::process::Command::new(env!("CARGO_BIN_EXE_scalens-v2")).args(["memory", "record", "--help"]).output()?.status.success());
     Ok(())
 }
+
+#[test]
+fn watchdog_and_autofix_roles_and_outcome_variants_synthesize() -> Result {
+    let tmp = tempdir()?;
+    let d = tmp.path();
+    cli(d, &["memory", "record", "--state-dir", "m", "--project", "p", "--model", "hy4", "--effort", "high", "--role", "watchdog", "--outcome", "verified_steer_saved_run", "--verified-bugs", "1", "--paranoia-cut", "0"], 0)?;
+    cli(d, &["memory", "record", "--state-dir", "m", "--project", "p", "--model", "hy4", "--effort", "high", "--role", "autofix", "--outcome", "verified_accept_clean"], 0)?;
+    cli(d, &["memory", "record", "--state-dir", "m", "--project", "p", "--model", "hy4", "--effort", "high", "--role", "reviewer", "--outcome", "blocked_free_quota_limit"], 0)?;
+    let rep = cli(d, &["report", "synthesize", "--state-dir", "m"], 0)?;
+    assert_eq!((rep.pointer("/summary/verified").and_then(|v| v.as_u64()), rep.pointer("/summary/blocked_or_crashed").and_then(|v| v.as_u64())), (Some(2), Some(1)));
+    fs::write(d.join("wp.json"), r#"{"version":1,"attempt_id":"w1","route":{"model":"hy4","effort":"high","role":"watchdog"},"consumer_outcome":"Monitor active worker traces for mid-flight drift","input_sha256":"0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef","writable_paths":["a.rs"],"budget":{"max_minutes":5,"max_steps":10,"max_words":200,"max_rework":1},"criteria":[{"id":"c1","metric":"fp","unit":"count","direction":"lower","floor":10.0,"ceiling":1.0,"gate_tool":"v"}]}"#)?;
+    cli(d, &["packet", "check", "wp.json"], 2)?;
+    fs::write(d.join("wp.json"), r#"{"version":1,"attempt_id":"w1","route":{"model":"hy4","effort":"high","role":"watchdog"},"consumer_outcome":"Monitor active worker traces for mid-flight drift","input_sha256":"0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef","writable_paths":[],"budget":{"max_minutes":5,"max_steps":10,"max_words":200,"max_rework":1},"criteria":[{"id":"c1","metric":"fp","unit":"count","direction":"lower","floor":10.0,"ceiling":1.0,"gate_tool":"v"}]}"#)?;
+    cli(d, &["packet", "check", "wp.json"], 0)?;
+    Ok(())
+}
