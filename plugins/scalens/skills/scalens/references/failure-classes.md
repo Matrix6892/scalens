@@ -33,6 +33,7 @@ in its authorized project. Share only approved, sanitized class summaries.
 | FC-23 Entry-Bar Stop & Horizon Blindspot | Bar simulator skips entry-bar stop/TP (`entry_index + 1`), or event study silently scores truncated `38h`/`46h` windows as `72h` | Mandate entry-bar stop/TP unit test, explicit horizon-span enforcement, and one read-only counterfactual execution replay in QA. |
 | FC-24 Young-Record Edge-Exclusion Halt | Worker halts Phase 1 when young/incomplete edge records fail coverage even though `eligible_N >= min_N` meets preregistered floor | Add Eligible-Cohort Admission Rule: when `eligible_N >= min_N`, exclude incomplete edge records transparently (log exact counts) and proceed without stalling. |
 | FC-25 Sandbox 16 MiB `/tmp` & `__pycache__` Pollution | Concurrent workers leave stray files in shared `/tmp/opencode/` (16 MiB root tmpfs at 77%) or create `__pycache__/` breaking `sha256sum` | Always run `python3 -B` (`PYTHONDONTWRITEBYTECODE=1`) and isolate temp replays via `mktemp -d` with `trap 'rm -rf "$D"' EXIT`. |
+| FC-26 Rigid LOC-Cap Code-Golf & Dropped Artifacts | Hard `≤ 300 LOC` wall triggers 9+ cosmetic micro-edits (`301→300 LOC`, ~30 min under `FC-20`) or causes worker to drop a preregistered artifact | Use soft LOC target (`~250–350`, hard cap `450`), forbid deleting prereg artifacts or cosmetic code-golfing, and note any post-red `verify.sh` edit in `REPORT.md`. |
 
 ## Principle Compression & Retirement Law
 
