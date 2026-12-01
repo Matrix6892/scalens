@@ -1,6 +1,26 @@
-use super::ledger::{self, Event};
+use super::ledger::{self, Event, FplintScope, FplintStatus};
 use serde_json::{Map, Value, json};
 use std::collections::{BTreeMap, BTreeSet};
+
+fn typed_pass(scope: Option<&FplintScope>) -> Option<bool> {
+    match scope?.status {
+        FplintStatus::Pass => Some(true),
+        FplintStatus::Fail => Some(false),
+        FplintStatus::Error | FplintStatus::NotRun | FplintStatus::NotApplicable => None,
+    }
+}
+
+fn fplint_metrics(rows: &[&Event]) -> (Option<f64>, Option<(Option<f64>, Value)>) {
+    let v2: Vec<_> = rows.iter().copied().filter(|e| e.fplint_policy_version == Some(2)).collect();
+    if v2.is_empty() {
+        return (rate(rows.iter().filter_map(|e| e.fplint_clean)), None);
+    }
+    let typed = rate(v2.iter().filter_map(|e| typed_pass(e.full_crate_fplint.as_ref())));
+    let legacy = rate(rows.iter().filter(|e| e.fplint_policy_version.is_none()).filter_map(|e| e.fplint_clean));
+    let n = |pick: fn(&Event) -> Option<&FplintScope>| v2.iter().filter_map(|e| typed_pass(pick(e))).count();
+    let counts = json!({"module":n(|e| e.module_fplint.as_ref()),"changed":n(|e| e.changed_fplint.as_ref()),"full":n(|e| e.full_crate_fplint.as_ref())});
+    (typed, Some((legacy, counts)))
+}
 
 fn is_outcome(s: &str, base: &str) -> bool {
     s == base || s.starts_with(base) && s.as_bytes().get(base.len()) == Some(&b'_')
@@ -32,13 +52,18 @@ fn matrix<'a>(events: impl IntoIterator<Item = &'a Event>, full: bool) -> Vec<Va
                 let (_, honest, blocked) = counts(&rows);
                 let p95 = (wall.len() - wall.len() / 20).checked_sub(1).and_then(|i| wall.get(i));
                 let questions: u64 = rows.iter().filter_map(|e| e.pending_questions.map(u64::from)).sum();
+                let (fplint_rate, v2_meta) = fplint_metrics(&rows);
                 row.extend([
                     ("honest_falsified".into(), json!(honest)), ("blocked_or_crashed".into(), json!(blocked)),
                     ("p95_wall_secs".into(), json!(p95)), ("qa_samples".into(), json!(samples)),
                     ("pending_questions_total".into(), json!(questions)),
-                    ("fplint_clean_rate".into(), json!(rate(rows.iter().filter_map(|e| e.fplint_clean)))),
+                    ("fplint_clean_rate".into(), json!(fplint_rate)),
                     ("end_to_end_verified_rate".into(), json!(rate(rows.iter().filter_map(|e| e.end_to_end_verified)))),
                 ]);
+                if let Some((legacy, scope_counts)) = v2_meta {
+                    row.insert("legacy_fplint_clean".into(), json!(legacy));
+                    row.insert("fplint_scope_counts".into(), scope_counts);
+                }
             }
             Value::Object(row)
         })

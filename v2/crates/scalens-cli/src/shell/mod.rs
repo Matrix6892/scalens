@@ -51,7 +51,7 @@ fn parse(key: (&str, &str), tokens: impl Iterator<Item = OsString>) -> Result<Ar
         ("memory", "compress" | "panel") => "state-dir",
         ("attempt", "start") => "state-dir packet project task-class worktree",
         ("attempt", "recover" | "status") => "state-dir attempt-id",
-        ("attempt", "finish") => return Args::parse(tokens, &format!("state-dir attempt-id outcome receipt {}", memory::TELEMETRY), Tail::None),
+        ("attempt", "finish") => return Args::parse(tokens, &format!("state-dir attempt-id outcome receipt telemetry-event {}", memory::TELEMETRY), Tail::None),
         ("report", "synthesize") => "state-dir project format out",
         ("packet", "check") => "",
         ("gate", "run") => "pins packet tool criterion metric-from baseline out",
@@ -133,8 +133,8 @@ memory compress --state-dir DIR
 memory panel --state-dir DIR
 attempt start --state-dir DIR --packet FILE --project P [--task-class C] [--worktree PATH]
 attempt recover --state-dir DIR --attempt-id ID
-attempt finish --state-dir DIR --attempt-id ID --outcome OUTCOME [--receipt FILE]
-  Accepts the telemetry options above except --attempt-id, which is required.
+attempt finish --state-dir DIR --attempt-id ID --outcome OUTCOME [--receipt FILE] [--telemetry-event FILE]
+  Accepts --telemetry-event FILE (full Event JSON) or the telemetry options above except --attempt-id.
   Outcomes: verified, falsified_honest, rework, blocked, crashed, failed.
 attempt status --state-dir DIR [--attempt-id ID]
 report synthesize --state-dir DIR [--project P] [--format json|md] [--out FILE]

@@ -1,9 +1,11 @@
 use super::Result;
 use std::{
+    env,
+    ffi::OsStr,
     fs::{self, File, Permissions},
     io::{ErrorKind, Write},
     os::unix::fs::PermissionsExt,
-    path::{Path, PathBuf},
+    path::{Component, Path, PathBuf},
 };
 
 pub fn parent(path: &Path) -> &Path {
@@ -76,6 +78,49 @@ pub fn resolved(path: &Path) -> Result<PathBuf> {
     }
     let name = path.file_name().ok_or("invalid path")?;
     Ok(resolved(parent(path))?.join(name))
+}
+
+fn check_clean_dir(raw: &str, require_abs: bool) -> Result<PathBuf> {
+    if raw.trim().is_empty() {
+        return Err("empty --state-dir".into());
+    }
+    let path = Path::new(raw);
+    if require_abs && !path.is_absolute() {
+        return Err(format!("state-dir {raw} must be an absolute path").into());
+    }
+    if path.components().any(|c| matches!(c, Component::ParentDir)) {
+        return Err(format!("refusing parent traversal in state-dir {raw}").into());
+    }
+    reject_symlinks(path)?;
+    resolved(path)
+}
+
+pub fn state_root(raw: &str) -> Result<PathBuf> {
+    let canonical = env::var("SCALENS_CANONICAL_STATE_DIR").ok().filter(|v| !v.trim().is_empty());
+    let target = check_clean_dir(raw, canonical.is_some())?;
+    if let Some(expected_raw) = canonical {
+        let expected = check_clean_dir(&expected_raw, true)?;
+        if target != expected {
+            return Err(format!(
+                "state-dir {} does not match SCALENS_CANONICAL_STATE_DIR {}",
+                target.display(),
+                expected.display()
+            )
+            .into());
+        }
+        return Ok(target);
+    }
+    if target.file_name() == Some(OsStr::new("memory"))
+        && target.parent().is_some_and(|p| p.join("events.jsonl").exists())
+    {
+        return Err(format!(
+            "refusing nested memory state-dir {}; use canonical parent {}",
+            target.display(),
+            parent(&target).display()
+        )
+        .into());
+    }
+    Ok(target)
 }
 
 pub fn git_root(path: &Path) -> Result<Option<PathBuf>> {

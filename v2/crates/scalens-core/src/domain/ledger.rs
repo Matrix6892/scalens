@@ -6,6 +6,22 @@ use std::collections::{BTreeMap, BTreeSet};
 #[serde(rename_all = "lowercase")]
 pub enum Role { Author, Reviewer, Orchestrator, Watchdog, Autofix }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "SCREAMING_SNAKE_CASE")]
+pub enum FplintStatus { Pass, Fail, Error, NotRun, NotApplicable }
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct FplintScope {
+    pub status: FplintStatus,
+    pub exit_code: Option<i32>,
+    pub findings_count: Option<u32>,
+    pub findings_by_rule: Option<BTreeMap<String, u32>>,
+    pub receipt_ref: Option<String>,
+    pub log_sha256: Option<String>,
+    pub reason: Option<String>,
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Event {
@@ -35,6 +51,63 @@ pub struct Event {
     #[serde(default)] pub block_reason: Option<String>,
     #[serde(default)] pub activated_gates: Option<Vec<String>>,
     #[serde(default)] pub eligible_failure_classes: Option<Vec<String>>,
+    #[serde(default)] pub fplint_policy_version: Option<u8>,
+    #[serde(default)] pub module_fplint: Option<FplintScope>,
+    #[serde(default)] pub changed_fplint: Option<FplintScope>,
+    #[serde(default)] pub full_crate_fplint: Option<FplintScope>,
+}
+
+fn non_empty(value: &Option<String>) -> bool {
+    value.as_deref().is_some_and(|s| !s.trim().is_empty())
+}
+
+fn validate_scope(name: &str, s: &FplintScope) -> Result<(), String> {
+    use FplintStatus::*;
+    let has_receipt = non_empty(&s.receipt_ref)
+        && s.log_sha256.as_deref().is_some_and(super::receipt::valid_digest);
+    let ok = match s.status {
+        Pass => s.exit_code == Some(0) && s.findings_count == Some(0)
+            && s.findings_by_rule.as_ref().is_some_and(BTreeMap::is_empty) && has_receipt,
+        Fail => s.exit_code == Some(1) && has_receipt && match (s.findings_count, &s.findings_by_rule) {
+            (None, None) => true,
+            (Some(n), Some(map)) => map.values().copied().try_fold(0u32, u32::checked_add) == Some(n),
+            _ => false,
+        },
+        Error => s.findings_count.is_none() && s.findings_by_rule.is_none() && non_empty(&s.reason),
+        NotRun | NotApplicable => s.exit_code.is_none() && s.findings_count.is_none()
+            && s.findings_by_rule.is_none() && s.receipt_ref.is_none()
+            && s.log_sha256.is_none() && non_empty(&s.reason),
+    };
+    if !ok {
+        return Err(format!("invalid {name} fplint scope for status {:?}", s.status));
+    }
+    Ok(())
+}
+
+fn validate_fplint(e: &Event) -> Result<(), String> {
+    let scopes = (&e.module_fplint, &e.changed_fplint, &e.full_crate_fplint);
+    match e.fplint_policy_version {
+        None if scopes != (&None, &None, &None) => Err("fplint scopes require fplint_policy_version=2".into()),
+        None => Ok(()),
+        Some(2) => {
+            let (Some(m), Some(c), Some(f)) = scopes else {
+                return Err("fplint_policy_version=2 requires module_fplint, changed_fplint, and full_crate_fplint".into());
+            };
+            validate_scope("module_fplint", m)?;
+            validate_scope("changed_fplint", c)?;
+            validate_scope("full_crate_fplint", f)?;
+            let expected = match f.status {
+                FplintStatus::Pass => Some(true),
+                FplintStatus::Fail => Some(false),
+                FplintStatus::Error | FplintStatus::NotRun | FplintStatus::NotApplicable => None,
+            };
+            if e.fplint_clean != expected {
+                return Err("fplint_clean must match full_crate_fplint.status".into());
+            }
+            Ok(())
+        }
+        Some(_) => Err("unsupported fplint_policy_version".into()),
+    }
 }
 
 impl Event {
@@ -51,7 +124,7 @@ impl Event {
         if self.multiplier.is_some_and(|v| !super::receipt::non_negative(v)) {
             return Err("invalid multiplier".into());
         }
-        Ok(())
+        validate_fplint(self)
     }
 }
 

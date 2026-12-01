@@ -90,16 +90,15 @@ impl Ledger {
 }
 
 pub fn run(sub: &str, args: &Args) -> Result<Value> {
-    let dir = Path::new(args.get("state-dir")?);
-    disk::reject_symlinks(dir)?;
+    let dir = disk::state_root(args.get("state-dir")?)?;
     let new = (sub == "record").then(|| record(args)).transpose()?;
     if new.is_some() {
-        disk::mkdir(dir)?;
+        disk::mkdir(&dir)?;
     }
     let rows = if dir.try_exists()? {
-        let _lock = disk::lock(dir)?;
-        attempt::replay(dir)?;
-        let ledger = Ledger::load(dir)?;
+        let _lock = disk::lock(&dir)?;
+        attempt::replay(&dir)?;
+        let ledger = Ledger::load(&dir)?;
         if let Some(event) = new {
             ledger.append(&event)?;
             return Ok(json!({"recorded":event}));
@@ -111,7 +110,13 @@ pub fn run(sub: &str, args: &Args) -> Result<Value> {
     Ok(match sub {
         "panel" => ledger::panel(&rows),
         "compress" => ledger::compress(&rows),
-        "synthesize" => report::synthesize(&rows, args.opt("project")),
+        "synthesize" => {
+            let mut value = report::synthesize(&rows, args.opt("project"));
+            if let Some(obj) = value.as_object_mut() {
+                obj.insert("ledger_path".into(), json!(dir.join("events.jsonl").display().to_string()));
+            }
+            value
+        }
         _ => json!({"events":rows.iter().filter(|e|matches(e,args)).collect::<Vec<_>>()}),
     })
 }
@@ -121,6 +126,7 @@ pub fn write_report(args: &Args) -> Result<()> {
     if !matches!(format, "json" | "md") {
         return Err("expected --format json or md".into());
     }
+    let state = disk::state_root(args.get("state-dir")?)?;
     let value = run("synthesize", args)?;
     let output = match format {
         "md" => report::markdown(&value),
@@ -130,7 +136,7 @@ pub fn write_report(args: &Args) -> Result<()> {
     if let Some(file) = args.opt("out") {
         let path = Path::new(file);
         disk::reject_symlinks(path)?;
-        if disk::resolved(path)?.starts_with(disk::resolved(Path::new(args.get("state-dir")?))?) {
+        if disk::resolved(path)?.starts_with(&state) {
             return Err("refusing to write report inside --state-dir".into());
         }
         return disk::replace(path, output.as_bytes());

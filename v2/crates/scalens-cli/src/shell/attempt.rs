@@ -101,12 +101,36 @@ pub fn replay(state: &Path) -> Result<()> {
     Ok(())
 }
 
-fn finish(dir: &Path, state: &Path, args: &Args, record: AttemptRecord) -> Result<Value> {
+fn build_finish_event(args: &Args, record: &AttemptRecord) -> Result<Event> {
+    let outcome = args.get("outcome")?;
+    if let Some(file) = args.opt("telemetry-event") {
+        if memory::TELEMETRY.split_whitespace().any(|key| args.opt(key).is_some()) {
+            return Err("supply --telemetry-event or individual telemetry flags, not both".into());
+        }
+        let event: Event = serde_json::from_value(super::read_json(file)?)?;
+        event.validate()?;
+        let identity_ok = event.project == record.project
+            && event.model == record.model
+            && event.effort == record.effort
+            && event.role == record.role
+            && event.attempt_id.as_deref() == Some(record.attempt_id.as_str())
+            && event.task_class == record.task_class
+            && event.outcome == outcome;
+        if !identity_ok {
+            return Err("telemetry-event identity or outcome mismatches open attempt".into());
+        }
+        return Ok(event);
+    }
     let mut fields = json!({
         "project":record.project, "model":record.model, "effort":record.effort, "role":record.role,
-        "attempt_id":record.attempt_id, "task_class":record.task_class, "outcome":args.get("outcome")?,
+        "attempt_id":record.attempt_id, "task_class":record.task_class, "outcome":outcome,
     });
     memory::fields(args, memory::TELEMETRY, fields.as_object_mut().ok_or("expected object")?)?;
+    Ok(serde_json::from_value(fields)?)
+}
+
+fn finish(dir: &Path, state: &Path, args: &Args, record: AttemptRecord) -> Result<Value> {
+    let event = build_finish_event(args, &record)?;
     let gate = args
         .opt("receipt")
         .map(|file| -> Result<_> {
@@ -114,7 +138,7 @@ fn finish(dir: &Path, state: &Path, args: &Args, record: AttemptRecord) -> Resul
             Ok(serde_json::from_slice(&fs::read(file)?)?)
         })
         .transpose()?;
-    let (record, event) = attempt::finish(record, serde_json::from_value(fields)?, now()?, gate)?;
+    let (record, event) = attempt::finish(record, event, now()?, gate)?;
     let ledger = Ledger::load(state)?;
     let intent = (record, event, ledger.rows.len());
     disk::replace(&dir.join(INTENT), &serde_json::to_vec(&intent)?)?;
@@ -123,12 +147,12 @@ fn finish(dir: &Path, state: &Path, args: &Args, record: AttemptRecord) -> Resul
 }
 
 pub fn run(sub: &str, args: &Args) -> Result<Value> {
-    let state = Path::new(args.get("state-dir")?);
+    let state = disk::state_root(args.get("state-dir")?)?;
     let dir = state.join("attempts");
     disk::reject_symlinks(&dir)?;
     disk::mkdir(&dir)?;
-    let _state_lock = disk::lock(state)?;
-    replay(state)?;
+    let _state_lock = disk::lock(&state)?;
+    replay(&state)?;
     let _lock = disk::lock(&dir)?;
     match sub {
         "start" => Ok(serde_json::to_value(start(&dir, args)?)?),
@@ -137,7 +161,7 @@ pub fn run(sub: &str, args: &Args) -> Result<Value> {
             let id = args.get("attempt-id")?;
             let record = load(&dir, id)?;
             if sub == "finish" {
-                return finish(&dir, state, args, record);
+                return finish(&dir, &state, args, record);
             }
             let mut value = serde_json::to_value(attempt::recover(record)?)?;
             disk::replace(&path(&dir, id)?, &serde_json::to_vec(&value)?)?;
