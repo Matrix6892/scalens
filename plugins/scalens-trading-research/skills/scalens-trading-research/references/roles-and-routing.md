@@ -6,8 +6,8 @@ Calibrated from `/srv/agents/agent-home/.local/state/scalens-v2/memory/events.js
 
 ## 1. Tiered Model Routing Matrix
 
-### Tier A — Free-Tier Burst Leaders (`opencode/*`, ~15-run shared quota cliff `FC-30`)
-Use FIRST for rapid harvesting, forensic QA, and 4-step autonomous loops until quota triggers `blocked_free_quota_limit`, then fail over automatically to Tier B (`opencode-go/*`):
+### Tier A — Free-Tier QA-Reserved Burst Leaders (`opencode/*`, ~15-run shared quota cliff `FC-30`)
+**Reserve free-tier quota primarily for short independent Forensic QA (`76–176s`)** — forbid launching free-tier authors once reserved QA headroom is low (`SOL62-03` finding: `big-pickle` caught P0 bugs in 2–3m, while author bursts exhausted free quota). On `block_reason=BLOCKED_QUOTA`, fail over automatically to Tier B (`opencode-go/*`) with matching privacy tier:
 - **`opencode/big-pickle` (`default`):** **#1 speed × accuracy leader.**
   - Authors: `184s` (`CS-02E`), `208s` (`CS-13`, 28 markets + `quant-okx`).
   - Forensic QA: **`7/7` (`25/25 = 100%` verified bugs, `0` paranoia_cut)** in `76–412s` (median `180s`); caught Muse's mismatched Paradex DTE, Hy4's P0 fee bug, typos in `CS-02` & `Iceman`, and independently uncovered the `fwdPx` effect.
@@ -16,8 +16,8 @@ Use FIRST for rapid harvesting, forensic QA, and 4-step autonomous loops until q
   - Authors & Auto-Fix: `215s` (`CS-02F`), `336s` (`CS-11B`, `20× quant-okx` + `8× quant-shock` = `100%` `resultSha256` match), `143s` autonomous P0 fee fix (`role: autofix`).
 - **`opencode/flint-40b-free` (`high`):** Solid secondary burst backup (`974s` QA with `6× quant-okx` catching copy-paste §3.2; `1,086s` author).
 
-### Tier B — Sustained Subscription Workhorses (`opencode-go/*`, **Cap `<= 8–10` concurrent threads!**)
-> **Updated `FC-21` Sustained Concurrency Law:** While short bursts at `12–13` survived overnight, sustained multi-hour campaigns at `14` concurrent `opencode-go/*` threads hit shared `Rate limit exceeded` kills after `~2.5h` (`DS-CS-12`, `DS-CS-10`, `MIMO-PRO`). Keep long campaigns at **`<= 8–10` concurrent `opencode-go/*` threads** (staggered `>= 5s`, max 3/burst).
+### Tier B — Sustained Subscription Workhorses (`opencode-go/*`, **Adaptive Quota `8 → 10` pilot!**)
+> **Updated `FC-21` Adaptive Concurrency Law (`SOL62-03`):** Start at **`8` active `opencode-go/*` slots** across all orchestrators (hard pilot max `10`, `>= 5s` stagger, max `3` starts per `15s`). On `RATE_LIMITED`, back off `Retry-After` or `30/60/120s` and step down limit; raise `8 → 10` ONLY after **2 clean UTC hour boundaries**. Log active slot count & typed `block_reason` (`BLOCKED_PRIVACY`, `BLOCKED_UNAVAILABLE`, `BLOCKED_ENVIRONMENT`, `BLOCKED_QUOTA`, `TRANSPORT_RESET`, `RATE_LIMITED`, `BOUNDARY_VIOLATION`) before slot allocation!
 
 - **`opencode-go/deepseek-v4.1-flash` (`high` default; `max` for deep author framing):**
   - **`high`:** **`27/29` verified, `137/138 (99.3%)` QA precision** (`24/24` overnight `DS-QA` = `100%`), `19–37m` QA (`1,161–1,606s` on `SOP v2.3`/`CS-02C`), `87m` dual-Rust author (`CS-11`). Preferred sustained sweep runner & fallback QA.
@@ -33,9 +33,15 @@ Use FIRST for rapid harvesting, forensic QA, and 4-step autonomous loops until q
   - Premier **Lab Toolsmith & Semantic Arbiter**: built the entire `desk_lab/` (`staged_loader.py`, `lab_verify.py`, `20/20` tests incl. negative tests, 3-track smoke) in **`355s` (`5.9m`)**; `100%` QA precision (`9/9`).
 - **`gpt-6.2-sol` (`high`):**
   - Primary **Complex Backtest, Non-Wiener MC & Integration Engineer**: `100%` `fplint`-clean, `100%` QA precision (`28/28`), `22–25m` median.
-- **`gpt-6.1-terra` (`max` MANDATORY + `5–7` explicit DoD items — Anti-Bailout Rule `FC-31`):**
-  - At `high` without DoD, `Terra` bailed out in **`61s`** (`5` steps) refusing to run a backtest when historical funding was absent.
-  - **Prompt-Compiler Rule for `Terra`:** ALWAYS set `reasoningEffort: "max"` AND include **`5–7` numbered Definition-of-Done (DoD) criteria** that explicitly specify deterministic fallback behavior for missing optional series (e.g., *"If historical funding is absent for an instrument, run an explicit funding-sensitivity grid (`-20/0/+20 bps/8h`) and mark `funding_mode: sensitivity`; NEVER abort early when primary price/option data exists"*).
+- **`gpt-6.1-terra` (`max` Pilot + 6 Receipted Checkpoints DoD — Anti-Bailout Rule `FC-31`, `SOL62-03`):**
+  - At `high` without checkpoints, `Terra` bailed out in **`61s`** (`5` steps) refusing to run a backtest when historical funding was absent. Treat `max vs high` as an **open A/B hypothesis** on a frozen task until empirically confirmed.
+  - **6 Mandatory Receipted Checkpoints (auto-reject "completed" closeout missing any; typed `BLOCKED_*` with proof allowed at any stage):**
+    1. Input manifest SHA-256 & environment probe (`staged_loader` + binaries).
+    2. Sealed `PREREGISTRATION.md` + equal-risk null controls + explicit missing-data fallback (e.g., funding sensitivity grid `-20/0/+20 bps/8h`).
+    3. Minimal runnable calculation artifact (smoke output on disk).
+    4. Full calculation run + pinned Rust oracle receipts (`resultSha256`).
+    5. Mandatory `--test` self-tests + offline `desk_lab/lab_verify.py --run-verify` (`exit 0`).
+    6. Clean handoff packet for independent QA review.
 
 ### Avoid / Do Not Dispatch
 - **Lost blind A/B (`CS-02`):** `opencode-go/mimo-v2.6-flash` (`6,810s`, no edge over DeepSeek), `opencode-go/beam-free` (`5,197s`, added price bps + IV vol-bps), `opencode-go/iceman-contributor-free` (`4,487s`, mixed PnL/NAV + numeric drift).

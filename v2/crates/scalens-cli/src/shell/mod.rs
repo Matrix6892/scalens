@@ -46,27 +46,12 @@ fn parse(key: (&str, &str), tokens: impl Iterator<Item = OsString>) -> Result<Ar
         ("ambition", "scan") => "project",
         ("ambition", "advance") => "state observation receipt !write",
         ("triage", "") => "review max-findings",
-        ("memory", "record") => {
-            return Args::parse(
-                tokens,
-                &format!(
-                    "state-dir event project model effort role outcome attempt-id {}",
-                    memory::TELEMETRY
-                ),
-                Tail::None,
-            );
-        }
-        ("memory", "query") => "state-dir project model effort role failure-class outcome",
+        ("memory", "record") => return Args::parse(tokens, &format!("state-dir event project model effort role outcome attempt-id {}", memory::TELEMETRY), Tail::None),
+        ("memory", "query") => "state-dir project model effort role failure-class outcome campaign-id block-reason",
         ("memory", "compress" | "panel") => "state-dir",
         ("attempt", "start") => "state-dir packet project task-class worktree",
         ("attempt", "recover" | "status") => "state-dir attempt-id",
-        ("attempt", "finish") => {
-            return Args::parse(
-                tokens,
-                &format!("state-dir attempt-id outcome receipt {}", memory::TELEMETRY),
-                Tail::None,
-            );
-        }
+        ("attempt", "finish") => return Args::parse(tokens, &format!("state-dir attempt-id outcome receipt {}", memory::TELEMETRY), Tail::None),
         ("report", "synthesize") => "state-dir project format out",
         ("packet", "check") => "",
         ("gate", "run") => "pins packet tool criterion metric-from baseline out",

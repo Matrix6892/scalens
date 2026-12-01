@@ -28,19 +28,19 @@ Reference contract distilled from `okx-tradekit`'s `desk_lab/` (built by `GPT-6.
    (cd desk_lab && sha256sum -c SHA256SUMS)
    ```
    - Runs `verify.sh` inside offline `bubblewrap` (no network, read-only system/inputs/binaries, private `/lab/.tmp <= 64 MiB`, `150s` timeout; isolation failure = `FAIL`).
-   - Checks line-1 safety header, clean directory (`0` `__pycache__`), `PREREGISTRATION.sha256` / `INPUT_SHA256SUMS` / `SHA256SUMS`, replays first receipt per declared Rust group (`data` + `resultSha256`), and reloads `staged_observations` (rejecting unconfirmed timestamps, currency mismatches, or wrong contract premiums).
-   - Exit codes: `0 = PASS` (admitted to QA), `1 = WARN` (shell replay skipped), `2 = FAIL` (blocked).
+   - Checks line-1 safety header (exact safety sentence on line 1, model provenance metadata AFTER line 1), clean directory (`0` `__pycache__`), single canonical relative manifest under `evidence_root` (`PREREGISTRATION.sha256` / `INPUT_SHA256SUMS` / `SHA256SUMS` resolving identically from track, evidence, and scratch dirs; rejecting missing suffixes, duplicates, or unbound symlinks — `CS01b/CS02/CS03`), replays declared Rust receipts (`data` + `resultSha256`, documenting spot+rate vs Black-76 convention), and **MANDATORILY reloads `staged_observations`** for all new tracks (rejecting unconfirmed `confirm="0"` timestamps like `CS07`, currency mismatches, or wrong contract premiums).
+   - Exit codes: `0 = PASS` (admitted to independent QA), `1 = WARN` (blocks admission!), `2 = FAIL` (blocked). Legacy tracks without the new contract stay explicitly marked `migration` until upgraded.
 
 ---
 
-## 2. Quant Anti-Self-Deception Checklist (`ERR-16..27`)
+## 2. Quant Anti-Self-Deception Checklist (`ERR-16..27` + `SOL62-03` Leak Closures)
 
 Every author `--test` suite (min 3 tests) and every Forensic QA pass MUST enforce:
 
 - **`ERR-21` Sign-Aware Barriers:** Short positions must NEVER trigger stop-loss on favorable moves; verify both long and short stop/TP directions with explicit synthetic fixtures.
-- **`ERR-22` Per-Asset Lookup & Monotonicity:** Never index `bars[COINS[0]]` for another asset; verify portfolio PnL equals exact sum of leg payouts (`< 1e-6`), higher IV/longer tenor increases put value, and `K2 > K1 ⇒ Put(K2) >= Put(K1)`.
-- **`ERR-23` Ledger, Fee & Single-Count Funding Reconciliation:** Daily equity curve MUST reconcile with trade ledger + single-counted funding; stop/liquidation exits MUST pay full exit fees + slippage; entry-bar stop/TP MUST be checked (`FC-23`).
-- **`ERR-24` Non-Cancelling Causal Mutation (`FC-22`):** Mutate raw input files strictly after `t` with additive/bar-varying shocks (NEVER uniform `*1.37`!). Past decisions change `< 1e-12`, future outputs change `> 0`. Vacuous price-channel delta `< 1e-8` blocks `CLEAN`/`ACCEPT`.
+- **`ERR-22` Per-Asset Lookup, Same-DTE Ranking & Scenario Weights:** Never index `bars[COINS[0]]` for another asset; verify portfolio PnL equals exact sum of leg payouts (`< 1e-6`), higher IV/longer tenor increases put value, and `K2 > K1 ⇒ Put(K2) >= Put(K1)`. For cross-venue option rankings, match expiry DTE, strike, depth, and price type (never mix `86.6d` vs `114.6d` ungrouped — `CS01b`). For expected-value grids, verify explicit scenario probability weights sum to `1.0` and match weighted sums (never pass an unweighted grid average as weighted EV — `CS11b` P0!).
+- **`ERR-23` Ledger, Rebound-Base Fee & Single-Count Funding Reconciliation:** Daily equity curve / NAV MUST reconcile independently with trade ledger (`CS02d`) + single-counted funding; fee-multiplier invariance test (`0, 1, 2, 4×` — `CS02f` P0!) MUST verify exit fees are charged on post-rebound conversion value; stop/liquidation exits MUST pay full exit fees + slippage; entry-bar stop/TP MUST be checked (`FC-23`).
+- **`ERR-24` Non-Cancelling Causal Mutation & Leakage Negative Control (`FC-22`):** Mutate raw input files strictly after `t` with additive/bar-varying shocks (NEVER uniform `*1.37`!). Past decisions change `< 1e-12`, future outputs change `> 0` (`> 1e-8` on sensitive fixture), AND include a second negative control injecting intentional future leakage that MUST FAIL (`CS03` future-minimum selection check). Vacuous price-channel delta `< 1e-8` blocks `CLEAN`/`ACCEPT`.
 - **`ERR-25` Equal-Risk Cash & Unhedged Baselines:** Compare every hedged/rotated strategy against **pure cash**, **unhedged spot/perp hold**, and **simple linear short** at the **exact same worst-case loss budget / risk exposure** AND trade-count-matched additive null control (`train + holdout == full`).
 - **`ERR-26` Funded-Only & Horizon Splits:** Separate funded-only days from zero-funding gaps; enforce exact horizon spans (never score truncated `38h` windows as `72h`); never emit bare `"verdict": "KILL"` without `universe`, `mandate_met`, and `verdict_scope`.
 - **`ERR-27` Inverse vs USDT Settlement Currency & Explicit Naming:**

@@ -28,7 +28,7 @@ Full 159-event empirical matrix, fallback rules, and dead-endpoint blacklist: [r
 | **Rust Engine & Ground Truth** | **`GPT-6 Luna xhigh`** (`2.6×` faster than `max`, identical `fplint`-clean Rust) | `Luna max` only for huge multi-module engine expansions | Builds in Vint RAM arena (`/mnt/vint-build-arena`), `clippy -D warnings`, `fplint`, deterministic receipts |
 | **Lab Toolsmith & Semantic Arbiter** | **`GPT-6.2 Astra high`** (`desk_lab/` built in `355s`, `20/20` tests) | `Astra xhigh` for formal proofs | Builds/hardens `staged_loader.py`, `lab_verify.py`, resolves author-vs-QA disputes |
 | **Complex Backtests & Integration** | **`GPT-6.2 Sol high`** (`100%` `fplint` & QA precision) | — | Heavy non-Wiener MC, multi-track integration, anti-rake telemetry audits |
-| **Controlled Pilot (`Terra`)** | **`GPT-6.1 Terra max`** ONLY + **`5–7` explicit DoD criteria** | Never run `Terra` at `high` without DoD (`FC-31` 61s bailout) | Explicit fallback behavior for missing fields (e.g. funding = sensitivity sweep, never abort) |
+| **Controlled Pilot (`Terra`)** | **`GPT-6.1 Terra max`** + **6 receipted DoD checkpoints** (`FC-31`) | Never accept closeout missing any of the 6 checkpoints; A/B verify `max vs high` | Explicit fallback behavior for missing fields; typed `BLOCKED_*` exit valid at any stage |
 
 ## Execution Loop
 
@@ -36,6 +36,6 @@ Full 159-event empirical matrix, fallback rules, and dead-endpoint blacklist: [r
 2. **Run Autonomous 4-Step Cheap Acceptance Loop (Zero Frontier Tokens):**
    `Author (narrow role + SOP) → Forensic QA v1 (lab_verify.py + 5 raw recomputations) → Autonomous Auto-Fix (role: autofix) → Re-Audit v2 (ACCEPT_CLEAN)`.
    Proven end-to-end in **`10.2 min`** (`215s + 176s + 143s + 76s`). Details: [autonomous-qa-loop.md](references/autonomous-qa-loop.md).
-3. **Guard Concurrency & Mid-Flight Drift:** Keep sustained `opencode-go/*` concurrency **`<= 8–10`** threads across all orchestrators (`FC-21`); switch seamlessly from exhausted `opencode/*` free-tier models (`FC-30`) to the `opencode-go` pool; attach `WATCHDOG-5` (`role: watchdog`) on long tracks.
+3. **Guard Concurrency & Mid-Flight Drift:** Run preflight admission BEFORE slot allocation with typed `block_reason` (`BLOCKED_PRIVACY`, `BLOCKED_UNAVAILABLE`, `BLOCKED_ENVIRONMENT`, `BLOCKED_QUOTA`, `TRANSPORT_RESET`, `RATE_LIMITED`, `BOUNDARY_VIOLATION`); reserve `opencode/*` free-tier primarily for short Forensic QA (`FC-30`); pilot `opencode-go/*` at **`8 → 10`** adaptive slots (`FC-21`); remove hard LOC caps on working scripts (`FC-26`) and attach `WATCHDOG-5` (`role: watchdog`) on long tracks.
 4. **Escalate ONLY Survivors to Frontier:** Only `ACCEPT_CLEAN` candidates escalate to `GPT-6.2 Sol high` / `GPT-6 Luna xhigh` / GPU WRC/SPA multiple-testing gates.
-5. **Close the Anti-Rake Loop:** Record every attempt with canonical `role` (`author`, `reviewer`, `autofix`, `watchdog`, `orchestrator`), exact `model`, `effort`, `task_class`, `failure_class`, and `attempt_id` in `scalens-v2 memory`, then verify recurrence drops across waves via `scalens-v2 report synthesize`.
+5. **Close the Anti-Rake Loop (`SOL62-03`):** Record every attempt strictly via `scalens-v2 memory record` (NEVER raw-append `events.jsonl`) with canonical `role` (`author`, `reviewer`, `autofix`, `watchdog`, `orchestrator`), `--ts`, `--campaign-id`, `--wave-id`, `--incident-id`, `--protocol-version`, `--sop-sha256`, `--block-reason`, `--activated-gates`, and `--eligible-failure-classes`, then verify true `repeat_fc_rate_per_10_runs` via `scalens-v2 report synthesize`.

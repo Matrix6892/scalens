@@ -72,24 +72,38 @@ fn routing(classes: BTreeMap<&str, Vec<&Event>>) -> Vec<Value> {
         .collect()
 }
 
+type Stratum<'a> = (&'a str, &'a str, &'a str);
+type IncidentKey<'a> = (Option<&'a str>, usize);
+
+fn repeat_rates(rows: &[&Event]) -> Vec<Value> {
+    let mut denom: BTreeMap<Stratum<'_>, BTreeSet<&str>> = BTreeMap::new();
+    let mut numer: BTreeMap<Stratum<'_>, BTreeSet<IncidentKey<'_>>> = BTreeMap::new();
+    for (i, e) in rows.iter().enumerate() {
+        let Some(classes) = e.eligible_failure_classes.as_deref() else { continue };
+        let (camp, proto) = (e.campaign_id.as_deref().unwrap_or("default"), e.protocol_version.as_deref().unwrap_or("unversioned"));
+        let inc_key = e.incident_id.as_deref().or(e.attempt_id.as_deref()).map_or((None, i), |id| (Some(id), 0));
+        for c in classes {
+            let key = (camp, proto, c.as_str());
+            if let Some(a) = e.attempt_id.as_deref().filter(|s| !s.is_empty()) { denom.entry(key).or_default().insert(a); }
+            if e.failure_class.as_deref() == Some(c.as_str()) { numer.entry(key).or_default().insert(inc_key); }
+        }
+    }
+    denom.into_iter().map(|((camp, proto, fc), attempts)| {
+        let (n, inc) = (attempts.len(), numer.get(&(camp, proto, fc)).map_or(0, BTreeSet::len));
+        let rate = u32::try_from(n).ok().filter(|&d| d > 0).and_then(|d| u32::try_from(inc).ok().map(|m| 10.0 * f64::from(m) / f64::from(d)));
+        json!({"campaign_id":camp,"protocol_version":proto,"failure_class":fc,"incidents":inc,"eligible_attempts":n,"repeat_fc_rate_per_10_runs":rate})
+    }).collect()
+}
+
 pub fn synthesize(events: &[Event], project: Option<&str>) -> Value {
     let rows: Vec<_> = events.iter().filter(|e| project.is_none_or(|p| e.project == p)).collect();
     let (verified, honest, blocked) = counts(&rows);
-    let projects: BTreeSet<_> = rows.iter().map(|e| &e.project).collect();
-    let models: BTreeSet<_> = rows.iter().map(|e| &e.model).collect();
+    let (projects, models): (BTreeSet<_>, BTreeSet<_>) = (rows.iter().map(|e| &e.project).collect(), rows.iter().map(|e| &e.model).collect());
     let mut classes: BTreeMap<_, Vec<_>> = BTreeMap::new();
-    for &e in &rows {
-        if let Some(class) = e.task_class.as_deref() {
-            classes.entry(class).or_default().push(e);
-        }
-    }
-    json!({
-        "summary": {"total_events":rows.len(), "projects":projects, "models":models,
-            "honest_falsified":honest, "verified":verified, "blocked_or_crashed":blocked},
-        "model_matrix": matrix(rows.iter().copied(), true),
-        "task_class_routing": routing(classes),
-        "failure_promotions": ledger::recommendations(rows),
-    })
+    for &e in &rows { if let Some(class) = e.task_class.as_deref() { classes.entry(class).or_default().push(e); } }
+    json!({"summary":{"total_events":rows.len(),"projects":projects,"models":models,"honest_falsified":honest,"verified":verified,"blocked_or_crashed":blocked},
+        "model_matrix":matrix(rows.iter().copied(), true), "task_class_routing":routing(classes),
+        "failure_promotions":ledger::recommendations(rows.iter().copied()), "repeat_rates":repeat_rates(&rows)})
 }
 
 fn cell(value: Option<&Value>) -> String {
@@ -131,5 +145,8 @@ pub fn markdown(report: &Value) -> String {
     });
     table(&mut md, "Task-Class routing", "task_class model effort runs verified_rate median_wall_secs qa_precision recommended_sample_size", routes);
     table(&mut md, "Failure-Class promotions", "failure_class incidents projects recommendation", rows("failure_promotions"));
+    if report["repeat_rates"].as_array().is_some_and(|a| !a.is_empty()) {
+        table(&mut md, "Repeat Failure-Class rates", "campaign_id protocol_version failure_class incidents eligible_attempts repeat_fc_rate_per_10_runs", rows("repeat_rates"));
+    }
     md
 }

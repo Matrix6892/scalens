@@ -19,20 +19,22 @@ pub struct Event {
     pub steps: Option<u32>,
     pub wall_secs: Option<f64>,
     pub outcome: String,
-    #[serde(default)]
-    pub attempt_id: Option<String>,
-    #[serde(default)]
-    pub task_class: Option<String>,
-    #[serde(default)]
-    pub rework_count: Option<u8>,
-    #[serde(default)]
-    pub pending_questions: Option<u32>,
-    #[serde(default)]
-    pub fplint_clean: Option<bool>,
-    #[serde(default)]
-    pub end_to_end_verified: Option<bool>,
-    #[serde(default)]
-    pub multiplier: Option<f64>,
+    #[serde(default)] pub attempt_id: Option<String>,
+    #[serde(default)] pub task_class: Option<String>,
+    #[serde(default)] pub rework_count: Option<u8>,
+    #[serde(default)] pub pending_questions: Option<u32>,
+    #[serde(default)] pub fplint_clean: Option<bool>,
+    #[serde(default)] pub end_to_end_verified: Option<bool>,
+    #[serde(default)] pub multiplier: Option<f64>,
+    #[serde(default)] pub ts: Option<String>,
+    #[serde(default)] pub campaign_id: Option<String>,
+    #[serde(default)] pub wave_id: Option<String>,
+    #[serde(default)] pub incident_id: Option<String>,
+    #[serde(default)] pub protocol_version: Option<String>,
+    #[serde(default)] pub sop_sha256: Option<String>,
+    #[serde(default)] pub block_reason: Option<String>,
+    #[serde(default)] pub activated_gates: Option<Vec<String>>,
+    #[serde(default)] pub eligible_failure_classes: Option<Vec<String>>,
 }
 
 impl Event {
@@ -61,8 +63,9 @@ pub(super) fn recommendations<'a>(events: impl IntoIterator<Item = &'a Event>) -
     let mut groups: BTreeMap<&str, Vec<&Event>> = BTreeMap::new();
     let mut seen = BTreeSet::new();
     for e in events {
+        let key = e.incident_id.as_deref().or(e.attempt_id.as_deref());
         if let Some(class) = e.failure_class.as_deref()
-            && e.attempt_id.as_deref().is_none_or(|id| seen.insert((class, e.project.as_str(), id)))
+            && key.is_none_or(|id| seen.insert((class, e.project.as_str(), id)))
         {
             groups.entry(class).or_default().push(e);
         }
@@ -73,20 +76,11 @@ pub(super) fn recommendations<'a>(events: impl IntoIterator<Item = &'a Event>) -
         if projects.len() < 2 && rows.len() < 3 {
             continue;
         }
-        let recommendation = if rows.iter().all(|e| e.outcome == "retired" || e.outcome == "stale")
-        {
-            "retire_stale"
-        } else if class.eq_ignore_ascii_case("FC-9")
-            || class.to_ascii_lowercase().contains("agents")
-        {
-            "update_agents_override"
-        } else if class.contains("fplint") || class.contains("rust") {
-            "promote_to_fplint"
-        } else if class.contains("brief") || class.contains("scope") {
-            "promote_to_brief_lint"
-        } else {
-            "compress_principle"
-        };
+        let recommendation = if rows.iter().all(|e| e.outcome == "retired" || e.outcome == "stale") { "retire_stale" }
+        else if class.eq_ignore_ascii_case("FC-9") || class.to_ascii_lowercase().contains("agents") { "update_agents_override" }
+        else if class.contains("fplint") || class.contains("rust") { "promote_to_fplint" }
+        else if class.contains("brief") || class.contains("scope") { "promote_to_brief_lint" }
+        else { "compress_principle" };
         recommendations.push(json!({"failure_class":class,"incidents":rows.len(),"projects":projects,"recommendation":recommendation}));
     }
     recommendations

@@ -40,17 +40,17 @@ Proven in production (`crypto-shock-20261201`, track `CS-02F`) in **`10.2 minute
 
 ---
 
-## 2. Closed-Loop «Anti-Rake» Verification Protocol
+## 2. Closed-Loop «Anti-Rake» Verification Protocol (`SOL62-03` Causal Attribution)
 
-Adding rules without measuring whether they stop repeat failures creates dead prompt bloat. Every campaign wave MUST verify anti-rake effectiveness empirically against `/srv/agents/agent-home/.local/state/scalens-v2/memory/events.jsonl`:
+Adding rules without measuring whether they stop repeat failures creates dead prompt bloat (`SOL62-03` proved that prose-only rules still leaked `confirm="0"`, path drift, `ERR-27` units, and `3× FC-21` rate limits — and causal proof was impossible without wave/version/eligibility fields). Every campaign wave MUST log full causal attribution into `/srv/agents/agent-home/.local/state/scalens-v2/memory/events.jsonl`:
 
-1. **Standardized Logging (Zero Dropped Rows):**
-   - Use canonical `scalens-v2` roles: `author`, `reviewer`, `autofix`, `watchdog`, `orchestrator`.
-   - Use canonical base outcomes (`verified`, `falsified_honest`, `rework`, `blocked`, `crashed`, `failed`) or underscore-scoped suffixes (`verified_accept_clean`, `verified_steer_saved_run`, `blocked_free_quota_limit`).
-   - Always record `attempt_id`, `task_class`, exact `model`, `effort`, `wall_secs`, `steps`, `failure_class`, `verified_bugs`, and `paranoia_cut`.
-2. **Pre/Post Rule Recurrence Audit (e.g. `SOL62-03` on `GPT-6.2 Sol high`):**
-   - For each codified rule (`FC-12..FC-30`, `ERR-16..ERR-27`), compute incident rate **before** rule injection vs **after** rule injection across comparable `task_class` waves.
+1. **Mandatory Causal Telemetry (ALWAYS write via `scalens-v2 memory record` — NEVER raw-append `events.jsonl`, which bypasses `disk::lock` and breaks strict schema!):**
+   - Canonical `role`: `author`, `reviewer`, `autofix`, `watchdog`, `orchestrator`.
+   - Canonical base `outcome` (`verified`, `falsified_honest`, `rework`, `blocked`, `crashed`, `failed`) or underscore-scoped suffix (`verified_accept_clean`, `verified_steer_saved_run`, `blocked_free_quota_limit`).
+   - **Causal Attribution Flags (now native in `scalens-v2`):** `--ts` (ISO-8601 UTC), `--campaign-id`, `--wave-id`, `--incident-id` (binds Author + Watchdog + QA of the same failure into **1** incident, preventing double-counting like `DS-CS-07`!), `--protocol-version`, `--sop-sha256`, `--block-reason` (`BLOCKED_PRIVACY | BLOCKED_UNAVAILABLE | BLOCKED_ENVIRONMENT | BLOCKED_QUOTA | TRANSPORT_RESET | RATE_LIMITED | BOUNDARY_VIOLATION`), `--activated-gates` (comma-list), and `--eligible-failure-classes` (comma-list defining the true denominator).
+2. **True `repeat_fc_rate_per_10_runs` Metric (Native in `scalens-v2 report synthesize`):**
+   - Formula: `10 × unique eligible incidents (by incident_id) / unique eligible attempts (by attempt_id)` stratified by `(campaign_id, protocol_version, failure_class)`. Never fabricate a denominator (`null` when `eligible_failure_classes` is absent). Require `>= 30` eligible attempts per arm for frequent classes before claiming statistical victory; track gate-caught vs QA-caught separately to detect error migration across stages.
    - **Rule Graduation / Retirement Law:**
      - **0 recurrence over 2 waves via deterministic check** (`staged_loader.py` / `lab_verify.py` / `fplint` / `brief lint`) → delete verbose prompt prose, keep the 0-token code check.
      - **Recurrence persists in prose only** → promote the check into `desk_lab/lab_verify.py` or `staged_loader.py` (never add another paragraph of prompt text when a 10-line Python/Rust assert kills the bug permanently!).
-     - **Rule hurts speed/quality** (like rigid `≤ 300 LOC` causing `FC-26`) → retire immediately and replace with the calibrated bound (`250–400` soft, no blank-line golfing).
+     - **Rule hurts speed/quality** (`FC-26` rigid LOC wall) → retire immediately; keep ONLY soft initial target (`~250–400 LOC`) + hard stop on `100 items` without a runnable artifact (`FC-16`).

@@ -9,7 +9,7 @@ use std::{
     path::{Path, PathBuf},
 };
 
-pub const TELEMETRY: &str = "wall-secs steps verified-bugs paranoia-cut failure-class task-class rework-count pending-questions multiplier fplint-clean end-to-end-verified";
+pub const TELEMETRY: &str = "wall-secs steps verified-bugs paranoia-cut failure-class task-class rework-count pending-questions multiplier fplint-clean end-to-end-verified ts campaign-id wave-id incident-id protocol-version sop-sha256 block-reason activated-gates eligible-failure-classes";
 
 pub fn fields(args: &Args, schema: &str, obj: &mut Map<String, Value>) -> Result<()> {
     for key in schema.split_whitespace() {
@@ -18,6 +18,7 @@ pub fn fields(args: &Args, schema: &str, obj: &mut Map<String, Value>) -> Result
                 "fplint-clean" | "end-to-end-verified" => json!(val.parse::<bool>()?),
                 "wall-secs" | "steps" | "verified-bugs" | "paranoia-cut" | "rework-count"
                 | "pending-questions" | "multiplier" => Value::Number(serde_json::from_str(val)?),
+                "activated-gates" | "eligible-failure-classes" => json!(val.split(',').map(str::trim).filter(|s| !s.is_empty()).collect::<Vec<_>>()),
                 _ => json!(val),
             };
             obj.insert(key.replace('-', "_"), value);
@@ -47,6 +48,8 @@ fn matches(e: &Event, args: &Args) -> bool {
         ("effort", Some(e.effort.as_str())),
         ("outcome", Some(e.outcome.as_str())),
         ("failure-class", e.failure_class.as_deref()),
+        ("campaign-id", e.campaign_id.as_deref()),
+        ("block-reason", e.block_reason.as_deref()),
     ] {
         if args.opt(k).is_some_and(|needle| Some(needle) != v) {
             return false;
