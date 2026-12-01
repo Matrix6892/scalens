@@ -127,8 +127,8 @@ pub fn mutate_check(a: &Args) -> Result<(Value, u8)> {
     if let Some(out) = a.opt("out") {
         disk::check_path(Path::new(out))?;
     }
-    let (report, passed) = mutate::run(a)?;
-    finish(a, report, passed)
+    let report = mutate::run(a)?;
+    finish(a, serde_json::to_value(&report)?, report.passed())
 }
 
 fn collect_files(root: &Path, dir: &Path, out: &mut BTreeSet<PathBuf>) -> Result<()> {

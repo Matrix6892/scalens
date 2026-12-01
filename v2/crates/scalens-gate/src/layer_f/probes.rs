@@ -6,7 +6,7 @@ use crate::{
 };
 use scalens_core::domain::admit::{self, DataClass, Request};
 use serde_json::json;
-use std::{env, path::PathBuf};
+use std::{env, fs, os::unix::fs::PermissionsExt, path::PathBuf};
 
 fn attempt(s: &Sandbox, invariant: &str) -> crate::Result<bool> {
     let started = s.start("a", 0)?;
@@ -66,6 +66,67 @@ fn inbox_ledger_first(s: &Sandbox) -> crate::Result<bool> {
         && String::from_utf8_lossy(&output.stderr).contains("conflicts with existing ledger event")
         && !s.path().join("state/inbox/pending").try_exists()?
         && s.read("state/events.jsonl")? == ledger)
+}
+
+fn memory_inbox_conflict(s: &Sandbox) -> crate::Result<bool> {
+    s.emit("same", "alpha", 0)?;
+    const LEDGER: &str = "state/events.jsonl";
+    const PENDING: &str = "state/inbox/pending/same.json";
+    let before = (s.read(LEDGER)?, s.read(PENDING)?);
+    let args = emit_args("same", "alpha");
+    let mut conflicting = args.to_vec();
+    conflicting.pop();
+    conflicting.extend(["--failure-class", "FC-9"]);
+    let output = s.state_command("memory", "record", &conflicting).output()?;
+    if output.status.code() != Some(2)
+        || !String::from_utf8_lossy(&output.stderr).contains("conflicts with existing inbox incident")
+        || (s.read(LEDGER)?, s.read(PENDING)?) != before
+    {
+        return Ok(false);
+    }
+    s.emit("other", "alpha", 0)?;
+    s.state("inbox", "drain", &["--apply"], 0)?;
+    let listed = s.state("inbox", "list", &[], 0)?;
+    Ok(listed["pending_count"] == 0
+        && s.read("state/inbox/processed/same.json")? == before.1
+        && s.read("state/inbox/processed/other.json")?.is_some()
+        && s.ledger()?.len() == 2)
+}
+
+fn mutate_setup_exit(s: &Sandbox) -> crate::Result<bool> {
+    // The exit-code guard also applies if a wrapper omits the gate verdict.
+    let script = br#"#!/bin/sh
+if grep -qx 17 answer; then
+  exit 0
+fi
+if [ "$1" = json ]; then
+  printf '%s\n' '{"version":1,"passed":false,"exit_code":2,"setup_error":"stale gate binary"}'
+fi
+exit 2
+"#;
+    s.write("checker", script)?;
+    let checker = s.path().join("checker").canonicalize()?;
+    fs::set_permissions(&checker, fs::Permissions::from_mode(0o700))?;
+    s.json("pins.json", &json!({"version":1,"tools":{"checker":{
+        "path":checker,"sha256":crate::digest(script),
+    }}}))?;
+    s.write("source/answer", b"17\n")?;
+    s.json("variants.json", &json!({"version":1,"variants":[{
+        "id":"answer","file":"answer","target":"17","replacement":"18",
+    }]}))?;
+    for mode in ["json", "no-verdict"] {
+        let output = s.command(&[
+            "gate", "mutate-check", "--manifest", "variants.json", "--source-dir", "source",
+            "--pins", "pins.json", "--tool", "checker", "--out", "receipt.json",
+        ]).args(["--", mode]).output()?;
+        if output.status.code() != Some(2)
+            || !String::from_utf8_lossy(&output.stderr).contains("checker setup failed")
+            || s.read("receipt.json")?.is_some()
+        {
+            return Ok(false);
+        }
+    }
+    Ok(true)
 }
 
 fn wal_replay(context: &Context) -> crate::Result<bool> {
@@ -170,6 +231,8 @@ fn run(probe: &str) -> crate::Result<bool> {
         | "attempt.wal_replay"
         | "inbox.conflict"
         | "inbox.ledger_first"
+        | "memory.inbox_conflict"
+        | "mutate.setup_exit"
         | "disk.symlink" => {
             let context = Context {
                 seed: crate::DEFAULT_SEED,
@@ -187,6 +250,8 @@ fn run(probe: &str) -> crate::Result<bool> {
             return match probe {
                 "inbox.conflict" => inbox(&s),
                 "inbox.ledger_first" => inbox_ledger_first(&s),
+                "memory.inbox_conflict" => memory_inbox_conflict(&s),
+                "mutate.setup_exit" => mutate_setup_exit(&s),
                 "disk.symlink" => disk(&s),
                 _ => attempt(&s, probe),
             };

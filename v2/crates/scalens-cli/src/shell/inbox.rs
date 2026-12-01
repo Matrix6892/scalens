@@ -79,6 +79,17 @@ fn paths(state: &Path) -> (PathBuf, PathBuf) {
     (state.join("inbox/pending"), state.join("inbox/processed"))
 }
 
+pub(super) fn find_incident(state: &Path, id: &str) -> Result<Option<Incident>> {
+    if id.parse::<AttemptId>().is_err() {
+        return Ok(None);
+    }
+    let (pending, processed) = paths(state);
+    if let Some(incident) = load(&incident_path(&processed, id)?)? {
+        return Ok(Some(incident));
+    }
+    load(&incident_path(&pending, id)?)
+}
+
 fn emit(state: &Path, a: &Args) -> Result<Value> {
     let mut event = memory::record(a)?;
     let id = match event.incident_id.clone() {

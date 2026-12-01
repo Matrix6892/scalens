@@ -1,4 +1,4 @@
-use super::{Result, args::Args, attempt, disk};
+use super::{Result, args::Args, attempt, disk, inbox};
 use scalens_core::domain::{
     ledger::{self, Event},
     report,
@@ -99,7 +99,20 @@ pub fn run(sub: &str, args: &Args) -> Result<Value> {
         disk::mkdir(&dir)?;
         let _lock = disk::lock(&dir)?;
         attempt::replay(&dir)?;
-        Ledger::load(&dir)?.append(&event)?;
+        let ledger = Ledger::load(&dir)?;
+        if let Some(id) = &event.incident_id
+            && let Some(existing) = inbox::find_incident(&dir, id)?
+            && existing.event.project == event.project
+        {
+            if existing.event != event {
+                return Err("memory record conflicts with existing inbox incident".into());
+            }
+            if ledger.rows.contains(&event) {
+                std::fs::File::open(&dir)?.sync_all()?;
+                return Ok(json!({"recorded":event}));
+            }
+        }
+        ledger.append(&event)?;
         return Ok(json!({"recorded":event}));
     }
     let rows = read_events(&dir)?;

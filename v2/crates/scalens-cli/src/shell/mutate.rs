@@ -1,6 +1,6 @@
 use super::{Result, args::Args, disk, gate, pin};
 use scalens_core::domain::{
-    mutate::{MutantManifest, MutationProvenance, MutationReport, VariantRun, apply_variant},
+    mutate::{MutantManifest, MutationProvenance, MutationReport, VariantRun, apply_variant, gate_setup_error},
     pin::Tool,
     types::InputDigest,
 };
@@ -35,7 +35,7 @@ fn run_copy(
     checker: &Tool,
     args: &Args,
     patch: Option<(&str, &str)>,
-) -> Result<(i32, String)> {
+) -> Result<(i32, String, String)> {
     let copy = tempfile::tempdir_in(scratch)?;
     copy_tree(snapshot, copy.path(), scratch)?;
     if let Some((file, text)) = patch {
@@ -46,15 +46,13 @@ fn run_copy(
         .status
         .code()
         .ok_or("checker terminated without an exit code")?;
-    if matches!(code, 126 | 127) {
-        return Err(format!("checker setup failed with exit {code}").into());
+    let stdout = String::from_utf8_lossy(&output.stdout).into_owned();
+    let stderr = String::from_utf8_lossy(&output.stderr).into_owned();
+    if matches!(code, 2 | 126 | 127) {
+        let detail = gate_setup_error(code, &stdout).map_or_else(String::new, |err| format!(": {err}"));
+        return Err(format!("checker setup failed with exit {code}{detail}").into());
     }
-    let combined = format!(
-        "{}\n{}",
-        String::from_utf8_lossy(&output.stdout),
-        String::from_utf8_lossy(&output.stderr)
-    );
-    Ok((code, combined))
+    Ok((code, stdout, stderr))
 }
 
 fn snapshot_digest(snapshot: &Path) -> Result<InputDigest> {
@@ -85,7 +83,7 @@ fn prepare_patches<'a>(
         .collect()
 }
 
-pub fn run(args: &Args) -> Result<(serde_json::Value, bool)> {
+pub fn run(args: &Args) -> Result<MutationReport> {
     let manifest =
         disk::read_regular(Path::new(args.get("manifest")?))?.ok_or("missing mutant manifest")?;
     let manifest_sha256 = InputDigest::hash(&manifest);
@@ -124,8 +122,7 @@ pub fn run(args: &Args) -> Result<(serde_json::Value, bool)> {
         tool: args.get("tool")?.into(),
         tool_sha256: sha256,
     };
-    let report = MutationReport::seal(provenance, manifest, clean_exit, runs)?;
-    Ok((serde_json::to_value(&report)?, report.passed()))
+    Ok(MutationReport::seal(provenance, manifest, clean_exit, runs)?)
 }
 
 fn run_variants(
@@ -136,14 +133,18 @@ fn run_variants(
     manifest: &MutantManifest,
 ) -> Result<(i32, Vec<VariantRun>)> {
     let patches = prepare_patches(snapshot, manifest)?;
-    let (clean_exit, _) = run_copy(snapshot, scratch, checker, args, None)?;
+    let (clean_exit, stdout, _) = run_copy(snapshot, scratch, checker, args, None)?;
+    if let Some(error) = gate_setup_error(clean_exit, &stdout) {
+        return Err(format!("clean checker setup failed: {error}").into());
+    }
     let mut runs = Vec::new();
     if clean_exit == 0 {
         for (file, patch) in patches {
-            let (exit_code, output) = run_copy(snapshot, scratch, checker, args, Some((file, &patch)))?;
+            let (exit_code, stdout, stderr) = run_copy(snapshot, scratch, checker, args, Some((file, &patch)))?;
             runs.push(VariantRun {
                 exit_code,
-                output,
+                stdout,
+                stderr,
                 patched_sha256: InputDigest::hash(patch.as_bytes()),
             });
         }

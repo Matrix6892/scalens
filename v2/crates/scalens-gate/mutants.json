@@ -23,5 +23,7 @@
   {"id":"attempt-wal-divergent-telemetry","file":"crates/scalens-core/src/domain/attempt/pending.rs","from":"|| event.pending_questions != Some(self.pending_questions)","to":"|| event.pending_questions.is_none()","probe":"attempt.wal_replay","cli":true},
   {"id":"inbox-ledger-first","file":"crates/scalens-cli/src/shell/inbox.rs","from":"ledger_contains(&ledger, &candidate)?;","to":"let _ = ledger_contains(&ledger, &candidate);","probe":"inbox.ledger_first","cli":true},
   {"id":"report-subnormal-median","file":"crates/scalens-core/src/domain/ledger.rs","from":"return values.get(hi).copied();","to":"return values.get(hi).map(|middle| *middle / 2.0);","probe":"report.subnormal_median"},
-  {"id":"report-even-midpoint","file":"crates/scalens-core/src/domain/ledger.rs","from":"Some(f64::midpoint(*values.get(lo)?, *values.get(hi)?))","to":"Some(*values.get(lo)? / 2.0 + *values.get(hi)? / 2.0)","probe":"report.subnormal_median"}
+  {"id":"report-even-midpoint","file":"crates/scalens-core/src/domain/ledger.rs","from":"Some(f64::midpoint(*values.get(lo)?, *values.get(hi)?))","to":"Some(*values.get(lo)? / 2.0 + *values.get(hi)? / 2.0)","probe":"report.subnormal_median"},
+  {"id":"memory-inbox-conflict","file":"crates/scalens-cli/src/shell/memory.rs","from":"if existing.event != event {","to":"if existing.event != event && existing.event.project != event.project {","probe":"memory.inbox_conflict","cli":true},
+  {"id":"mutate-setup-exit","file":"crates/scalens-cli/src/shell/mutate.rs","from":"if matches!(code, 2 | 126 | 127) {","to":"if matches!(code, 126 | 127) {","probe":"mutate.setup_exit","cli":true}
 ]
