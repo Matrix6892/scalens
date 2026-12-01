@@ -8,7 +8,7 @@ Domain-agnostic playbook for **Gemini Neon Root** orchestrating high-concurrency
 
 ## 1. Task-Framing Framework (`SCOPED-5`) — Mandatory Before Spawning Any Flash Worker
 
-1. **S — Sandbox Capability Match:** Verify what the worker's sandbox actually has (`python3` stdlib, read/write paths, network, compilers) *before* dispatch. Never put unreachable binaries (`cargo`, `git`, host oracles) or out-of-sandbox paths (`/srv/agents/factory/out/`) in the brief.
+1. **S — Sandbox Capability Match:** Verify what the worker's sandbox actually has (`python3` stdlib, read/write paths, network, compilers) *before* dispatch. Never put unreachable binaries (`cargo`, `git`, host oracles) or out-of-sandbox absolute paths in the brief.
 2. **C — Clean Single-Truth Brief & SOP (`FC-15`):** Delete contradicted instructions from the SOP and brief completely. Never paste a 5-line override at the top while leaving 40 lines of old contradictory steps below. Never steer a running Flash worker onto a radically different language/runtime — cancel it and respawn cleanly.
 3. **O — Oracle-First Output Contract:** Define one exact machine-readable artifact (e.g., `daily_pnl_matrix.json`, `PEER_VERDICT.json`) with exact schema and let Host Root run the cryptographic/authoritative oracle outside the worker's sandbox.
 4. **P — Preregistered Corridor + Honest Falsification (`$scalens Амбициозно` on weak models):** Root owns Stage 0 framing, frozen baseline (`input_sha256`), and Ceiling Probe design. Every `ambition-wave` brief must pass `scalens-v2 brief lint --kind ambition-wave` (`two-sided-corridor` + `no-sole-exit-zero` + `empirical-proof-contract`) and explicitly instruct `falsified_honest` FIRST when a hypothesis fails.

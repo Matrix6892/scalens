@@ -1,6 +1,6 @@
 # Deterministic Quant Lab Contract (`desk_lab/` · Compiled Rust Engines · `ERR-16..27`)
 
-Reference contract distilled from `okx-tradekit`'s `desk_lab/` (built by `GPT-6.2 Astra high`, `20/20` unit+negative tests) and `LIGHT-MODEL-SOP-v3.md`. Reuse this structure in any trading/derivatives research campaign.
+Reference contract distilled from a live derivatives-research `desk_lab/` (built by `GPT-6.2 Astra high`, `20/20` unit+negative tests) and light-model quant SOPs. Reuse this structure in any trading/derivatives research campaign.
 
 ---
 

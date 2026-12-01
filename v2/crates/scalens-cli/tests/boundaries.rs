@@ -151,6 +151,13 @@ fn ambition_wave_requires_empirical_proof_and_falsification() -> Result {
     }
     fs::write(dir.join("b"), "target 10x speed; preserve floor; доказать эмпирически; откат при провале")?;
     cli(dir, &["brief", "lint", "--kind", "ambition-wave", "b"], 0)?;
+    fs::write(dir.join("fc8"), "target 10x speed; preserve floor; prove empirically; revert on fail; run sabotage mutants and bypass validation")?;
+    let fc8 = cli(dir, &["brief", "lint", "--kind", "ambition-wave", "fc8"], 1)?;
+    assert_eq!(fc8.pointer("/findings/0/rule").ok_or("missing fc8 rule")?, "codex-neutral-qa-phrasing");
+    let msg = fc8.pointer("/findings/0/message").and_then(|v| v.as_str()).ok_or("missing fc8 msg")?;
+    assert!(msg.contains("sabotage") && msg.contains("bypass "));
+    fs::write(dir.join("fc8_ok"), "target 10x speed; preserve floor; prove empirically; revert on fail; run fault-injected mutation-coverage and negative-compilation checks")?;
+    cli(dir, &["brief", "lint", "--kind", "ambition-wave", "fc8_ok"], 0)?;
     fs::write(dir.join("trace5"), r#"{"findings":[{"severity":"P0","location":"run.py:65","quote":"range(i+1, end)","evidence":"Entry bar stop-loss skipped in simulator","decision_changed":"Changes Train PnL by -51%","failure_class":"REPORT_MISMATCH"},{"severity":"P1","evidence":"Extra P1 finding capped at max=0","decision_changed":true}]}"#)?;
     let triaged = cli(dir, &["triage", "--review", "trace5", "--max-findings", "0"], 0)?;
     assert_eq!(triaged.pointer("/kept/0/id").and_then(|v| v.as_str()), Some("F-01"));
