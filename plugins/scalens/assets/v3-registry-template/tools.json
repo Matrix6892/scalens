@@ -12,7 +12,7 @@
       ],
       "domains": ["all"],
       "pin_tool": null,
-      "invoke_hint": "Use broxy (sha256/checksum, json/yaml/toml/sql validate, exact diff, log slice) instead of manual char/hash counting or noisy log re-runs."
+      "invoke_hint": "Broxy-first context compression ($PATH or ~/.local/bin/broxy): run noisy builds/tests/replays via `broxy run -- <cmd>` and read targeted lines via `broxy log grep`/`broxy log slice`; use `broxy validate <json|yaml|toml|sql>`, `broxy diff`/`broxy eq`, `broxy verify-file`, and `broxy snapshot`/`broxy rollback`."
     },
     {
       "id": "fplint",
