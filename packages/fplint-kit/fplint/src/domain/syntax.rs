@@ -24,7 +24,7 @@ pub(super) fn path(tokens: &[Token], mut at: usize) -> (Vec<&str>, usize) {
 
 struct Scope {
     parent: usize,
-    module: bool,
+    name: Option<String>,
 }
 
 /// Braces bound local names. Named module braces also bound unqualified imports.
@@ -32,7 +32,9 @@ pub(super) struct Scopes {
     at: Vec<usize>,
     scopes: Vec<Scope>,
     modules: BTreeMap<usize, BTreeMap<String, usize>>,
+    external_modules: BTreeMap<usize, BTreeSet<String>>,
     types: BTreeMap<usize, BTreeSet<String>>,
+    generics: super::generics::Parameters,
 }
 
 impl Scopes {
@@ -41,23 +43,17 @@ impl Scopes {
             at: Vec::with_capacity(tokens.len()),
             scopes: vec![Scope {
                 parent: 0,
-                module: true,
+                name: None,
             }],
             modules: BTreeMap::new(),
+            external_modules: BTreeMap::new(),
             types: BTreeMap::new(),
+            generics: super::generics::parameters(tokens),
         };
         let mut scope = 0;
         for (at, token) in tokens.iter().enumerate() {
             result.at.push(scope);
-            if matches!(token.ident(), Some("struct" | "enum" | "type" | "union")) {
-                if let Some(name) = ident(tokens, at + 1) {
-                    result
-                        .types
-                        .entry(scope)
-                        .or_default()
-                        .insert(name.to_owned());
-                }
-            }
+            result.record_name(tokens, at, scope);
             if token.is_punct('{') {
                 let parent = scope;
                 scope = result.scopes.len();
@@ -67,7 +63,7 @@ impl Scopes {
                 let name = module.and_then(|index| ident(tokens, index + 1));
                 result.scopes.push(Scope {
                     parent,
-                    module: name.is_some(),
+                    name: name.map(str::to_owned),
                 });
                 if let Some(name) = name {
                     result
@@ -83,16 +79,27 @@ impl Scopes {
         result
     }
 
+    fn record_name(&mut self, tokens: &[Token], at: usize, scope: usize) {
+        let names = match ident(tokens, at) {
+            Some("mod") if punct(tokens, at + 2, ';') => &mut self.external_modules,
+            Some("struct" | "enum" | "type" | "union") => &mut self.types,
+            _ => return,
+        };
+        if let Some(name) = ident(tokens, at + 1) {
+            names.entry(scope).or_default().insert(name.to_owned());
+        }
+    }
+
     pub(super) fn at(&self, index: usize) -> Option<usize> {
         self.at.get(index).copied()
     }
 
     pub(super) fn enclosing(&self, scope: usize) -> Option<usize> {
         let entry = self.scopes.get(scope)?;
-        (!entry.module).then_some(entry.parent)
+        (scope != 0 && entry.name.is_none()).then_some(entry.parent)
     }
 
-    fn module(&self, mut scope: usize) -> usize {
+    pub(super) fn module(&self, mut scope: usize) -> usize {
         while let Some(parent) = self.enclosing(scope) {
             scope = parent;
         }
@@ -105,40 +112,35 @@ impl Scopes {
             .is_some_and(|types| types.contains(name))
     }
 
-    pub(super) fn type_scope(
-        &self,
-        mut scope: usize,
-        prefix: &[&str],
-        name: &str,
-    ) -> Option<usize> {
-        if prefix.is_empty() {
-            loop {
-                if self.has_type(scope, name) {
-                    return Some(scope);
-                }
-                scope = self.enclosing(scope)?;
-            }
+    pub(super) fn has_external_module(&self, scope: usize, name: &str) -> bool {
+        self.external_modules
+            .get(&scope)
+            .is_some_and(|names| names.contains(name))
+    }
+
+    pub(super) fn child_module(&self, scope: usize, name: &str) -> Option<usize> {
+        self.modules.get(&scope)?.get(name).copied()
+    }
+
+    pub(super) fn module_path(&self, mut scope: usize) -> Option<Vec<&str>> {
+        let mut parts = Vec::new();
+        while scope != 0 {
+            let entry = self.scopes.get(scope)?;
+            parts.push(entry.name.as_deref()?);
+            scope = entry.parent;
         }
-        let mut scope = match prefix.first() {
-            Some(&"crate") => 0,
-            Some(&("self" | "super")) => self.module(scope),
-            _ => scope,
-        };
-        let mut parts = prefix;
-        if let Some(rest) = parts
-            .strip_prefix(&["crate"])
-            .or_else(|| parts.strip_prefix(&["self"]))
-        {
-            parts = rest;
-        }
-        while let Some(rest) = parts.strip_prefix(&["super"]) {
-            scope = self.module(self.scopes.get(scope)?.parent);
-            parts = rest;
-        }
-        for part in parts {
-            scope = *self.modules.get(&scope)?.get(*part)?;
-        }
-        Some(scope)
+        parts.reverse();
+        Some(parts)
+    }
+
+    pub(super) fn parent_module(&self, scope: usize) -> Option<usize> {
+        (scope != 0).then_some(self.module(self.scopes.get(scope)?.parent))
+    }
+
+    pub(super) fn is_generic(&self, at: usize, name: &str) -> bool {
+        self.generics
+            .get(name)
+            .is_some_and(|ranges| ranges.iter().any(|range| range.contains(&at)))
     }
 }
 /// Collect leaves of a Rust use tree, retaining their full paths and aliases.
@@ -191,7 +193,13 @@ fn use_tree<'a>(
 }
 
 type UseLeaf<'a> = (Vec<&'a str>, &'a str);
-pub(super) type Uses<'a> = BTreeMap<usize, (usize, Vec<UseLeaf<'a>>)>;
+// fplint: allow(struct-lifetime): use trees refer to the original identifier tokens for the duration of analysis.
+pub(super) struct UseItem<'a> {
+    pub(super) end: usize,
+    pub(super) absolute: bool,
+    pub(super) leaves: Vec<UseLeaf<'a>>,
+}
+pub(super) type Uses<'a> = BTreeMap<usize, UseItem<'a>>;
 
 pub(super) fn use_items(tokens: &[Token]) -> Uses<'_> {
     let mut items = BTreeMap::new();
@@ -200,15 +208,19 @@ pub(super) fn use_items(tokens: &[Token]) -> Uses<'_> {
             continue;
         }
         let start = at + 1;
-        let start = if is_path_sep(tokens, start) {
-            start + 2
-        } else {
-            start
-        };
+        let absolute = is_path_sep(tokens, start);
+        let start = if absolute { start + 2 } else { start };
         let mut leaves = Vec::new();
         if let Some(end) = use_tree(tokens, start, &mut Vec::new(), &mut leaves) {
             if punct(tokens, end, ';') {
-                items.insert(at, (end + 1, leaves));
+                items.insert(
+                    at,
+                    UseItem {
+                        end: end + 1,
+                        absolute,
+                        leaves,
+                    },
+                );
             }
         }
     }

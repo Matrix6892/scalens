@@ -1,5 +1,5 @@
 <!-- fplint-kit:start -->
-## Rust · fplint-kit v0.3.0
+## Rust · fplint-kit v0.3.1
 
 ### Порядок
 

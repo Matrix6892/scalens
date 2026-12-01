@@ -1,101 +1,147 @@
 use super::{
+    imports::{Imports, Resolved},
     items::{attribute_close, matching_close, skip_attrs_and_vis},
     lexer::{Tok, Token},
     report::Principle,
     rules::{is_path_sep, Hit},
-    syntax::{ident, path, punct, Scopes, Uses},
+    syntax::{ident, path, punct, Scopes},
 };
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 
-type Aliases<'a> = BTreeMap<(usize, &'a str), &'a [&'a str]>;
+#[derive(PartialEq, Eq, PartialOrd, Ord)]
+enum TypeKey {
+    Module(Vec<String>),
+    Block(String, usize, Vec<String>),
+}
 
-pub(super) fn serde_bypass(
-    tokens: &[Token],
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+enum Constructor {
+    Validating,
+    TryFrom,
+}
+
+#[derive(Default)]
+pub struct Index(BTreeMap<TypeKey, Constructor>);
+
+fn type_key(
+    file: &str,
+    module: &[String],
     scopes: &Scopes,
-    uses: &Uses<'_>,
-    pure: bool,
-) -> Vec<Hit> {
-    let aliases = type_aliases(scopes, uses);
-    let mut try_from = BTreeSet::new();
-    let mut validated = BTreeSet::new();
-    for (at, token) in tokens.iter().enumerate() {
-        if !token.is_ident("impl") {
-            continue;
-        }
-        let Some((target, body, converts)) = impl_target(tokens, at + 1) else {
-            continue;
-        };
-        let Some(key) = scopes
-            .at(at)
-            .and_then(|scope| resolve_type(scopes, &aliases, scope, &target))
-        else {
-            continue;
-        };
-        if converts {
-            try_from.insert(key);
-        } else if pure && has_validation(tokens, body) {
-            validated.insert(key);
+    resolved: Resolved<'_>,
+) -> Option<TypeKey> {
+    let key = match resolved {
+        Resolved::External(_) => return None,
+        Resolved::Crate(parts) => TypeKey::Module(parts.into_iter().map(str::to_owned).collect()),
+        Resolved::Local(scope, parts) => match scopes.module_path(scope) {
+            Some(inline) => {
+                let mut key = module.to_vec();
+                key.extend(inline.into_iter().map(str::to_owned));
+                key.extend(parts.into_iter().map(str::to_owned));
+                TypeKey::Module(key)
+            }
+            None => TypeKey::Block(
+                file.to_owned(),
+                scope,
+                parts.into_iter().map(str::to_owned).collect(),
+            ),
+        },
+    };
+    Some(key)
+}
+
+// fplint: allow(struct-lifetime): this analysis view shares one file’s immutable parse and location across rules.
+pub(super) struct File<'a> {
+    pub(super) path: &'a str,
+    pub(super) module: &'a [String],
+    pub(super) scopes: &'a Scopes,
+    pub(super) imports: &'a Imports<'a>,
+}
+
+impl File<'_> {
+    pub(super) fn collect(&self, tokens: &[Token], pure: bool, index: &mut Index) {
+        for (at, token) in tokens.iter().enumerate() {
+            if !token.is_ident("impl") {
+                continue;
+            }
+            let Some((target, body, target_start, converts)) = impl_target(tokens, at + 1) else {
+                continue;
+            };
+            let constructor = if converts {
+                Constructor::TryFrom
+            } else if pure && has_validation(tokens, body) {
+                Constructor::Validating
+            } else {
+                continue;
+            };
+            let Some(resolved) =
+                self.imports
+                    .resolve(body, &target, is_path_sep(tokens, target_start))
+            else {
+                continue;
+            };
+            let paths = match &resolved {
+                Resolved::External(parts) if parts == &target && target.len() == 1 => {
+                    self.glob_targets(at, &target)
+                }
+                Resolved::External(_) | Resolved::Crate(_) | Resolved::Local(..) => vec![resolved],
+            };
+            for path in paths {
+                if let Some(key) = type_key(self.path, self.module, self.scopes, path) {
+                    let existing = index.0.entry(key).or_insert(constructor);
+                    *existing = (*existing).max(constructor);
+                }
+            }
         }
     }
 
-    derived_without_try_from(tokens)
-        .into_iter()
-        .filter_map(|(at, name)| {
-            let key = (scopes.at(at)?, name);
-            let constructor = if try_from.contains(&key) {
-                "`TryFrom`"
-            } else if validated.contains(&key) {
-                "проверяющий конструктор или метод"
-            } else {
-                return None;
+    fn glob_targets<'a>(&'a self, at: usize, target: &[&'a str]) -> Vec<Resolved<'a>> {
+        self.imports
+            .glob_paths(at)
+            .into_iter()
+            .filter_map(|path| match path {
+                Resolved::Local(scope, mut parts) => {
+                    parts.extend_from_slice(target);
+                    Some(Resolved::Local(scope, parts))
+                }
+                Resolved::Crate(mut parts) => {
+                    parts.extend_from_slice(target);
+                    Some(Resolved::Crate(parts))
+                }
+                Resolved::External(_) => None,
+            })
+            .collect()
+    }
+
+    pub(super) fn findings(&self, tokens: &[Token], index: &Index) -> Vec<Hit> {
+        let mut hits = Vec::new();
+        for (at, name) in derived_without_try_from(tokens, self.imports) {
+            let Some(scope) = self.scopes.at(at) else {
+                continue;
             };
-            Some(Hit {
-                line: tokens.get(at)?.line,
+            let resolved = Resolved::Local(scope, vec![name]);
+            let Some(key) = type_key(self.path, self.module, self.scopes, resolved) else {
+                continue;
+            };
+            let constructor = match index.0.get(&key) {
+                Some(Constructor::TryFrom) => "`TryFrom`",
+                Some(Constructor::Validating) => "проверяющий конструктор или метод",
+                None => continue,
+            };
+            let Some(token) = tokens.get(at) else {
+                continue;
+            };
+            hits.push(Hit {
+                line: token.line,
                 rule: "serde-bypass",
                 principle: Principle::P3,
                 hint: format!(
                     "`Deserialize` создаёт `{name}` в обход ({constructor}) → `#[serde(try_from = \"…\")]`"
                 ),
-            })
-        })
-        .collect()
-}
-
-fn type_aliases<'a>(scopes: &Scopes, uses: &'a Uses<'a>) -> Aliases<'a> {
-    let mut aliases = Aliases::new();
-    for (at, (_, leaves)) in uses {
-        if let Some(scope) = scopes.at(*at) {
-            for (parts, alias) in leaves {
-                if !matches!(*alias, "*" | "_") {
-                    aliases.insert((scope, *alias), parts.as_slice());
-                }
-            }
+            });
         }
-    }
-    aliases
-}
-
-fn resolve_type<'a>(
-    scopes: &Scopes,
-    aliases: &Aliases<'a>,
-    mut scope: usize,
-    target: &[&'a str],
-) -> Option<(usize, &'a str)> {
-    let (&name, prefix) = target.split_last()?;
-    let (&root, tail) = target.split_first()?;
-    loop {
-        if let Some(path) = aliases.get(&(scope, root)) {
-            let path = [*path, tail].concat();
-            let (&name, prefix) = path.split_last()?;
-            return Some((scopes.type_scope(scope, prefix, name)?, name));
-        }
-        if !prefix.is_empty() || scopes.has_type(scope, name) {
-            return Some((scopes.type_scope(scope, prefix, name)?, name));
-        }
-        scope = scopes.enclosing(scope)?;
+        hits
     }
 }
-
 fn skip_generics(tokens: &[Token], at: usize) -> usize {
     if punct(tokens, at, '<') {
         matching_close(tokens, at) + 1
@@ -105,19 +151,20 @@ fn skip_generics(tokens: &[Token], at: usize) -> usize {
 }
 
 /// Recognize an inherent impl or a TryFrom trait impl. Other traits cannot define inherent validators.
-fn impl_target(tokens: &[Token], start: usize) -> Option<(Vec<&str>, usize, bool)> {
+fn impl_target(tokens: &[Token], start: usize) -> Option<(Vec<&str>, usize, usize, bool)> {
     let start = skip_generics(tokens, start);
     let (head, end) = path(tokens, skip_absolute(tokens, start));
     let after_head = skip_generics(tokens, end);
     let converts = ident(tokens, after_head) == Some("for");
-    let (target, end) = if converts {
+    let target_start = if converts {
         if head.last().copied() != Some("TryFrom") || end == after_head {
             return None;
         }
-        path(tokens, skip_absolute(tokens, after_head + 1))
+        after_head + 1
     } else {
-        (head, end)
+        start
     };
+    let (target, end) = path(tokens, skip_absolute(tokens, target_start));
     let after_target = skip_generics(tokens, end);
     let prefix = tokens.get(after_target)?;
     let body = if prefix.is_ident("where") {
@@ -125,7 +172,7 @@ fn impl_target(tokens: &[Token], start: usize) -> Option<(Vec<&str>, usize, bool
     } else {
         after_target
     };
-    punct(tokens, body, '{').then_some((target, body, converts))
+    punct(tokens, body, '{').then_some((target, body, target_start, converts))
 }
 
 fn skip_absolute(tokens: &[Token], at: usize) -> usize {
@@ -211,7 +258,10 @@ fn returns_result(tokens: &[Token], at: usize) -> bool {
     result.last().copied() == Some("Result")
 }
 
-fn derived_without_try_from(tokens: &[Token]) -> Vec<(usize, &str)> {
+fn derived_without_try_from<'a>(
+    tokens: &'a [Token],
+    imports: &Imports<'a>,
+) -> Vec<(usize, &'a str)> {
     let mut found = Vec::new();
     let mut at = 0;
     while at < tokens.len() {
@@ -224,7 +274,7 @@ fn derived_without_try_from(tokens: &[Token]) -> Vec<(usize, &str)> {
                 .filter(|_| punct(tokens, at + 3, '('))
             {
                 match ident(tokens, at + 2) {
-                    Some("derive") => derives |= has_derive(arguments),
+                    Some("derive") => derives |= has_derive(arguments, imports, at),
                     Some("serde") => converts |= has_conversion(arguments),
                     _ => {}
                 }
@@ -244,10 +294,15 @@ fn derived_without_try_from(tokens: &[Token]) -> Vec<(usize, &str)> {
     found
 }
 
-fn has_derive(tokens: &[Token]) -> bool {
+fn has_derive<'a>(tokens: &'a [Token], imports: &Imports<'a>, at: usize) -> bool {
     tokens.split(|token| token.is_punct(',')).any(|entry| {
-        let (derive, end) = path(entry, skip_absolute(entry, 0));
-        end == entry.len() && derive.last().copied() == Some("Deserialize")
+        let start = skip_absolute(entry, 0);
+        let (derive, end) = path(entry, start);
+        if end != entry.len() {
+            return false;
+        }
+        matches!(imports.resolve(at, &derive, start != 0), Some(Resolved::External(parts))
+            if matches!(parts.as_slice(), ["Deserialize"] | ["serde" | "serde_derive", "Deserialize"]))
     })
 }
 

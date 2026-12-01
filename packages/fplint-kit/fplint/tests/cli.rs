@@ -225,3 +225,90 @@ fn clippy_config_found_near_forwarded_manifest() {
         assert_eq!(out.trim(), "fplint: чисто");
     }
 }
+
+#[test]
+fn scans_chained_imports_and_derives_with_generic_shadowing() {
+    let repo = Repo::new("lexical");
+    repo.write(
+        "src/domain/lexical.rs",
+        "use serde_json as sj; use sj::Value;\n\
+         fn take(_: Value) {}\n\
+         fn id<Value>(value: Value) -> Value { value }\n\
+         use serde::Deserialize as De;\n\
+         #[derive(De)]\n\
+         struct Checked;\n\
+         impl Checked { fn validate() {} }",
+    );
+    let output = repo.run(&["--no-clippy", "--pure", "domain", "src"], 1);
+    assert!(
+        output.contains("lexical.rs:2 P3 pure-untyped-container"),
+        "{output}"
+    );
+    assert!(output.contains("lexical.rs:6 P3 serde-bypass"), "{output}");
+    assert_eq!(output.matches(" P3 ").count(), 2, "{output}");
+}
+
+#[test]
+fn finds_sibling_constructors_with_crate_and_module_isolation() {
+    let repo = Repo::new("sibling");
+    for package in ["domain-crate", "other-crate"] {
+        repo.write(
+            &format!("{package}/Cargo.toml"),
+            &format!("[package]\nname = \"{package}\"\nversion = \"0.0.0\"\nedition = \"2021\""),
+        );
+        repo.write(&format!("{package}/src/lib.rs"), "mod domain;");
+    }
+    repo.write(
+        "domain-crate/src/domain/mod.rs",
+        "mod a; mod b; mod unrelated;",
+    );
+    repo.write("other-crate/src/domain/mod.rs", "mod a;");
+    let declarations =
+        "#[derive(Deserialize)]\npub struct Pos(u32);\n#[derive(Deserialize)]\npub struct Other(u32);";
+    repo.write("domain-crate/src/domain/a.rs", declarations);
+    repo.write("other-crate/src/domain/a.rs", declarations);
+    repo.write("domain-crate/src/domain/unrelated.rs", declarations);
+    repo.write(
+        "domain-crate/src/domain/b.rs",
+        "use super::a::Pos as Positive; use crate::domain::a as types;\n\
+         impl Positive { pub fn new(v: u32) -> Result<Self, E> { make(v) } }\n\
+         impl TryFrom<u32> for types::Other {}\n\
+         struct NoDerive; impl TryFrom<u32> for NoDerive {}",
+    );
+    let output = repo.run(
+        &[
+            "--no-clippy",
+            "--pure",
+            "domain",
+            "domain-crate",
+            "other-crate",
+        ],
+        1,
+    );
+    assert!(
+        output.contains("domain-crate/src/domain/a.rs:2 P3 serde-bypass"),
+        "{output}"
+    );
+    assert!(
+        output.contains("domain-crate/src/domain/a.rs:4 P3 serde-bypass"),
+        "{output}"
+    );
+    assert_eq!(output.matches(" P3 ").count(), 2, "{output}");
+}
+
+#[test]
+fn changed_binary_declaration_uses_unchanged_sibling_impl() {
+    let repo = Repo::new("binary-context");
+    repo.git(&["init", "-q"]);
+    repo.write("Cargo.toml", "[package]\nname = \"fixture\"\nversion = \"0.0.0\"");
+    repo.write("src/lib.rs", "#[derive(Deserialize)]\nstruct Pos;");
+    repo.write("src/main.rs", "mod checks;\nfn main() {}\nstruct Pos;");
+    repo.write("src/checks.rs", "use super::Pos; impl TryFrom<u32> for Pos {}");
+    repo.git(&["add", "."]);
+    repo.git(&["commit", "-qm", "fixture"]);
+    repo.write("src/main.rs", "mod checks;\nfn main() {}\n#[derive(Deserialize)]\nstruct Pos;");
+    let out = repo.run(&["--no-clippy", "--changed", "--base", "HEAD", "src"], 1);
+    assert!(out.contains("src/main.rs:4 P3 serde-bypass"), "{out}");
+    let out = repo.run(&["--no-clippy", "src"], 1);
+    assert_eq!(out.matches(" P3 ").count(), 1, "{out}");
+}

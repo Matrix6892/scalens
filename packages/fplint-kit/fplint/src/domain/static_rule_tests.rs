@@ -43,6 +43,21 @@ cases! {
     json_macro => "src/domain/x.rs", "fn f() { let _ = json!({}); }", &[(1, UNTYPED)];
     qualified_macro => "src/domain/x.rs", "fn f() { let _ = ::serde_json::json!({}); }", &[(1, UNTYPED)];
     macro_alias => "src/domain/x.rs", "use serde_json::json as make; fn f() { make!({}); }", &[(1, UNTYPED)];
+    chained_use => "src/domain/x.rs",
+        "use serde_json as sj; use sj::Value;\nfn take(_: Value) {}", &[(2, UNTYPED)];
+    nested_chained_use => "src/domain/x.rs",
+        "mod a { use serde_json as sj; use sj::{Map, json as make};\ntype M = Map<String, String>;\nfn f() { make!({}); } }",
+        &[(2, UNTYPED), (3, UNTYPED)];
+    transitive_reexports => "src/domain/x.rs",
+        "mod bridge { pub use serde_json::{self as json_crate, value as vals}; }\nuse bridge as b; use b::{json_crate as sj, vals as v}; use v::Value as Dynamic;\ntype V = Dynamic;\ntype M = sj::Map<String, String>;",
+        &[(3, UNTYPED), (4, UNTYPED)];
+    cyclic_aliases => "src/domain/x.rs",
+        "mod bridge { pub use super::Dynamic as Cycle; }\nuse bridge::Cycle as Dynamic;\ntype T = Dynamic;", &[];
+    generic_fn_shadow => "src/domain/x.rs",
+        "use serde_json::Value;\nfn id<Value>(value: Value) -> Value { value }\nfn take(_: Value) {}", &[(3, UNTYPED)];
+    generic_item_shadow => "src/domain/x.rs",
+        "use serde_json::{Value, Map};\nstruct S<Value>(Value);\nenum E<Map> { V(Map) }\ntrait T<Value> { fn f(v: Value); }\nimpl<Map> S<Map> { fn f(v: Map) {} }\ntype A<T: Trait<u8, u16>, Value> = (T, Value);\nfn take(_: Value, _: Map<String, String>) {}",
+        &[(7, UNTYPED), (7, UNTYPED)];
     grouped_use => "src/domain/x.rs",
         "pub use {serde_yaml::Value, serde_json::{map::Map, self as sj}};\ntype T = Value;\ntype M = Map<String, String>;\ntype J = sj::Value;",
         &[(2, UNTYPED), (3, UNTYPED), (4, UNTYPED)];
@@ -84,6 +99,13 @@ cases! {
     literals_and_nested_comments => "src/domain/x.rs",
         "const S: &str = r##\"type T = serde_json::Value; json!({})\"##;\n/* /* json!() */ type T = serde_json::Map; */",
         &[];
+    aliased_derive => "src/domain/x.rs",
+        "use serde::Deserialize as De;\n#[derive(De)]\nstruct T;\nimpl T { fn check() {} }", &[(3, BYPASS)];
+    chained_derive => "src/domain/x.rs",
+        "mod bridge { pub use serde as s; }\nuse bridge::s as wire; use wire::Deserialize as De;\n#[derive(wire::Deserialize)]\nstruct T;\nimpl T { fn check() {} }\n#[derive(De)]\nstruct U;\nimpl TryFrom<u8> for U {}",
+        &[(4, BYPASS), (7, BYPASS)];
+    unrelated_derive => "src/domain/x.rs",
+        "use other::Deserialize;\n#[derive(Deserialize)]\nstruct T;\nimpl T { fn check() {} }", &[];
     plain_dto => "src/domain/x.rs",
         "#[derive(Deserialize)]\nstruct T;\nimpl T { pub fn new() -> Self { Self } fn compute() {} }", &[];
     private_result_constructor => "src/domain/x.rs",
@@ -171,4 +193,52 @@ fn seeded_scope_literals_and_validation() {
         );
         assert_p3("src/domain/x.rs", &allowed, &[]);
     }
+}
+
+#[test]
+fn cross_file_constructors_match_qualified_declarations() {
+    use super::{
+        rules::{check_with_index, Source},
+        Index,
+    };
+
+    let options = Options {
+        pure_names: vec!["domain".into()],
+        chain_limit: 4,
+        max_lines: 350,
+    };
+    let constructors = Source::new(
+        "use super::a::{Pos as Positive, Checked};\n\
+         impl Positive { pub fn new(v: u32) -> Result<Self, E> { make(v) } }\n\
+         impl TryFrom<u32> for Checked {}",
+    );
+    let declaration = Source::new(
+        "#[derive(Deserialize)]\nstruct Pos(u32);\n#[derive(Deserialize)]\nstruct Checked(u32);",
+    );
+    let mut index = Index::default();
+    constructors.collect(
+        "src/domain/b.rs",
+        &["domain".into(), "b".into()],
+        &options,
+        &mut index,
+    );
+    let findings = check_with_index(
+        "src/domain/a.rs",
+        &["domain".into(), "a".into()],
+        &declaration,
+        &options,
+        &index,
+    );
+    assert_eq!(findings.len(), 2, "{findings:?}");
+    assert_eq!(findings[0].line, 2);
+    assert_eq!(findings[1].line, 4);
+    assert!(findings.iter().all(|finding| finding.rule == BYPASS));
+    assert!(check_with_index(
+        "src/domain/unrelated.rs",
+        &["domain".into(), "unrelated".into()],
+        &declaration,
+        &options,
+        &index,
+    )
+    .is_empty());
 }

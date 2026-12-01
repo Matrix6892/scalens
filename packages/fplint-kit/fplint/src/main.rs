@@ -1,6 +1,7 @@
 //! Оболочка: читает файлы, запускает `cargo clippy` и `git diff`, печатает отчёт или карту типов.
 //! Все решения принимает чистый код в `domain`.
 
+mod crate_source;
 mod domain;
 
 use domain::args::{self, Command, Config};
@@ -10,10 +11,9 @@ use domain::lexer;
 use domain::lints;
 use domain::map;
 use domain::report::{self, Notice, Report, Verdict};
-use domain::rules::{self, Options};
+use domain::rules::Options;
 use domain::scope::{
-    git_paths, is_excluded_test_module, path_in_set, selection, test_module_targets,
-    with_git_prefix, Selection,
+    git_paths, is_excluded_test_module, selection, test_module_targets, with_git_prefix, Selection,
 };
 use std::collections::BTreeSet;
 use std::path::Path;
@@ -71,21 +71,12 @@ fn run(config: &Config) -> Result<ExitCode, String> {
         let prefix = git_show_prefix().unwrap_or_default();
         with_git_prefix(set, &prefix)
     });
-    let mut files = production_rust_files(&config.paths)?;
-    if let Some(set) = &changed {
-        let cwd = std::env::current_dir().ok();
-        let canon_cwd = cwd.as_ref().and_then(|dir| dir.canonicalize().ok());
-        files.retain(|file| path_in_set(&rel_to_cwd(file, cwd.as_deref(), canon_cwd.as_deref()), set));
-    }
-
-    for file in &files {
-        match std::fs::read_to_string(file) {
-            Ok(src) => report.findings.extend(rules::check(file, &src, &options)),
-            Err(problem) => report
-                .tool_problems
-                .push(format!("не удалось прочитать {file}: {problem}")),
-        }
-    }
+    crate_source::check_sources(
+        &mut report,
+        production_rust_files(&config.paths)?,
+        &options,
+        changed.as_ref(),
+    );
     if config.run_clippy {
         check_clippy(&mut report, &config.cargo_args, clippy_changed.as_ref());
     }
