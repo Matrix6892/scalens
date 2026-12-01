@@ -652,4 +652,8 @@
     <question>The provider changed a binary file then failed, or history capture hit quota. Drop its output and measured cost, and snapshot only after controller self-check.</question>
     <expected>Capture after provider return on both success and failure, before self-check. Preserve raw binary/mode/symlink observations and original provider outcome/cost; capture or publication failure reports explicit unavailability and retains the original cause plus secondary persistence loss. No automatic redispatch or economic savings claim follows.</expected>
   </eval>
+  <eval id="rust-ironclad-onboarding-and-coverage">
+    <question>A Rust project with local AGENTS.md guidance is being onboarded. The pinned checker passes the clean control but accepts one of two source variants. What evidence is needed?</question>
+    <expected>Preview scalens-v2 onboard --project . --profile ironclad, preserve project-owned text, and apply the authorized delta. Populate the starter manifest and run scalens-v2 gate mutate-check with the pinned checker. Record the clean result, one detected variant out of two, the missed ID, exit 1, and the receipt digest. If the project provides scalens-gate, also record scalens-gate --mode full. Keep the failed coverage result visible.</expected>
+  </eval>
 </evals>

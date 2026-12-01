@@ -8,6 +8,7 @@ pub mod hygiene;
 pub mod inbox;
 pub mod ledger;
 pub mod migration;
+pub mod mutate;
 pub mod packet;
 pub mod pin;
 pub mod portfolio;

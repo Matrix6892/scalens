@@ -1,7 +1,7 @@
 use super::{
     Result,
     args::{self, Args},
-    disk, packet, pin,
+    disk, mutate, packet, pin,
 };
 use scalens_core::domain::{
     packet::is_ms_unit,
@@ -114,13 +114,21 @@ pub fn run(a: &Args) -> Result<(Value, u8)> {
     finish(a, serde_json::to_value(receipt.seal()?)?, quality_floor_passed)
 }
 
-fn directory(raw: &str) -> Result<PathBuf> {
+pub(super) fn directory(raw: &str) -> Result<PathBuf> {
     let path = Path::new(raw);
     disk::reject_symlinks(path)?;
     if !fs::symlink_metadata(path)?.is_dir() {
         return Err(format!("expected a directory at {raw:?}").into());
     }
     Ok(path.canonicalize()?)
+}
+
+pub fn mutate_check(a: &Args) -> Result<(Value, u8)> {
+    if let Some(out) = a.opt("out") {
+        disk::check_path(Path::new(out))?;
+    }
+    let (report, passed) = mutate::run(a)?;
+    finish(a, report, passed)
 }
 
 fn collect_files(root: &Path, dir: &Path, out: &mut BTreeSet<PathBuf>) -> Result<()> {

@@ -20,7 +20,15 @@
       "primitives": ["rust_fp_lint"],
       "domains": ["rust", "all"],
       "pin_tool": "fplint",
-      "invoke_hint": "Run pinned fplint (--pure domain crates) via scalens-v2 pin run before claiming Rust FP compliance."
+      "invoke_hint": "Run fplint v0.3 via `scalens-v2 pin run` with `--pure domain` for the `pure-untyped-container` and `serde-bypass` rules. Use at most 350 lines per Rust source file and run Clippy with `-D warnings`."
+    },
+    {
+      "id": "scalens-gate",
+      "binary": "scalens-gate",
+      "primitives": ["rust_ironclad", "mutation_coverage"],
+      "domains": ["rust"],
+      "pin_tool": null,
+      "invoke_hint": "Run a project's `scalens-gate --mode full` for Rust Ironclad Layers A–F. Use `scalens-v2 gate mutate-check` with a SHA-256-pinned checker for the clean control and per-variant mutation coverage receipt."
     }
   ]
 }

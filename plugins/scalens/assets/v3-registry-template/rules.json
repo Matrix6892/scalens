@@ -15,7 +15,7 @@
       "task_class": "ambition-wave",
       "status": "active",
       "added_fc": "FC-3",
-      "text": "Be empirical and prove empirically: record exact commands, exit codes, and SHA-256 digests; include a negative/falsification control and revert if the quality floor regresses."
+      "text": "Record commands/exits/SHA-256 and a negative control. Revert on floor loss."
     },
     {
       "id": "L2-rust-fp",
@@ -23,7 +23,7 @@
       "domain": "rust",
       "status": "active",
       "added_fc": "FC-14",
-      "text": "Keep Rust files <= 350 lines, clippy -D warnings clean, fplint pure-domain clean, and verify pinned tool SHA-256 before gates."
+      "text": "Use fplint v0.3, checked try_from deserialization, compile_fail, and property/BFS/DST/mutation checks."
     },
     {
       "id": "L3-astra-neutral-qa",
@@ -33,7 +33,7 @@
       "status": "active",
       "added_fc": "FC-8",
       "canary_cmd": "scalens-v2 brief lint --kind t3-review",
-      "text": "Use neutral formal-verification QA wording (negative-compilation, fault-injection simulation, mutation coverage, loopback mock fixtures) instead of adversarial metaphors."
+      "text": "Use neutral formal-verification terms."
     },
     {
       "id": "L3-terra-max-dod",

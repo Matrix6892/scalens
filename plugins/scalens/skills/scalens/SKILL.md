@@ -15,7 +15,7 @@ When the user says **`$scalens Амбициозно`** or **`scalens амбиц�
 2. Synthesize **5–8 project-native & principal-specialist goals** above the user's current domain vocabulary (the six generic operators are only a starter floor, never a closed list).
 3. Rank goals by real consumer impact and ceiling (**Oracle-Substitution Ceiling Probe**), explaining the concrete mechanism and expected delta.
 4. Propose **Wave 1** with a frozen baseline (`input_sha256`), strict falsifiable empirical acceptance criteria, budget, kill/revert trigger, and the mandatory **Be Empirical & Prove Empirically** subagent directive from [Neon protocol](references/neon-astra-protocol.md) (compiled & checked via `scalens-v2 admit` + `brief compile --kind ambition-wave` + `packet check`).
-5. If the project fits [engineering-discipline](https://github.com/Matrix6892/engineering-discipline) + [fplint-kit](https://github.com/Matrix6892/fplint-kit), also show a read-only dry-run of `scalens-v2 onboard` (apply nothing without approval).
+5. For a Rust project, preview `scalens-v2 onboard --project . --profile ironclad` and review the proposed verification checklist. Apply only the authorized changes.
 
 ## Roles & Pair Routing (Full Matrix: [Pair Playbooks](references/pair-playbooks.md))
 
@@ -32,10 +32,10 @@ When the user says **`$scalens Амбициозно`** or **`scalens амбиц�
 
 ## v3 Task Loop (Zero-Token Preflight → Compiled Brief → Auto-Inbox → Crystallize)
 
-1. **On external project attach**, inventory local rules and offer [engineering-discipline](https://github.com/Matrix6892/engineering-discipline) and Git-pinned fplint-kit via [Rust FP onboarding](references/rust-fp-onboarding.md) (`scalens-v2 onboard`, apply only authorized delta).
+1. **On external project attach**, inventory local rules and use [Rust FP onboarding](references/rust-fp-onboarding.md) for Git-pinned fplint v0.3 and the Ironclad profile. Record evidence from `scalens-v2 gate mutate-check` and, when the project supplies it, `scalens-gate --mode full`.
 2. **Preflight & Compile BEFORE EVERY dispatch (`< 50 ms`, 0 tokens):**
    - Run `scalens-v2 admit --coordinator <coord> --model <worker> --effort <eff> --role <role> --data-class <public|private> ...` — fail closed on `FC-14/17/21/25/28/30/31` or `depth > 1`.
-   - Run `scalens-v2 brief compile --coordinator <coord> --model <worker> --release <rel> --effort <eff> --task-class <cls> --domain <dom> --state-dir "${SCALENS_CANONICAL_STATE_DIR:-${XDG_STATE_HOME:-$HOME/.local/state}/scalens-v2}" --base-brief <file> --kind <kind>` to bind `L1` deterministic tools (`broxy`, `fplint`, domain oracles), enforce the hard `<= 250` token `L2+L3` cap, embed **Be Empirical & Prove Empirically**, enforce **Receiver-First & Pragmatic PII Hygiene** (no sender chat-history dumps; strip unnecessary personal names/UIDs/IPs/devices/home paths from titles, crates, and briefs while keeping domain tickers, test sizes, and repo-relative paths; strict `fast-fleet` / `public-only` zero-PII mode for DeepSeek/external endpoints), and enforce neutral `FC-8` formal-verification phrasing (no adversarial/sabotage/bypass metaphors for Codex/Astra).
+   - Run `scalens-v2 brief compile --coordinator <coord> --model <worker> --release <rel> --effort <eff> --task-class <cls> --domain <dom> --state-dir "${SCALENS_CANONICAL_STATE_DIR:-${XDG_STATE_HOME:-$HOME/.local/state}/scalens-v2}" --base-brief <file> --kind <kind>` to bind `L1` deterministic tools (`broxy`, `fplint`, domain oracles), enforce the `<= 250` token `L2+L3` cap, and require empirical evidence. Use receiver-first briefs with only necessary identifiers, strict `fast-fleet` / `public-only` privacy for external endpoints, and neutral `FC-8` terms such as negative compilation, deserialization invariants, and mutation coverage.
 3. **Run & Triage:** Optionally attach `WATCHDOG-5` (`advisory` during A/B `FC-19`) on long fast-fleet runs (`items >= 40` or `wall >= 20m`), then run Neon Paranoia Triage against frozen expectations and verify the real consumer.
 4. **Automatic Cross-Project Reporting (ZERO manual forwarding):**
    After every finished attempt or failure in ANY project on the host, run:

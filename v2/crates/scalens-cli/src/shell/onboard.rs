@@ -1,5 +1,5 @@
 use super::{Result, args::Args, disk};
-use scalens_core::domain::migration;
+use scalens_core::domain::{migration, mutate};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use std::{
@@ -150,7 +150,25 @@ fn cargo_manifests(root: &Path) -> Result<Vec<PathBuf>> {
     Ok(manifests)
 }
 
-fn prepare(root: PathBuf, a: &Args) -> Result<Plan> {
+fn add_agents(root: &Path, mut agents: String, files: &mut Files, ironclad: bool) -> Result<()> {
+    if ironclad {
+        let manifest = Path::new("mutants.json");
+        let existing = disk::read_regular(&safe(root, manifest)?)?;
+        files.insert(
+            manifest.into(),
+            existing.unwrap_or_else(|| mutate::STARTER_MANIFEST.as_bytes().to_vec()),
+        );
+        files.insert(
+            "docs/engineering/IRONCLAD_GATE.md".into(),
+            mutate::IRONCLAD_CHECKLIST.as_bytes().to_vec(),
+        );
+        agents = mutate::ironclad_agents(&agents)?;
+    }
+    files.insert("AGENTS.md".into(), agents.into_bytes());
+    Ok(())
+}
+
+fn prepare(root: PathBuf, a: &Args, ironclad: bool) -> Result<Plan> {
     let git = disk::git_root(&root)?;
     let backup = backup_dir(&root, git.as_deref().unwrap_or(&root), a)?;
     let engineering = source_dir(a, "engineering-dir")?;
@@ -169,7 +187,7 @@ fn prepare(root: PathBuf, a: &Args) -> Result<Plan> {
         .map(|dir| fs::read_to_string(dir.join("AGENTS.md")))
         .transpose()?;
     let cargo_manifests = cargo_manifests(&root)?;
-    let rust = !cargo_manifests.is_empty() || a.has("rust-first") || kit.is_some();
+    let rust = ironclad || !cargo_manifests.is_empty() || a.has("rust-first") || kit.is_some();
     let (body, layout) = migration::agents(
         agents,
         rust,
@@ -177,7 +195,7 @@ fn prepare(root: PathBuf, a: &Args) -> Result<Plan> {
         rules.as_deref(),
         guidance.as_deref(),
     )?;
-    files.insert("AGENTS.md".into(), body.into_bytes());
+    add_agents(&root, body, &mut files, ironclad)?;
     if rust {
         let clippy = match &kit {
             Some(dir) => fs::read(dir.join("clippy.toml"))?,
@@ -290,6 +308,11 @@ fn apply(items: &[Change]) -> Result<()> {
 }
 
 pub fn run(a: &Args) -> Result<Value> {
+    let ironclad = match a.opt("profile").unwrap_or("standard") {
+        "standard" => false,
+        "ironclad" => true,
+        _ => return Err("expected --profile standard or ironclad".into()),
+    };
     let root = fs::canonicalize(a.get("project")?)?;
     if !root.is_dir() {
         return Err("project must be a directory".into());
@@ -299,7 +322,7 @@ pub fn run(a: &Args) -> Result<Value> {
     } else {
         None
     };
-    let mut plan = prepare(root, a)?;
+    let mut plan = prepare(root, a, ironclad)?;
     let items = changes(&mut plan)?;
     let actions:Vec<_>=items.iter().map(|c|json!({"path":c.path,"old_sha256":c.old.as_deref().map(digest),"new_sha256":digest(&c.new),"backup":c.backup})).collect();
     if a.has("apply") {

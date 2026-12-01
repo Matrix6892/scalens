@@ -8,6 +8,7 @@ mod gate;
 mod inbox;
 mod inspect;
 mod memory;
+mod mutate;
 mod onboard;
 mod packet;
 mod pin;
@@ -53,7 +54,7 @@ fn parse(key: (&str, &str), tokens: impl Iterator<Item = OsString>) -> Result<Ar
         ("inbox", "emit") => return Args::parse(tokens, &format!("state-dir project model effort role outcome summary !novel !record-ledger {}", memory::TELEMETRY), Tail::None),
         ("inbox", "list") => "state-dir",
         ("inbox", "drain") => "state-dir registry !apply",
-        ("onboard", "") => "project !apply !rust-first engineering-dir fplint-dir backup-dir",
+        ("onboard", "") => "project profile !apply !rust-first engineering-dir fplint-dir backup-dir",
         ("ambition", "scan") => "project",
         ("ambition", "advance") => "state observation receipt !write",
         ("triage", "") => "review max-findings",
@@ -67,6 +68,7 @@ fn parse(key: (&str, &str), tokens: impl Iterator<Item = OsString>) -> Result<Ar
         ("packet", "check") => "",
         ("gate", "run") => "pins packet tool criterion metric-from baseline out",
         ("gate", "verify-fix") => "pins tool before-dir after-dir mutant-dir out",
+        ("gate", "mutate-check") => "manifest pins tool source-dir scratch-dir out",
         ("pin", "verify" | "run") => "pins tool",
         (command, action) => return Err(format!("unknown command {command} {action}").into()),
     };
@@ -117,6 +119,7 @@ pub fn run(tokens: impl Iterator<Item = OsString>) -> Result<u8> {
         ("packet", "check") => (packet::check(&a)?, 0),
         ("gate", "run") => gate::run(&a)?,
         ("gate", "verify-fix") => gate::verify_fix(&a)?,
+        ("gate", "mutate-check") => gate::mutate_check(&a)?,
         _ => (review(&a)?, 0),
     };
     let mut out = io::stdout().lock();
@@ -147,8 +150,10 @@ inbox emit --state-dir DIR --project P --model M --effort E --role R --outcome O
   [--summary TEXT] [--novel] [--record-ledger] [telemetry options]
 inbox list --state-dir DIR
 inbox drain --state-dir DIR [--registry DIR] [--apply]
-onboard --project DIR [--apply] [--rust-first] [--engineering-dir DIR] [--fplint-dir DIR] [--backup-dir DIR]
+onboard --project DIR [--profile standard|ironclad] [--apply] [--rust-first]
+  [--engineering-dir DIR] [--fplint-dir DIR] [--backup-dir DIR]
   Preview changes by default. The fplint kit supplies AGENTS.md and clippy.toml.
+  Ironclad adds a verification checklist and starter mutants.json.
 ambition scan --project DIR
 ambition advance --state FILE (--receipt FILE | --observation FILE) [--write]
   A missing state starts at Baseline. Observations require baseline, observed, unit,
@@ -176,6 +181,10 @@ gate run --pins FILE --packet FILE --tool NAME --criterion ID
   [--metric-from wall_ms|json:/pointer] [--baseline FLOAT] [--out FILE] [-- args...]
 gate verify-fix --pins FILE --tool NAME --before-dir DIR --after-dir DIR
   [--mutant-dir DIR] [--out FILE] [-- args...]
+gate mutate-check --manifest FILE --pins FILE --tool NAME --source-dir DIR
+  [--scratch-dir DIR] [--out FILE] [-- args...]
+  Run a clean control and each version 1 variant in separate source copies.
+  Exit 0 for full coverage, 1 for a failed control or missed variant, 2 for invalid inputs or tool errors.
 triage --review FILE [--max-findings N]
   Supply an array or an object containing findings/defects (also accepts TRACE-5 evidence/quote/location). Default cap is 2.
   Credible P0 findings and discretionary findings scoring at least 0.8 survive the cap.
