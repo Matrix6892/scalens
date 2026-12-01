@@ -28,6 +28,9 @@ in its authorized project. Share only approved, sanitized class summaries.
 | FC-18 Unverified Model-Tier Fallback Drift | Run falls back to a weaker/free model while thread title still claims a stronger tier | Record actual executed `model` and `effort`/`variant` from runtime metadata into `scalens-v2 memory`, never the thread title. |
 | FC-19 Contaminated A/B Comparison | Control and treatment arms received broken initial prompts plus mid-flight steers, confounding comparison | Launch A/B arms cleanly from scratch against the exact same verified sandbox contract and clean SOP. |
 | FC-20 Turn-Amplified `max`-Reasoning Latency | Each `Flash max` LLM turn costs `3–6 min` under concurrent fleet load while Python execution costs `~1 s` (`99.7%` wait in turns) | Enforce Radical Turn-Batching (`≤ 6` LLM turns: 1 compound inspection script, 1 full write+test+self-check, 1 fix if needed, 1 summary) and test `variant: high` for auditors/QA. |
+| FC-21 Provider Concurrency Burst Rate-Limit | Spiking above `15` total concurrent OpenCode Go threads triggers `0`-step `Rate limit exceeded` kills and `ECONNRESET` drops | Enforce hard account-wide cap `≤ 15` concurrent OpenCode Go threads across all orchestrators, stagger launches (`≥ 5s`, max 3/burst). |
+| FC-22 Shallow Precomputed Causal Test | Causal-invariance unit test mutates precomputed feature/event rows instead of raw input candles/funding before feature extraction | Require raw-input future mutation (`×10.0` and `×0.1` strictly after `t`) feeding the entire feature+signal pipeline from scratch. |
+| FC-23 Entry-Bar Stop & Horizon Blindspot | Bar simulator skips entry-bar stop/TP (`entry_index + 1`), or event study silently scores truncated `38h`/`46h` windows as `72h` | Mandate entry-bar stop/TP unit test, explicit horizon-span enforcement, and one read-only counterfactual execution replay in QA. |
 
 ## Principle Compression & Retirement Law
 

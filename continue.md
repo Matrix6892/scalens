@@ -29,7 +29,7 @@ Local delivery branch `feat/scalens-v2` (branched from `codex/backlog-sweep-2026
 
 ## Verification on Vint Hill (Linux x86_64, `rustc 1.100.1`, RAM Arena)
 
-- `v2/` (`scalens-v2`): **35/35 PASS** in **0.13s** (`boundaries`: 7, `m1`: 7, `m2`: 4, `onboard`: 9, `pin`: 2, `workflows`: 6), `cargo clippy --all-targets -- -D warnings` clean (`3.01s`), Root-pinned `fplint v0.2.1 --pure domain crates` = **`fplint: чисто`**; total `v2/` Rust LOC = **4,788** (≤ 4,800 ceiling; max file `343` lines).
+- `v2/` (`scalens-v2`): **35/35 PASS** in **0.21s** (`boundaries`: 7, `m1`: 7, `m2`: 4, `onboard`: 9, `pin`: 2, `workflows`: 6), `cargo clippy --all-targets -- -D warnings` clean (`3.81s`), Root-pinned `fplint v0.2.1 --pure domain crates` = **`fplint: чисто`**; total `v2/` Rust LOC = **4,792** (≤ 4,800 ceiling; max file `343` lines).
 - `packages/fplint-kit/fplint`: **62/62 PASS** (`55` unit/property + `7` CLI), `cargo clippy --all-targets -- -D warnings` clean, self-dogfood `fplint --pure domain src` = `fplint: чисто`.
 - Legacy CLI headless Linux checks (`bfc3329`): `effort_policy` 14/14 PASS; full Linux `--no-fail-fast` sweep passed **903** legacy tests.
 - **macOS-only checks left unrun until owner decision:** `sandbox-exec` Seatbelt bridge tests, Keychain/darwin binary & `doctor`/`activate --check` checks, `--features gui` (`eframe`) checks, and darwin release build.
@@ -37,7 +37,7 @@ Local delivery branch `feat/scalens-v2` (branched from `codex/backlog-sweep-2026
 ## Installed host artifacts on Vint Hill
 
 - Root-pinned `fplint` v0.2.1: `/srv/agents/agent-home/.local/share/scalens-v2/bin/fplint-v0.2.1` (`636,016` bytes, SHA-256 `f10a98829e1f540cf3d9f20c75758597a8058df6babfce2f7ddc3e8623a8adc1`)
-- Installed `scalens-v2` (M2): `/srv/agents/agent-home/.local/bin/scalens-v2` (`1,599,480` bytes, SHA-256 `be45f2853f8e78b5a224aa8b3641de07419ac9831e3afc40de3d4c738f0666ba`)
+- Installed `scalens-v2` (M2 + Iter-1 `TRACE-5`/`--help` fixes): `/srv/agents/agent-home/.local/bin/scalens-v2` (`1,607,336` bytes, SHA-256 `9d33213c0d88953225c1cfbe6f10ac5a8db888a17f2fd519a0e1ead8d9a46717`)
 - Digest pin manifest: `/srv/agents/agent-home/.local/share/scalens-v2/pins.json` (`scalens-v2 pin verify` = `{"ok": true}`)
 - Skill symlinks: `~/.codex/skills/scalens` and `~/.gemini/config/skills/scalens` → `/srv/agents/agent-home/.t3-vint/projects/scalens/plugins/scalens/skills/scalens`
 - Cross-project empirical memory store: `/srv/agents/agent-home/.local/state/scalens-v2/memory/events.jsonl`

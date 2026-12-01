@@ -13,12 +13,14 @@ pub enum Severity {
 }
 
 #[derive(Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
 pub struct Finding {
     pub id: String,
     pub severity: Severity,
+    #[serde(alias = "location")]
     pub file_line: Option<String>,
     pub counterexample: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")] pub evidence: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")] pub quote: Option<String>,
     pub repro_cmd: Option<String>,
     pub decision_changed: Option<Impact>,
     pub root_cause: Option<String>,
@@ -67,7 +69,8 @@ fn fixture_key(f: &Finding) -> Option<(String, String)> {
 }
 
 fn cut(f: &Finding) -> Option<&'static str> {
-    if !f.counterexample.as_deref().is_some_and(concrete_counterexample) {
+    let proof = f.counterexample.as_deref().or(f.evidence.as_deref()).or(f.quote.as_deref());
+    if !proof.is_some_and(concrete_counterexample) {
         return Some("missing_counterexample");
     }
     match &f.decision_changed {

@@ -120,21 +120,9 @@ fn qa_regressions_triage_unknown_root_and_mixed_role_panel() -> Result {
         dir.join("review"),
         r#"{"findings":[{"id":"p0-a","severity":"P0","root_cause":"unknown","counterexample":"crashes on empty input","decision_changed":true},{"id":"p0-b","severity":"P0","root_cause":"unknown","counterexample":"drops symlink validation","decision_changed":true}]}"#,
     )?;
-    let triaged = cli(
-        dir,
-        &["triage", "--review", "review", "--max-findings", "0"],
-        0,
-    )?;
-    let kept = triaged
-        .pointer("/kept")
-        .and_then(|v| v.as_array())
-        .ok_or("missing kept")?;
-    let merged = triaged
-        .pointer("/merged")
-        .and_then(|v| v.as_array())
-        .ok_or("missing merged")?;
-    assert_eq!(kept.len(), 2);
-    assert_eq!(merged.len(), 0);
+    let triaged = cli(dir, &["triage", "--review", "review", "--max-findings", "0"], 0)?;
+    assert_eq!(triaged.pointer("/kept").and_then(|v| v.as_array()).map(Vec::len), Some(2));
+    assert_eq!(triaged.pointer("/merged").and_then(|v| v.as_array()).map(Vec::len), Some(0));
     Ok(())
 }
 
@@ -163,5 +151,9 @@ fn ambition_wave_requires_empirical_proof_and_falsification() -> Result {
     }
     fs::write(dir.join("b"), "target 10x speed; preserve floor; доказать эмпирически; откат при провале")?;
     cli(dir, &["brief", "lint", "--kind", "ambition-wave", "b"], 0)?;
+    fs::write(dir.join("trace5"), r#"{"findings":[{"severity":"P0","location":"run.py:65","quote":"range(i+1, end)","evidence":"Entry bar stop-loss skipped in simulator","decision_changed":"Changes Train PnL by -51%","failure_class":"REPORT_MISMATCH"}]}"#)?;
+    let triaged = cli(dir, &["triage", "--review", "trace5"], 0)?;
+    assert_eq!(triaged.pointer("/kept/0/id").and_then(|v| v.as_str()), Some("F-01"));
+    assert!(std::process::Command::new(env!("CARGO_BIN_EXE_scalens-v2")).args(["memory", "record", "--help"]).output()?.status.success());
     Ok(())
 }

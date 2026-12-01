@@ -25,11 +25,18 @@ fn read_json(file: &str) -> Result<Value> {
 }
 
 fn review(a: &Args) -> Result<Value> {
-    let value = read_json(a.get("review")?)?;
-    let rows =
-        if value.is_object() { value.get("findings").ok_or("missing findings")? } else { &value };
-    let max = a.opt("max-findings").unwrap_or("2").parse()?;
-    Ok(triage::triage(serde_json::from_value(rows.clone())?, max)?)
+    let mut value = read_json(a.get("review")?)?;
+    let mut rows = if let Some(obj) = value.as_object_mut() {
+        obj.remove("findings").or_else(|| obj.remove("defects")).ok_or("missing findings")?
+    } else { value };
+    if let Some(items) = rows.as_array_mut() {
+        for (i, item) in items.iter_mut().enumerate() {
+            if let Some(obj) = item.as_object_mut() && !obj.contains_key("id") {
+                obj.insert("id".into(), serde_json::json!(format!("F-{:02}", i + 1)));
+            }
+        }
+    }
+    Ok(triage::triage(serde_json::from_value(rows)?, a.opt("max-findings").unwrap_or("2").parse()?)?)
 }
 
 fn parse(key: (&str, &str), tokens: impl Iterator<Item = OsString>) -> Result<Args> {
@@ -75,12 +82,14 @@ fn parse(key: (&str, &str), tokens: impl Iterator<Item = OsString>) -> Result<Ar
     Args::parse(tokens, schema, tail)
 }
 
-pub fn run(mut tokens: impl Iterator<Item = OsString>) -> Result<u8> {
-    let command = args::text(tokens.next().ok_or("expected a command; see --help")?)?;
-    if matches!(command.as_str(), "-h" | "--help") {
+pub fn run(tokens: impl Iterator<Item = OsString>) -> Result<u8> {
+    let list: Vec<_> = tokens.collect();
+    if list.iter().take_while(|t| *t != "--").any(|t| t == "-h" || t == "--help") {
         io::stdout().lock().write_all(HELP.as_bytes())?;
         return Ok(0);
     }
+    let mut tokens = list.into_iter();
+    let command = args::text(tokens.next().ok_or("expected a command; see --help")?)?;
     let action = if matches!(
         command.as_str(),
         "brief" | "ambition" | "memory" | "pin" | "packet" | "gate" | "attempt" | "report"
@@ -154,6 +163,6 @@ gate run --pins FILE --packet FILE --tool NAME --criterion ID
 gate verify-fix --pins FILE --tool NAME --before-dir DIR --after-dir DIR
   [--mutant-dir DIR] [--out FILE] [-- args...]
 triage --review FILE [--max-findings N]
-  Supply an array or an object containing findings. Default discretionary cap is 2.
+  Supply an array or an object containing findings/defects (also accepts TRACE-5 evidence/quote/location). Default cap is 2.
   Credible P0 findings and discretionary findings scoring at least 0.8 survive the cap.
 ";

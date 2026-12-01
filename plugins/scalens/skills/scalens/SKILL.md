@@ -68,7 +68,7 @@ and exact model IDs come from the registry or the host's admitted capabilities.
 5. **After triage**, close the attempt and collect telemetry via
    `scalens-v2 attempt finish`, `scalens-v2 memory compress`, and
    `scalens-v2 report synthesize` where available. Keep sanitized cross-project
-   evidence (timings, outcomes, failure classes `FC-1..FC-20`) so every wave
+   evidence (timings, outcomes, failure classes `FC-1..FC-23`) so every wave
    automatically updates the empirical routing playbook.
 
 | Risk | Required ritual |

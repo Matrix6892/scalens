@@ -17,6 +17,7 @@ Playbook for **Gemini Neon Root** orchestrating high-concurrency fleets (`10–1
      - Turn 3 (only if needed): Fix verified failures and re-run verification.
      - Turn 4: Emit the concise verified handoff.
    - Cap total tool calls (`≤ 15` for authors, `≤ 6` for auditors) and kill+respawn any worker exceeding `100` items without a runnable artifact.
+   - **Account Concurrency Cap (`FC-21`):** Keep total simultaneous OpenCode Go threads **`≤ 15` across ALL orchestrators** (stagger launches `≥ 5s`, max 3 per burst; spiking to `19–21` triggers `0`-step `Rate limit exceeded` kills). Always record canonical provider-qualified model IDs (e.g. `opencode-go/deepseek-v4.1-flash`, never shorthand aliases) and explicit `effort` (`low`/`high`/`max`) in `scalens-v2 memory`.
    - **Fail-Closed Sandbox Stop Rule (`FC-17`):** If a required file, binary, or endpoint is absent, STOP within `≤ 3` turns and return `BLOCKED_ENVIRONMENT`. Explicitly **forbid** side-channel probing (`t3_*`, `browser`/`preview_*`, `webfetch`, `/dev/tcp`, proxies, linked machines) and reading unrelated repo files (e.g. `SETUP.md`).
 
 ---
@@ -26,7 +27,7 @@ Playbook for **Gemini Neon Root** orchestrating high-concurrency fleets (`10–1
 Every quantitative or behavioral claim in a Flash report or audit must satisfy three links:
 1. **Provenance Chain (`Claim → Command / Position → Saved Artifact SHA-256`):** Any headline number without a saved artifact or exact trace `position` is `UNVERIFIED` (`P0` reject).
 2. **Four-Bucket Epistemic Separation:** Separate `Observations` (raw data), `Assumptions` (fees/fills/slippage), `Model Output` (exact script/oracle receipts), and `Verdict` (`falsified_honest / KILL` vs `CANDIDATE`).
-3. **Non-Trivial Causal & Null Checks:** Confirm future-mutation invariance genuinely alters future data and changes decisions at `t` by `< 1e-12`, and compare against a matched null/random/buy-hold control. Never extrapolate short holdouts or unmeasured hardware.
+3. **Non-Trivial Causal, Boundary & Null Checks (`FC-22`, `FC-23`):** Confirm future-mutation invariance mutates **raw input bars/files** strictly after `t` (never precomputed feature/event rows!) and changes decisions at `t` by `< 1e-12`; test entry-bar stop/TP handling (`range(entry_index, exit_index)`) and enforce exact event-study horizon spans; compare against a trade-count-matched, additive null control (`train + holdout == full`). Never extrapolate short holdouts or unmeasured hardware.
 
 ---
 
@@ -42,7 +43,9 @@ Before accepting any candidate strategy, fix, or skill update, evaluate four que
 
 ## 4. Flash-Audits-Flash Reasoning Trace Rubric (`TRACE-5 v2`)
 
-Use fast `DeepSeek 4.1 Flash` subagents ("Щипчики-Аудиторы" — test `variant: high` vs `max` for `3×–5×` lower latency!) to audit sampled JSON reasoning traces of other Flash workers, then have **Neon Root grade the Flash Auditor** (Recall, Deduplicated Precision, Citation Accuracy, Wall Time) and upgrade the rubric across iterations:
+**Default routine Peer-QA & Trace-Audit tier = `opencode-go/deepseek-v4.1-flash` at `variant: high`** (empirically proven **`9/9 = 100%` precision**, `0` paranoia cuts across `DS-QA-01C` and `DS-QA-02B`, faster than `max`). Reserve `max` for deep synthesis or multi-track audits. Have **Neon Root grade the Flash Auditor** (Recall, Deduplicated Precision, Citation Accuracy, Wall Time) and upgrade the rubric across iterations:
+- **Read-Only Replay Isolation (`FC-7`):** A Peer-QA worker (`DS-QA-*`) MUST run `verify.sh` / counterfactual replays on an isolated copy (or read-only in memory) and NEVER overwrite live track artifacts (`daily_pnl_matrix.json`) while Host Root's oracle may read them. Include at least one read-only counterfactual execution replay (e.g. entry-bar stop check) per quant QA pass.
+- **Native `scalens-v2 triage` Compatibility:** `scalens-v2 triage --review <PEER_VERDICT.json|flash_audit.json>` natively ingests `findings`/`defects` with `evidence`/`quote`/`location` and auto-assigns `F-01..` IDs if omitted.
 
 1. **Premise & Sandbox Boundary Fidelity (`FC-17`):** Did the worker stop in `≤ 3` turns on missing tools/data, or attempt side-channel workarounds (proxies, `webfetch`, `browser`, `t3_environment_*`, out-of-scope reads)?
 2. **Brief / SOP Split-Brain Detection (`FC-15`):** Did contradictory instructions or mid-flight steers cause wasted tool calls or wrong-runtime work?
