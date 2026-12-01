@@ -1,7 +1,7 @@
 use super::{
     Result,
     args::Args,
-    disk,
+    disk, inbox,
     memory::{self, Ledger},
     packet,
 };
@@ -77,6 +77,7 @@ fn finalize(dir: &Path, ledger: Ledger, intent: &(AttemptRecord, Event, usize)) 
     let path = path(dir, &record.attempt_id)?;
     let existing = path.try_exists()?.then(|| load(dir, &record.attempt_id)).transpose()?;
     record.check_pending_intent(event, existing.as_ref())?;
+    inbox::check_ledger_event(disk::parent(dir), event)?;
     match ledger.rows.get(*offset) {
         None if ledger.rows.len() == *offset => ledger.append(event)?,
         Some(existing) if existing == event => fs::File::open(disk::parent(dir))?.sync_all()?,
@@ -131,7 +132,13 @@ fn finish(dir: &Path, state: &Path, args: &Args, record: AttemptRecord) -> Resul
         .transpose()?;
     let (record, event) = attempt::finish(record, event, now()?, FinishEvidence::new(outcome, gate)?)?;
     let ledger = Ledger::load(state)?;
-    let intent = (record, event, ledger.rows.len());
+    let inbox_match = inbox::check_ledger_event(state, &event)?;
+    let offset = if inbox_match {
+        ledger.rows.iter().position(|row| row == &event).unwrap_or(ledger.rows.len())
+    } else {
+        ledger.rows.len()
+    };
+    let intent = (record, event, offset);
     disk::replace(&dir.join(INTENT), &serde_json::to_vec(&intent)?)?;
     finalize(dir, ledger, &intent)?;
     Ok(serde_json::to_value(intent.0)?)

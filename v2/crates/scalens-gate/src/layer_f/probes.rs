@@ -93,14 +93,47 @@ fn memory_inbox_conflict(s: &Sandbox) -> crate::Result<bool> {
         && s.ledger()?.len() == 2)
 }
 
-fn mutate_setup_exit(s: &Sandbox) -> crate::Result<bool> {
+fn attempt_inbox_conflict(s: &Sandbox) -> crate::Result<bool> {
+    let mut emit = emit_args("j", "alpha");
+    emit[9] = "blocked";
+    s.state("inbox", "emit", &emit, 0)?;
+    let started = s.start("a", 0)?;
+    let ledger = s.read("state/events.jsonl")?;
+    let output = s.state_command("attempt", "finish", &[
+        "--attempt-id", "a", "--outcome", "failed", "--incident-id", "j",
+    ]).output()?;
+    if output.status.code() != Some(2)
+        || !String::from_utf8_lossy(&output.stderr).contains("event conflicts with existing inbox incident")
+        || s.read("state/attempts/.finish.json.pending")?.is_some()
+        || s.read_json("state/attempts/a.json")? != started
+        || s.read("state/events.jsonl")? != ledger
+    {
+        return Ok(false);
+    }
+    let drain = s.state_command("inbox", "drain", &["--apply"]).output()?;
+    Ok(drain.status.success() && s.state("inbox", "list", &[], 0)?["pending_count"] == 0
+        && s.ledger()?.len() == 1)
+}
+
+fn mutate(s: &Sandbox, probe: &str) -> crate::Result<bool> {
     // The exit-code guard also applies if a wrapper omits the gate verdict.
     let script = br#"#!/bin/sh
+case "$1" in
+  --*) printf 'fn main() { let _: i32 = %s; }\n' "$(cat answer)" > check.rs
+       exec rustc "$1" check.rs ;;
+esac
 if grep -qx 17 answer; then
+  if [ "$1" = wrapped ]; then
+    printf '%s\n' '{"version":1,"passed":true,"exit_code":0,"layers":{}}'
+  fi
   exit 0
 fi
-if [ "$1" = json ]; then
+if [ "$1" != no-verdict ]; then
   printf '%s\n' '{"version":1,"passed":false,"exit_code":2,"setup_error":"stale gate binary"}'
+fi
+if [ "$1" = wrapped ]; then
+  echo 'Layer B check failed.'
+  exit 1
 fi
 exit 2
 "#;
@@ -112,17 +145,30 @@ exit 2
     }}}))?;
     s.write("source/answer", b"17\n")?;
     s.json("variants.json", &json!({"version":1,"variants":[{
-        "id":"answer","file":"answer","target":"17","replacement":"18",
+        "id":"answer","file":"answer","target":"17","replacement":"absent()",
     }]}))?;
-    for mode in ["json", "no-verdict"] {
+    let modes = if probe == "mutate.setup_exit" {
+        &["json", "no-verdict"][..]
+    } else {
+        &["wrapped", "--color=always", "--error-format=json"]
+    };
+    for mode in modes {
         let output = s.command(&[
             "gate", "mutate-check", "--manifest", "variants.json", "--source-dir", "source",
             "--pins", "pins.json", "--tool", "checker", "--out", "receipt.json",
         ]).args(["--", mode]).output()?;
-        if output.status.code() != Some(2)
-            || !String::from_utf8_lossy(&output.stderr).contains("checker setup failed")
-            || s.read("receipt.json")?.is_some()
-        {
+        let valid = if mode.starts_with("--") {
+            let report: serde_json::Value = serde_json::from_slice(&output.stdout)?;
+            output.status.code() == Some(1)
+                && report["variants"][0]["status"] == "compile_error"
+                && report["variants"][0]["detected"] == false
+        } else {
+            let diagnostic = if *mode == "wrapped" { "stale gate binary" } else { "checker setup failed" };
+            output.status.code() == Some(2) && output.stdout.is_empty()
+                && String::from_utf8_lossy(&output.stderr).contains(diagnostic)
+                && s.read("receipt.json")?.is_none()
+        };
+        if !valid {
             return Ok(false);
         }
     }
@@ -232,7 +278,9 @@ fn run(probe: &str) -> crate::Result<bool> {
         | "inbox.conflict"
         | "inbox.ledger_first"
         | "memory.inbox_conflict"
+        | "attempt.inbox_conflict"
         | "mutate.setup_exit"
+        | "mutate.ansi_gate_wrapper"
         | "disk.symlink" => {
             let context = Context {
                 seed: crate::DEFAULT_SEED,
@@ -251,7 +299,8 @@ fn run(probe: &str) -> crate::Result<bool> {
                 "inbox.conflict" => inbox(&s),
                 "inbox.ledger_first" => inbox_ledger_first(&s),
                 "memory.inbox_conflict" => memory_inbox_conflict(&s),
-                "mutate.setup_exit" => mutate_setup_exit(&s),
+                "attempt.inbox_conflict" => attempt_inbox_conflict(&s),
+                "mutate.setup_exit" | "mutate.ansi_gate_wrapper" => mutate(&s, probe),
                 "disk.symlink" => disk(&s),
                 _ => attempt(&s, probe),
             };

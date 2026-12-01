@@ -1,6 +1,10 @@
 use super::types::{InputDigest, ReceiptDigest, ToolDigest};
 use serde::{Deserialize, Serialize};
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeSet;
+
+mod classify;
+use classify::{VariantStatus, classify};
+pub use classify::{extract_gate_verdict, gate_setup_error};
 
 #[derive(Deserialize)]
 #[serde(try_from = "RawMutantManifest")]
@@ -100,99 +104,6 @@ pub struct VariantRun {
     pub patched_sha256: InputDigest,
 }
 
-#[derive(Deserialize)]
-struct GateVerdict {
-    version: u32,
-    passed: bool,
-    exit_code: i32,
-    setup_error: Option<String>,
-    layers: Option<BTreeMap<String, GateLayer>>,
-}
-#[derive(Deserialize)]
-struct GateLayer {
-    passed: bool,
-    setup_error: Option<String>,
-    report: Option<GateReport>,
-}
-#[derive(Deserialize)]
-struct GateReport {
-    failures: Vec<GateFailure>,
-}
-#[derive(Deserialize)]
-struct GateFailure { outcome: String }
-#[derive(Deserialize)]
-struct CargoMessage { reason: String, message: CargoDiagnostic }
-#[derive(Deserialize)]
-struct CargoDiagnostic { level: String }
-
-pub fn gate_setup_error(exit: i32, stdout: &str) -> Option<String> {
-    let verdict: GateVerdict = serde_json::from_str(stdout).ok()?;
-    if verdict.version != 1 || (verdict.setup_error.is_none() && verdict.layers.is_none()) {
-        return None;
-    }
-    if let Some(error) = verdict.setup_error {
-        return Some(error);
-    }
-    let layers = verdict.layers.iter().flat_map(|layers| layers.values());
-    if let Some(error) = layers.clone().find_map(|layer| layer.setup_error.as_ref()) {
-        return Some(error.clone());
-    }
-    match (exit, verdict.exit_code, verdict.passed) {
-        (0, 0, true) => None,
-        (1, 1, false) if layers.filter(|layer| !layer.passed)
-            .filter_map(|layer| layer.report.as_ref()).flat_map(|report| &report.failures)
-            .any(|failure| failure.outcome == "falsified_honest") => None,
-        _ => Some("scalens-gate did not report a matching, witnessed verdict".into()),
-    }
-}
-
-fn compile_error(run: &VariantRun) -> bool {
-    let mut lines = run.stdout.lines().chain(run.stderr.lines());
-    let test_failed = lines.clone().any(|line| line.starts_with("test result: FAILED."));
-    lines.any(|line| {
-        line.starts_with("error: could not compile ") || line.starts_with("error: aborting due to ")
-            || serde_json::from_str::<CargoMessage>(line).is_ok_and(|msg| {
-                msg.reason == "compiler-message" && msg.message.level == "error"
-            })
-            || (!test_failed && line.strip_prefix("error[E").is_some_and(|tail| {
-                let bytes = tail.as_bytes();
-                bytes.get(..4).is_some_and(|code| code.iter().all(u8::is_ascii_digit))
-                    && bytes.get(4..7) == Some(b"]: ")
-            }))
-    })
-}
-
-#[derive(PartialEq, Serialize)]
-#[serde(rename_all = "snake_case")]
-enum VariantStatus {
-    Detected,
-    Missed,
-    CompileError,
-    #[serde(skip)]
-    SetupError(String),
-}
-
-fn classify(variant: &MutantVariant, run: &VariantRun, expected: Option<&str>) -> VariantStatus {
-    if let Some(error) = gate_setup_error(run.exit_code, &run.stdout) {
-        return VariantStatus::SetupError(error);
-    }
-    if matches!(run.exit_code, 0 | 126 | 127) {
-        return VariantStatus::Missed;
-    }
-    if !variant.allow_compile_error && compile_error(run) {
-        return VariantStatus::CompileError;
-    }
-    if [expected, variant.expect_failure_contains.as_deref()]
-        .into_iter()
-        .flatten()
-        .all(|signal| run.stdout.contains(signal) || run.stderr.contains(signal))
-    {
-        VariantStatus::Detected
-    } else {
-        VariantStatus::Missed
-    }
-}
-
 // Sorted keys define the compact JSON payload covered by the receipt digest.
 #[derive(Serialize)]
 struct VariantResult {
@@ -205,8 +116,13 @@ struct VariantResult {
 }
 
 impl VariantResult {
-    fn new(variant: MutantVariant, run: VariantRun, expected: Option<&str>) -> Result<Self, String> {
-        let status = classify(&variant, &run, expected);
+    fn new(
+        variant: MutantVariant,
+        run: VariantRun,
+        expected: Option<&str>,
+        structured_gate: bool,
+    ) -> Result<Self, String> {
+        let status = classify(&variant, &run, expected, structured_gate);
         if let VariantStatus::SetupError(error) = status {
             return Err(format!("{}: checker setup failed: {error}", variant.id));
         }
@@ -253,6 +169,7 @@ impl MutationReport {
         provenance: MutationProvenance,
         manifest: MutantManifest,
         clean_exit: i32,
+        structured_gate: bool,
         runs: Vec<VariantRun>,
     ) -> Result<Self, String> {
         let clean_passed = clean_exit == 0;
@@ -264,7 +181,14 @@ impl MutationReport {
             .0
             .into_iter()
             .zip(runs)
-            .map(|(variant, run)| VariantResult::new(variant, run, provenance.expect_failure_contains.as_deref()))
+            .map(|(variant, run)| {
+                VariantResult::new(
+                    variant,
+                    run,
+                    provenance.expect_failure_contains.as_deref(),
+                    structured_gate,
+                )
+            })
             .collect::<Result<_, _>>()?;
         let missed: Vec<_> = variants.iter().filter(|r| !r.detected).map(|r| r.id.clone()).collect();
         let count = |n: usize| u32::try_from(n).map_err(|e| e.to_string());

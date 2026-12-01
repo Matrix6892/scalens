@@ -1,6 +1,9 @@
 use super::{Result, args::Args, disk, gate, pin};
 use scalens_core::domain::{
-    mutate::{MutantManifest, MutationProvenance, MutationReport, VariantRun, apply_variant, gate_setup_error},
+    mutate::{
+        MutantManifest, MutationProvenance, MutationReport, VariantRun, apply_variant,
+        extract_gate_verdict, gate_setup_error,
+    },
     pin::Tool,
     types::InputDigest,
 };
@@ -113,7 +116,8 @@ pub fn run(args: &Args) -> Result<MutationReport> {
     copy_tree(&source, &snapshot, scratch.path())?;
     let source_sha256 = snapshot_digest(&snapshot)?;
 
-    let (clean_exit, runs) = run_variants(&snapshot, scratch.path(), &checker, args, &manifest)?;
+    let (clean_exit, structured_gate, runs) =
+        run_variants(&snapshot, scratch.path(), &checker, args, &manifest)?;
     let provenance = MutationProvenance {
         argv,
         expect_failure_contains: expected.map(str::to_owned),
@@ -122,7 +126,7 @@ pub fn run(args: &Args) -> Result<MutationReport> {
         tool: args.get("tool")?.into(),
         tool_sha256: sha256,
     };
-    Ok(MutationReport::seal(provenance, manifest, clean_exit, runs)?)
+    Ok(MutationReport::seal(provenance, manifest, clean_exit, structured_gate, runs)?)
 }
 
 fn run_variants(
@@ -131,12 +135,13 @@ fn run_variants(
     checker: &Tool,
     args: &Args,
     manifest: &MutantManifest,
-) -> Result<(i32, Vec<VariantRun>)> {
+) -> Result<(i32, bool, Vec<VariantRun>)> {
     let patches = prepare_patches(snapshot, manifest)?;
     let (clean_exit, stdout, _) = run_copy(snapshot, scratch, checker, args, None)?;
     if let Some(error) = gate_setup_error(clean_exit, &stdout) {
         return Err(format!("clean checker setup failed: {error}").into());
     }
+    let structured_gate = extract_gate_verdict(&stdout).is_some();
     let mut runs = Vec::new();
     if clean_exit == 0 {
         for (file, patch) in patches {
@@ -149,5 +154,5 @@ fn run_variants(
             });
         }
     }
-    Ok((clean_exit, runs))
+    Ok((clean_exit, structured_gate, runs))
 }

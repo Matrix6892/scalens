@@ -76,6 +76,7 @@ impl Ledger {
     }
 
     pub fn append(mut self, event: &Event) -> Result<()> {
+        inbox::check_ledger_event(disk::parent(&self.path), event)?;
         if !self.bytes.is_empty() && !self.bytes.ends_with(b"\n") {
             self.bytes.push(b'\n');
         }
@@ -100,17 +101,9 @@ pub fn run(sub: &str, args: &Args) -> Result<Value> {
         let _lock = disk::lock(&dir)?;
         attempt::replay(&dir)?;
         let ledger = Ledger::load(&dir)?;
-        if let Some(id) = &event.incident_id
-            && let Some(existing) = inbox::find_incident(&dir, id)?
-            && existing.event.project == event.project
-        {
-            if existing.event != event {
-                return Err("memory record conflicts with existing inbox incident".into());
-            }
-            if ledger.rows.contains(&event) {
-                std::fs::File::open(&dir)?.sync_all()?;
-                return Ok(json!({"recorded":event}));
-            }
+        if inbox::check_ledger_event(&dir, &event)? && ledger.rows.contains(&event) {
+            std::fs::File::open(&dir)?.sync_all()?;
+            return Ok(json!({"recorded":event}));
         }
         ledger.append(&event)?;
         return Ok(json!({"recorded":event}));

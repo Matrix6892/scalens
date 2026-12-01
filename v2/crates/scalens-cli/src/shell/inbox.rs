@@ -7,6 +7,7 @@ use super::{
 use scalens_core::domain::{
     compiler::Evidence,
     inbox::{self, Coordinator, Incident},
+    ledger::Event,
     types::AttemptId,
 };
 use serde_json::{Value, json};
@@ -79,7 +80,7 @@ fn paths(state: &Path) -> (PathBuf, PathBuf) {
     (state.join("inbox/pending"), state.join("inbox/processed"))
 }
 
-pub(super) fn find_incident(state: &Path, id: &str) -> Result<Option<Incident>> {
+fn find_incident(state: &Path, id: &str) -> Result<Option<Incident>> {
     if id.parse::<AttemptId>().is_err() {
         return Ok(None);
     }
@@ -88,6 +89,19 @@ pub(super) fn find_incident(state: &Path, id: &str) -> Result<Option<Incident>> 
         return Ok(Some(incident));
     }
     load(&incident_path(&pending, id)?)
+}
+
+pub(super) fn check_ledger_event(state: &Path, event: &Event) -> Result<bool> {
+    if let Some(id) = &event.incident_id
+        && let Some(existing) = find_incident(state, id)?
+        && existing.event.project == event.project
+    {
+        if existing.event != *event {
+            return Err("event conflicts with existing inbox incident".into());
+        }
+        return Ok(true);
+    }
+    Ok(false)
 }
 
 fn emit(state: &Path, a: &Args) -> Result<Value> {
