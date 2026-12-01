@@ -1,5 +1,8 @@
 use crate::at;
-use crate::{Checks, Context, Result, cargo, digest, workspace_digest, workspace_files};
+use crate::{
+    Checks, Context, Result, cargo, digest,
+    source::{workspace_digest, workspace_files},
+};
 use serde::Deserialize;
 use serde_json::{Value, json};
 use std::{
@@ -78,7 +81,7 @@ impl Mutant {
 }
 
 fn copy_workspace(source: &Path, copy: &Path) -> Result<()> {
-    for file in workspace_files(source)? {
+    for file in workspace_files(source, |_| {})? {
         let dest = copy.join(&file);
         fs::create_dir_all(dest.parent().ok_or("workspace file without parent")?)?;
         fs::copy(source.join(file), dest)?;
@@ -199,7 +202,7 @@ pub fn run(context: &Context) -> Result<Checks> {
     let copy = context.scratch()?.join("mutation-workspace");
     let target = context.scratch()?.join("mutation-target");
     copy_workspace(&context.repo, &copy)?;
-    let source_hash = workspace_digest(&copy)?;
+    let source_hash = workspace_digest(&copy, |_| {})?;
     let manifest = copy.join("crates/scalens-gate/mutants.json");
     let bytes = fs::read(manifest)?;
     let mutants: Vec<Mutant> = serde_json::from_slice(&bytes)?;
@@ -260,10 +263,14 @@ pub fn run(context: &Context) -> Result<Checks> {
             );
         }
     }
-    if workspace_digest(&copy)? != source_hash {
+    if workspace_digest(&copy, |_| {})? != source_hash {
         return Err("scratch workspace was not restored after mutation".into());
     }
-    checks.details = json!({"total":mutants.len(),"detected":detected,"missed":variants.len()-detected,
+    let build_errors = variants
+        .iter()
+        .filter(|row| at(row, "/result/status") == "build_error")
+        .count();
+    checks.details = json!({"build_errors":build_errors,"total":mutants.len(),"detected":detected,"missed":variants.len()-detected,
         "unrun":mutants.len()-variants.len(),"false_positives":false_positives,"control_errors":control_errors,
         "manifest_sha256":digest(&bytes),"clean_workspace_sha256":source_hash,
         "controls":controls,"variants":variants});

@@ -13,7 +13,15 @@ pub fn replay(context: &Context, cut: u8, incident: &str) -> Result<()> {
     clean.receipt("a", &started)?;
     let done = clean.finish("a", true, 0)?;
     let finished = clean.ledger()?.pop().ok_or("missing clean finish event")?;
-    recovered.json(ATTEMPT, if cut == 2 { &done } else { &started })?;
+    if cut == 2 {
+        // Replay can keep an identical terminal journal without rewriting it.
+        recovered.write(
+            ATTEMPT,
+            &clean.read(ATTEMPT)?.ok_or("missing clean journal")?,
+        )?;
+    } else {
+        recovered.json(ATTEMPT, &started)?;
+    }
     if cut > 0 {
         recovered.write(LEDGER, &clean.read(LEDGER)?.ok_or("missing clean ledger")?)?;
     }
@@ -36,6 +44,10 @@ pub fn replay(context: &Context, cut: u8, incident: &str) -> Result<()> {
         )?;
     }
 
+    replay_inbox(&clean, &recovered, cut, incident)
+}
+
+fn replay_inbox(clean: &Sandbox, recovered: &Sandbox, cut: u8, incident: &str) -> Result<()> {
     clean.emit(incident, "alpha", 0)?;
     let queue = format!("state/inbox/pending/{incident}.json");
     let processed = format!("state/inbox/processed/{incident}.json");

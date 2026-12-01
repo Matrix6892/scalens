@@ -1,7 +1,9 @@
 use crate::{Checks, at};
 use serde_json::json;
 mod bfs;
+mod inbox;
 use bfs::{Edge, bfs};
+use inbox::Inbox;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 enum Record {
@@ -123,117 +125,17 @@ impl Attempts {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-enum Location {
-    Pending,
-    Processed,
-}
-
-#[derive(Clone, Debug, Default, PartialEq, Eq, Hash)]
-struct Inbox {
-    files: [Option<(usize, Location, bool)>; 2],
-    ledger: Vec<(usize, usize)>,
-    crashed: bool,
-}
-
-impl Inbox {
-    #[allow(
-        clippy::indexing_slicing,
-        reason = "the model iterates the two fixed inbox slots"
-    )]
-    fn edges(&self) -> Vec<Edge<Self>> {
-        let mut edges = Vec::new();
-        if self.crashed {
-            let mut next = self.clone();
-            next.crashed = false;
-            edges.push(("restart".into(), next));
-            return edges;
-        }
-        for id in 0..2 {
-            for project in 0..2 {
-                for record in [false, true] {
-                    let mut next = self.clone();
-                    let action = match self.files[id] {
-                        None => {
-                            next.files[id] = Some((project, Location::Pending, record));
-                            "emit_intent"
-                        }
-                        Some((owner, _, logged)) if owner != project || logged != record => {
-                            "reject_conflict"
-                        }
-                        Some(_) => {
-                            if record && !next.ledger.contains(&(project, id)) {
-                                next.ledger.push((project, id));
-                            }
-                            "retry_emit"
-                        }
-                    };
-                    edges.push((format!("{action}({id},{project},{record})"), next));
-                }
-            }
-            if let Some((owner, Location::Pending, record)) = self.files[id] {
-                let mut next = self.clone();
-                let action = if record && !next.ledger.contains(&(owner, id)) {
-                    next.ledger.push((owner, id));
-                    "drain_append"
-                } else {
-                    next.files[id] = Some((owner, Location::Processed, record));
-                    "drain_move"
-                };
-                edges.push((format!("{action}({id})"), next));
-                let mut crashed = self.clone();
-                crashed.crashed = true;
-                edges.push((format!("crash({id})"), crashed));
-            }
-        }
-        edges
-    }
-
-    #[allow(
-        clippy::indexing_slicing,
-        reason = "the model iterates the two fixed inbox slots"
-    )]
-    fn invariant(&self, action: &str, next: &Self) -> Result<(), &'static str> {
-        if action.starts_with("reject_conflict") && self != next {
-            return Err("conflicting payload modified inbox state");
-        }
-        if !next.ledger.starts_with(&self.ledger) {
-            return Err("inbox changed the durable ledger prefix");
-        }
-        for id in 0..2 {
-            if let Some((before, _, record)) = self.files[id]
-                && !next.files[id]
-                    .is_some_and(|(owner, _, logged)| owner == before && record == logged)
-            {
-                return Err("stored incident vanished or payload changed");
-            }
-            let logged: Vec<_> = next.ledger.iter().filter(|&&(_, i)| i == id).collect();
-            if logged.len() > 1
-                || logged.iter().any(|&&(project, _)| {
-                    !next.files[id].is_some_and(|(owner, _, record)| owner == project && record)
-                })
-            {
-                return Err("duplicate or unbound ledger row");
-            }
-            if matches!(next.files[id], Some((_, Location::Processed, true))) && logged.len() != 1 {
-                return Err("processed incident lost required ledger row");
-            }
-        }
-        Ok(())
-    }
-}
-
 #[derive(Clone, Debug, Default, PartialEq, Eq, Hash)]
 struct Ambition {
     stage: u8,
     frozen: Option<(u8, u8)>,
-    applied: [u8; 2],
+    applied: [bool; 4],
 }
 
 impl Ambition {
     #[allow(
         clippy::indexing_slicing,
-        reason = "the two receipt indices are fixed to the two input indices"
+        reason = "each of the two inputs has one passing and one holding receipt"
     )]
     fn edges(&self) -> Vec<Edge<Self>> {
         let mut edges = Vec::new();
@@ -257,19 +159,25 @@ impl Ambition {
                     edges.push((format!("{action}({input},{reference},{passes})"), next));
                 }
             }
-            // Each of the two sealed receipts binds its own input and reference.
-            let mut next = self.clone();
-            let action = if self.applied[usize::from(input)] != 0 {
-                "duplicate_receipt"
-            } else if self.frozen.is_some_and(|f| f != (input, 0)) {
-                "reject_receipt_drift"
-            } else {
-                next.frozen = Some((input, 0));
-                next.stage = (next.stage + 1).min(4);
-                next.applied[usize::from(input)] += 1;
-                "advance_receipt"
-            };
-            edges.push((format!("{action}({input})"), next));
+            for passes in [false, true] {
+                let index = 2 * usize::from(input) + usize::from(passes);
+                let mut next = self.clone();
+                let action = if self.applied[index] {
+                    "duplicate_receipt"
+                } else if self.frozen.is_some_and(|f| f != (input, 0)) {
+                    "reject_receipt_drift"
+                } else {
+                    next.frozen = Some((input, 0));
+                    next.stage = (next.stage + u8::from(passes)).min(4);
+                    next.applied[index] = true;
+                    if passes {
+                        "advance_receipt"
+                    } else {
+                        "hold_receipt"
+                    }
+                };
+                edges.push((format!("{action}({input},{passes})"), next));
+            }
         }
         edges
     }
@@ -285,10 +193,19 @@ impl Ambition {
         {
             return Err("fixed input lost its reference or stage");
         }
-        if next.applied.iter().any(|&count| count > 1)
-            || (action.starts_with("duplicate_receipt") && self != next)
+        let advance = action.starts_with("advance_receipt");
+        let applied = advance || action.starts_with("hold_receipt");
+        let marks = self.applied.iter().zip(&next.applied);
+        if marks.clone().any(|(&before, &after)| before && !after)
+            || marks.filter(|&(&before, &after)| !before && after).count() != usize::from(applied)
+            || ((action.starts_with("duplicate_receipt")
+                || action.starts_with("reject_receipt_drift"))
+                && self != next)
         {
-            return Err("receipt applied twice");
+            return Err("receipt history was lost, skipped, or applied twice");
+        }
+        if applied && next.stage != (self.stage + u8::from(advance)).min(4) {
+            return Err("receipt failed to hold or advance exactly one stage");
         }
         if action.starts_with("observation_drift") && next.stage != 0 {
             return Err("input drift retained previous stage");

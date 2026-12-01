@@ -14,6 +14,13 @@ use std::path::Path;
 pub fn run(context: &Context) -> crate::Result<Checks> {
     let mut checks = Checks::default();
     let cases = context.cases;
+    for (walls, expected) in reporting::MEDIAN_BOUNDARIES {
+        let result = reporting::median_boundary(walls, expected);
+        checks.check(result.is_ok(), "report.differential", || {
+            json!({"wall_secs":walls,"expected_median":expected,"reason":result.err().map(|e| e.to_string())})
+        });
+    }
+    let boundary_failures = checks.failures.len();
     oracles::property(
         &mut checks,
         "report.differential",
@@ -62,7 +69,11 @@ pub fn run(context: &Context) -> crate::Result<Checks> {
             Ok(())
         },
     );
-    checks.details = json!({"cases_per_invariant":cases,"properties":checks.checks,
-        "passing_generated_cases":u64::from(cases) * u64::try_from(checks.checks - checks.failures.len()).unwrap_or(0)});
+    let boundaries = reporting::MEDIAN_BOUNDARIES.len();
+    let properties = checks.checks - boundaries;
+    let failed_properties = checks.failures.len() - boundary_failures;
+    checks.details = json!({"cases_per_invariant":cases,"properties":properties,
+        "median_boundaries":boundaries,
+        "passing_generated_cases":u64::from(cases) * u64::try_from(properties - failed_properties).unwrap_or(0)});
     Ok(checks)
 }

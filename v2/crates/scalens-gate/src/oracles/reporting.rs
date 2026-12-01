@@ -15,7 +15,7 @@ use std::collections::BTreeSet;
     reason = "independent generator dimensions include all combinations"
 )]
 pub struct Row {
-    pub wall: u16,
+    wall: f64,
     verified: bool,
     second_pair: bool,
     legacy: bool,
@@ -25,9 +25,23 @@ pub struct Row {
 }
 
 pub fn strategy() -> impl Strategy<Value = Vec<Row>> {
+    rows(prop_oneof![
+        4 => (1..400u16).prop_map(f64::from),
+        4 => (1..4000u16).prop_map(|n| f64::from(n) / 8.0),
+        1 => Just(f64::from_bits(1)),
+        1 => Just(1e307),
+        1 => Just(f64::MAX / 2.0),
+    ])
+}
+
+pub fn scalable_strategy() -> impl Strategy<Value = Vec<Row>> {
+    rows((1..400u16).prop_map(f64::from))
+}
+
+fn rows(wall: impl Strategy<Value = f64>) -> impl Strategy<Value = Vec<Row>> {
     collection::vec(
         (
-            1..400u16,
+            wall,
             any::<bool>(),
             any::<bool>(),
             any::<bool>(),
@@ -52,6 +66,30 @@ pub fn strategy() -> impl Strategy<Value = Vec<Row>> {
             )
             .collect()
     })
+}
+
+pub const MEDIAN_BOUNDARIES: [(&[f64], f64); 4] = [
+    (&[f64::from_bits(1)], f64::from_bits(1)),
+    (&[f64::from_bits(1), f64::from_bits(1)], f64::from_bits(1)),
+    (&[10.0, 20.0], 15.0),
+    (&[f64::MAX, f64::MAX], f64::MAX),
+];
+
+pub fn median_boundary(walls: &[f64], expected: f64) -> TestCaseResult {
+    let events = walls
+        .iter()
+        .map(|&wall| {
+            let mut wire = fixtures::event();
+            set_field(&mut wire, "wall_secs", json!(wall));
+            serde_json::from_value(wire).map_err(super::test_error)
+        })
+        .collect::<Result<Vec<_>, _>>()?;
+    let actual = report(&events)?;
+    prop_assert_eq!(
+        at(&actual, "/model_matrix/0/median_wall_secs"),
+        &json!(expected)
+    );
+    Ok(())
 }
 
 impl Row {
@@ -111,7 +149,7 @@ pub fn report(events: &[Event]) -> Result<Value, TestCaseError> {
 
 fn route(rows: &[&Row]) -> Value {
     let mut walls: Vec<_> = rows.iter().map(|r| r.wall).collect();
-    walls.sort_unstable();
+    walls.sort_unstable_by(f64::total_cmp);
     let verified = rows.iter().filter(|r| r.verified).count();
     let bugs: usize = rows
         .iter()
@@ -159,11 +197,11 @@ pub fn check(rows: Vec<Row>) -> TestCaseResult {
         );
     }
     let mut walls: Vec<_> = rows.iter().map(|r| r.wall).collect();
-    walls.sort_unstable();
+    walls.sort_unstable_by(f64::total_cmp);
     let rank = (95 * walls.len()).div_ceil(100);
     prop_assert_eq!(
         at(model, "/p95_wall_secs"),
-        &json!(walls.get(rank.saturating_sub(1)).copied().map(f64::from))
+        &json!(walls.get(rank.saturating_sub(1)).copied())
     );
     let (legacy, typed): (Vec<_>, Vec<_>) = total.iter().copied().partition(|r| r.legacy);
     prop_assert_eq!(

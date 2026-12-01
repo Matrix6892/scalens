@@ -7,6 +7,7 @@ mod layer_e;
 mod layer_f;
 mod oracles;
 mod simulation;
+mod source;
 
 use serde::Serialize;
 use serde_json::{Value, json};
@@ -148,37 +149,24 @@ fn cargo(repo: &Path) -> Command {
     command
 }
 
-fn workspace_files(root: &Path) -> Result<Vec<PathBuf>> {
-    fn visit(base: &Path, path: &Path, files: &mut Vec<PathBuf>) -> Result<()> {
-        let kind = fs::symlink_metadata(base.join(path))?.file_type();
-        if kind.is_dir() {
-            for entry in fs::read_dir(base.join(path))? {
-                visit(base, &path.join(entry?.file_name()), files)?;
-            }
-        } else if kind.is_file() {
-            files.push(path.into());
-        } else {
-            return Err(format!("expected regular workspace files at {}", path.display()).into());
-        }
-        Ok(())
+fn cli_digest(bin: &Path) -> Result<String> {
+    #[derive(serde::Deserialize)]
+    #[serde(deny_unknown_fields)]
+    struct BuildDigest {
+        source_sha256: String,
     }
-    let mut files = Vec::new();
-    for path in ["Cargo.toml", "Cargo.lock", "clippy.toml", "crates"] {
-        visit(root, Path::new(path), &mut files)?;
-    }
-    files.sort();
-    Ok(files)
-}
 
-fn workspace_digest(repo: &Path) -> Result<String> {
-    let mut hash = Sha256::new();
-    for path in workspace_files(repo)? {
-        let name = path.to_str().ok_or("non-UTF-8 workspace path")?;
-        hash.update(name.as_bytes());
-        hash.update([0]);
-        hash.update(Sha256::digest(fs::read(repo.join(&path))?));
+    let output = Command::new(bin).arg("--build-digest").output()?;
+    if !output.status.success() {
+        return Err(format!("--scalens-bin --build-digest failed with {}", output.status).into());
     }
-    Ok(format!("{:x}", hash.finalize()))
+    let reply: BuildDigest = serde_json::from_slice(&output.stdout)
+        .map_err(|error| format!("invalid CLI build digest JSON: {error}"))?;
+    let hash = reply.source_sha256;
+    if hash.len() != 64 || !hash.bytes().all(|byte| byte.is_ascii_hexdigit()) {
+        return Err("CLI build digest must contain 64 hexadecimal characters".into());
+    }
+    Ok(hash)
 }
 
 #[allow(
@@ -190,31 +178,35 @@ fn run(opts: Options) -> Result<(u8, Value)> {
         || ('a'..=if opts.mode == "full" { 'f' } else { 'e' }).collect(),
         |layer| vec![layer],
     );
-    let need_repo = selected.iter().any(|c| matches!(c, 'a' | 'f'));
     let need_bin = selected.iter().any(|c| matches!(c, 'c' | 'e' | 'f'));
     let need_scratch = selected.iter().any(|c| matches!(c, 'a' | 'c' | 'e' | 'f'));
-    let repo = if need_repo || opts.repo.is_dir() {
-        opts.repo.canonicalize()?
-    } else {
-        opts.repo
-    };
-    let input_hash = need_repo.then(|| workspace_digest(&repo)).transpose()?;
-    let (bin, binary_hash) = if need_bin {
+    let repo = opts.repo.canonicalize()?;
+    let product_hash = source::product_digest(&repo, |_| {})?;
+    let input_hash = source::workspace_digest(&repo, |_| {})?;
+    let gate_product_hash = env!("SCALENS_GATE_PRODUCT_SHA256");
+    let gate_workspace_hash = env!("SCALENS_GATE_WORKSPACE_SHA256");
+    if gate_product_hash != product_hash || gate_workspace_hash != input_hash {
+        return Err(format!(
+            "stale gate binary: build-source digest mismatch (product {gate_product_hash} vs {product_hash}, workspace {gate_workspace_hash} vs {input_hash})"
+        ).into());
+    }
+    let (bin, binary_hash, cli_source_hash) = if need_bin || opts.bin.is_some() {
         let candidate = opts.bin.map_or_else(
             || Ok::<_, std::io::Error>(env::current_exe()?.with_file_name("scalens-v2")),
             Ok,
         )?;
         let bin = candidate.canonicalize()?;
-        let help = Command::new(&bin).arg("--help").output()?;
-        if !help.status.success()
-            || !std::str::from_utf8(&help.stdout)?.contains("attempt start --state-dir")
-        {
-            return Err("--scalens-bin did not run successfully with --help".into());
+        let cli_source_hash = cli_digest(&bin)?;
+        if cli_source_hash != product_hash {
+            return Err(format!(
+                "CLI build-source digest mismatch: {cli_source_hash}, expected {product_hash}"
+            )
+            .into());
         }
         let hash = digest(&fs::read(&bin)?);
-        (bin, Some(hash))
+        (bin, Some(hash), Some(cli_source_hash))
     } else {
-        (PathBuf::new(), None)
+        (PathBuf::new(), None, None)
     };
     let scratch = if need_scratch {
         let mut builder = tempfile::Builder::new();
@@ -272,6 +264,8 @@ fn run(opts: Options) -> Result<(u8, Value)> {
         json!({
             "version":1, "passed":code == 0, "exit_code":code, "mode":opts.mode,
             "seed":opts.seed, "cases":opts.cases, "input_sha256":input_hash, "scalens_bin_sha256":binary_hash,
+            "product_source_sha256":product_hash, "gate_build_product_sha256":gate_product_hash,
+            "gate_build_workspace_sha256":gate_workspace_hash, "cli_build_source_sha256":cli_source_hash,
             "layers":layers,
         }),
     ))

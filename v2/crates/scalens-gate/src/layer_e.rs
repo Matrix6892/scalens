@@ -172,7 +172,7 @@ pub fn run(context: &Context) -> Result<Checks> {
         &mut checks,
         "latency.scaling",
         context,
-        (reporting::strategy(), rule::strategy(), 1..250u16),
+        (reporting::scalable_strategy(), rule::strategy(), 1..250u16),
         |(rows, audit, k)| scaling(rows, audit, k),
     );
     oracles::property(

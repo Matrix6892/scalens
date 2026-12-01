@@ -1,3 +1,4 @@
+mod manifests;
 mod rustdoc;
 use crate::{Checks, fixtures};
 use crate::{at, set_field};
@@ -6,13 +7,11 @@ pub use rustdoc::run;
 use scalens_core::domain::{
     ambition::State,
     attempt::AttemptRecord,
-    compiler::ToolManifest,
     inbox::{Coordinator, Incident},
     ledger::{Event, FplintScope},
     packet::WorkPacket,
     pin::Manifest,
     receipt::GateReceipt,
-    rules::RuleManifest,
 };
 use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
@@ -123,6 +122,7 @@ fn receipts(c: &mut Checks) {
             false,
         );
     }
+    receipt_labels(c, &payload);
     let mut failed = payload;
     set_field(&mut failed, "quality_floor_passed", json!(false));
     set_field(&mut failed, "exit_code", json!(1));
@@ -133,6 +133,21 @@ fn receipts(c: &mut Checks) {
         "receipt.floor",
         || wire,
     );
+}
+
+fn receipt_labels(c: &mut Checks, payload: &Value) {
+    for key in ["criterion_id", "unit", "tool"] {
+        for (case, label) in [("empty", ""), ("whitespace", " \t")] {
+            let mut row = payload.clone();
+            set_field(&mut row, key, json!(label));
+            probe::<GateReceipt>(
+                c,
+                &format!("receipt.{key}.{case}"),
+                &fixtures::seal(row).to_string(),
+                false,
+            );
+        }
+    }
 }
 
 fn telemetry(c: &mut Checks) {
@@ -237,6 +252,7 @@ fn ambition(c: &mut Checks) {
         json!({
             "stage":"R1_10x","input_sha256":HASH,
             "reference":{"baseline_bits":1.0_f64.to_bits(),"unit":"ms","direction":"lower"},
+            "seen_receipts":[],
         }),
         &[
             ("input", "/input_sha256", Value::Null),
@@ -247,6 +263,8 @@ fn ambition(c: &mut Checks) {
             ),
             ("unit", "/reference/unit", json!(" ")),
             ("receipts", "/seen_receipts", json!(["bad"])),
+            ("duplicate_receipts", "/seen_receipts", json!([HASH, HASH])),
+            ("packet_without_receipts", "/packet_sha256", json!(HASH)),
         ],
     );
 }
@@ -256,8 +274,7 @@ fn manifests(c: &mut Checks) {
         ("version", "/version", json!(2)),
         ("unknown", "/unknown", Value::Null),
     ];
-    matrix::<ToolManifest>(c, "tools", json!({"version":1,"tools":[]}), &header);
-    matrix::<RuleManifest>(c, "rules", json!({"version":1,"rules":[]}), &header);
+    manifests::tool_and_rule(c, &header);
     let pins = json!({"version":1,"tools":{"checker":{"path":"/bin/true","sha256":HASH}}});
     matrix::<Manifest>(c, "pins", pins.clone(), &header);
     matrix::<Manifest>(

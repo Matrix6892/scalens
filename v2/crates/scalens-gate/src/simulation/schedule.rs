@@ -54,7 +54,7 @@ pub fn exercise(
             "beta"
         };
         let change = match op {
-            0..=3 => shadow.attempt(&s, op, &id),
+            0..=3 => shadow.attempt(&s, op, &id, step),
             4..=7 => shadow.inbox(&s, op, &id, project),
             _ => shadow.other(&s, op, project),
         };

@@ -49,8 +49,9 @@ impl Sandbox {
     fn output(output: Output, args: &[&str], code: i32) -> Result<Value> {
         if output.status.code() != Some(code) {
             return Err(format!(
-                "{args:?}: expected exit {code}, got {:?}",
-                output.status.code()
+                "{args:?}: expected exit {code}, got {:?}: {}",
+                output.status.code(),
+                String::from_utf8_lossy(&output.stderr).trim(),
             )
             .into());
         }

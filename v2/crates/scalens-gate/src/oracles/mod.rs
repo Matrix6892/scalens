@@ -45,10 +45,14 @@ pub fn test_error(error: impl std::fmt::Display) -> proptest::test_runner::TestC
     proptest::test_runner::TestCaseError::fail(error.to_string())
 }
 
-pub fn median(sorted: &[u16]) -> Option<f64> {
+pub fn median(sorted: &[f64]) -> Option<f64> {
     let high = sorted.len() / 2;
-    let low = sorted.len().saturating_sub(1) / 2;
-    Some((f64::from(*sorted.get(low)?) + f64::from(*sorted.get(high)?)) / 2.0)
+    let middle = *sorted.get(high)?;
+    if sorted.len().is_multiple_of(2) {
+        Some(f64::midpoint(*sorted.get(high.checked_sub(1)?)?, middle))
+    } else {
+        Some(middle)
+    }
 }
 
 pub fn fraction(n: usize, d: usize) -> Option<f64> {

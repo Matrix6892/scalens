@@ -1,7 +1,8 @@
 use crate::{
     Context, fixtures, layer_a,
-    oracles::{ambition, rule, triage},
-    simulation::Sandbox,
+    oracles::{ambition, reporting, rule, triage},
+    set_field,
+    simulation::{Sandbox, emit_args},
 };
 use scalens_core::domain::admit::{self, DataClass, Request};
 use serde_json::json;
@@ -31,8 +32,12 @@ fn attempt(s: &Sandbox, invariant: &str) -> crate::Result<bool> {
             ],
         )
         .output()?;
-    let durable = s.state("attempt", "status", &["--attempt-id", "a"], 0)?;
-    Ok(output.status.code() == Some(2) && durable == done && s.ledger()?.len() == 1)
+    let durable = s.read_json("state/attempts/a.json")?;
+    Ok(output.status.code() == Some(2)
+        && String::from_utf8_lossy(&output.stderr).contains("attempt already terminal")
+        && durable == done
+        && s.read("state/attempts/.finish.json.pending")?.is_none()
+        && s.ledger()?.len() == 1)
 }
 
 fn inbox(s: &Sandbox) -> crate::Result<bool> {
@@ -47,6 +52,68 @@ fn inbox(s: &Sandbox) -> crate::Result<bool> {
         )
         .output()?;
     Ok(output.status.code() == Some(2) && before == (s.read(name)?, s.ledger()?))
+}
+
+fn inbox_ledger_first(s: &Sandbox) -> crate::Result<bool> {
+    let args = emit_args("same", "alpha");
+    let mut seed = args.to_vec();
+    seed.pop(); // --record-ledger belongs to inbox emit, not memory record.
+    seed.extend(["--failure-class", "FC-9"]);
+    s.state("memory", "record", &seed, 0)?;
+    let ledger = s.read("state/events.jsonl")?;
+    let output = s.state_command("inbox", "emit", &args).output()?;
+    Ok(output.status.code() == Some(2)
+        && String::from_utf8_lossy(&output.stderr).contains("conflicts with existing ledger event")
+        && !s.path().join("state/inbox/pending").try_exists()?
+        && s.read("state/events.jsonl")? == ledger)
+}
+
+fn wal_replay(context: &Context) -> crate::Result<bool> {
+    const JOURNAL: &str = "state/attempts/a.json";
+    const LEDGER: &str = "state/events.jsonl";
+    const WAL: &str = "state/attempts/.finish.json.pending";
+    let clean = Sandbox::new(context)?;
+    let started = clean.start("a", 0)?;
+    clean.receipt("a", &started)?;
+    let done = clean.finish("a", true, 0)?;
+    let event = clean.ledger()?.pop().ok_or("missing finish event")?;
+    for (case, diagnostic) in [
+        ("terminal", "conflicts with terminal attempt journal"),
+        ("missing", "missing attempt journal"),
+        ("telemetry", "mismatches intent event"),
+    ] {
+        let replay = Sandbox::new(context)?;
+        let mut intent = done.clone();
+        match case {
+            "terminal" => {
+                replay.json(JOURNAL, &done)?;
+                replay.write(LEDGER, &clean.read(LEDGER)?.ok_or("missing ledger bytes")?)?;
+                set_field(&mut intent, "receipt_sha256", json!(fixtures::OTHER));
+            }
+            "telemetry" => {
+                replay.json(JOURNAL, &started)?;
+                set_field(&mut intent, "pending_questions", json!(1));
+            }
+            _ => (),
+        }
+        replay.json(WAL, &json!([intent, event, 0]))?;
+        let files = [JOURNAL, LEDGER, WAL];
+        let snapshot = || {
+            files
+                .into_iter()
+                .map(|file| replay.read(file))
+                .collect::<crate::Result<Vec<_>>>()
+        };
+        let before = snapshot()?;
+        let output = replay.state_command("memory", "query", &[]).output()?;
+        if output.status.code() != Some(2)
+            || !String::from_utf8_lossy(&output.stderr).contains(diagnostic)
+            || snapshot()? != before
+        {
+            return Ok(false);
+        }
+    }
+    Ok(true)
 }
 
 fn disk(s: &Sandbox) -> crate::Result<bool> {
@@ -98,7 +165,12 @@ fn run(probe: &str) -> crate::Result<bool> {
             let report = layer_a::contracts();
             !report.failures.iter().any(|f| f["invariant"] == probe)
         }
-        "attempt.verified_digest" | "attempt.terminal" | "inbox.conflict" | "disk.symlink" => {
+        "attempt.verified_digest"
+        | "attempt.terminal"
+        | "attempt.wal_replay"
+        | "inbox.conflict"
+        | "inbox.ledger_first"
+        | "disk.symlink" => {
             let context = Context {
                 seed: crate::DEFAULT_SEED,
                 cases: 1,
@@ -108,9 +180,13 @@ fn run(probe: &str) -> crate::Result<bool> {
                 repo: PathBuf::new(),
                 scratch: Some(tempfile::tempdir_in(env::current_dir()?)?),
             };
+            if probe == "attempt.wal_replay" {
+                return wal_replay(&context);
+            }
             let s = Sandbox::new(&context)?;
             return match probe {
                 "inbox.conflict" => inbox(&s),
+                "inbox.ledger_first" => inbox_ledger_first(&s),
                 "disk.symlink" => disk(&s),
                 _ => attempt(&s, probe),
             };
@@ -121,6 +197,9 @@ fn run(probe: &str) -> crate::Result<bool> {
         "rules.tokens" => rule::compile_case(500, 240).is_ok(),
         "rules.selector" => rule::compile_case(250, 1).is_ok(),
         "rules.latency" => rule::latency_control(),
+        "report.subnormal_median" => reporting::MEDIAN_BOUNDARIES
+            .into_iter()
+            .all(|(walls, expected)| reporting::median_boundary(walls, expected).is_ok()),
         "admit.privacy" | "admit.effort" => admit(probe),
         "triage.placeholder" => {
             let report = triage::actual(

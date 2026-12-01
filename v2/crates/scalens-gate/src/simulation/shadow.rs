@@ -1,30 +1,15 @@
+mod telemetry;
+
 use super::{Sandbox, equal, require};
-use crate::{Result, at, digest, fixtures};
+use crate::{Result, at, digest, fixtures, set_field};
 use serde_json::{Value, json};
-use std::collections::BTreeMap;
-
-#[derive(Clone, Copy)]
-enum Phase {
-    Started,
-    Ambiguous,
-    Completed,
-}
-
-impl Phase {
-    fn text(self) -> &'static str {
-        match self {
-            Self::Started => "started",
-            Self::Ambiguous => "ambiguous",
-            Self::Completed => "completed",
-        }
-    }
-}
+use std::{collections::BTreeMap, fs, io::ErrorKind};
 
 #[derive(Default)]
 pub(super) struct Shadow {
-    attempts: BTreeMap<String, (Phase, Value)>,
+    attempts: BTreeMap<String, Value>,
     inbox: BTreeMap<String, (String, bool)>,
-    ledger: Vec<(String, Option<String>, Option<String>)>,
+    ledger: Vec<Value>,
     stage: usize,
     coordinator: bool,
 }
@@ -34,53 +19,44 @@ impl Shadow {
         clippy::too_many_lines,
         reason = "each attempt verb maps to one shadow transition"
     )]
-    pub(super) fn attempt(&mut self, s: &Sandbox, op: u64, id: &str) -> Result<()> {
+    pub(super) fn attempt(&mut self, s: &Sandbox, op: u64, id: &str, step: u64) -> Result<()> {
         match op {
             0 => {
                 let code = if self.attempts.contains_key(id) { 2 } else { 0 };
                 let row = s.start(id, code)?;
                 if code == 0 {
-                    self.attempts.insert(
-                        id.into(),
-                        (Phase::Started, at(&row, "/packet_sha256").clone()),
-                    );
+                    self.attempts
+                        .insert(id.into(), telemetry::started(id, &row));
                 }
             }
             1 => {
                 let entry = self
                     .attempts
                     .get_mut(id)
-                    .filter(|(phase, _)| !matches!(phase, Phase::Completed));
+                    .filter(|row| at(row, "/status") != "completed");
                 let response = s.state(
                     "attempt",
                     "recover",
                     &["--attempt-id", id],
                     if entry.is_some() { 0 } else { 2 },
                 )?;
-                if let Some((phase, _)) = entry {
+                if let Some(row) = entry {
                     equal(
                         at(&response, "/auto_redispatch"),
                         &json!(false),
                         "auto_redispatch",
                     )?;
-                    *phase = Phase::Ambiguous;
+                    set_field(row, "status", json!("ambiguous"));
+                    set_field(row, "outcome", json!("pending_reconciliation"));
                 }
             }
             2 => {
                 let entry = self
                     .attempts
                     .get_mut(id)
-                    .filter(|(phase, _)| !matches!(phase, Phase::Completed));
-                if let Some((phase, packet)) = entry {
-                    let sealed = s.receipt(id, &json!({"packet_sha256":packet}))?;
-                    let done = s.finish(id, true, 0)?;
-                    equal(
-                        at(&done, "/receipt_sha256"),
-                        at(&sealed, "/receipt_sha256"),
-                        "receipt_sha256",
-                    )?;
-                    self.ledger.push(("alpha".into(), Some(id.into()), None));
-                    *phase = Phase::Completed;
+                    .filter(|row| at(row, "/status") != "completed");
+                if let Some(row) = entry {
+                    self.ledger.push(telemetry::finish(s, id, step, row)?);
                 } else {
                     s.finish(id, false, 2)?;
                 }
@@ -93,8 +69,8 @@ impl Shadow {
                     &["--attempt-id", id],
                     if entry.is_some() { 0 } else { 2 },
                 )?;
-                if let Some((phase, _)) = entry {
-                    equal(at(&row, "/status"), &json!(phase.text()), "attempt.status")?;
+                if let Some(expected) = entry {
+                    equal(&row, expected, "attempt.status")?;
                 }
             }
         }
@@ -118,7 +94,7 @@ impl Shadow {
                 None => {
                     s.emit(id, project, 0)?;
                     self.inbox.insert(id.into(), (project.into(), false));
-                    self.ledger.push((project.into(), None, Some(id.into())));
+                    self.ledger.push(telemetry::event(project, Some(id)));
                 }
             },
             6 => {
@@ -171,11 +147,15 @@ impl Shadow {
                     ],
                     0,
                 )?;
-                self.ledger.push((project.into(), None, None));
+                self.ledger.push(telemetry::event(project, None));
             }
             9 => {
                 let response = s.state("memory", "query", &["--project", project], 0)?;
-                let count = self.ledger.iter().filter(|r| r.0 == project).count();
+                let count = self
+                    .ledger
+                    .iter()
+                    .filter(|r| at(r, "/project") == project)
+                    .count();
                 equal(
                     &json!(at(&response, "/events").as_array().map(Vec::len)),
                     &json!(count),
@@ -220,59 +200,77 @@ impl Shadow {
         Ok(())
     }
 
-    #[allow(
-        clippy::too_many_lines,
-        reason = "compare all durable views to the shadow at the same step"
-    )]
-    pub(super) fn check(&self, s: &Sandbox) -> Result<()> {
+    fn check_attempts_and_ledger(&self, s: &Sandbox) -> Result<()> {
         let rows = s.ledger()?;
-        let actual: Vec<_> = rows
-            .iter()
-            .map(|r| {
-                json!([
-                    at(r, "/project"),
-                    at(r, "/attempt_id"),
-                    at(r, "/incident_id")
-                ])
-            })
-            .collect();
         equal(
-            &json!(actual),
-            &json!(self.ledger),
-            "ordered ledger identity",
+            &json!(rows.len()),
+            &json!(self.ledger.len()),
+            "ledger row count",
         )?;
-        for (id, (phase, packet)) in &self.attempts {
+        for (index, (actual, expected)) in rows.iter().zip(&self.ledger).enumerate() {
+            equal(actual, expected, &format!("events.jsonl row {index}"))?;
+        }
+        inventory(
+            s,
+            "state/attempts",
+            self.attempts.keys().map(|id| format!("{id}.json")),
+            false,
+        )?;
+        for (id, expected) in &self.attempts {
             let row = s.read_json(&format!("state/attempts/{id}.json"))?;
-            equal(at(&row, "/status"), &json!(phase.text()), id)?;
-            equal(at(&row, "/packet_sha256"), packet, "packet digest")?;
-            if matches!(phase, Phase::Completed) {
-                equal(at(&row, "/outcome"), &json!("verified"), "terminal outcome")?;
+            equal(&row, expected, &format!("attempt {id} journal"))?;
+            if at(expected, "/status") == "completed" {
                 require(
-                    at(&row, "/receipt_sha256")
-                        .as_str()
-                        .is_some_and(|x| x.len() == 64),
+                    at(&row, "/wall_secs")
+                        .as_f64()
+                        .is_some_and(|wall| wall.is_finite() && wall >= 0.0),
                     || row.clone(),
                 )?;
             }
         }
-        for (id, (project, done)) in &self.inbox {
-            let (place, absent) = if *done {
-                ("processed", "pending")
-            } else {
-                ("pending", "processed")
-            };
-            let row = s.read_json(&format!("state/inbox/{place}/{id}.json"))?;
-            equal(
-                at(&row, "/event/project"),
-                &json!(project),
-                "incident owner",
-            )?;
-            require(
-                s.read(&format!("state/inbox/{absent}/{id}.json"))?
-                    .is_none(),
-                || json!({"duplicate_incident":id}),
+        Ok(())
+    }
+
+    fn check_inbox(&self, s: &Sandbox) -> Result<()> {
+        let folders = [
+            ("pending", !self.inbox.is_empty()),
+            ("processed", self.inbox.values().any(|(_, done)| *done)),
+        ];
+        inventory(
+            s,
+            "state/inbox",
+            folders
+                .into_iter()
+                .filter(|&(_, exists)| exists)
+                .map(|(name, _)| name.to_owned()),
+            true,
+        )?;
+        for (place, processed) in [("pending", false), ("processed", true)] {
+            inventory(
+                s,
+                &format!("state/inbox/{place}"),
+                self.inbox
+                    .iter()
+                    .filter(|(_, (_, done))| *done == processed)
+                    .map(|(id, _)| format!("{id}.json")),
+                false,
             )?;
         }
+        for (id, (project, done)) in &self.inbox {
+            let place = if *done { "processed" } else { "pending" };
+            let row = s.read_json(&format!("state/inbox/{place}/{id}.json"))?;
+            equal(
+                &row,
+                &json!({"event":telemetry::event(project, Some(id)),"summary":null,"novel":false,"record_ledger":true}),
+                &format!("inbox/{place}/{id}.json"),
+            )?;
+        }
+        Ok(())
+    }
+
+    pub(super) fn check(&self, s: &Sandbox) -> Result<()> {
+        self.check_attempts_and_ledger(s)?;
+        self.check_inbox(s)?;
         if self.stage > 0 {
             let stage = ["Baseline", "R1_10x", "R2_100x", "R3_1000x", "Closed"].get(self.stage);
             equal(
@@ -290,4 +288,41 @@ impl Shadow {
         }
         Ok(())
     }
+}
+
+fn inventory(
+    s: &Sandbox,
+    dir: &str,
+    expected: impl Iterator<Item = String>,
+    directories: bool,
+) -> Result<()> {
+    let mut expected: Vec<_> = expected.collect();
+    let mut actual = Vec::new();
+    match fs::read_dir(s.path().join(dir)) {
+        Ok(entries) => {
+            for entry in entries {
+                let entry = entry?;
+                let kind = entry.file_type()?;
+                require(
+                    if directories {
+                        kind.is_dir()
+                    } else {
+                        kind.is_file()
+                    },
+                    || json!({"unexpected_entry":entry.path()}),
+                )?;
+                actual.push(
+                    entry
+                        .file_name()
+                        .into_string()
+                        .map_err(|_| "non-UTF-8 durable entry")?,
+                );
+            }
+        }
+        Err(error) if error.kind() == ErrorKind::NotFound => {}
+        Err(error) => return Err(error.into()),
+    }
+    expected.sort_unstable();
+    actual.sort_unstable();
+    equal(&json!(actual), &json!(expected), dir)
 }

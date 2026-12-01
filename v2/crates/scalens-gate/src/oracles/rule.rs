@@ -201,9 +201,9 @@ pub fn check(rows: Vec<Sample>, new_release: bool) -> TestCaseResult {
         let mut cohort: Vec<_> = rows
             .iter()
             .filter(|r| r.matched && r.after == after)
-            .map(|r| r.wall)
+            .map(|r| f64::from(r.wall))
             .collect();
-        cohort.sort_unstable();
+        cohort.sort_unstable_by(f64::total_cmp);
         median(&cohort)
     };
     let (before, after) = (median_for(false), median_for(true));
