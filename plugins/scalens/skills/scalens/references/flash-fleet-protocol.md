@@ -1,6 +1,8 @@
-# Flash Fleet Orchestration & Reasoning-Audit Protocol (`SCOPED-5` · `CLAIM-3` · `DECIDE-4` · `TRACE-5`)
+# Fast-Fleet Orchestration, Reasoning Audit & Live Watchdog Protocol (`SCOPED-5` · `CLAIM-3` · `DECIDE-4` · `TRACE-5` · `WATCHDOG-5`)
 
-Playbook for **Gemini Neon Root** orchestrating high-concurrency fleets (`10–15` workers) of fast/cheaper reasoning models (e.g., `DeepSeek 4.1 Flash low|high|max`) under `opencode-go-vint-native` or similar air-gapped sandboxes, including **Flash-audits-Flash** reasoning trace evaluation.
+Domain-agnostic playbook for **Gemini Neon Root** orchestrating high-concurrency fleets (`10–15` workers) of fast/cheaper reasoning models (`DeepSeek 4.1 Flash low|high|max`, `MiMo`, `Muse`/stealth endpoints under `FC-28` public-only privacy lock) in air-gapped or local sandboxes, including post-mortem **`TRACE-5`** audits and mid-flight **`WATCHDOG-5`** drift correction.
+
+> **Empirical Calibration Boundary:** Fast-fleet metrics (`58+` Flash runs, `24/24` `DS-QA high` = `100%` precision) are empirically proven for **compact scripts (`~250–350 LOC`), empirical probes, peer-QA, and trace/log audits**. For multi-file Rust/TS architecture, `fplint`-clean FP code, or UI/E2E, default to **`GPT-6.2 Sol high`** (or **`GPT-6.2 Luna`** / **`Astra`** where benchmarked) until cross-domain A/B proves fast-fleet parity.
 
 ---
 
@@ -29,10 +31,11 @@ Playbook for **Gemini Neon Root** orchestrating high-concurrency fleets (`10–1
 Every quantitative or behavioral claim in a Flash report or audit must satisfy three links:
 1. **Provenance Chain (`Claim → Command / Position → Saved Artifact SHA-256`):** Any headline number without a saved artifact or exact trace `position` is `UNVERIFIED` (`P0` reject).
 2. **Four-Bucket Epistemic Separation & Scoped Machine Verdicts:** Separate `Observations` (raw data), `Assumptions` (fees/fills/slippage), `Model Output` (exact script/oracle receipts), and `Verdict` (`falsified_honest / KILL` vs `CANDIDATE`). Every machine-readable verdict (`quant_summary.json`, `PEER_VERDICT.json`, `LEDGER_APPEND`) MUST carry `universe`, `mandate_met`, and `verdict_scope` so a proxy-universe `KILL` never emits a bare unscoped `"verdict": "KILL"` that falsely closes the parent hypothesis family. Run `verify.sh` to green *before* writing `REPORT.md`, and log any post-red gate repair as `gate_change: <old_sha> -> <new_sha> <reason>`.
-3. **Non-Trivial Causal, Execution & Accounting Invariants (`FC-22`, `FC-23`, quant `ERR-21..26`):**
-   - **Causal invariance (`FC-22`):** mutate **raw input bars/files** strictly after `t` with **non-cancelling additive/bar-varying shocks** (never uniform `*1.37` which cancels in return ratios, and never precomputed rows!) and assert past decisions change `< 1e-12` while future output changes `> 0`. A vacuous mandatory causal test (price-channel delta `< 1e-8`) cannot be graded `CLEAN`/`ACCEPT` until patched and re-sealed.
-   - **Execution & accounting (`FC-23`):** verify sign-aware short/long barriers (shorts must not stop on profit), per-asset bar lookup (never indexing `bars[COINS[0]]`), exact daily-vs-trade-ledger + single-count funding reconciliation, entry-bar stop/TP (`range(entry_index, exit_index)`), and enforced horizon spans.
-   - **Controls & splits:** compare against an **equal-risk cash/leverage-matched** AND **trade-count-matched additive null control** (`train + holdout == full`), and verify performance on **funded-only** days separately from zero-funding gaps. Never extrapolate short holdouts or unmeasured hardware.
+3. **Non-Trivial Causal, Oracle & Accounting Invariants (`FC-22`, `FC-23`):**
+   - **Causal invariance (`FC-22`):** mutate **raw input files/records** strictly after `t` with **non-cancelling additive/varying shocks** (never uniform rescaling like `*1.37` that cancels in ratios, and never precomputed rows!) and assert past decisions change `< 1e-12` while future output changes `> 0`. A vacuous mandatory causal test (channel delta `< 1e-8`) cannot be graded `CLEAN`/`ACCEPT` until patched and re-sealed.
+   - **Pinned-oracle & convention fidelity (`FC-23`, `FC-29`):** use the pinned binary/oracle when provided (never hand-roll approximations of a compiled engine), verify sign/unit/boundary conventions (including entry-step / edge-boundary handling), and reconcile aggregate totals against item-level ledgers.
+   - **Matched controls & coverage splits:** compare against an **equal-resource / equal-count additive null control** (`train + holdout == full`) and separate populated vs missing/unfunded regimes. Never extrapolate short holdouts or unmeasured hardware.
+   - *Quant/Backtest Domain Checklist (`ERR-21..27`):* verify sign-aware short/long barriers, per-asset price lookup (never indexing `bars[COINS[0]]`), single-count funding reconciliation, inverse-vs-USDT payoff/settlement units (`ERR-27`), equal-risk cash controls, and funded-only splits.
 
 ---
 
@@ -62,3 +65,30 @@ Before accepting any candidate strategy, fix, or skill update, evaluate four que
 - **Root-Cause Deduplication Cap & Noise Filter (`FC-1`):** Emit **`≤ 8` merged findings** (ONE finding per distinct `(failure_class, root_cause)` — combine multiple occurrences into `evidence_positions: [54, 57, 63, 64]`). **Exclude** benign 1-turn self-recovered tool-syntax retries (e.g., an immediately retried shell quote typo) that alter neither artifacts nor decisions.
 - **Strict Citation Separation + `evidence` Field:** Every finding MUST declare `"evidence_source": "item" | "header"`, `"evidence"` (`>= 20` chars observed vs expected so `scalens-v2 triage` never false-cuts short code quotes), and `"decision_changed"`. When `"item"`, cite `evidence_positions: [int, ...]` and a verbatim substring `quote` from the first position; when `"header"`, set `evidence_positions: []` and quote verbatim from thread metadata (`title`/`model`/`recentRuns`).
 - **Single-Script Turn-Batched Self-Check (`≤ 4` LLM turns, zero `/tmp` dumps):** Turn 1 MUST be ONE single `python3 -B` script reading `traces.json` + the protocol summary directly to stdout (never split exploration into 4 micro-scripts and never dump temp files to `/tmp` on `16 MiB` tmpfs!). Turn 2 writes the JSON + runs a deterministic `python3 -B` citation verifier checking 100% of `"item"` (`in sampled_items[pos]["text"]`) and `"header"` quotes (`ensure_ascii=False`). Turn 3 emits a `≤ 200`-word summary. Any finding failing citation verification is rejected by Root.
+
+---
+
+## 5. Live Mid-Flight Reasoning-Trace Watchdog (`WATCHDOG-5`, `FC-28`, `FC-29`)
+
+Post-mortem `TRACE-5` catches errors *after* a run finishes. **`WATCHDOG-5`** catches reasoning drift *mid-flight* on fast/lightweight workers (`DeepSeek Flash`, `MiMo`, `Muse`, stealth models) without violating Root authority or contaminating A/B experiments:
+
+1. **Objective Wake Threshold (Zero Premature Interruption):** Inspect an active worker's recent activity (`t3_thread_read(..., view: "activity", limit: 25)`) **ONLY** when it crosses at least one trigger: `itemCount >= 40`, `wall_min >= 20`, or `>= 3` consecutive command errors / micro-edit retries. Never interrupt a healthy worker during Turn 1–2 normal execution.
+2. **Two Authority Modes (Root Always Owns Policy):**
+   - **`advisory` (default — MANDATORY during A/B comparisons `FC-19`):** Observer (`Flash high` or privacy-safe `MiMo`) is strictly **read-only**. It returns `WATCHDOG_VERDICT.json` to Root; Root verifies the verbatim quote in `< 10s` and decides whether to `t3_thread_send(mode: "steer")` or `task_cancel`.
+   - **`bounded_steer` (opt-in ONLY when Root explicitly authorizes on non-A/B runs):** At most **1** steer per worker lifetime, ONLY on **hard-evidence P0 drift** (`FC-17` sandbox escape, `FC-16` >50-item loop without runnable artifact, bypassing a pinned binary/oracle with hand-rolled math, unit/sign inversion e.g. `ERR-27`, or `FC-25` `/tmp` ENOSPC). Steer text MUST be `≤ 60` words with one concrete correction and NEVER switch language/runtime (`FC-15` → emit `KILL_RESPAWN` instead!).
+3. **Privacy Fail-Closed Gate (`FC-28`):** NEVER send private repo code, secrets, credentials, or non-public worker traces to training-enabled endpoints (`muse`, `*-contributor*`, free training tiers). On private workspaces, use only non-training observer endpoints.
+4. **Structured `WATCHDOG_VERDICT.json` Contract:**
+   ```json
+   {
+     "target_thread_id": "...",
+     "status": "ON_TRACK | DRIFT_STEER | KILL_RESPAWN",
+     "drift_class": "FC-16 | FC-17 | FC-25 | FC-26 | FC-29 | NONE",
+     "evidence_position": 42,
+     "quote": "<verbatim substring from target activity item 42>",
+     "evidence": "Observed vs expected concrete drift (>= 20 chars)",
+     "decision_changed": "What concrete failure or wasted budget this prevents",
+     "proposed_steer": "<= 60 words surgical course-correction, or null if ON_TRACK/KILL_RESPAWN",
+     "next_prompt_patch": "<1-line preventive anti-drift rule for the next wave's SCOPED-5 brief>"
+   }
+   ```
+5. **Anti-Drift Feedback & Kill Gate (`DECIDE-4`):** Append every Root-confirmed `next_prompt_patch` to the next wave's `SCOPED-5` brief so drift is eliminated upstream. Log every watchdog run (`task_class: "watchdog"`) into `scalens-v2 memory`; if `steer_false_positive_rate > 10%` or steered arms perform worse than unsteered controls, demote `WATCHDOG-5` to `advisory`-only.

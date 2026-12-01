@@ -1,6 +1,6 @@
 ---
 name: scalens
-description: "Orchestrate T3 work from Gemini Neon Root to Astra/Sol Workers and QA. Trigger immediately on «$scalens Амбициозно» / «scalens амбициозно» (case-insensitive: Stage 0 domain-first goal synthesis, principal-specialist elevation, ceiling probe, empirical Wave 1 with mandatory subagent empirical-proof directive, dry-run onboard), Rust-first FP onboarding with engineering-discipline and fplint-kit, Neon paranoia triage, and cross-project failure-class learning."
+description: "Orchestrate T3 work from Gemini Neon Root to Astra/Sol/Luna and fast fleets (DeepSeek Flash, MiMo, Muse, stealth workers) with QA, TRACE-5 trace audits, and WATCHDOG-5 mid-flight drift correction. Trigger immediately on «$scalens Амбициозно» / «scalens амбициозно» (case-insensitive: Stage 0 domain-first goal synthesis, principal-specialist elevation, ceiling probe, empirical Wave 1 with mandatory subagent empirical-proof directive, dry-run onboard), Rust-first FP onboarding with engineering-discipline and fplint-kit, Neon paranoia triage, and cross-project failure-class learning."
 ---
 
 # Scalens
@@ -38,7 +38,7 @@ immediately execute this read-only Stage 0 sequence before asking questions:
 | Root | Gemini 4 Neon High / XHigh | Stage 0 goal synthesis, pre-override stale `AGENTS.md`, adjudicate, integrate |
 | Default Worker & Mandatory QA | GPT-6.2 Sol High | 3×–5× faster implementation, applied breakthroughs, UX/E2E, and mandatory `Expectation-First` QA before merging Astra |
 | Specialist Critic / Formal Proofs | GPT-6.2 Astra High / XHigh | Hard formal proofs, mathematical bounds, and deep oracle/security critique (requires split build/bench locks & explicit delete-list) |
-| High-Concurrency Fast Fleet | DeepSeek 4.1 Flash (`max` / `high`) | Bounded empirical research, Python/stdlib probes, peer-QA, and `TRACE-5` reasoning-trace audits under [Flash Fleet Protocol](references/flash-fleet-protocol.md) (`SCOPED-5`, `CLAIM-3`, `DECIDE-4`) |
+| High-Concurrency Fast Fleet | DeepSeek 4.1 Flash (`max` / `high`), MiMo, Muse/stealth (public-only `FC-28`) | Bounded empirical research, compact scripts, peer-QA, `TRACE-5` post-mortem audits, and `WATCHDOG-5` mid-flight drift watch under [Flash Fleet Protocol](references/flash-fleet-protocol.md) (`SCOPED-5`, `CLAIM-3`, `DECIDE-4`) |
 | Exploration or triage | Neon subagent at cheapest admitted effort | Read-only exploration and ranking when authorized |
 
 Reserve XHigh for consequential math, recovery, or security decisions. Neon
@@ -57,18 +57,18 @@ and exact model IDs come from the registry or the host's admitted capabilities.
    (`Baseline → R1 10× → R2 100× → R3 1000×`) via [Ambition × Empiricism Engine](references/ambition-engine.md)
    under the strict Empiricism Lock. Otherwise use the same empirical method at
    the smallest useful scale.
-3. **Before dispatching Astra or Sol**, apply the [Neon protocol](references/neon-astra-protocol.md),
+3. **Before dispatching Astra, Sol, Luna, or any fast-fleet worker (DeepSeek Flash, MiMo, Muse, stealth)**, apply the [Neon protocol](references/neon-astra-protocol.md) (and [Flash Fleet Protocol](references/flash-fleet-protocol.md) for fast/cheap models, including `FC-28` privacy check for training-enabled endpoints),
    embed the mandatory **Be Empirical & Prove Empirically** subagent block, and
    run `scalens-v2 brief lint` on the frozen brief where available. Bind the
    consumer outcome, versions, write paths, resource budget, two-sided quality
    corridor, and acceptance checks. Give each mutable resource one writer.
-4. **After every result**, run Neon Paranoia Triage against the frozen
+4. **During long runs & after every result**, optionally attach `WATCHDOG-5` (`advisory` by default, never mutating A/B arms `FC-19`) on drifting fast workers (`items >= 40` or `wall >= 20m`), then run Neon Paranoia Triage against the frozen
    expectations. Exercise the real consumer on the pinned result. Record
    `accept`, `bounded rework`, or `cannot verify` with expected and observed facts.
 5. **After triage**, close the attempt and collect telemetry via
    `scalens-v2 attempt finish`, `scalens-v2 memory compress`, and
    `scalens-v2 report synthesize` where available. Keep sanitized cross-project
-   evidence (timings, outcomes, failure classes `FC-1..FC-27`) so every wave
+   evidence (timings, outcomes, failure classes `FC-1..FC-29`) so every wave
    automatically updates the empirical routing playbook.
 
 | Risk | Required ritual |
