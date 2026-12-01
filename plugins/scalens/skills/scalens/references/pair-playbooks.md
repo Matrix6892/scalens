@@ -24,7 +24,7 @@ Model performance depends on the **pair**, not only the worker model. Always rec
      --role <author|reviewer|watchdog|autofix> --data-class <public|private> \
      --active-slots <N> --depth <0|1> --pins <pins.json> --tools <t1,t2> --scratch-dir <dir>
    ```
-   Never allocate a slot if `admit` exits `1` — inspect `block_reason` (`BLOCKED_PRIVACY`, `BLOCKED_UNAVAILABLE`, `BLOCKED_ENVIRONMENT`, `BLOCKED_QUOTA`, `RATE_LIMITED`, `BOUNDARY_VIOLATION`) and fail over cleanly.
+   Never allocate a slot if `admit` exits `1` — inspect `block_reason` (`BLOCKED_PRIVACY`, `BLOCKED_UNAVAILABLE`, `BLOCKED_ENVIRONMENT`, `BLOCKED_QUOTA`, `RATE_LIMITED`, `BOUNDARY_VIOLATION`) and fail over cleanly. Before launching heavy R2 `max`/`xhigh` frontier audits when multiple provider instances exist in `orchestrator_capabilities`, also check any available read-only host quota probe (e.g., `agent-quota --provider gpt --json --no-save`) to pick the instance with higher headroom and avoid mid-run `BLOCKED_QUOTA` cliffs; if a mid-run cliff still occurs, salvage captured empirical probe logs before launching a fresh run on the healthy provider.
 2. **Compile minimal scoped brief (`scalens-v2 brief compile`):**
    ```bash
    scalens-v2 brief compile --coordinator <coord_model> --model <worker_model> \
