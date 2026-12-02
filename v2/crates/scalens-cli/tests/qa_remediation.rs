@@ -243,7 +243,19 @@ fn inbox_id_collision_frozen_recipe_bytes_temp_sweep_and_rlimit_fsize() -> Resul
     raw.pop();
     fs::write(&frozen, &raw)?;
 
-    // T2-02: under RLIMIT_FSIZE (8192 bytes) with existing ledger near limit, close-checked must emit NO stdout and leave no WAL.
+    // Symlinked inbox/pending must never allow sweep to delete staged files outside locked state root.
+    let outside = d.join("outside_state/inbox/pending");
+    fs::create_dir_all(&outside)?;
+    let foreign_tmp = outside.join(".scalens-tmp-active.tmp");
+    fs::write(&foreign_tmp, b"in-flight")?;
+    let linked_state = d.join("linked_state");
+    fs::create_dir_all(linked_state.join("attempts"))?;
+    fs::create_dir_all(linked_state.join("inbox"))?;
+    std::os::unix::fs::symlink(&outside, linked_state.join("inbox/pending"))?;
+    cli(d, &["attempt", "status", "--state-dir", "linked_state"], 0)?;
+    assert!(foreign_tmp.exists(), "sweep deleted staged file outside locked state dir via symlink");
+
+    // T2-02: under RLIMIT_FSIZE (8192 bytes) with default SIGXFSZ disposition, close-checked must exit 2 with zero stdout and no WAL.
     let ledger_path = state.join("events.jsonl");
     let mut ledger = fs::read_to_string(&ledger_path)?;
     let row = ledger.lines().next().ok_or("first row")?.to_owned();
@@ -264,7 +276,7 @@ fn inbox_id_collision_frozen_recipe_bytes_temp_sweep_and_rlimit_fsize() -> Resul
             bin
         )])
         .output()?;
-    assert_ne!(out.status.code(), Some(0));
+    assert_eq!(out.status.code(), Some(2), "expected exit 2 (EFBIG), got status={:?} stderr={}", out.status, String::from_utf8_lossy(&out.stderr));
     assert!(out.stdout.is_empty(), "contradictory stdout under EFBIG: {}", String::from_utf8_lossy(&out.stdout));
     assert_eq!(fs::read(&ledger_path)?, before);
     assert!(!state.join(WAL).exists());

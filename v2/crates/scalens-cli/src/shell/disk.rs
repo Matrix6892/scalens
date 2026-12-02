@@ -79,8 +79,18 @@ pub fn stage(path: &Path, bytes: &[u8]) -> Result<tempfile::NamedTempFile> {
     Ok(f)
 }
 
-pub fn sweep_temp(dir: &Path) {
-    let Ok(entries) = fs::read_dir(dir) else { return; };
+pub fn sweep_temp(root: &Path, dir: &Path) {
+    let Ok(rel) = dir.strip_prefix(root) else { return; };
+    if !fs::symlink_metadata(root).is_ok_and(|m| m.is_dir()) { return; }
+    let mut cur = root.to_path_buf();
+    for comp in rel.components() {
+        let Component::Normal(part) = comp else { return; };
+        cur.push(part);
+        if !fs::symlink_metadata(&cur).is_ok_and(|m| m.is_dir()) { return; }
+    }
+    let (Ok(canon_root), Ok(canon_dir)) = (root.canonicalize(), cur.canonicalize()) else { return; };
+    if !canon_dir.starts_with(&canon_root) { return; }
+    let Ok(entries) = fs::read_dir(&canon_dir) else { return; };
     for entry in entries.flatten() {
         let path = entry.path();
         if entry.file_name().to_str().is_some_and(|n| n.starts_with(".scalens-tmp-") && n.ends_with(".tmp"))

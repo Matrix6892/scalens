@@ -128,9 +128,9 @@ fn finalize(dir: &Path, ledger: Ledger, intent: &Intent, staged: StagedCommit) -
 }
 
 fn sweep_state(state: &Path) {
-    disk::sweep_temp(state);
-    disk::sweep_temp(&state.join("attempts"));
-    disk::sweep_temp(&state.join("inbox/pending"));
+    disk::sweep_temp(state, state);
+    disk::sweep_temp(state, &state.join("attempts"));
+    disk::sweep_temp(state, &state.join("inbox/pending"));
 }
 
 // Called with the state lock held. The ledger row index makes replay idempotent.
