@@ -1,3 +1,5 @@
+pub mod coverage;
+
 use super::{ledger::{self, Event, FplintScope, Recommendation}, types::OutcomeClass};
 use serde::Serialize;
 use std::collections::{BTreeMap, BTreeSet};

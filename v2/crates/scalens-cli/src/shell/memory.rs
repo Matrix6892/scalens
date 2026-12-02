@@ -1,7 +1,7 @@
 use super::{Result, args::Args, attempt, disk, inbox};
 use scalens_core::domain::{
     ledger::{self, Event},
-    report,
+    report::{self, coverage},
 };
 use serde_json::{Map, Value, json};
 use std::{
@@ -116,21 +116,24 @@ pub fn run(sub: &str, args: &Args) -> Result<Value> {
     })
 }
 
-pub fn write_report(args: &Args) -> Result<()> {
+pub fn write_report(sub: &str, args: &Args) -> Result<()> {
     let format = args.opt("format").unwrap_or("json");
     if !matches!(format, "json" | "md") {
         return Err("expected --format json or md".into());
     }
     let state = disk::state_root(args.get("state-dir")?)?;
     let rows = read_events(&state)?;
-    let report = report::synthesize(&rows, args.opt("project"));
-    let output = match format {
-        "md" => report::markdown(&report),
+    let project = args.opt("project");
+    let output = match sub {
+        "coverage" => {
+            let coverage = coverage::analyze(&rows, project);
+            if format == "md" { coverage::markdown(&coverage) }
+            else { report_json(serde_json::to_value(coverage)?, &state, args.has("json"))? }
+        }
         _ => {
-            let mut value = serde_json::to_value(report)?;
-            value.as_object_mut().ok_or("expected report object")?.insert("ledger_path".into(), json!(state.join("events.jsonl").display().to_string()));
-            if args.has("json") { format!("{}\n", serde_json::to_string(&value)?) }
-            else { format!("{}\n", serde_json::to_string_pretty(&value)?) }
+            let report = report::synthesize(&rows, project);
+            if format == "md" { report::markdown(&report) }
+            else { report_json(serde_json::to_value(report)?, &state, args.has("json"))? }
         }
     };
     if let Some(file) = args.opt("out") {
@@ -143,4 +146,12 @@ pub fn write_report(args: &Args) -> Result<()> {
     }
     io::stdout().lock().write_all(output.as_bytes())?;
     Ok(())
+}
+
+fn report_json(mut value: Value, state: &Path, compact: bool) -> Result<String> {
+    value.as_object_mut().ok_or("expected report object")?.insert(
+        "ledger_path".into(), json!(state.join("events.jsonl").display().to_string()),
+    );
+    let json = if compact { serde_json::to_string(&value)? } else { serde_json::to_string_pretty(&value)? };
+    Ok(format!("{json}\n"))
 }

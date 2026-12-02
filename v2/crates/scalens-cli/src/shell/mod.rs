@@ -64,7 +64,7 @@ fn parse(key: (&str, &str), tokens: impl Iterator<Item = OsString>) -> Result<Ar
         ("attempt", "start") => "state-dir packet project task-class worktree",
         ("attempt", "recover" | "status") => "state-dir attempt-id",
         ("attempt", "finish") => return Args::parse(tokens, &format!("state-dir attempt-id outcome receipt telemetry-event {}", memory::TELEMETRY), Tail::None),
-        ("report", "synthesize") => "state-dir project format out",
+        ("report", "synthesize" | "coverage") => "state-dir project format out",
         ("packet", "check") => "",
         ("gate", "run") => "pins packet tool criterion metric-from baseline out",
         ("gate", "verify-fix") => "pins tool before-dir after-dir mutant-dir out",
@@ -111,7 +111,7 @@ pub fn run(tokens: impl Iterator<Item = OsString>) -> Result<u8> {
     let key = (command.as_str(), action.as_str());
     let a = parse(key, tokens)?;
     if key.0 == "report" {
-        memory::write_report(&a)?;
+        memory::write_report(key.1, &a)?;
         return Ok(0);
     }
     let (value, code) = match key {
@@ -185,6 +185,7 @@ attempt finish --state-dir DIR --attempt-id ID --outcome OUTCOME [--receipt FILE
   Outcomes: verified, falsified_honest, rework, blocked, crashed, failed.
 attempt status --state-dir DIR [--attempt-id ID]
 report synthesize --state-dir DIR [--project P] [--format json|md] [--out FILE]
+report coverage --state-dir DIR [--project P] [--format json|md] [--out FILE]
 pin verify --pins FILE [--tool NAME]
 pin run --pins FILE --tool NAME [-- args...]
   Run the verified absolute path and emit a JSON receipt. Preserve the tool's
