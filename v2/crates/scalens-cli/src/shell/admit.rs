@@ -1,5 +1,8 @@
 use super::{Result, args::Args, disk, pin};
-use scalens_core::domain::admit::{self, DataClass, PinSelection, Request};
+use scalens_core::domain::{
+    admit::{self, DataClass, FleetPolicy, PinSelection, Request},
+    attempt::profile::utc_rfc3339,
+};
 use serde_json::Value;
 use std::{path::Path, process::Command};
 
@@ -45,7 +48,7 @@ pub fn run(a: &Args) -> Result<(Value, u8)> {
         return Err("empty --model".into());
     }
     let data_class = DataClass::parse(a.opt("data-class"))?;
-    let mut report = admit::preflight(&Request {
+    let mut request = Request {
         model: model.into(),
         data_class,
         effort: a.opt("effort").map(str::to_owned),
@@ -54,7 +57,22 @@ pub fn run(a: &Args) -> Result<(Value, u8)> {
         slot_cap: number(a, "slot-cap")?,
         free_qa_headroom: number(a, "free-qa-headroom")?.unwrap_or_default(),
         depth: number(a, "depth")?.unwrap_or_default(),
-    });
+    };
+    let mut policy = a.opt("fleet-policy").map(|file| -> Result<FleetPolicy> {
+        let bytes = disk::read_regular(Path::new(file))?.ok_or("missing fleet policy")?;
+        Ok(serde_json::from_slice(&bytes)?)
+    }).transpose()?;
+    let routing = if let Some(policy) = &mut policy {
+        let ts = match a.opt("utc-ts") {
+            Some(ts) => ts.to_owned(),
+            None => utc_rfc3339(super::attempt::now()?)?,
+        };
+        Some(policy.route(&mut request, &ts)?)
+    } else {
+        if a.has("utc-ts") { return Err("--utc-ts requires --fleet-policy".into()); }
+        None
+    };
+    let mut report = admit::preflight(&request);
     let pins = PinSelection::parse(a.opt("pins"), a.opt("tools"))?;
     if report.allowed() {
         match pins {
@@ -66,5 +84,10 @@ pub fn run(a: &Args) -> Result<(Value, u8)> {
             report.scratch(check_scratch(path).is_ok_and(|ok| ok));
         }
     }
-    Ok((serde_json::to_value(report.report())?, u8::from(!report.allowed())))
+    let mut value = serde_json::to_value(report.report())?;
+    if let Some(routing) = routing {
+        value.as_object_mut().ok_or("expected admission report object")?
+            .insert("routing_window".into(), serde_json::to_value(routing)?);
+    }
+    Ok((value, u8::from(!report.allowed())))
 }

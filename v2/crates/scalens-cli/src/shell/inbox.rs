@@ -105,7 +105,11 @@ pub(super) fn check_ledger_event(state: &Path, event: &Event) -> Result<bool> {
 }
 
 fn emit(state: &Path, a: &Args) -> Result<Value> {
-    let mut event = memory::record(a)?;
+    let prior = match a.opt("incident-id") {
+        Some(id) if a.opt("ts") == Some("now") => find_incident(state, id)?,
+        _ => None,
+    };
+    let mut event = memory::record(a, prior.as_ref().map(|incident| &incident.event))?;
     let id = match event.incident_id.clone() {
         Some(id) => id,
         None => {
@@ -117,11 +121,6 @@ fn emit(state: &Path, a: &Args) -> Result<Value> {
         }
     };
     event.set_incident_id(id.clone());
-    let (pending_dir, processed_dir) = paths(state);
-    let queue_path = incident_path(&pending_dir, &id)?;
-    let done_path = incident_path(&processed_dir, &id)?;
-    let prior = pending(&pending_dir)?;
-    let route = coordinator(state)?;
     let ledger = Ledger::load(state)?;
     let candidate = Incident::new(
         event, a.opt("summary").map(inbox::sanitize_summary),
@@ -130,29 +129,59 @@ fn emit(state: &Path, a: &Args) -> Result<Value> {
     if candidate.record_ledger {
         ledger_contains(&ledger, &candidate)?;
     }
-    let (path, incident) = if let Some(existing) = load(&done_path)? {
+    let (staged, mut reply, path) = prepare(state, candidate.clone(), &ledger)?;
+    persist(staged)?;
+    reply.as_object_mut().ok_or("expected inbox response")?.extend([
+        ("emitted".into(), json!(path)),
+        ("recorded_ledger".into(), json!(record(state, ledger, &candidate)?)),
+    ]);
+    Ok(reply)
+}
+
+pub(super) type Staged = Option<(PathBuf, tempfile::NamedTempFile)>;
+
+pub(super) fn project(state: &Path, event: &Event, ledger: &Ledger) -> Result<(Staged, Value)> {
+    let candidate = Incident::new(event.clone(), None, false, false)?;
+    ledger_contains(ledger, &candidate)?;
+    let (staged, mut reply, path) = prepare(state, candidate, ledger)?;
+    if staged.is_none() { fs::File::open(disk::parent(&path))?.sync_all()?; }
+    reply.as_object_mut().ok_or("expected inbox response")?.remove("notify_environment");
+    Ok((staged, reply))
+}
+
+pub(super) fn persist(staged: Staged) -> Result<()> {
+    if let Some((path, file)) = staged { disk::persist(&path, file)?; }
+    Ok(())
+}
+
+fn prepare(state: &Path, candidate: Incident, ledger: &Ledger) -> Result<(Staged, Value, PathBuf)> {
+    let id = candidate.event.incident_id.as_deref().ok_or("missing incident id")?;
+    let (pending_dir, processed_dir) = paths(state);
+    let queue_path = incident_path(&pending_dir, id)?;
+    let done_path = incident_path(&processed_dir, id)?;
+    let prior = pending(&pending_dir)?;
+    let route = coordinator(state)?;
+    let (path, staged) = if let Some(existing) = load(&done_path)? {
         if existing != candidate {
             return Err("incident id conflicts with existing incident".into());
         }
-        (done_path, existing)
+        (done_path, None)
     } else if let Some(existing) = load(&queue_path)? {
         if existing != candidate {
             return Err("incident id conflicts with existing incident".into());
         }
-        (queue_path, existing)
+        (queue_path, None)
     } else {
-        disk::replace(&queue_path, &serde_json::to_vec(&candidate)?)?;
-        (queue_path, candidate)
+        let staged = disk::stage(&queue_path, &serde_json::to_vec(&candidate)?)?;
+        (queue_path, Some(staged))
     };
-    let notify = inbox::should_notify(&incident, &ledger.rows, &prior);
-    let recorded = record(state, ledger, &incident)?;
+    let notify = inbox::should_notify(&candidate, &ledger.rows, &prior);
     let route = route.filter(|_| notify);
     let ping = notify.then(|| format!("Scalens inbox incident {id}. Review it with inbox list."));
-    Ok(
-        json!({"emitted":path, "incident_id":id, "recorded_ledger":recorded,
-        "should_notify":notify, "notify_thread":route.as_ref().map(|r| &r.thread_id),
-        "notify_environment":route.as_ref().and_then(|r| r.environment_id.as_deref()), "suggested_ping":ping}),
-    )
+    let reply = json!({"incident_id":id, "should_notify":notify, "suggested_ping":ping,
+        "notify_thread":route.as_ref().map(|r| &r.thread_id),
+        "notify_environment":route.as_ref().and_then(|r| r.environment_id.as_deref())});
+    Ok((staged.map(|file| (path.clone(), file)), reply, path))
 }
 
 fn ledger_contains(ledger: &Ledger, incident: &Incident) -> Result<bool> {
@@ -239,7 +268,7 @@ fn move_to_processed(state: &Path, incidents: &[Incident]) -> Result<()> {
 }
 
 pub fn run(sub: &str, a: &Args) -> Result<Value> {
-    let state = disk::state_root(a.get("state-dir")?)?;
+    let state = disk::state_root_opt(a.opt("state-dir"))?;
     if matches!(sub, "emit" | "register") {
         disk::mkdir(&state)?;
     }
@@ -254,10 +283,10 @@ pub fn run(sub: &str, a: &Args) -> Result<Value> {
             emit(&state, a)
         }
         _ => {
+            if sub == "drain" { attempt::replay(&state)?; }
             let (dir, _) = paths(&state);
             let incidents = pending(&dir)?;
             if sub == "drain" {
-                attempt::replay(&state)?;
                 drain(&state, a, &incidents)
             } else {
                 Ok(json!({"pending_count":incidents.len(), "incidents":incidents}))

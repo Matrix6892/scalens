@@ -1,14 +1,12 @@
-use super::{Result, args::Args, disk};
+use super::{Result, args::Args, disk, write_stdout};
 use scalens_core::domain::output_contract::{
     CompiledOutputContract, QualificationVerdict, parse_contract, qualify,
 };
 use std::{
-    fs::{self, File, Permissions},
-    io::{self, ErrorKind, Write},
-    os::unix::fs::PermissionsExt,
+    fs,
+    io::ErrorKind,
     path::{Path, PathBuf},
 };
-use tempfile::NamedTempFile;
 
 pub fn load_contract(path: &Path) -> Result<CompiledOutputContract> {
     let bytes = disk::read_regular(path)?
@@ -24,21 +22,6 @@ pub fn qualify_file(
     let bytes = disk::read_regular(sample_path)?
         .ok_or_else(|| format!("missing sample {}", sample_path.display()))?;
     Ok(qualify(contract, &bytes))
-}
-
-fn stage_out(path: &Path, bytes: &[u8]) -> Result<NamedTempFile> {
-    let dir = disk::parent(path);
-    fs::create_dir_all(dir)?;
-    let mut staged = tempfile::Builder::new()
-        .prefix(".scalens-tmp-")
-        .permissions(Permissions::from_mode(0o666))
-        .tempfile_in(dir)?;
-    if let Ok(meta) = path.metadata() {
-        staged.as_file().set_permissions(meta.permissions())?;
-    }
-    staged.write_all(bytes)?;
-    staged.as_file().sync_all()?;
-    Ok(staged)
 }
 
 fn resolve_out(args: &Args) -> Result<Option<PathBuf>> {
@@ -75,18 +58,10 @@ pub fn run(args: &Args) -> Result<u8> {
     }
     let value = serde_json::to_value(&verdict)?;
     let pretty = serde_json::to_vec_pretty(&value)?;
-    let staged = out_resolved.as_deref().map(|out| stage_out(out, &pretty)).transpose()?;
-    let mut stdout = io::stdout().lock();
-    if args.has("json") {
-        serde_json::to_writer(&mut stdout, &value)?;
-    } else {
-        stdout.write_all(&pretty)?;
-    }
-    writeln!(stdout)?;
-    stdout.flush()?;
+    let staged = out_resolved.as_deref().map(|out| disk::stage(out, &pretty)).transpose()?;
+    write_stdout(args, &value)?;
     if let (Some(out), Some(staged)) = (out_resolved, staged) {
-        staged.persist(&out)?;
-        File::open(disk::parent(&out))?.sync_all()?;
+        disk::persist(&out, staged)?;
     }
     Ok(u8::from(!verdict.passed()))
 }

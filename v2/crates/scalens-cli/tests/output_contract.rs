@@ -8,7 +8,7 @@ use std::{
     path::Path,
     process::{Command, Output},
 };
-use support::{Result, cli};
+use support::{Result, cli, command, run};
 
 const QUALIFY: &[&str] = &[
     "gate",
@@ -21,18 +21,7 @@ const QUALIFY: &[&str] = &[
 const CONTRACT: &str = r#"{"version":1,"pointer":"/items","min_items":1}"#;
 
 fn invoke(dir: &Path, args: &[&str], expected: i32) -> Result<Output> {
-    let out = Command::new(env!("CARGO_BIN_EXE_scalens-v2"))
-        .current_dir(dir)
-        .args(args)
-        .output()?;
-    assert_eq!(
-        out.status.code(),
-        Some(expected),
-        "{args:?}: {} {}",
-        String::from_utf8_lossy(&out.stderr),
-        String::from_utf8_lossy(&out.stdout)
-    );
-    Ok(out)
+    run(command(dir).args(args), args, expected)
 }
 
 #[test]

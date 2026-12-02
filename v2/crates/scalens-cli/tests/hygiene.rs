@@ -1,26 +1,14 @@
+mod support;
+
 use serde_json::{Value, json};
-use std::{fs, path::Path, process::Command};
+use std::{fs, path::Path};
+use support::{Result, command, json_output, run};
 use tempfile::tempdir;
 
-type Result<T = ()> = std::result::Result<T, Box<dyn std::error::Error>>;
-
 fn cli(dir: &Path, args: &[&str], expected: i32) -> Result<Value> {
-    let out = Command::new(env!("CARGO_BIN_EXE_scalens-v2"))
-        .current_dir(dir)
-        .env("SCALENS_PRIVACY_TERMS_DISABLE", "1")
-        .args(args)
-        .output()?;
-    assert_eq!(
-        out.status.code(),
-        Some(expected),
-        "args={args:?} stderr={}",
-        String::from_utf8_lossy(&out.stderr)
-    );
-    Ok(if expected == 2 {
-        Value::Null
-    } else {
-        serde_json::from_slice(&out.stdout)?
-    })
+    let command = &mut command(dir);
+    command.env("SCALENS_PRIVACY_TERMS_DISABLE", "1").args(args);
+    json_output(run(command, args, expected)?, expected)
 }
 
 fn rules(v: &Value) -> Vec<&str> {
@@ -36,6 +24,7 @@ fn rules(v: &Value) -> Vec<&str> {
 fn pragmatic_pii_catches_identifiers_without_blocking_domain_signal() -> Result {
     let tmp = tempdir()?;
     let p = tmp.path();
+    support::cli(p, &["brief", "lint"], 2)?;
     fs::write(p.join("terms.txt"), "# custom owner terms\nalice_owner\nsecret_box\n")?;
     // Clean domain brief with tickers, deposit sizes, repo-relative paths, loopback, semver -> PASS!
     fs::write(

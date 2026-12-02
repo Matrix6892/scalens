@@ -1,7 +1,7 @@
 use super::{AttemptOutcome, AttemptRecord, Event, FinishEvidence, GateReceipt, finish_record};
 use crate::domain::{
-    ledger::RawEvent,
-    output_contract::{CompiledOutputContract, QualificationVerdict, UniqueJson},
+    ledger::{FplintScope, RawEvent},
+    output_contract::{CompiledOutputContract, OutputContract, QualificationVerdict, UniqueJson},
     types::{AttemptId, ContractDigest, Millis, ProfileDigest},
 };
 use serde::{Deserialize, Deserializer, Serialize, de};
@@ -122,23 +122,75 @@ pub fn parse_profile(bytes: &[u8]) -> Result<CompiledTaskProfile, String> {
     Ok(CompiledTaskProfile { profile, sha256: ProfileDigest::hash(&canonical) })
 }
 
+#[derive(Debug, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct TaskRecipe {
+    coordinator: String,
+    eligible_failure_classes: Vec<String>,
+    output_contract: OutputContract,
+    project: String,
+    task_class: String,
+    version: u32,
+}
+
+pub fn parse_recipe(bytes: &[u8]) -> Result<(CompiledTaskProfile, CompiledOutputContract, Vec<u8>), String> {
+    let UniqueJson(doc) = serde_json::from_slice(bytes).map_err(|err| err.to_string())?;
+    if !doc.is_object() { return Err("task recipe must be a JSON object".into()); }
+    let recipe: TaskRecipe = serde_json::from_value(doc).map_err(|err| err.to_string())?;
+    let canonical = serde_json::to_vec(&recipe).map_err(|err| err.to_string())?;
+    let contract = recipe.output_contract.compile()?;
+    let profile = TaskProfile::try_from(RawTaskProfile {
+        coordinator: recipe.coordinator, eligible_failure_classes: recipe.eligible_failure_classes,
+        project: recipe.project, task_class: recipe.task_class, version: recipe.version,
+        output_contract_path: "recipe.json".into(), output_contract_sha256: contract.digest().parse()?,
+    })?;
+    Ok((CompiledTaskProfile { profile, sha256: ProfileDigest::hash(&canonical) }, contract, canonical))
+}
+
 pub fn utc_rfc3339(unix_ms: Millis) -> Result<String, String> {
-    let seconds = unix_ms.0 / 1000;
+    format_utc(i64::try_from(unix_ms.0 / 1000).map_err(|err| err.to_string())?)
+}
+
+pub(in crate::domain) fn format_utc(seconds: i64) -> Result<String, String> {
     // Count civil days from March 1 of year 0, with leap day at the end of each year.
-    let days = seconds / 86_400 + 719_468;
-    let era = days / 146_097;
+    let days = seconds.div_euclid(86_400) + 719_468;
+    let era = days.div_euclid(146_097);
     let day_of_era = days % 146_097;
     let year_of_era = (day_of_era - day_of_era / 1460 + day_of_era / 36_524 - day_of_era / 146_096) / 365;
     let day_of_year = day_of_era - (365 * year_of_era + year_of_era / 4 - year_of_era / 100);
     let march_month = (5 * day_of_year + 2) / 153;
     let day = day_of_year - (153 * march_month + 2) / 5 + 1;
     let month = if march_month < 10 { march_month + 3 } else { march_month - 9 };
-    let year = era * 400 + year_of_era + u64::from(month <= 2);
-    if year > 9999 {
+    let year = era * 400 + year_of_era + i64::from(month <= 2);
+    if !(0..=9999).contains(&year) {
         return Err("timestamp exceeds RFC 3339 four-digit year range".into());
     }
-    let (hour, minute, second) = (seconds / 3600 % 24, seconds / 60 % 60, seconds % 60);
+    let clock = seconds.rem_euclid(86_400);
+    let (hour, minute, second) = (clock / 3600, clock / 60 % 60, clock % 60);
     Ok(format!("{year:04}-{month:02}-{day:02}T{hour:02}:{minute:02}:{second:02}Z"))
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct FplintScopes {
+    module_fplint: FplintScope,
+    changed_fplint: FplintScope,
+    full_crate_fplint: FplintScope,
+}
+
+impl FplintScopes {
+    pub fn apply(self, event: &mut RawEvent) -> Result<(), String> {
+        let clean = self.full_crate_fplint.passed();
+        if event.fplint_clean.is_some() && event.fplint_clean != clean {
+            return Err("--fplint-clean must match full_crate_fplint.status".into());
+        }
+        event.fplint_clean = clean;
+        event.fplint_policy_version = Some(2);
+        event.module_fplint = Some(self.module_fplint);
+        event.changed_fplint = Some(self.changed_fplint);
+        event.full_crate_fplint = Some(self.full_crate_fplint);
+        Ok(())
+    }
 }
 
 #[derive(Default)]
@@ -148,6 +200,8 @@ pub struct CloseTelemetry {
     pub campaign_id: Option<String>,
     pub wave_id: Option<String>,
     pub incident_id: Option<String>,
+    pub fplint_clean: Option<bool>,
+    pub fplint_scopes: Option<FplintScopes>,
 }
 
 pub struct CloseChecked {
@@ -223,7 +277,7 @@ fn checked_event(
     telemetry: CloseTelemetry,
 ) -> Result<Event, String> {
     let passed = is_checked_outcome(outcome);
-    Event::try_from(RawEvent {
+    let mut event = RawEvent {
         project: record.project.clone(),
         model: record.model.clone(),
         effort: record.effort.clone(),
@@ -239,7 +293,7 @@ fn checked_event(
         task_class: record.task_class.clone(),
         rework_count: None,
         pending_questions: None,
-        fplint_clean: None,
+        fplint_clean: telemetry.fplint_clean,
         end_to_end_verified: Some(passed),
         multiplier: None,
         ts: Some(utc_rfc3339(finished_unix_ms)?),
@@ -255,7 +309,9 @@ fn checked_event(
         module_fplint: None,
         changed_fplint: None,
         full_crate_fplint: None,
-    })
+    };
+    if let Some(scopes) = telemetry.fplint_scopes { scopes.apply(&mut event)?; }
+    event.try_into()
 }
 
 #[cfg(test)]

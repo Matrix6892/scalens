@@ -1,6 +1,7 @@
 use super::{Result, args::Args, attempt, disk, inbox};
 use scalens_core::domain::{
-    ledger::{self, Event},
+    attempt::profile::{FplintScopes, utc_rfc3339},
+    ledger::{self, Event, RawEvent},
     report::{self, coverage},
 };
 use serde_json::{Map, Value, json};
@@ -19,6 +20,7 @@ pub fn fields(args: &Args, schema: &str, obj: &mut Map<String, Value>) -> Result
                 "wall-secs" | "steps" | "verified-bugs" | "paranoia-cut" | "rework-count"
                 | "pending-questions" | "multiplier" => Value::Number(serde_json::from_str(val)?),
                 "activated-gates" | "eligible-failure-classes" => json!(val.split(',').map(str::trim).filter(|s| !s.is_empty()).collect::<Vec<_>>()),
+                "ts" if val == "now" => json!(utc_rfc3339(attempt::now()?)?),
                 _ => json!(val),
             };
             obj.insert(key.replace('-', "_"), value);
@@ -27,15 +29,25 @@ pub fn fields(args: &Args, schema: &str, obj: &mut Map<String, Value>) -> Result
     Ok(())
 }
 
-pub fn record(args: &Args) -> Result<Event> {
+pub fn scopes(args: &Args) -> Result<Option<FplintScopes>> {
+    args.opt("fplint-scopes").map(|file| {
+        let bytes = disk::read_regular(Path::new(file))?.ok_or("missing fplint scopes")?;
+        Ok(serde_json::from_slice(&bytes)?)
+    }).transpose()
+}
+
+pub fn record(args: &Args, prior: Option<&Event>) -> Result<Event> {
     let mut obj = Map::new();
     fields(args, "project model effort role outcome attempt-id", &mut obj)?;
     fields(args, TELEMETRY, &mut obj)?;
-    match args.opt("event") {
-        Some(file) if obj.is_empty() => Ok(serde_json::from_slice(&std::fs::read(file)?)?),
-        Some(_) => Err("supply an event file or individual fields".into()),
-        None => Ok(serde_json::from_value(Value::Object(obj))?),
-    }
+    let mut event: RawEvent = match args.opt("event") {
+        Some(file) if obj.is_empty() => serde_json::from_slice(&std::fs::read(file)?)?,
+        Some(_) => return Err("supply an event file or individual fields".into()),
+        None => serde_json::from_value(Value::Object(obj))?,
+    };
+    if let Some(scopes) = scopes(args)? { scopes.apply(&mut event)?; }
+    if args.opt("ts") == Some("now") && let Some(prior) = prior { event.ts.clone_from(&prior.ts); }
+    Ok(event.try_into()?)
 }
 
 fn matches(e: &Event, args: &Args) -> bool {
@@ -94,9 +106,9 @@ pub fn read_events(dir: &Path) -> Result<Vec<Event>> {
 }
 
 pub fn run(sub: &str, args: &Args) -> Result<Value> {
-    let dir = disk::state_root(args.get("state-dir")?)?;
+    let dir = disk::state_root_opt(args.opt("state-dir"))?;
     if sub == "record" {
-        let event = record(args)?;
+        let event = record(args, None)?;
         disk::mkdir(&dir)?;
         let _lock = disk::lock(&dir)?;
         attempt::replay(&dir)?;
@@ -121,7 +133,7 @@ pub fn write_report(sub: &str, args: &Args) -> Result<()> {
     if !matches!(format, "json" | "md") {
         return Err("expected --format json or md".into());
     }
-    let state = disk::state_root(args.get("state-dir")?)?;
+    let state = disk::state_root_opt(args.opt("state-dir"))?;
     let rows = read_events(&state)?;
     let project = args.opt("project");
     let output = match sub {

@@ -143,7 +143,7 @@ fn scan_verdicts(dir: &Path, depth: u8, evidence: &mut Evidence) -> Result<usize
 }
 
 pub fn tool(a: &Args) -> Result<Value> {
-    let state = disk::state_root(a.get("state-dir")?)?;
+    let state = disk::state_root_opt(a.opt("state-dir"))?;
     let registry = registry(a, Some(&state))?;
     let events = read_events(&state)?;
     let mut evidence = Evidence::default();
@@ -162,7 +162,7 @@ pub fn tool(a: &Args) -> Result<Value> {
 }
 
 pub fn audit(a: &Args) -> Result<Value> {
-    let state = disk::state_root(a.get("state-dir")?)?;
+    let state = disk::state_root_opt(a.opt("state-dir"))?;
     let registry = registry(a, Some(&state))?;
     let release = a
         .opt("new-release")
@@ -184,8 +184,8 @@ pub fn compile(a: &Args) -> Result<(Value, u8)> {
     if model.trim().is_empty() {
         return Err("empty --model".into());
     }
-    let state = a.opt("state-dir").map(disk::state_root).transpose()?;
-    let registry = registry(a, state.as_deref())?;
+    let state = disk::state_root_opt(a.opt("state-dir"))?;
+    let registry = registry(a, Some(&state))?;
     let scope = Scope {
         model: Some(model.into()),
         coordinator: a.opt("coordinator").map(str::to_owned),
@@ -207,7 +207,7 @@ pub fn compile(a: &Args) -> Result<(Value, u8)> {
     let tools = tools(registry.as_deref())?;
     let rules = rule_list(registry.as_deref())?;
     let compiled = rules::compile(&tools, &rules, &scope, &base, budget);
-    finish_compile(a, state.as_deref(), &compiled, model)
+    finish_compile(a, Some(&state), &compiled, model)
 }
 
 fn lint_compiled(

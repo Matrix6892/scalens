@@ -45,67 +45,103 @@ fn review(a: &Args) -> Result<Value> {
     Ok(serde_json::to_value(triage::triage(serde_json::from_value(rows)?, a.opt("max-findings").unwrap_or("2").parse()?)?)?)
 }
 
-fn parse(key: (&str, &str), tokens: impl Iterator<Item = OsString>) -> Result<Args> {
-    let schema = match key {
-        ("brief", "lint") => "kind privacy-terms !allow-network-ip",
-        ("brief", "compile") => "model coordinator release effort task-class domain registry state-dir base-brief kind max-tokens out privacy-terms !allow-network-ip",
-        ("tool", "suggest") => "state-dir verdicts-dir registry",
-        ("rule", "audit") => "state-dir registry new-release",
-        ("admit", "") => "model coordinator effort role data-class active-slots slot-cap free-qa-headroom pins tools scratch-dir depth",
-        ("inbox", "register") => "state-dir thread-id environment-id",
-        ("inbox", "emit") => return Args::parse(tokens, &format!("state-dir project model effort role outcome summary !novel !record-ledger {}", memory::TELEMETRY), Tail::None),
-        ("inbox", "list") => "state-dir",
-        ("inbox", "drain") => "state-dir registry !apply",
-        ("onboard", "") => "project profile !apply !rust-first engineering-dir fplint-dir backup-dir",
-        ("ambition", "scan") => "project",
-        ("ambition", "advance") => "state observation receipt !write",
-        ("triage", "") => "review max-findings",
-        ("memory", "record") => return Args::parse(tokens, &format!("state-dir event project model effort role outcome attempt-id {}", memory::TELEMETRY), Tail::None),
-        ("memory", "query") => "state-dir project model coordinator effort role failure-class outcome campaign-id block-reason",
-        ("memory", "compress" | "panel") => "state-dir",
-        ("attempt", "start") => "state-dir packet project task-class worktree profile",
-        ("attempt", "close-checked") => "state-dir attempt-id profile output receipt outcome verified-bugs paranoia-cut campaign-id wave-id incident-id",
-        ("attempt", "recover" | "status") => "state-dir attempt-id",
-        ("attempt", "finish") => return Args::parse(tokens, &format!("state-dir attempt-id outcome receipt telemetry-event {}", memory::TELEMETRY), Tail::None),
-        ("report", "synthesize" | "coverage") => "state-dir project format out",
-        ("packet", "check") => "",
-        ("gate", "qualify-output") => "contract sample out",
-        ("gate", "run") => "pins packet tool criterion metric-from baseline out",
-        ("gate", "verify-fix") => "pins tool before-dir after-dir mutant-dir out",
-        ("gate", "mutate-check") => "manifest pins tool source-dir scratch-dir out expect-failure-contains",
-        ("pin", "verify" | "run") => "pins tool",
-        (command, action) => return Err(format!("unknown command {command} {action}").into()),
-    };
+// Options marked ! are switches; @ expands the shared telemetry fields.
+const COMMANDS: &[(&str, &str, &str)] = &[
+    ("brief lint", "kind privacy-terms !allow-network-ip", "--kind docs-only brief.md"),
+    ("brief compile", "model coordinator release effort task-class domain registry state-dir base-brief kind max-tokens out privacy-terms !allow-network-ip", "--model worker"),
+    ("tool suggest", "state-dir verdicts-dir registry", ""),
+    ("rule audit", "state-dir registry new-release", ""),
+    ("admit", "model coordinator effort role data-class active-slots slot-cap free-qa-headroom pins tools scratch-dir depth fleet-policy utc-ts", "--model worker"),
+    ("inbox register", "state-dir thread-id environment-id", "--thread-id coordinator"),
+    ("inbox emit", "state-dir project model effort role outcome summary !novel !record-ledger fplint-scopes @", "--project demo --model worker --role reviewer --effort high --outcome failed"),
+    ("inbox list", "state-dir", ""),
+    ("inbox drain", "state-dir registry !apply", ""),
+    ("onboard", "project profile !apply !rust-first engineering-dir fplint-dir backup-dir", "--project ."),
+    ("ambition scan", "project", "--project ."),
+    ("ambition advance", "state observation receipt !write", "--state ambition.json --observation observation.json"),
+    ("triage", "review max-findings", "--review review.json"),
+    ("memory record", "state-dir event project model effort role outcome attempt-id fplint-scopes @", "--event event.json"),
+    ("memory query", "state-dir project model coordinator effort role failure-class outcome campaign-id block-reason", "--project demo"),
+    ("memory compress", "state-dir", ""),
+    ("memory panel", "state-dir", ""),
+    ("attempt start", "state-dir packet project task-class worktree profile recipe", "--recipe recipe.json --packet packet.json"),
+    ("attempt close-checked", "state-dir attempt-id profile output receipt outcome verified-bugs paranoia-cut campaign-id wave-id incident-id fplint-scopes fplint-clean !emit-inbox", "--attempt-id demo --output output.json --outcome falsified_honest --emit-inbox"),
+    ("attempt recover", "state-dir attempt-id", "--attempt-id demo"),
+    ("attempt status", "state-dir attempt-id", ""),
+    ("attempt finish", "state-dir attempt-id outcome receipt telemetry-event @", "--attempt-id demo --outcome failed"),
+    ("report synthesize", "state-dir project format out", "--format md"),
+    ("report coverage", "state-dir project format out", ""),
+    ("packet check", "", "packet.json"),
+    ("gate qualify-output", "contract sample out", "--contract contract.json --sample output.json"),
+    ("gate run", "pins packet tool criterion metric-from baseline out", "--pins pins.json --packet packet.json --tool checker --criterion example"),
+    ("gate verify-fix", "pins tool before-dir after-dir mutant-dir out", "--pins pins.json --tool checker --before-dir before --after-dir after"),
+    ("gate mutate-check", "manifest pins tool source-dir scratch-dir out expect-failure-contains", "--manifest mutants.json --pins pins.json --tool checker --source-dir src"),
+    ("pin verify", "pins tool", "--pins pins.json"),
+    ("pin run", "pins tool", "--pins pins.json --tool checker"),
+];
+
+fn schema(key: (&str, &str)) -> Result<(&'static str, String, Tail, &'static str)> {
+    let name = if key.1.is_empty() { key.0.to_owned() } else { format!("{} {}", key.0, key.1) };
+    let &(name, options, example) = COMMANDS.iter().find(|(n, ..)| *n == name)
+        .ok_or_else(|| format!("unknown command {name}"))?;
     let tail = match key {
         ("brief", "lint") | ("packet", "check") => Tail::Files,
         ("pin", "run") | ("gate", "run" | "verify-fix" | "mutate-check") => Tail::Forwarded,
         _ => Tail::None,
     };
-    Args::parse(tokens, schema, tail)
+    Ok((name, options.replace('@', memory::TELEMETRY), tail, example))
 }
 
-fn takes_value(flag: &str) -> bool {
-    flag.starts_with("--")
-        && !matches!(
+fn help(key: Option<(&str, &str)>) -> Result<()> {
+    let mut out = io::stdout().lock();
+    if let Some(key) = key {
+        let (name, options, tail, example) = schema(key)?;
+        let suffix = match tail { Tail::None => "", Tail::Files => " FILE...", Tail::Forwarded => " [-- args...]" };
+        writeln!(out, "Usage: scalens-v2 {name} [options]{suffix}\n\nOptions:")?;
+        let flags: Vec<_> = options.split_whitespace().map(|flag| match flag.strip_prefix('!') {
+            Some(flag) => format!("--{flag}"),
+            None => format!("--{flag} VALUE"),
+        }).collect();
+        for row in flags.chunks(6) { writeln!(out, "  {}", row.join("  "))?; }
+        writeln!(out, "  --json  -h, --help\nExample: scalens-v2 {name} {example}")?;
+        if key == ("attempt", "close-checked") {
+            writeln!(out, "Uses the frozen recipe when --profile is omitted. Outcomes: verified (default), falsified_honest.")?;
+        }
+        let exit = match key {
+            ("attempt", "close-checked") => "0 qualified (verified requires a passing receipt), 1 FC-4 quarantine, 2 input or state error",
+            ("gate", "qualify-output") => "0 qualified, 1 FC-4, 2 input error",
+            ("admit", _) => "0 admitted, 1 blocked, 2 input error",
+            ("pin", "run") => "tool exit code, 2 on signal or gate error",
+            ("gate", _) | ("brief", _) | ("packet", _) => "0 success, 1 failed check, 2 input error",
+            _ => "0 success, 2 input or state error",
+        };
+        writeln!(out, "Exit: {exit}.")?;
+    } else {
+        writeln!(out, "scalens-v2 supports --json on every command.\n--build-digest prints the compiled CLI source SHA-256 as JSON.\nUse COMMAND --help for options and exit codes.\nState defaults to SCALENS_CANONICAL_STATE_DIR, then XDG_STATE_HOME/scalens-v2 or HOME/.local/state/scalens-v2.")?;
+        for (name, _, example) in COMMANDS { writeln!(out, "  {name} {example}")?; }
+    }
+    out.flush()?;
+    Ok(())
+}
+
+fn takes_value(flag: &str, options: &str) -> bool {
+    flag.strip_prefix("--").is_some_and(|key| {
+        !options.split_whitespace().any(|flag| flag.strip_prefix('!') == Some(key))
+    }) && !matches!(
             flag,
             "--json"
-                | "--apply"
-                | "--rust-first"
-                | "--write"
-                | "--novel"
-                | "--record-ledger"
-                | "--allow-network-ip"
                 | "--build-digest"
                 | "--help"
         )
 }
 
-fn informational(args: &[OsString]) -> Result<bool> {
-    if matches!(args, [flag] if flag == "--build-digest") {
+fn informational(args: &[OsString], key: Option<(&str, &str)>) -> Result<bool> {
+    if key.is_none() && matches!(args, [flag] if flag == "--build-digest") {
         let value = serde_json::json!({"source_sha256": env!("SCALENS_CLI_SOURCE_SHA256")});
         writeln!(io::stdout().lock(), "{value}")?;
         return Ok(true);
     }
+    let options = key.and_then(|key| schema(key).ok()).map(|(_, options, ..)| options).unwrap_or_default();
     let mut skip_value = false;
     for token in args.iter().take_while(|t| *t != "--") {
         if skip_value {
@@ -116,10 +152,10 @@ fn informational(args: &[OsString]) -> Result<bool> {
             continue;
         }
         if token == "-h" || token == "--help" {
-            io::stdout().lock().write_all(HELP.as_bytes())?;
+            help(key)?;
             return Ok(true);
         }
-        skip_value = token.to_str().is_some_and(takes_value);
+        skip_value = token.to_str().is_some_and(|flag| takes_value(flag, &options));
     }
     Ok(false)
 }
@@ -148,11 +184,12 @@ fn dispatch(key: (&str, &str), a: &Args) -> Result<(Value, u8)> {
 }
 
 pub fn run(tokens: impl Iterator<Item = OsString>) -> Result<u8> {
-    let list: Vec<_> = tokens.collect();
-    if informational(&list)? {
+    let mut tokens = tokens.peekable();
+    if matches!(tokens.peek().and_then(|arg| arg.to_str()), Some("-h" | "--help" | "--build-digest"))
+        && informational(&tokens.by_ref().collect::<Vec<_>>(), None)?
+    {
         return Ok(0);
     }
-    let mut tokens = list.into_iter();
     let command = args::text(tokens.next().ok_or("expected a command; see --help")?)?;
     let action = if matches!(
         command.as_str(),
@@ -162,8 +199,15 @@ pub fn run(tokens: impl Iterator<Item = OsString>) -> Result<u8> {
     } else {
         String::new()
     };
+    if matches!(action.as_str(), "-h" | "--help") {
+        help(None)?;
+        return Ok(0);
+    }
     let key = (command.as_str(), action.as_str());
-    let a = parse(key, tokens)?;
+    let list: Vec<_> = tokens.collect();
+    if informational(&list, Some(key))? { return Ok(0); }
+    let (_, options, tail, _) = schema(key)?;
+    let a = Args::parse(list.into_iter(), &options, tail)?;
     if key.0 == "report" {
         memory::write_report(key.1, &a)?;
         return Ok(0);
@@ -175,80 +219,18 @@ pub fn run(tokens: impl Iterator<Item = OsString>) -> Result<u8> {
         return attempt::run_close_checked(&a);
     }
     let (value, code) = dispatch(key, &a)?;
-    let mut out = io::stdout().lock();
-    if a.has("json") {
-        serde_json::to_writer(&mut out, &value)?;
-    } else {
-        serde_json::to_writer_pretty(&mut out, &value)?;
-    }
-    writeln!(out)?;
+    write_stdout(&a, &value)?;
     Ok(code)
 }
 
-const HELP:&str="scalens-v2 supports --json on every command.
-
---build-digest prints the compiled CLI source SHA-256 as JSON.
-brief lint --kind KIND [--privacy-terms FILE] [--allow-network-ip] FILE...
-  Kinds: t3-delegate, t3-review, ambition-wave, bridge-job, codex-cell, docs-only, fast-fleet, public-only.
-  Exit 0 for clean, 1 for findings, 2 for input errors. Writable paths use the current directory.
-brief compile --model M [--coordinator C] [--release R] [--effort E] [--task-class T]
-  [--domain D] [--registry DIR] [--state-dir DIR] [--base-brief FILE] [--kind K] [--max-tokens N]
-  [--privacy-terms FILE] [--allow-network-ip] [--out FILE]
-tool suggest --state-dir DIR [--verdicts-dir DIR] [--registry DIR]
-rule audit --state-dir DIR [--registry DIR] [--new-release MODEL:RELEASE]
-admit --model M [--coordinator C] [--effort E] [--role R] [--data-class public|private]
-  [--active-slots N] [--slot-cap N] [--free-qa-headroom N] [--pins FILE] [--tools T1,T2]
-  [--scratch-dir DIR] [--depth N]
-inbox register --state-dir DIR --thread-id ID [--environment-id ENV]
-inbox emit --state-dir DIR --project P --model M --effort E --role R --outcome O
-  [--summary TEXT] [--novel] [--record-ledger] [telemetry options]
-inbox list --state-dir DIR
-inbox drain --state-dir DIR [--registry DIR] [--apply]
-onboard --project DIR [--profile standard|ironclad] [--apply] [--rust-first]
-  [--engineering-dir DIR] [--fplint-dir DIR] [--backup-dir DIR]
-  Preview changes by default. The fplint kit supplies AGENTS.md and clippy.toml.
-  Ironclad adds a verification checklist and starter mutants.json.
-ambition scan --project DIR
-ambition advance --state FILE (--receipt FILE | --observation FILE) [--write]
-  A missing state starts at Baseline. Observations require baseline, observed, unit,
-  repro_cmd, input_sha256 and quality_floor_passed. Set direction to higher for throughput.
-memory record --state-dir DIR --event FILE
-  Or pass --project --model --effort --role --outcome plus optional --failure-class,
-  --verified-bugs, --paranoia-cut, --steps, --wall-secs, --attempt-id, --task-class, --coordinator,
-  --rework-count, --pending-questions, --multiplier, --fplint-clean true|false and --end-to-end-verified true|false.
-memory query --state-dir DIR [--project P] [--model M] [--coordinator C] [--effort E] [--role R] [--failure-class C] [--outcome O]
-memory compress --state-dir DIR
-memory panel --state-dir DIR
-attempt start --state-dir DIR --packet FILE --project P [--task-class C] [--worktree PATH] [--profile FILE]
-attempt recover --state-dir DIR --attempt-id ID
-attempt finish --state-dir DIR --attempt-id ID --outcome OUTCOME [--receipt FILE] [--telemetry-event FILE]
-  Accepts --telemetry-event FILE (full Event JSON) or the telemetry options above except --attempt-id.
-  Outcomes: verified, falsified_honest, rework, blocked, crashed, failed.
-  Profile-bound verified and falsified_honest outcomes require close-checked.
-attempt close-checked --state-dir DIR --attempt-id ID --profile FILE --output FILE
-  [--receipt FILE] [--outcome verified|falsified_honest] [--verified-bugs N] [--paranoia-cut M]
-  [--campaign-id C] [--wave-id W] [--incident-id I]
-  Default outcome is verified, which requires a passing receipt.
-  Exit 0 for qualified output, 1 for FC-4 quarantine, 2 for input or state errors.
-attempt status --state-dir DIR [--attempt-id ID]
-report synthesize --state-dir DIR [--project P] [--format json|md] [--out FILE]
-report coverage --state-dir DIR [--project P] [--format json|md] [--out FILE]
-pin verify --pins FILE [--tool NAME]
-pin run --pins FILE --tool NAME [-- args...]
-  Run the verified absolute path and emit a JSON receipt. Preserve the tool's
-  exit code (clamped to 0–255). A signal or gate error returns 2.
-packet check FILE...
-gate qualify-output --contract FILE --sample FILE [--out FILE]
-  Exit 0 for qualified output, 1 for FC-4, 2 for input errors.
-gate run --pins FILE --packet FILE --tool NAME --criterion ID
-  [--metric-from wall_ms|json:/pointer] [--baseline FLOAT] [--out FILE] [-- args...]
-gate verify-fix --pins FILE --tool NAME --before-dir DIR --after-dir DIR
-  [--mutant-dir DIR] [--out FILE] [-- args...]
-gate mutate-check --manifest FILE --pins FILE --tool NAME --source-dir DIR
-  [--expect-failure-contains TEXT] [--scratch-dir DIR] [--out FILE] [-- args...]
-  Run a clean control and each version 1 variant in separate source copies.
-  Exit 0 for full coverage, 1 for a failed control or missed variant, 2 for invalid inputs or tool errors.
-triage --review FILE [--max-findings N]
-  Supply an array or an object containing findings/defects (also accepts TRACE-5 evidence/quote/location). Default cap is 2.
-  Credible P0 findings and discretionary findings scoring at least 0.8 survive the cap.
-";
+fn write_stdout(args: &Args, value: &Value) -> Result<()> {
+    let mut out = io::stdout().lock();
+    if args.has("json") {
+        serde_json::to_writer(&mut out, value)?;
+    } else {
+        serde_json::to_writer_pretty(&mut out, value)?;
+    }
+    writeln!(out)?;
+    out.flush()?;
+    Ok(())
+}

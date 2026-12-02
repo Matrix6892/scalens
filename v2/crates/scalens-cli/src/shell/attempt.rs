@@ -8,6 +8,7 @@ use super::{
 use scalens_core::domain::{
     attempt::{self, AttemptOutcome, AttemptRecord, FinishEvidence, Start},
     ledger::Event,
+    receipt::GateReceipt,
     types::{AttemptId, Millis},
 };
 use serde_json::{Value, json};
@@ -41,17 +42,27 @@ pub(super) fn now() -> Result<Millis> {
     Ok(Millis(SystemTime::now().duration_since(UNIX_EPOCH)?.as_millis().try_into()?))
 }
 
-fn build_start(args: &Args) -> Result<AttemptRecord> {
+fn build_start(args: &Args) -> Result<(AttemptRecord, Option<Vec<u8>>)> {
     let (packet, _) = packet::load(args.get("packet")?)?;
+    let (profile, recipe) = match (args.opt("profile"), args.opt("recipe")) {
+        (Some(_), Some(_)) => return Err("supply --recipe or --profile, not both".into()),
+        (Some(file), None) => (Some(close_checked::load_profile(file)?.0), None),
+        (None, Some(file)) => {
+            let (profile, _, canonical) = close_checked::load_recipe(Path::new(file))?;
+            (Some(profile), Some(canonical))
+        }
+        (None, None) => (None, None),
+    };
     let mut input = Start {
-        project: args.get("project")?.into(),
+        project: if recipe.is_some() {
+            args.opt("project").or_else(|| profile.as_ref().map(|p| p.project())).ok_or("missing recipe project")?
+        } else { args.get("project")? }.into(),
         task_class: args.opt("task-class").map(str::to_owned),
         worktree: args.opt("worktree").map(str::to_owned),
         started_unix_ms: now()?,
         profile_sha256: None,
     };
-    if let Some(file) = args.opt("profile") {
-        let (profile, _) = close_checked::load_profile(file)?;
+    if let Some(profile) = profile {
         if input.project != profile.project()
             || input.task_class.as_deref().is_some_and(|class| class != profile.task_class())
         {
@@ -60,7 +71,7 @@ fn build_start(args: &Args) -> Result<AttemptRecord> {
         input.task_class = Some(profile.task_class().into());
         input.profile_sha256 = Some(profile.digest().clone());
     }
-    Ok(attempt::start(packet, input)?)
+    Ok((attempt::start(packet, input)?, recipe))
 }
 
 fn status(dir: &Path, args: &Args) -> Result<Value> {
@@ -78,8 +89,10 @@ fn status(dir: &Path, args: &Args) -> Result<Value> {
     Ok(json!({"attempts":records}))
 }
 
-fn finalize(dir: &Path, ledger: Ledger, intent: &(AttemptRecord, Event, usize)) -> Result<()> {
-    let (record, event, offset) = intent;
+type Intent = (AttemptRecord, Event, usize, bool);
+
+fn finalize(dir: &Path, ledger: Ledger, intent: &Intent, staged: inbox::Staged) -> Result<()> {
+    let (record, event, offset, _) = intent;
     let path = path(dir, &record.attempt_id)?;
     let existing = path.try_exists()?.then(|| load(dir, &record.attempt_id)).transpose()?;
     record.check_pending_intent(event, existing.as_ref())?;
@@ -92,6 +105,7 @@ fn finalize(dir: &Path, ledger: Ledger, intent: &(AttemptRecord, Event, usize)) 
     if existing.as_ref() != Some(record) {
         disk::replace(&path, &serde_json::to_vec(record)?)?;
     }
+    inbox::persist(staged)?;
     fs::remove_file(dir.join(INTENT))?;
     fs::File::open(dir)?.sync_all()?;
     Ok(())
@@ -105,7 +119,12 @@ pub fn replay(state: &Path) -> Result<()> {
     if intent.try_exists()? {
         let _lock = disk::lock(&dir)?;
         let bytes = disk::read_regular(&intent)?.ok_or("missing pending finish intent")?;
-        finalize(&dir, Ledger::load(state)?, &serde_json::from_slice(&bytes)?)?;
+        let intent: Intent = serde_json::from_slice(&bytes).or_else(|_| {
+            serde_json::from_slice(&bytes).map(|(record, event, offset)| (record, event, offset, false))
+        })?;
+        let ledger = Ledger::load(state)?;
+        let staged = if intent.3 { inbox::project(state, &intent.1, &ledger)?.0 } else { None };
+        finalize(&dir, ledger, &intent, staged)?;
     }
     Ok(())
 }
@@ -128,24 +147,31 @@ fn build_finish_event(args: &Args, record: &AttemptRecord, outcome: AttemptOutco
     Ok(serde_json::from_value(fields)?)
 }
 
-fn finish(dir: &Path, state: &Path, args: &Args, record: AttemptRecord) -> Result<Value> {
-    let outcome = args.get("outcome")?.parse()?;
-    record.check_unchecked_outcome(outcome)?;
-    let event = build_finish_event(args, &record, outcome)?;
-    let gate = args
+pub(super) fn receipt(args: &Args) -> Result<Option<GateReceipt>> {
+    args
         .opt("receipt")
         .map(|file| -> Result<_> {
             let bytes = disk::read_regular(Path::new(file))?.ok_or("missing gate receipt")?;
             Ok(serde_json::from_slice(&bytes)?)
         })
-        .transpose()?;
+        .transpose()
+}
+
+fn finish(dir: &Path, state: &Path, args: &Args, record: AttemptRecord) -> Result<Value> {
+    let outcome = args.get("outcome")?.parse()?;
+    record.check_unchecked_outcome(outcome)?;
+    let event = build_finish_event(args, &record, outcome)?;
+    let gate = receipt(args)?;
     let (record, event) = attempt::finish(record, event, now()?, FinishEvidence::new(outcome, gate)?)?;
     let value = serde_json::to_value(&record)?;
-    commit(dir, state, record, event)?;
+    commit(dir, state, record, event, None)?;
     Ok(value)
 }
 
-fn commit(dir: &Path, state: &Path, record: AttemptRecord, event: Event) -> Result<()> {
+fn commit(
+    dir: &Path, state: &Path, record: AttemptRecord, event: Event,
+    reply: Option<(&Args, Value)>,
+) -> Result<()> {
     let path = dir.join(INTENT);
     disk::reject_symlinks(&path)?;
     if path.try_exists()? {
@@ -153,50 +179,47 @@ fn commit(dir: &Path, state: &Path, record: AttemptRecord, event: Event) -> Resu
     }
     let ledger = Ledger::load(state)?;
     let inbox_match = inbox::check_ledger_event(state, &event)?;
-    let offset = if inbox_match {
+    let emit = reply.as_ref().is_some_and(|(args, _)| args.has("emit-inbox"));
+    let projection = emit.then(|| inbox::project(state, &event, &ledger)).transpose()?;
+    let offset = if inbox_match || emit {
         ledger.rows.iter().position(|row| row == &event).unwrap_or(ledger.rows.len())
     } else {
         ledger.rows.len()
     };
-    let intent = (record, event, offset);
-    disk::replace(&path, &serde_json::to_vec(&intent)?)?;
-    finalize(dir, ledger, &intent)
+    let intent = (record, event, offset, emit);
+    let bytes = if emit { serde_json::to_vec(&intent)? }
+        else { serde_json::to_vec(&(&intent.0, &intent.1, offset))? };
+    let staged = disk::stage(&path, &bytes)?;
+    let mut staged_inbox = None;
+    if let Some((args, mut value)) = reply {
+        if let Some((file, response)) = projection {
+            staged_inbox = file;
+            value.as_object_mut().ok_or("expected checked close response")?
+                .insert("inbox".into(), response);
+        }
+        super::write_stdout(args, &value)?;
+    }
+    disk::persist(&path, staged)?;
+    finalize(dir, ledger, &intent, staged_inbox)
 }
 
 pub fn run_close_checked(args: &Args) -> Result<u8> {
-    let state = disk::state_root(args.get("state-dir")?)?;
+    let state = disk::state_root_opt(args.opt("state-dir"))?;
     let dir = state.join("attempts");
     disk::reject_symlinks(&dir)?;
     let _state_lock = disk::lock(&state)?;
     let _lock = disk::lock(&dir)?;
     let existing = load(&dir, args.get("attempt-id")?)?;
-    let (record, event, verdict) = close_checked::prepare(args, existing.clone())?;
-    let intent_path = dir.join(INTENT);
-    disk::reject_symlinks(&intent_path)?;
-    if intent_path.try_exists()? {
-        return Err("pending finish conflict; use attempt status to replay the prior finish".into());
-    }
-    let ledger = Ledger::load(&state)?;
-    let inbox_match = inbox::check_ledger_event(&state, &event)?;
-    let offset = if inbox_match {
-        ledger.rows.iter().position(|row| row == &event).unwrap_or(ledger.rows.len())
-    } else {
-        ledger.rows.len()
-    };
+    let (record, event, verdict) = close_checked::prepare(&dir, args, existing.clone())?;
     record.check_pending_intent(&event, Some(&existing))?;
     close_checked::check_ledger_writable(&state)?;
     let value = json!({"attempt": record, "event": event, "qualification": verdict});
-    let intent = (record, event, offset);
-    let staged = close_checked::stage_intent(&dir, &serde_json::to_vec(&intent)?)?;
-    close_checked::write_stdout(args, &value)?;
-    staged.persist(&intent_path)?;
-    fs::File::open(&dir)?.sync_all()?;
-    finalize(&dir, ledger, &intent)?;
+    commit(&dir, &state, record, event, Some((args, value)))?;
     Ok(u8::from(!verdict.passed()))
 }
 
 pub fn run(sub: &str, args: &Args) -> Result<(Value, u8)> {
-    let state = disk::state_root(args.get("state-dir")?)?;
+    let state = disk::state_root_opt(args.opt("state-dir"))?;
     let dir = state.join("attempts");
     disk::reject_symlinks(&dir)?;
     let started = (sub == "start").then(|| build_start(args)).transpose()?;
@@ -204,10 +227,18 @@ pub fn run(sub: &str, args: &Args) -> Result<(Value, u8)> {
     let _state_lock = disk::lock(&state)?;
     replay(&state)?;
     let _lock = disk::lock(&dir)?;
-    if let Some(record) = started {
+    if let Some((record, recipe)) = started {
         let path = path(&dir, &record.attempt_id)?;
         if path.try_exists()? {
             return Err("attempt already exists; refuse duplicate launch; use attempt recover or a new attempt_id".into());
+        }
+        if let Some(bytes) = recipe {
+            let snapshot = close_checked::recipe_path(&dir, record.profile_sha256.as_ref().ok_or("missing recipe digest")?);
+            match disk::read_regular(&snapshot)? {
+                Some(existing) if existing == bytes => (),
+                Some(_) => return Err("frozen task recipe differs from canonical recipe".into()),
+                None => disk::replace(&snapshot, &bytes)?,
+            }
         }
         let value = serde_json::to_value(record)?;
         disk::replace(&path, &serde_json::to_vec(&value)?)?;

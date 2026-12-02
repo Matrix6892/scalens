@@ -1,20 +1,14 @@
-use super::{Result, args::Args, attempt, disk, output_contract};
+use super::{Result, args::Args, attempt, disk, memory, output_contract};
 use scalens_core::domain::{
     attempt::{
         AttemptRecord,
-        profile::{CloseChecked, CloseTelemetry, CompiledTaskProfile, close_checked, parse_profile},
+        profile::{CloseChecked, CloseTelemetry, CompiledTaskProfile, close_checked, parse_profile, parse_recipe},
     },
     ledger::Event,
+    types::ProfileDigest,
     output_contract::{CompiledOutputContract, QualificationVerdict},
 };
-use std::{
-    fs::{self, Permissions},
-    io::{self, ErrorKind, Write},
-    os::unix::fs::PermissionsExt,
-    path::Path,
-};
-use serde_json::Value;
-use tempfile::NamedTempFile;
+use std::{fs, io::ErrorKind, path::{Path, PathBuf}};
 
 pub(super) fn load_profile(file: &str) -> Result<(CompiledTaskProfile, CompiledOutputContract)> {
     let path = Path::new(file);
@@ -26,33 +20,51 @@ pub(super) fn load_profile(file: &str) -> Result<(CompiledTaskProfile, CompiledO
     Ok((profile, contract))
 }
 
+pub(super) fn recipe_path(dir: &Path, digest: &ProfileDigest) -> PathBuf {
+    dir.join(".recipes").join(format!("{digest}.json"))
+}
+
+pub(super) fn load_recipe(path: &Path) -> Result<(CompiledTaskProfile, CompiledOutputContract, Vec<u8>)> {
+    Ok(parse_recipe(&disk::read_regular(path)?.ok_or("missing task recipe")?)?)
+}
+
 pub(super) fn prepare(
+    dir: &Path,
     args: &Args,
     record: AttemptRecord,
 ) -> Result<(AttemptRecord, Event, QualificationVerdict)> {
-    let (profile, contract) = load_profile(args.get("profile")?)?;
+    let (profile, contract) = if let Some(file) = args.opt("profile") {
+        load_profile(file)?
+    } else {
+        let digest = record.profile_sha256.as_ref().ok_or("attempt has no recipe binding")?;
+        let (profile, contract, _) = load_recipe(&recipe_path(dir, digest))?;
+        (profile, contract)
+    };
+    let incident_id = args.opt("incident-id").map(str::to_owned)
+        .or_else(|| args.has("emit-inbox").then(|| inbox_id(&record)));
     let verdict = output_contract::qualify_file(&contract, Path::new(args.get("output")?))?;
-    let receipt = args
-        .opt("receipt")
-        .map(|file| -> Result<_> {
-            let bytes = disk::read_regular(Path::new(file))?.ok_or("missing gate receipt")?;
-            Ok(serde_json::from_slice(&bytes)?)
-        })
-        .transpose()?;
     let input = CloseChecked {
         requested_outcome: args.opt("outcome").unwrap_or("verified").parse()?,
-        receipt,
+        receipt: attempt::receipt(args)?,
         finished_unix_ms: attempt::now()?,
         telemetry: CloseTelemetry {
             verified_bugs: args.opt("verified-bugs").map(str::parse).transpose()?,
             paranoia_cut: args.opt("paranoia-cut").map(str::parse).transpose()?,
             campaign_id: args.opt("campaign-id").map(str::to_owned),
             wave_id: args.opt("wave-id").map(str::to_owned),
-            incident_id: args.opt("incident-id").map(str::to_owned),
+            incident_id,
+            fplint_clean: args.opt("fplint-clean").map(str::parse).transpose()?,
+            fplint_scopes: memory::scopes(args)?,
         },
     };
     let (record, event) = close_checked(record, &profile, &contract, &verdict, input)?;
     Ok((record, event, verdict))
+}
+
+fn inbox_id(record: &AttemptRecord) -> String {
+    let id = format!("attempt-{}-{}", record.project, record.attempt_id);
+    if id.parse::<scalens_core::domain::types::AttemptId>().is_ok() { id }
+    else { format!("attempt-{}", scalens_core::domain::receipt::sha256(id.as_bytes())) }
 }
 
 pub(super) fn check_ledger_writable(state: &Path) -> Result<()> {
@@ -65,27 +77,5 @@ pub(super) fn check_ledger_writable(state: &Path) -> Result<()> {
         Err(e) => return Err(e.into()),
     }
     let _probe = tempfile::Builder::new().prefix(".scalens-probe-").tempfile_in(state)?;
-    Ok(())
-}
-
-pub(super) fn stage_intent(dir: &Path, bytes: &[u8]) -> Result<NamedTempFile> {
-    let mut staged = tempfile::Builder::new()
-        .prefix(".scalens-tmp-")
-        .permissions(Permissions::from_mode(0o666))
-        .tempfile_in(dir)?;
-    staged.write_all(bytes)?;
-    staged.as_file().sync_all()?;
-    Ok(staged)
-}
-
-pub(super) fn write_stdout(args: &Args, value: &Value) -> Result<()> {
-    let mut out = io::stdout().lock();
-    if args.has("json") {
-        serde_json::to_writer(&mut out, value)?;
-    } else {
-        serde_json::to_writer_pretty(&mut out, value)?;
-    }
-    writeln!(out)?;
-    out.flush()?;
     Ok(())
 }

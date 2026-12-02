@@ -55,9 +55,9 @@ pub fn read_regular(path: &Path) -> Result<Option<Vec<u8>>> {
     }
 }
 
-pub fn replace(path: &Path, bytes: &[u8]) -> Result<()> {
+pub fn stage(path: &Path, bytes: &[u8]) -> Result<tempfile::NamedTempFile> {
     let dir = parent(path);
-    fs::create_dir_all(dir)?;
+    mkdir(dir)?;
     let mut f = tempfile::Builder::new()
         .prefix(".scalens-tmp-")
         .permissions(Permissions::from_mode(0o666))
@@ -67,9 +67,17 @@ pub fn replace(path: &Path, bytes: &[u8]) -> Result<()> {
     }
     f.write_all(bytes)?;
     f.as_file().sync_all()?;
-    f.persist(path)?;
-    File::open(dir)?.sync_all()?;
+    Ok(f)
+}
+
+pub fn persist(path: &Path, staged: tempfile::NamedTempFile) -> Result<()> {
+    staged.persist(path)?;
+    File::open(parent(path))?.sync_all()?;
     Ok(())
+}
+
+pub fn replace(path: &Path, bytes: &[u8]) -> Result<()> {
+    persist(path, stage(path, bytes)?)
 }
 
 pub fn mkdir(path: &Path) -> Result<()> {
@@ -112,8 +120,17 @@ fn check_clean_dir(raw: &str, require_abs: bool) -> Result<PathBuf> {
     resolved(path)
 }
 
-pub fn state_root(raw: &str) -> Result<PathBuf> {
+pub fn state_root_opt(raw: Option<&str>) -> Result<PathBuf> {
     let canonical = env::var("SCALENS_CANONICAL_STATE_DIR").ok().filter(|v| !v.trim().is_empty());
+    let fallback;
+    let raw = if let Some(path) = raw.or(canonical.as_deref()) { path } else {
+        fallback = env::var("XDG_STATE_HOME").ok().filter(|s| Path::new(s).is_absolute())
+            .map(|dir| Path::new(&dir).join("scalens-v2"))
+            .or_else(|| env::var("HOME").ok().filter(|s| Path::new(s).is_absolute())
+                .map(|home| Path::new(&home).join(".local/state/scalens-v2")))
+            .ok_or("set --state-dir or an absolute HOME")?;
+        fallback.to_str().ok_or("expected UTF-8 state directory")?
+    };
     let target = check_clean_dir(raw, canonical.is_some())?;
     if let Some(expected_raw) = canonical {
         let expected = check_clean_dir(&expected_raw, true)?;
@@ -125,7 +142,6 @@ pub fn state_root(raw: &str) -> Result<PathBuf> {
             )
             .into());
         }
-        return Ok(target);
     }
     if target.file_name() == Some(OsStr::new("memory"))
         && target.parent().is_some_and(|p| p.join("events.jsonl").exists())
