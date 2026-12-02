@@ -20,8 +20,10 @@ pub struct Row {
     second_pair: bool,
     legacy: bool,
     layout: u8,
-    pub attempt: u8,
-    pub incident: u8,
+    project: u8,
+    attempt: Option<u8>,
+    eligibility: Option<bool>,
+    incident: u8,
 }
 
 pub fn strategy() -> impl Strategy<Value = Vec<Row>> {
@@ -46,7 +48,9 @@ fn rows(wall: impl Strategy<Value = f64>) -> impl Strategy<Value = Vec<Row>> {
             any::<bool>(),
             any::<bool>(),
             0..=7u8,
-            0..8u8,
+            0..2u8,
+            proptest::option::of(0..8u8),
+            proptest::option::of(any::<bool>()),
             0..4u8,
         ),
         1..64,
@@ -54,13 +58,25 @@ fn rows(wall: impl Strategy<Value = f64>) -> impl Strategy<Value = Vec<Row>> {
     .prop_map(|rows| {
         rows.into_iter()
             .map(
-                |(wall, verified, second_pair, legacy, layout, attempt, incident)| Row {
+                |(
                     wall,
                     verified,
                     second_pair,
                     legacy,
                     layout,
+                    project,
                     attempt,
+                    eligibility,
+                    incident,
+                )| Row {
+                    wall,
+                    verified,
+                    second_pair,
+                    legacy,
+                    layout,
+                    project,
+                    attempt,
+                    eligibility,
                     incident,
                 },
             )
@@ -106,13 +122,21 @@ impl Row {
             "coordinator",
             json!(if self.second_pair { "beta" } else { "alpha" }),
         );
-        set_field(&mut wire, "attempt_id", json!(format!("a{}", self.attempt)));
+        set_field(&mut wire, "project", json!(format!("p{}", self.project)));
+        set_field(
+            &mut wire,
+            "attempt_id",
+            json!(self.attempt.map(|id| format!("a{id}"))),
+        );
         set_field(
             &mut wire,
             "incident_id",
             json!(format!("i{}", self.incident)),
         );
-        set_field(&mut wire, "eligible_failure_classes", json!(["FC-9"]));
+        let classes = self
+            .eligibility
+            .map(|listed| if listed { ["FC-9"].as_slice() } else { &[] });
+        set_field(&mut wire, "eligible_failure_classes", json!(classes));
         if !self.verified {
             set_field(&mut wire, "failure_class", json!("FC-9"));
         }
@@ -181,7 +205,8 @@ fn clean(rows: &[&Row]) -> Option<f64> {
     reason = "the independent per-report metric expectations share one generated sample"
 )]
 pub fn check(rows: Vec<Row>) -> TestCaseResult {
-    let actual = report(&events(&rows)?)?;
+    let events = events(&rows)?;
+    let actual = report(&events)?;
     let total: Vec<_> = rows.iter().collect();
     let expected = route(&total);
     let model = at(&actual, "/model_matrix/0");
@@ -231,24 +256,46 @@ pub fn check(rows: Vec<Row>) -> TestCaseResult {
         })
         .collect();
     prop_assert_eq!(at(&actual, "/pair_matrix"), &json!(pairs));
-    let attempts = rows
-        .iter()
-        .map(|r| r.attempt)
+    let cohort = rows.iter().filter(|r| r.eligibility == Some(true));
+    let attempts = cohort
+        .clone()
+        .filter_map(|r| Some((r.project, r.attempt?)))
         .collect::<BTreeSet<_>>()
         .len();
-    let incidents = rows
-        .iter()
-        .filter(|r| !r.verified)
-        .map(|r| r.incident)
+    let incidents = cohort
+        .filter(|r| !r.verified && r.attempt.is_some())
+        .map(|r| (r.project, r.incident))
         .collect::<BTreeSet<_>>()
         .len();
-    prop_assert_eq!(
-        at(&actual, "/repeat_rates"),
-        &json!([{
+    let expected = if attempts == 0 {
+        json!([])
+    } else {
+        json!([{
             "campaign_id":"default","protocol_version":"unversioned","failure_class":"FC-9",
             "eligible_attempts":attempts,"incidents":incidents,
             "repeat_fc_rate_per_10_runs":fraction(10 * incidents, attempts),
         }])
-    );
+    };
+    prop_assert_eq!(at(&actual, "/repeat_rates"), &expected);
+    let incidents_total = rows
+        .iter()
+        .filter(|r| !r.verified)
+        .map(|r| (r.project, r.incident))
+        .collect::<BTreeSet<_>>()
+        .len();
+    let expected_coverage = if incidents_total == 0
+        && !rows.iter().any(|r| r.eligibility == Some(true))
+    {
+        json!([])
+    } else {
+        json!([{
+            "failure_class":"FC-9",
+            "eligible_attempts":attempts,"eligible_incidents":incidents,"incidents_total":incidents_total,
+            "repeat_fc_rate_per_10_runs":fraction(10 * incidents, attempts),
+        }])
+    };
+    let coverage = serde_json::to_value(report::coverage::analyze(&events, None))
+        .map_err(super::test_error)?;
+    prop_assert_eq!(at(&coverage, "/eligible_by_fc"), &expected_coverage);
     Ok(())
 }

@@ -145,28 +145,65 @@ struct RepeatRate {
     repeat_fc_rate_per_10_runs: Option<f64>,
 }
 
-type Stratum<'a> = (&'a str, &'a str, &'a str);
-type IncidentKey<'a> = (Option<&'a str>, usize);
+pub(super) fn nonblank(text: &Option<String>) -> Option<&str> {
+    text.as_deref().filter(|text| !text.trim().is_empty())
+}
+
+pub(super) fn labels(values: &Option<Vec<String>>) -> impl Iterator<Item = &str> + Clone {
+    values.iter().flatten().map(String::as_str).filter(|value| !value.trim().is_empty())
+}
+
+type IncidentKey = (String, Result<String, usize>);
+
+#[derive(Default)]
+pub(super) struct Evidence {
+    attempts: BTreeSet<(String, String)>,
+    pub(super) incidents: BTreeSet<IncidentKey>,
+    pub(super) eligible: BTreeSet<IncidentKey>,
+    unknown_rows: usize,
+}
+
+impl Evidence {
+    pub(super) fn observe_attempt(&mut self, event: &Event) {
+        self.attempts.extend(nonblank(&event.attempt_id).map(|id| (event.project.clone(), id.into())));
+    }
+
+    pub(super) fn observe_incident(&mut self, index: usize, event: &Event, listed: bool) {
+        let attempt = nonblank(&event.attempt_id);
+        let key = (event.project.clone(), nonblank(&event.incident_id).or(attempt).map(str::to_owned).ok_or(index));
+        if listed && attempt.is_some() {
+            self.eligible.insert(key.clone());
+        } else {
+            self.unknown_rows += 1;
+        }
+        self.incidents.insert(key);
+    }
+
+    pub(super) fn repeat_rate(&self) -> Option<f64> {
+        let attempts = u32::try_from(self.attempts.len()).ok()?;
+        let incidents = u32::try_from(self.eligible.len()).ok()?;
+        (attempts > 0).then(|| 10.0 * f64::from(incidents) / f64::from(attempts))
+    }
+}
 
 fn repeat_rates(rows: &[&Event]) -> Vec<RepeatRate> {
-    let mut denom: BTreeMap<Stratum<'_>, BTreeSet<&str>> = BTreeMap::new();
-    let mut numer: BTreeMap<Stratum<'_>, BTreeSet<IncidentKey<'_>>> = BTreeMap::new();
-    for (i, e) in rows.iter().enumerate() {
-        let Some(classes) = e.eligible_failure_classes.as_deref() else { continue };
+    let mut strata = BTreeMap::<_, Evidence>::new();
+    for (index, &e) in rows.iter().enumerate() {
         let (camp, proto) = (e.campaign_id.as_deref().unwrap_or("default"), e.protocol_version.as_deref().unwrap_or("unversioned"));
-        let inc_key = e.incident_id.as_deref().or(e.attempt_id.as_deref()).map_or((None, i), |id| (Some(id), 0));
-        for c in classes {
-            let key = (camp, proto, c.as_str());
-            if let Some(a) = e.attempt_id.as_deref().filter(|s| !s.is_empty()) { denom.entry(key).or_default().insert(a); }
-            if e.failure_class.as_deref() == Some(c.as_str()) { numer.entry(key).or_default().insert(inc_key); }
+        for label in labels(&e.eligible_failure_classes) {
+            let evidence = strata.entry((camp, proto, label)).or_default();
+            evidence.observe_attempt(e);
+            if e.failure_class.as_deref() == Some(label) {
+                evidence.observe_incident(index, e, true);
+            }
         }
     }
-    denom.into_iter().map(|((camp, proto, fc), attempts)| {
-        let (n, inc) = (attempts.len(), numer.get(&(camp, proto, fc)).map_or(0, BTreeSet::len));
-        let rate = u32::try_from(n).ok().filter(|&d| d > 0).and_then(|d| u32::try_from(inc).ok().map(|m| 10.0 * f64::from(m) / f64::from(d)));
-        RepeatRate { campaign_id: camp.into(), protocol_version: proto.into(), failure_class: fc.into(),
-            incidents: inc, eligible_attempts: n, repeat_fc_rate_per_10_runs: rate }
-    }).collect()
+    strata.into_iter().filter(|(_, evidence)| !evidence.attempts.is_empty())
+        .map(|((camp, proto, fc), evidence)| RepeatRate {
+            campaign_id: camp.into(), protocol_version: proto.into(), failure_class: fc.into(),
+            incidents: evidence.eligible.len(), eligible_attempts: evidence.attempts.len(),
+            repeat_fc_rate_per_10_runs: evidence.repeat_rate(),
+        }).collect()
 }
 
 #[derive(Serialize)]

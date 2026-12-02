@@ -127,7 +127,6 @@ const PRIMITIVES: &[(&str, &[&str])] = &[
         &[
             "quant-shock",
             "quant-okx",
-            "option",
             "bsm",
             "put payoff",
             "inverse-vs-usdt",

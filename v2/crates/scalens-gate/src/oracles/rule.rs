@@ -88,10 +88,10 @@ pub struct Sample {
     pub wall: u16,
     after: bool,
     project: u8,
-    attempt: u8,
+    attempt: Option<u8>,
     incident: Option<u8>,
     class: u8,
-    eligible: bool,
+    eligibility: Option<bool>,
     matched: bool,
 }
 
@@ -101,10 +101,10 @@ pub fn strategy() -> impl Strategy<Value = Vec<Sample>> {
             1..180u16,
             any::<bool>(),
             0..2u8,
-            0..5u8,
+            proptest::option::of(0..5u8),
             proptest::option::of(0..3u8),
             0..7u8,
-            any::<bool>(),
+            proptest::option::of(any::<bool>()),
             any::<bool>(),
         ),
         0..33,
@@ -112,14 +112,14 @@ pub fn strategy() -> impl Strategy<Value = Vec<Sample>> {
     .prop_map(|rows| {
         rows.into_iter()
             .map(
-                |(wall, after, project, attempt, incident, class, eligible, matched)| Sample {
+                |(wall, after, project, attempt, incident, class, eligibility, matched)| Sample {
                     wall,
                     after,
                     project,
                     attempt,
                     incident,
                     class,
-                    eligible,
+                    eligibility,
                     matched,
                 },
             )
@@ -137,7 +137,11 @@ impl Sample {
             json!(if self.matched { "vendor/sol" } else { "other" }),
         );
         set_field(&mut e, "project", json!(format!("p{}", self.project)));
-        set_field(&mut e, "attempt_id", json!(format!("k{}", self.attempt)));
+        set_field(
+            &mut e,
+            "attempt_id",
+            json!(self.attempt.map(|id| format!("k{id}"))),
+        );
         set_field(
             &mut e,
             "incident_id",
@@ -151,11 +155,10 @@ impl Sample {
         set_field(
             &mut e,
             "eligible_failure_classes",
-            if self.eligible {
-                json!(["FC-9"])
-            } else {
-                json!([])
-            },
+            json!(
+                self.eligibility
+                    .map(|listed| [if listed { "FC-9" } else { "FC-17" }])
+            ),
         );
         set_field(
             &mut e,
@@ -185,18 +188,38 @@ pub fn audit(rows: &[Event], new_release: bool) -> Result<Value, TestCaseError> 
     .map_err(super::test_error)
 }
 
-pub fn check(rows: Vec<Sample>, new_release: bool) -> TestCaseResult {
-    let eligible = rows.iter().filter(|r| r.eligible && r.matched);
-    let attempts = eligible
+fn incident_counts(rows: &[Sample]) -> (usize, usize, usize) {
+    let explicit = rows
+        .iter()
+        .filter(|r| r.matched && r.eligibility == Some(true));
+    let attempt_count = explicit
         .clone()
-        .map(|r| (r.project, r.attempt))
-        .collect::<BTreeSet<_>>();
-    let incidents = eligible
-        .filter(|r| r.class <= 1)
-        .map(|r| (r.project, r.incident.unwrap_or(r.attempt)))
+        .filter_map(|r| Some((r.project, r.attempt?)))
         .collect::<BTreeSet<_>>()
         .len();
-    let eligible_count = attempts.len();
+    let eligible_incidents = explicit
+        .filter(|r| r.class <= 1)
+        .filter_map(|r| {
+            let attempt = r.attempt?;
+            Some((r.project, r.incident.unwrap_or(attempt)))
+        })
+        .collect::<BTreeSet<_>>()
+        .len();
+    let historical = rows
+        .iter()
+        .filter(|r| r.matched && r.class <= 1 && r.eligibility != Some(false));
+    let recorded = historical
+        .clone()
+        .filter_map(|r| Some((r.project, r.incident.or(r.attempt)?)));
+    let incidents = recorded.collect::<BTreeSet<_>>().len()
+        + historical
+            .filter(|r| r.incident.is_none() && r.attempt.is_none())
+            .count();
+    (incidents, eligible_incidents, attempt_count)
+}
+
+pub fn check(rows: Vec<Sample>, new_release: bool) -> TestCaseResult {
+    let (incidents, eligible_incidents, attempt_count) = incident_counts(&rows);
     let median_for = |after| {
         let mut cohort: Vec<_> = rows
             .iter()
@@ -213,7 +236,7 @@ pub fn check(rows: Vec<Sample>, new_release: bool) -> TestCaseResult {
         "ROLLBACK_RULE"
     } else if new_release {
         "CANARY_RETIREMENT_DUE"
-    } else if incidents >= 2 && 20 * incidents >= 3 * eligible_count {
+    } else if eligible_incidents >= 2 && 20 * eligible_incidents >= 3 * attempt_count {
         "CRYSTALLIZE_TO_TOOL"
     } else {
         "KEEP_ACTIVE"
@@ -225,7 +248,7 @@ pub fn check(rows: Vec<Sample>, new_release: bool) -> TestCaseResult {
     prop_assert_eq!(at(row, "/before_median_wall_secs"), &json!(before));
     prop_assert_eq!(at(row, "/after_median_wall_secs"), &json!(after));
     let actual_rate = at(row, "/repeat_fc_rate_per_10_runs").as_f64();
-    let rate = fraction(10 * incidents, eligible_count);
+    let rate = fraction(10 * eligible_incidents, attempt_count);
     let same = match actual_rate.zip(rate) {
         Some((a, b)) => (a - b).abs() < 1e-12,
         None => actual_rate.is_none() && rate.is_none(),
@@ -240,10 +263,10 @@ pub fn latency_control() -> bool {
         wall,
         after,
         project: 0,
-        attempt: 0,
+        attempt: Some(0),
         incident: None,
         class: 3,
-        eligible: true,
+        eligibility: Some(true),
         matched: true,
     };
     events(&[sample(100, false), sample(111, true)], 1.0)

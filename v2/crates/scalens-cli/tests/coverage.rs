@@ -157,21 +157,31 @@ fn explicit_attempts_and_unknown_incidents_have_separate_project_scoped_counts()
             {"failure_class": "FC-3", "rows_missing_eligibility": 5, "unattributed_incidents": 4},
         ])
     );
-    let beta = cli(
-        p,
-        &[
-            "report",
-            "coverage",
-            "--state-dir",
-            "state",
-            "--project",
-            "beta",
-        ],
-        0,
-    )?;
+    let beta = cli(p, &[COVERAGE, &["--project", "beta"]].concat(), 0)?;
     assert_eq!(beta["rows"], 1);
     assert_eq!(beta["eligible_by_fc"][0]["eligible_attempts"], 1);
     assert_eq!(beta["unknown_by_fc"], json!([]));
+    Ok(())
+}
+
+#[test]
+fn synthesize_matches_coverage_and_keeps_campaign_protocol_strata() -> Result {
+    let tmp = tempfile::tempdir()?;
+    let p = tmp.path();
+    ledger(p, &[
+        json!({"attempt_id":"1","incident_id":"hit","failure_class":"FC-9","eligible_failure_classes":["FC-9"]}),
+        json!({"project":"beta","attempt_id":"1","eligible_failure_classes":["FC-9"]}),
+        json!({"incident_id":"unattributed","failure_class":"FC-9","eligible_failure_classes":["FC-9"]}),
+        json!({"campaign_id":"pilot","protocol_version":"v1","attempt_id":"1","eligible_failure_classes":["FC-9"]}),
+        json!({"campaign_id":"pilot","protocol_version":"v2","attempt_id":"1","incident_id":"hit","failure_class":"FC-9","eligible_failure_classes":["FC-9"]}),
+    ])?;
+    let rates = cli(p, &["report", "synthesize", "--state-dir", "state"], 0)?;
+    assert_eq!(rates["repeat_rates"], json!([
+        {"campaign_id":"default","protocol_version":"unversioned","failure_class":"FC-9","incidents":1,"eligible_attempts":2,"repeat_fc_rate_per_10_runs":5.0},
+        {"campaign_id":"pilot","protocol_version":"v1","failure_class":"FC-9","incidents":0,"eligible_attempts":1,"repeat_fc_rate_per_10_runs":0.0},
+        {"campaign_id":"pilot","protocol_version":"v2","failure_class":"FC-9","incidents":1,"eligible_attempts":1,"repeat_fc_rate_per_10_runs":10.0},
+    ]));
+    assert_eq!(cli(p, COVERAGE, 0)?["eligible_by_fc"][0]["repeat_fc_rate_per_10_runs"], 5.0);
     Ok(())
 }
 

@@ -1,4 +1,4 @@
-use super::{Event, OutcomeClass, escaped, number, table};
+use super::{Event, Evidence, OutcomeClass, escaped, labels, nonblank, number, table};
 use crate::domain::ledger::Role;
 use serde::Serialize;
 use std::collections::{BTreeMap, BTreeSet};
@@ -75,61 +75,25 @@ struct RouteFragmentation {
     provider_qualified_models: usize,
 }
 
-#[derive(Clone, PartialEq, Eq, PartialOrd, Ord)]
-enum IncidentId {
-    Recorded(String),
-    Row(usize),
-}
-
-type IncidentKey = (String, IncidentId);
-
 #[derive(Default)]
 struct Failures {
     raw_labels: BTreeSet<String>,
-    attempts: BTreeSet<(String, String)>,
-    incidents: BTreeSet<IncidentKey>,
-    eligible: BTreeSet<IncidentKey>,
-    unattributed: BTreeSet<IncidentKey>,
-    unknown_rows: usize,
+    evidence: Evidence,
 }
 
-impl Failures {
-    fn observe_label(&mut self, label: &str, attempt: Option<(&str, &str)>) {
-        self.raw_labels.insert(label.into());
-        self.attempts.extend(attempt.map(|(project, id)| (project.into(), id.into())));
-    }
-
-    fn observe_incident(&mut self, label: &str, incident: &IncidentKey, eligible: bool) {
-        self.raw_labels.insert(label.into());
-        self.incidents.insert(incident.clone());
-        if eligible {
-            self.eligible.insert(incident.clone());
-        } else {
-            self.unattributed.insert(incident.clone());
-            self.unknown_rows += 1;
-        }
-    }
-
+impl Evidence {
     fn counts(&self) -> FcCounts {
         FcCounts {
             incidents_total: self.incidents.len(),
             eligible_attempts: self.attempts.len(),
             eligible_incidents: self.eligible.len(),
-            repeat_fc_rate_per_10_runs: (!self.attempts.is_empty()).then(|| {
-                let incidents = self.eligible.iter().fold(0.0, |n, _| n + 1.0);
-                let attempts = self.attempts.iter().fold(0.0, |n, _| n + 1.0);
-                10.0 * incidents / attempts
-            }),
+            repeat_fc_rate_per_10_runs: self.repeat_rate(),
         }
     }
-}
 
-fn nonblank(text: &Option<String>) -> Option<&str> {
-    text.as_deref().filter(|text| !text.trim().is_empty())
-}
-
-fn labels(values: &Option<Vec<String>>) -> impl Iterator<Item = &str> + Clone {
-    values.iter().flatten().map(String::as_str).filter(|value| !value.trim().is_empty())
+    fn unattributed(&self) -> usize {
+        self.incidents.len() - self.eligible.len()
+    }
 }
 
 impl FieldCoverage {
@@ -162,28 +126,26 @@ fn family(label: &str) -> &str {
 
 #[derive(Default)]
 struct FailureCoverage {
-    raw: BTreeMap<String, Failures>,
+    raw: BTreeMap<String, Evidence>,
     families: BTreeMap<String, Failures>,
 }
 
 impl FailureCoverage {
     fn observe(&mut self, index: usize, event: &Event) {
-        let project = event.project.as_str();
-        let attempt_id = nonblank(&event.attempt_id);
-        let attempt = attempt_id.map(|id| (project, id));
         let mut eligible = labels(&event.eligible_failure_classes);
         for label in eligible.clone() {
-            self.raw.entry(label.into()).or_default().observe_label(label, attempt);
-            self.families.entry(family(label).into()).or_default().observe_label(label, attempt);
+            self.raw.entry(label.into()).or_default().observe_attempt(event);
+            let group = self.families.entry(family(label).into()).or_default();
+            group.raw_labels.insert(label.into());
+            group.evidence.observe_attempt(event);
         }
         if let Some(label) = nonblank(&event.failure_class) {
-            let incident_id = nonblank(&event.incident_id).or(attempt_id);
-            let incident_id = incident_id.map_or(IncidentId::Row(index), |id| IncidentId::Recorded(id.into()));
-            let incident = (project.into(), incident_id);
-            let raw_eligible = attempt.is_some() && eligible.clone().any(|value| value == label);
-            let family_eligible = attempt.is_some() && eligible.any(|value| family(value) == family(label));
-            self.raw.entry(label.into()).or_default().observe_incident(label, &incident, raw_eligible);
-            self.families.entry(family(label).into()).or_default().observe_incident(label, &incident, family_eligible);
+            let raw_eligible = eligible.clone().any(|value| value == label);
+            self.raw.entry(label.into()).or_default().observe_incident(index, event, raw_eligible);
+            let canonical = family(label);
+            let group = self.families.entry(canonical.into()).or_default();
+            group.raw_labels.insert(label.into());
+            group.evidence.observe_incident(index, event, eligible.any(|value| family(value) == canonical));
         }
     }
 }
@@ -237,12 +199,12 @@ pub fn analyze(events: &[Event], project: Option<&str>) -> CoverageReport {
         unknown_by_fc: failures.raw.into_iter().filter(|(_, data)| data.unknown_rows > 0).map(|(failure_class, data)| {
             UnknownFcCoverage {
                 failure_class, rows_missing_eligibility: data.unknown_rows,
-                unattributed_incidents: data.unattributed.difference(&data.eligible).count(),
+                unattributed_incidents: data.unattributed(),
             }
         }).collect(),
         fc_families: failures.families.into_iter().map(|(family, data)| FcFamilyCoverage {
-            family, counts: data.counts(),
-            unattributed_incidents: data.unattributed.difference(&data.eligible).count(),
+            family, counts: data.evidence.counts(),
+            unattributed_incidents: data.evidence.unattributed(),
             raw_labels: data.raw_labels.into_iter().collect(),
         }).collect(),
         route_fragmentation: fragmentation(&rows),

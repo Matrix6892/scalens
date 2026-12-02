@@ -82,8 +82,10 @@ fn tool_suggest_counts_failures_and_ignores_clean_verdict_metadata() -> Result {
     clean["task_class"] = json!(markers);
     record(p, clean)?;
     let args = ["tool","suggest","--state-dir","s","--verdicts-dir","verdicts"];
-    let clean = cli(p, &args, 0)?;
-    assert_eq!(clean, json!({"scanned_events":1,"scanned_verdicts":1,"suggestions":[]}));
+    write(p, "verdicts/audit.json", json!({"p0_bugs":["optional field missing"]}))?;
+    assert_eq!(cli(p, &args, 0)?, json!({"scanned_events":1,"scanned_verdicts":2,"suggestions":[]}));
+    write(p, "verdicts/audit.json", json!({"p0_bugs":["put payoff"]}))?;
+    assert_eq!(cli(p, &args, 0)?["suggestions"][0]["primitive"], "option_math");
     write(p, "verdicts/audit.json", json!({"p0_bugs":["UNCONFIRMED partial bar", "BSM estimate"],
         "p1_notes":["sha256 mismatch","NAV unit drift","NAV fee sensitivity"]}))?;
     let same_source = cli(p, &args, 0)?;
@@ -199,14 +201,19 @@ fn audit_prioritizes_rollback_and_canary_over_repeat_rate() -> Result {
         ("other","failed","2026-02-02",10,Some("FC-26")), ("sol","failed","2026-01-01",1,Some("FC-9")),
         ("sol","rework","2026-01-02",1,Some("FC-9")), ("sol","verified","2026-01-03",1,None)
     ] {
-        let mut row = event(model,outcome);
-        row["ts"] = json!(date);
-        row["wall_secs"] = json!(wall);
-        row["failure_class"] = json!(fc);
-        if fc.is_none() { row["eligible_failure_classes"] = json!(["FC-17"]); }
-        record(p,row)?;
+        record(p, json!({"project":"p","model":model,"effort":"high","role":"author","outcome":outcome,
+            "ts":date,"wall_secs":wall,"failure_class":fc,"attempt_id":date,
+            "eligible_failure_classes":fc.is_none().then_some(["FC-17"])}))?;
     }
-    let audit = cli(p, &["rule","audit","--state-dir","s","--new-release","SOL:v3"], 0)?;
+    let args = ["rule","audit","--state-dir","s","--new-release","SOL:v3"];
+    let legacy = cli(p, &args, 0)?;
+    assert_eq!(legacy["results"][2], json!({"rule_id":"repeat","verdict":"KEEP_ACTIVE","incidents":2,
+        "repeat_fc_rate_per_10_runs":null,"before_median_wall_secs":1.0,"after_median_wall_secs":null,"collateral_failure":false}));
+    for date in ["2026-01-01", "2026-01-02"] {
+        record(p, json!({"project":"p","model":"sol","effort":"high","role":"author","outcome":"failed",
+            "ts":date,"wall_secs":1,"failure_class":"FC-9","attempt_id":date,"eligible_failure_classes":["FC-9"]}))?;
+    }
+    let audit = cli(p, &args, 0)?;
     let rows = audit["results"].as_array().ok_or("missing audits")?;
     assert_eq!(rows.iter().map(|r| r["verdict"].as_str()).collect::<Vec<_>>(),
         ["ROLLBACK_RULE","ROLLBACK_RULE","CRYSTALLIZE_TO_TOOL","CANARY_RETIREMENT_DUE","KEEP_ACTIVE"].map(Some));
