@@ -9,6 +9,7 @@ pub mod inbox;
 pub mod ledger;
 pub mod migration;
 pub mod mutate;
+pub mod output_contract;
 pub mod packet;
 pub mod pin;
 pub mod portfolio;

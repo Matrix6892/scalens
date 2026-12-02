@@ -10,6 +10,7 @@ mod inspect;
 mod memory;
 mod mutate;
 mod onboard;
+mod output_contract;
 mod packet;
 mod pin;
 use args::{Args, Tail};
@@ -66,6 +67,7 @@ fn parse(key: (&str, &str), tokens: impl Iterator<Item = OsString>) -> Result<Ar
         ("attempt", "finish") => return Args::parse(tokens, &format!("state-dir attempt-id outcome receipt telemetry-event {}", memory::TELEMETRY), Tail::None),
         ("report", "synthesize" | "coverage") => "state-dir project format out",
         ("packet", "check") => "",
+        ("gate", "qualify-output") => "contract sample out",
         ("gate", "run") => "pins packet tool criterion metric-from baseline out",
         ("gate", "verify-fix") => "pins tool before-dir after-dir mutant-dir out",
         ("gate", "mutate-check") => "manifest pins tool source-dir scratch-dir out expect-failure-contains",
@@ -74,10 +76,26 @@ fn parse(key: (&str, &str), tokens: impl Iterator<Item = OsString>) -> Result<Ar
     };
     let tail = match key {
         ("brief", "lint") | ("packet", "check") => Tail::Files,
-        ("pin", "run") | ("gate", _) => Tail::Forwarded,
+        ("pin", "run") | ("gate", "run" | "verify-fix" | "mutate-check") => Tail::Forwarded,
         _ => Tail::None,
     };
     Args::parse(tokens, schema, tail)
+}
+
+fn takes_value(flag: &str) -> bool {
+    flag.starts_with("--")
+        && !matches!(
+            flag,
+            "--json"
+                | "--apply"
+                | "--rust-first"
+                | "--write"
+                | "--novel"
+                | "--record-ledger"
+                | "--allow-network-ip"
+                | "--build-digest"
+                | "--help"
+        )
 }
 
 fn informational(args: &[OsString]) -> Result<bool> {
@@ -86,11 +104,45 @@ fn informational(args: &[OsString]) -> Result<bool> {
         writeln!(io::stdout().lock(), "{value}")?;
         return Ok(true);
     }
-    if args.iter().take_while(|t| *t != "--").any(|t| t == "-h" || t == "--help") {
-        io::stdout().lock().write_all(HELP.as_bytes())?;
-        return Ok(true);
+    let mut skip_value = false;
+    for token in args.iter().take_while(|t| *t != "--") {
+        if skip_value {
+            skip_value = false;
+            if token.to_str().is_some_and(|s| s.starts_with("--")) {
+                return Ok(false);
+            }
+            continue;
+        }
+        if token == "-h" || token == "--help" {
+            io::stdout().lock().write_all(HELP.as_bytes())?;
+            return Ok(true);
+        }
+        skip_value = token.to_str().is_some_and(takes_value);
     }
     Ok(false)
+}
+
+fn dispatch(key: (&str, &str), a: &Args) -> Result<(Value, u8)> {
+    Ok(match key {
+        ("brief", "lint") => inspect::brief(a)?,
+        ("brief", "compile") => compiler::compile(a)?,
+        ("tool", "suggest") => (compiler::tool(a)?, 0),
+        ("rule", "audit") => (compiler::audit(a)?, 0),
+        ("admit", _) => admit::run(a)?,
+        ("inbox", sub) => (inbox::run(sub, a)?, 0),
+        ("onboard", _) => (onboard::run(a)?, 0),
+        ("ambition", "scan") => (inspect::scan(a)?, 0),
+        ("ambition", "advance") => (ambition::advance(a)?, 0),
+        ("memory", sub) => (memory::run(sub, a)?, 0),
+        ("attempt", sub) => (attempt::run(sub, a)?, 0),
+        ("pin", "run") => pin::run(a)?,
+        ("pin", "verify") => (pin::verify(a)?, 0),
+        ("packet", "check") => (packet::check(a)?, 0),
+        ("gate", "run") => gate::run(a)?,
+        ("gate", "verify-fix") => gate::verify_fix(a)?,
+        ("gate", "mutate-check") => gate::mutate_check(a)?,
+        _ => (review(a)?, 0),
+    })
 }
 
 pub fn run(tokens: impl Iterator<Item = OsString>) -> Result<u8> {
@@ -114,26 +166,10 @@ pub fn run(tokens: impl Iterator<Item = OsString>) -> Result<u8> {
         memory::write_report(key.1, &a)?;
         return Ok(0);
     }
-    let (value, code) = match key {
-        ("brief", "lint") => inspect::brief(&a)?,
-        ("brief", "compile") => compiler::compile(&a)?,
-        ("tool", "suggest") => (compiler::tool(&a)?, 0),
-        ("rule", "audit") => (compiler::audit(&a)?, 0),
-        ("admit", _) => admit::run(&a)?,
-        ("inbox", sub) => (inbox::run(sub, &a)?, 0),
-        ("onboard", _) => (onboard::run(&a)?, 0),
-        ("ambition", "scan") => (inspect::scan(&a)?, 0),
-        ("ambition", "advance") => (ambition::advance(&a)?, 0),
-        ("memory", sub) => (memory::run(sub, &a)?, 0),
-        ("attempt", sub) => (attempt::run(sub, &a)?, 0),
-        ("pin", "run") => pin::run(&a)?,
-        ("pin", "verify") => (pin::verify(&a)?, 0),
-        ("packet", "check") => (packet::check(&a)?, 0),
-        ("gate", "run") => gate::run(&a)?,
-        ("gate", "verify-fix") => gate::verify_fix(&a)?,
-        ("gate", "mutate-check") => gate::mutate_check(&a)?,
-        _ => (review(&a)?, 0),
-    };
+    if key == ("gate", "qualify-output") {
+        return output_contract::run(&a);
+    }
+    let (value, code) = dispatch(key, &a)?;
     let mut out = io::stdout().lock();
     if a.has("json") {
         serde_json::to_writer(&mut out, &value)?;
@@ -191,6 +227,8 @@ pin run --pins FILE --tool NAME [-- args...]
   Run the verified absolute path and emit a JSON receipt. Preserve the tool's
   exit code (clamped to 0–255). A signal or gate error returns 2.
 packet check FILE...
+gate qualify-output --contract FILE --sample FILE [--out FILE]
+  Exit 0 for qualified output, 1 for FC-4, 2 for input errors.
 gate run --pins FILE --packet FILE --tool NAME --criterion ID
   [--metric-from wall_ms|json:/pointer] [--baseline FLOAT] [--out FILE] [-- args...]
 gate verify-fix --pins FILE --tool NAME --before-dir DIR --after-dir DIR
