@@ -9,13 +9,13 @@ Root owns intent, scope, dispatch, integration, and final acceptance. A Worker g
 
 ## Fast trigger: «$scalens Амбициозно» / «scalens амбициозно»
 
-When the user says **`$scalens Амбициозно`** or **`scalens амбициозно`** (case-insensitive, even with no extra prompt) or a project sets `ambition: high`, load [Ambition × Empiricism Engine](references/ambition-engine.md) and immediately execute this read-only Stage 0 sequence before asking questions:
+When the user says **`$scalens Амбициозно`** or **`scalens амбициозно`** (case-insensitive, even with no extra prompt), or a project sets `ambition: high`, load [Ambition × Empiricism Engine](references/ambition-engine.md) and begin Stage 0 before asking questions.
 
-1. Run `scalens-v2 ambition scan --project .` (plus `fplint --map` for Rust) and inspect the real codebase, manifests, hot paths, tests, benchmarks, and consumer entrypoints.
-2. Synthesize **5–8 project-native & principal-specialist goals** above the user's current domain vocabulary (the six generic operators are only a starter floor, never a closed list).
-3. Rank goals by real consumer impact and ceiling (**Oracle-Substitution Ceiling Probe**), explaining the concrete mechanism and expected delta.
-4. Propose **Wave 1** with a frozen baseline (`input_sha256`), strict falsifiable empirical acceptance criteria, budget, kill/revert trigger, and the mandatory **Be Empirical & Prove Empirically** subagent directive from [Neon protocol](references/neon-astra-protocol.md) (compiled & checked via `scalens-v2 admit` + `brief compile --kind ambition-wave` + `packet check`).
-5. For a Rust project, preview `scalens-v2 onboard --project . --profile ironclad` and review the proposed verification checklist. Apply only the authorized changes.
+1. On an enabled native Antigravity plugin with the matching CLI on `PATH`, `PreInvocation` runs `scalens-v3 hook pre-invocation` and injects the frozen Stage 0 baseline and an inline UI receipt for the trigger. On hosts without hooks, run `scalens-v3 kickoff --project . --open-attempt` once from the project root. Carry the receipt into Stage 0. If bootstrap fails, stop before dispatch.
+2. Inspect consumer entrypoints, hot paths, tests and benchmarks (plus `fplint --map` for Rust). Apply the Anti-RL-Incrementalism Law and map every core domain from `AT_CEILING` through `EXTREME_HEADROOM` using the Ceiling Map and Oracle-Substitution Ceiling Probe.
+3. Synthesize **5–8 project-native specialist goals** where evidence supports them and order dependent waves by **Profit x Unlock-Multiplier**. Preserve existing scope and authority.
+4. Propose **Wave 1** with frozen `input_sha256`, independent oracle, identical-workload replay, fresh holdout, full cost, and automatic kill/revert on floor regression. Bind **Be Empirical & Prove Empirically** from [Neon protocol](references/neon-astra-protocol.md) via `scalens-v2 admit`, `brief compile --kind ambition-wave`, and `packet check`.
+5. For Rust, preview `scalens-v2 onboard --project . --profile ironclad` and review the checklist. Apply only authorized changes. The native `PreToolUse` hook gates matched delegation, and Root retains final acceptance.
 
 ## Roles & Pair Routing (Full Matrix: [Pair Playbooks](references/pair-playbooks.md))
 

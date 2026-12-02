@@ -1,0 +1,42 @@
+{
+  "scalens-v3": {
+    "PreInvocation": [
+      {
+        "type": "command",
+        "command": "scalens-v3 hook pre-invocation",
+        "timeout": 10
+      }
+    ],
+    "PreToolUse": [
+      {
+        "matcher": "mcp_tool|mcp_t3-code_delegate_task|delegate_task",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "scalens-v3 hook pre-tool",
+            "timeout": 10
+          }
+        ]
+      }
+    ],
+    "PostToolUse": [
+      {
+        "matcher": "mcp_tool|mcp_t3-code_delegate_task|delegate_task",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "scalens-v3 hook post-tool",
+            "timeout": 5
+          }
+        ]
+      }
+    ],
+    "Stop": [
+      {
+        "type": "command",
+        "command": "scalens-v3 hook stop",
+        "timeout": 5
+      }
+    ]
+  }
+}

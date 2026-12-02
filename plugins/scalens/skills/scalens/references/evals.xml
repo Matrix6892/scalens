@@ -672,4 +672,36 @@
     <question>fplint reports a static pure-io finding and Cargo cannot load the manifest. What should the verifier record?</question>
     <expected>Record exit 2 as a tool failure and retain both pure-io and the Cargo diagnostic. The static finding does not explain Cargo's exit. A recognized denied Clippy lint without a tool failure yields exit 1. Clean output yields exit 0.</expected>
   </eval>
+  <eval id="ambition-v2-anti-incrementalism-ceiling-map">
+    <question>A +5% patch is ready. The measured storage path already approaches required NVMe bandwidth, the scheduler could run 4x faster, and an end-to-end replay takes 50,000 ms against a defensible 1 ms lower bound. Other core domains are unmeasured. What should Stage 0 do?</question>
+    <expected>Map every core domain before proposing a wave. Record storage as AT_CEILING and skip cosmetic changes, the scheduler as MODERATE_HEADROOM, and replay as EXTREME_HEADROOM with provisional 50,000x headroom. Name the assumptions, fixed costs, and probes for unmeasured domains. Apply the Anti-RL-Incrementalism Law and investigate the architectural mechanism instead of anchoring on +5%. A theoretical bound is not a realized gain.</expected>
+  </eval>
+  <eval id="ambition-v2-compounding-wave-order">
+    <question>In a common net-value unit, a standalone patch earns 10 with no unlocks. An independent mutation oracle earns 3 and unlocks an otherwise inadmissible rewrite worth 12 in incremental risk-adjusted value. Which wave goes first?</question>
+    <expected>Graph the oracle prerequisite and rank the eligible waves by Direct Consumer Profit x Downstream Unlock Multiplier. The patch scores 10 x 1 = 10, and the oracle scores 3 x (1 + 12 / 3) = 15. Start with the oracle if it clears the floor and budget. Count each downstream benefit once, justify the sequence from repository evidence, and remeasure and rerank after acceptance.</expected>
+  </eval>
+  <eval id="ambition-v2-stronger-proof-kill">
+    <question>A rewrite claims 1,000x on tuned data, but its untouched holdout exposes a durability regression and the report omits verification and recovery costs. Accept the speedup?</question>
+    <expected>The floor regression automatically triggers STOP and the pre-authorized rollback or isolated discard. Keep the counterexample. A high-multiplier claim requires the frozen input_sha256, reproducible before/after consumer commands on identical data, fresh holdout, independent correctness oracle, stronger scale and negative controls, and complete end-to-end cost accounting.</expected>
+  </eval>
+  <eval id="ambition-v2-native-hook-activation">
+    <question>On Antigravity with the 3.2.0 plugin enabled and the matching scalens-v3 on PATH, the only user message is $scalens Амбициозно. What happens before the model runs?</question>
+    <expected>The root-level hooks.json scalens-v3 group's PreInvocation calls scalens-v3 hook pre-invocation. It injects the frozen Stage 0 baseline and supplies an inline UI receipt. Begin the Ceiling Map from that receipt without a second kickoff. Bootstrap and hook matching do not grant write or dispatch authority.</expected>
+  </eval>
+  <eval id="ambition-v2-native-delegation-fails-closed">
+    <question>A native PreToolUse event matches delegate_task or its MCP wrapper, but the request lacks valid admission evidence. The inline activation receipt from PreInvocation exists. Launch anyway?</question>
+    <expected>Run scalens-v3 hook pre-tool and deny the matched delegation before execution. The activation receipt is insufficient to authorize dispatch. Report the missing or failed gate and preserve the scope, route and budget. Do not manufacture a PostToolUse execution receipt.</expected>
+  </eval>
+  <eval id="ambition-v2-one-call-no-hook-fallback">
+    <question>The host exposes the matching scalens-v3 CLI but has no native hooks. The user says scalens амбициозно. How do you bootstrap?</question>
+    <expected>From the project root call scalens-v3 kickoff --project . --open-attempt once, use its frozen baseline and receipt for Stage 0, and stop before dispatch if bootstrap fails. Keep explicit pre-dispatch admission on the hookless host.</expected>
+  </eval>
+  <eval id="opencode-native-variant-and-uvless-sandbox">
+    <question>OpenCode native Flash needs max effort and a stdlib verifier. The sandbox has Python, permits direct invocation and lacks uv. The wrapper usually sends reasoningEffort.</question>
+    <expected>Send variant: "max" instead of reasoningEffort and verify the effective variant before grading the max cohort. Run the local verifier directly with python3 -B. If local rules require uv or required inputs or dependencies are missing, report BLOCKED_ENVIRONMENT within the admitted boundary.</expected>
+  </eval>
+  <eval id="sol-path-and-url-verification-gate">
+    <question>Sol cites a plausible source path missing from the reviewed version and a URL redirecting to an unrelated page. The report reads convincingly. Accept it?</question>
+    <expected>Run the deterministic fs.exists check backed by stat at the cited version and an authorized URL verification of the resolved resource and its support for the claim. Record both checks and reject acceptance while citations are missing, unrelated or unverified. Fluency cannot substitute for either receipt.</expected>
+  </eval>
 </evals>

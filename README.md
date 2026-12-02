@@ -488,6 +488,18 @@ authority уже была отдельно выдана и использова�
   через ссылку `scalens-v3`. Его команды включают `admit`, `brief compile`,
   `attempt`, `report`, `inbox` и `rule audit`. Команда
   `scalens-v2 <команда> --help` показывает параметры подкоманды в версии v3.
+- Нативный плагин Antigravity 3.2.0 описан в
+  [`plugins/scalens/plugin.json`](plugins/scalens/plugin.json) и
+  [`plugins/scalens/hooks.json`](plugins/scalens/hooks.json).
+  Для активации нужен включённый плагин и совместимый `scalens-v3` в `PATH`
+  с командами `hook` и `kickoff`. На запрос `$scalens Амбициозно`
+  `scalens-v3 hook pre-invocation` передаёт модели зафиксированную базу Stage 0
+  и показывает квитанцию. `hook pre-tool` проверяет допуск к делегированию,
+  `hook post-tool` получает результат вызова, `hook stop` завершает цикл хука.
+  На хосте без хуков из корня проекта достаточно одного вызова
+  `scalens-v3 kickoff --project . --open-attempt`.
+  [Ambition Engine v2](plugins/scalens/skills/scalens/references/ambition-engine.md)
+  задаёт карту пределов, порядок волн и критерии эмпирической приёмки.
 - Обслуживание Scalens subscription bridge:
   [AGENTS.md](AGENTS.md), затем [development guide](docs/DEVELOPMENT.md) и
   [runtime skill contract](plugins/scalens/skills/scalens/SKILL.md).

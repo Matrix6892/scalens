@@ -1,0 +1,7 @@
+{
+  "$schema": "https://antigravity.google/schemas/v1/plugin.json",
+  "name": "scalens",
+  "description": "Empirical ambition, gated delegation, and cross-project learning for agent workflows.",
+  "version": "3.2.0",
+  "repository": "https://github.com/Matrix6892/scalens"
+}
