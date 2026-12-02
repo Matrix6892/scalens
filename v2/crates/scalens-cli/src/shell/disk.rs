@@ -57,7 +57,7 @@ pub fn read_regular(path: &Path) -> Result<Option<Vec<u8>>> {
 
 pub fn stage(path: &Path, bytes: &[u8]) -> Result<tempfile::NamedTempFile> {
     match fs::symlink_metadata(path) {
-        Ok(meta) if !meta.is_file() => {
+        Ok(meta) if !meta.is_file() && !meta.file_type().is_symlink() => {
             return Err(format!("refusing to overwrite non-regular {}", path.display()).into());
         }
         Ok(_) => (),

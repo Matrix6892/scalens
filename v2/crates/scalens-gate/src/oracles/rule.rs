@@ -201,7 +201,7 @@ fn incident_counts(rows: &[Sample]) -> (usize, usize, usize) {
         .filter(|r| r.class <= 1)
         .filter_map(|r| {
             let attempt = r.attempt?;
-            Some((r.project, r.incident.unwrap_or(attempt)))
+            Some((r.project, r.incident.is_some(), r.incident.unwrap_or(attempt)))
         })
         .collect::<BTreeSet<_>>()
         .len();
@@ -210,7 +210,7 @@ fn incident_counts(rows: &[Sample]) -> (usize, usize, usize) {
         .filter(|r| r.matched && r.class <= 1 && r.eligibility != Some(false));
     let recorded = historical
         .clone()
-        .filter_map(|r| Some((r.project, r.incident.or(r.attempt)?)));
+        .filter_map(|r| Some((r.project, r.incident.is_some(), r.incident.or(r.attempt)?)));
     let incidents = recorded.collect::<BTreeSet<_>>().len()
         + historical
             .filter(|r| r.incident.is_none() && r.attempt.is_none())

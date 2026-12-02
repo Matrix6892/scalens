@@ -88,7 +88,6 @@ impl Ledger {
     }
 
     pub fn stage_append(&self, event: &Event) -> Result<(PathBuf, tempfile::NamedTempFile)> {
-        inbox::check_ledger_event(disk::parent(&self.path), event)?;
         let mut bytes = self.bytes.clone();
         if !bytes.is_empty() && !bytes.ends_with(b"\n") {
             bytes.push(b'\n');
@@ -100,6 +99,7 @@ impl Ledger {
     }
 
     pub fn append(self, event: &Event) -> Result<()> {
+        inbox::check_ledger_event(disk::parent(&self.path), event)?;
         let (path, staged) = self.stage_append(event)?;
         disk::persist(&path, staged)
     }
