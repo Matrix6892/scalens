@@ -1,4 +1,51 @@
-# Current: Scalens v3 (Failure-to-Tool Compiler + Pair Playbooks + Auto-Inbox), 2026-12-01
+# Current: Scalens v3 Overnight Closed-Loop Upgrade (Waves 1–3), 2026-12-02
+
+Local delivery branches `main` and `feat/scalens-v2` (synced at `ce4a55e`, with `continue.md` updated next; **no remote push or PR created**) complete the 3-wave overnight upgrade closing the empirical gap identified by Stage 0 audit on `0448289`: proving that a recurring failure class (`FC-4` = silent exit-0 empty/unusable output, `21/52 = 40.4%` of classified live-ledger failures) moves from honest measurement → executable contract gate → profile-bound checked attempt close with 100% automatic attribution in a single close command.
+
+## Delivered in 2026-12-02 Overnight Campaign (`26c4bdd` → `36dae7f` → `ce4a55e`)
+
+1. **Wave 1 — Honest Eligibility & Telemetry Coverage (`26c4bdd`, `SOL62-XHIGH-W1` + `ASTRA62-MAX-W1-QA` `GO` + Root `W1-01` fix):**
+   - Added `scalens-v2 report coverage --state-dir DIR [--project P] [--format json|md] [--out FILE]` ([coverage.rs](v2/crates/scalens-core/src/domain/report/coverage.rs), [coverage.rs](v2/crates/scalens-cli/tests/coverage.rs)).
+   - Reports field completeness (`ts`, `coordinator`, `attempt_id`, `activated_gates`, `eligible_failure_classes`, `complete_attribution`), blocked-outcome `block_reason` coverage, explicit-eligibility vs `unknown_by_fc` partition (`eligible_incidents + unattributed_incidents == incidents_total`), `FC-4` family (`FC-4` + `FC-4-silent-clean`), and route fragmentation (`provider_qualified_models`, `raw_model_effort_routes`).
+2. **Wave 2 — Executable Output-Contract Gate (`36dae7f`, `SOL62-XHIGH-W2` + `ASTRA62-MAX-W2-QA` `NO-GO` 7 fixes + `ASTRA62-MAX-W2-RECHECK` + Root 3 P2 fixes):**
+   - Added `scalens-v2 gate qualify-output --contract FILE --sample FILE [--out FILE] [--json]` ([output_contract.rs](v2/crates/scalens-core/src/domain/output_contract.rs), [output_contract.rs](v2/crates/scalens-cli/src/shell/output_contract.rs), [output_contract.rs](v2/crates/scalens-cli/tests/output_contract.rs)).
+   - Strict v1 JSON-object contract (`UniqueJson` rejects duplicate keys including nested & unicode-escaped keys and tuple-array encodings), sealed `CompiledOutputContract` + `QualificationVerdict` (`compile_fail` doctests), RFC 6901 array `pointer` + `min_items` + `required_pointers`, two-phase staged `--out` (rejects symlinks/FIFOs/dirs/input overwrites/unwritable dirs before stdout; rolls back temp file if stdout fails on `/dev/full`), and flag-aware `--help` scan (`--sample -h` / `--contract --sample -h`). Exit `0` qualified, `1` `FC-4`, `2` input error.
+3. **Wave 3 — Profile-Bound Checked Attempt Close & Skills/Evals (`ce4a55e`, `SOL62-XHIGH-W3` + `ASTRA62-MAX-W3-QA` `NO-GO` 7 fixes + `ASTRA62-MAX-W3-RECHECK` + Root `W3-03` fix):**
+   - Added typed `ProfileDigest`/`ContractDigest` ([types.rs](v2/crates/scalens-core/src/domain/types.rs)), sealed `CompiledTaskProfile` + pure `utc_rfc3339` (strict 4-digit RFC 3339 year check) + `close_checked` ([profile.rs](v2/crates/scalens-core/src/domain/attempt/profile.rs)), immutable `profile_sha256` binding in [attempt.rs](v2/crates/scalens-core/src/domain/attempt.rs) and WAL replay guard in [pending.rs](v2/crates/scalens-core/src/domain/attempt/pending.rs).
+   - Added `attempt start --profile FILE` (profile-relative contract path + SHA-256 verification before launch) and `attempt close-checked --state-dir DIR --attempt-id ID --profile FILE --output FILE [--receipt FILE] [--outcome verified|falsified_honest] ...` ([close_checked.rs](v2/crates/scalens-cli/src/shell/close_checked.rs), [close_checked.rs](v2/crates/scalens-cli/tests/close_checked.rs)):
+     - Rejects raw `attempt finish --outcome verified|falsified_honest` on profile-bound attempts (allows `blocked`/`crashed`/`failed`/`rework`).
+     - Enforces `qualify-output` even when worker exits 0 with a passing receipt: exit `0` accepts `verified`/`falsified_honest`, exit `1` quarantines `failed` (`failure_class: "FC-4"`, `end_to_end_verified: false`), exit `2` leaves journal/ledger/pending intent untouched (two-phase staging checks `state` & `state/attempts` writability before stdout and persists WAL only after stdout flush; `disk::read_regular` prevents FIFO hangs).
+     - Auto-populates `ts`, `coordinator`, `attempt_id`, `task_class`, `protocol_version: "v3"`, `activated_gates`, `eligible_failure_classes`, `wall_secs` in one close command.
+   - Updated portable skills ([SKILL.md](plugins/scalens/skills/scalens/SKILL.md), [scalens-trading-research/SKILL.md](plugins/scalens-trading-research/skills/scalens-trading-research/SKILL.md)) and [evals.xml](plugins/scalens/skills/scalens/references/evals.xml) (`170` unique eval IDs, `0` host/owner/provider hardcodes).
+
+## Verification on Vint Hill (Linux x86_64, `rustc 1.100.1`, 2026-12-02)
+
+- **`v2/` workspace (`ce4a55e`, Linux-verified):**
+  - `cargo test --manifest-path v2/Cargo.toml --locked`: **121 passed, 0 failed** (`110` ordinary tests across 19 suites + `11` compile-fail doctests).
+  - `cargo clippy --manifest-path v2/Cargo.toml --all-targets --locked -- -D warnings`: **0 warnings**.
+  - Root-pinned `fplint-v0.3.1 --pure domain v2/crates -- --manifest-path v2/Cargo.toml`: **`fplint: чисто`**; max `.rs` file = `346 ≤ 350` lines.
+  - `scalens-gate --mode full --cases 1000 --seed 20261201 --repo-root v2 --scalens-bin <release> --json`: **exit `0`**, Layers **A, B, C, D, E, F ALL `true`**, `cli_build_source_sha256 == gate_build_product_sha256`.
+  - `evals.xml` XML parse + uniqueness: **170 unique eval IDs**; skill portability grep: **clean (`0` hits)**.
+  - **Withheld consumer-shaped paired control** (isolated copy of live 316-row ledger, two shapes: `PEER_VERDICT`-shaped + benchmark-sweep-shaped): `0` false accepts, `0` false rejections, raw `attempt finish --outcome verified` rejected (`exit 2`), `1` close command per attempt, `report coverage` = `2/2 (100%)` `complete_attribution`, `0` `unknown_by_fc`, `repeat_fc_rate_per_10_runs = 5.0` on both consumers.
+- **macOS-only checks left unrun until explicit owner approval:** `./scripts/check.sh`, `sandbox-exec` Seatbelt bridge tests, Keychain/darwin vendor binaries, `--features gui` (`eframe`), and `scalens activate --check`.
+
+## Installed Host Artifacts on Vint Hill (2026-12-02)
+
+- `scalens-v2` (+ symlink `scalens-v3 -> scalens-v2`): `/srv/agents/agent-home/.local/bin/scalens-v2` (`2,537,848` bytes, SHA-256 `3fadfd51624166714e57a616a468251a9ea5769251c42e0a85d67b6d34cda60d`).
+- Root-pinned `fplint-v0.3.1`: `/srv/agents/agent-home/.local/share/scalens-v2/bin/fplint-v0.3.1` (`776,704` bytes, SHA-256 `95db4be3427ca4afb2d6a9a2b9cb43fdd5828a175670fc4e77c3bee6fb052f0f`).
+- `scalens-gate`: `/srv/agents/agent-home/.local/bin/scalens-gate` (`3,744,552` bytes, SHA-256 `9cb3a01b39bb35ddb1aa29e5504049d763af977bd33381425b17f4f9dba7d723`).
+- Digest pin manifest: `/srv/agents/agent-home/.local/share/scalens-v2/pins.json` (`scalens-v2 pin verify` = `{"ok": true}`).
+- Canonical live ledger: `/srv/agents/agent-home/.local/state/scalens-v2/events.jsonl` (`316` rows as of `2026-12-02T03:13Z`; live `report coverage` separates `4` completely attributed rows from `21` unattributed legacy `FC-4` family incidents and `13/13` legacy `blocked` rows missing `block_reason`).
+
+## Next Safe Action
+
+1. Pilot real `TaskProfile` + `attempt start --profile` → `attempt close-checked` on active consumer repos (`okx-tradekit` `PEER_VERDICT.json`, `battleship` benchmark sweeps) to accumulate live attributed `eligible_attempts` and track `repeat_fc_rate_per_10_runs` in `report coverage`.
+2. On owner approval, push `main` / `feat/scalens-v2` and open/update PR.
+3. On macOS (only when owner authorizes local darwin checks), run `./scripts/check.sh`.
+
+---
+
+# Previous: Scalens v3 (Failure-to-Tool Compiler + Pair Playbooks + Auto-Inbox), 2026-12-01
 
 Local delivery branch `feat/scalens-v2` (synced with `main`, branched from `codex/backlog-sweep-20261002` @ `d14d161`) upgrades Scalens from v2 to **Scalens v3**: the **Failure-to-Tool Compiler**, version/pair-scoped `<= 250`-token brief compilation, zero-token `< 5 ms` preflight admission, Canary rule retirement, **Coordinator → Worker Pair Playbooks**, and automatic cross-project inbox reporting. No remote push, PR creation, or external publication was performed after initial `86e6e8c`.
 
