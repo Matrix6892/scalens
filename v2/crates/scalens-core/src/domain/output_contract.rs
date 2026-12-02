@@ -1,4 +1,4 @@
-use super::types::LogDigest;
+use super::types::{ContractDigest, LogDigest};
 use serde::{Deserialize, Deserializer, Serialize, de};
 use serde_json::{Map, Value};
 use std::{collections::BTreeSet, fmt};
@@ -32,20 +32,20 @@ impl<'de> Deserialize<'de> for OutputContract {
 /// Sealed validated contract paired immutably with its canonical SHA-256 digest.
 ///
 /// ```compile_fail
-/// use scalens_core::domain::output_contract::{CompiledOutputContract, OutputContract};
-/// fn forge(contract: OutputContract, sha256: String) -> CompiledOutputContract {
+/// use scalens_core::domain::{output_contract::{CompiledOutputContract, OutputContract}, types::ContractDigest};
+/// fn forge(contract: OutputContract, sha256: ContractDigest) -> CompiledOutputContract {
 ///     CompiledOutputContract { contract, sha256 }
 /// }
 /// ```
 #[derive(Clone, Debug)]
 pub struct CompiledOutputContract {
     contract: OutputContract,
-    sha256: String,
+    sha256: ContractDigest,
 }
 
 impl CompiledOutputContract {
     pub fn digest(&self) -> &str {
-        &self.sha256
+        self.sha256.as_str()
     }
 }
 
@@ -87,12 +87,12 @@ impl TryFrom<RawOutputContract> for OutputContract {
 impl OutputContract {
     pub fn compile(self) -> Result<CompiledOutputContract, String> {
         let canonical = serde_json::to_vec(&self).map_err(|err| err.to_string())?;
-        Ok(CompiledOutputContract { contract: self, sha256: LogDigest::hash(&canonical).into() })
+        Ok(CompiledOutputContract { contract: self, sha256: ContractDigest::hash(&canonical) })
     }
 }
 
 // fplint: allow(pure-untyped-container): Strict duplicate-key JSON tree parser for RFC 6901 pointer evaluation.
-struct UniqueJson(Value);
+pub(crate) struct UniqueJson(pub Value);
 
 impl<'de> Deserialize<'de> for UniqueJson {
     fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
@@ -140,23 +140,39 @@ pub fn parse_contract(bytes: &[u8]) -> Result<CompiledOutputContract, String> {
     contract.compile()
 }
 
+/// Sealed qualification verdict produced only by [`qualify`].
+///
+/// ```compile_fail
+/// use scalens_core::domain::output_contract::{parse_contract, qualify};
+/// let contract = parse_contract(br#"{"version":1,"pointer":"/items","min_items":1}"#).unwrap();
+/// let mut verdict = qualify(&contract, br#"{"items":[]}"#);
+/// verdict.passed = true;
+/// ```
 #[derive(Debug, Serialize)]
 pub struct QualificationVerdict {
-    pub version: u32,
-    pub kind: &'static str,
-    pub passed: bool,
-    pub contract_id: Option<String>,
-    pub contract_sha256: String,
-    pub sample_sha256: String,
-    pub pointer: String,
-    pub min_items: u64,
-    pub item_count: Option<u64>,
-    pub failure_class: Option<&'static str>,
-    pub reason: Option<&'static str>,
-    pub failed_pointer: Option<String>,
+    version: u32,
+    kind: &'static str,
+    passed: bool,
+    contract_id: Option<String>,
+    contract_sha256: String,
+    sample_sha256: String,
+    pointer: String,
+    min_items: u64,
+    item_count: Option<u64>,
+    failure_class: Option<&'static str>,
+    reason: Option<&'static str>,
+    failed_pointer: Option<String>,
 }
 
 impl QualificationVerdict {
+    pub fn passed(&self) -> bool {
+        self.passed
+    }
+
+    pub fn contract_sha256(&self) -> &str {
+        &self.contract_sha256
+    }
+
     fn fail(self, reason: &'static str) -> Self {
         Self { passed: false, failure_class: Some("FC-4"), reason: Some(reason), ..self }
     }
@@ -178,7 +194,7 @@ pub fn qualify(compiled: &CompiledOutputContract, sample_bytes: &[u8]) -> Qualif
         kind: "qualify_output",
         passed: true,
         contract_id: contract.id.clone(),
-        contract_sha256: compiled.sha256.clone(),
+        contract_sha256: compiled.digest().into(),
         sample_sha256: LogDigest::hash(sample_bytes).into(),
         pointer: contract.pointer.clone(),
         min_items: contract.min_items,

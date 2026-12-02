@@ -37,8 +37,10 @@ When the user says **`$scalens Амбициозно`** or **`scalens амбиц�
    - Run `scalens-v2 admit --coordinator <coord> --model <worker> --effort <eff> --role <role> --data-class <public|private> ...` — fail closed on `FC-14/17/21/25/28/30/31` or `depth > 1`.
    - Run `scalens-v2 brief compile --coordinator <coord> --model <worker> --release <rel> --effort <eff> --task-class <cls> --domain <dom> --state-dir "${SCALENS_CANONICAL_STATE_DIR:-${XDG_STATE_HOME:-$HOME/.local/state}/scalens-v2}" --base-brief <file> --kind <kind>` to bind `L1` deterministic tools (`broxy`, `fplint`, domain oracles), enforce the `<= 250` token `L2+L3` cap, and require empirical evidence. Use receiver-first briefs with only necessary identifiers, strict `fast-fleet` / `public-only` privacy for external endpoints, and neutral `FC-8` terms such as negative compilation, deserialization invariants, and mutation coverage.
 3. **Run & Triage:** Optionally attach `WATCHDOG-5` (`advisory` during A/B `FC-19`) on long fast-fleet runs (`items >= 40` or `wall >= 20m`), then run Neon Paranoia Triage against frozen expectations and verify the real consumer.
-4. **Automatic Cross-Project Reporting (ZERO manual forwarding):**
-   After every finished attempt or failure in ANY project on the host, run:
+4. **Checked close and cross-project reporting:**
+   - For structured output, Root freezes a JSON task profile with `version: 1`, `project`, `task_class`, `coordinator`, `eligible_failure_classes` (including `FC-4`), `output_contract_path` (relative to the profile), and `output_contract_sha256` from `scalens-v2 gate qualify-output --contract FILE --sample FILE`. Bind it with `attempt start --profile FILE`, then run `attempt close-checked --profile FILE --output FILE --receipt FILE` with the state directory and attempt ID. The default `verified` outcome requires a passing bound receipt. Exit 1 records an `FC-4` quarantine and exit 2 reports an input or state error.
+   - Read `scalens-v2 report coverage --state-dir DIR` for complete attribution, explicitly eligible attempts and incidents with unknown eligibility. Checked close already writes the ledger event.
+   - For runs reported directly through the inbox, use:
    ```bash
    scalens-v2 inbox emit --state-dir "${SCALENS_CANONICAL_STATE_DIR:-${XDG_STATE_HOME:-$HOME/.local/state}/scalens-v2}" \
      --project <proj> --coordinator <coord_model> --model <worker_model> --effort <eff> --role <role> \

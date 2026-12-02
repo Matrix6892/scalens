@@ -30,6 +30,8 @@ digest_tags! {
     ReceiptDigest => Receipt,
     ToolDigest => ToolBinary,
     LogDigest => Log,
+    ProfileDigest => Profile,
+    ContractDigest => Contract,
 }
 
 impl<Tag> Digest<Tag> {

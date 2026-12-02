@@ -36,6 +36,8 @@ impl AttemptRecord {
             Phase::Started | Phase::Ambiguous
                 if prior.attempt_id != self.attempt_id
                     || prior.project != self.project
+                    || prior.profile_sha256 != self.profile_sha256
+                    || (prior.profile_sha256.is_some() && prior.task_class != self.task_class)
                     || prior.packet_sha256 != self.packet_sha256
                     || prior.input_sha256 != self.input_sha256
                     || prior.model != self.model

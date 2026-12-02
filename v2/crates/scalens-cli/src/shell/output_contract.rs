@@ -88,5 +88,5 @@ pub fn run(args: &Args) -> Result<u8> {
         staged.persist(&out)?;
         File::open(disk::parent(&out))?.sync_all()?;
     }
-    Ok(u8::from(!verdict.passed))
+    Ok(u8::from(!verdict.passed()))
 }

@@ -2,6 +2,7 @@ mod admit;
 mod ambition;
 mod args;
 mod attempt;
+mod close_checked;
 mod compiler;
 mod disk;
 mod gate;
@@ -62,7 +63,8 @@ fn parse(key: (&str, &str), tokens: impl Iterator<Item = OsString>) -> Result<Ar
         ("memory", "record") => return Args::parse(tokens, &format!("state-dir event project model effort role outcome attempt-id {}", memory::TELEMETRY), Tail::None),
         ("memory", "query") => "state-dir project model coordinator effort role failure-class outcome campaign-id block-reason",
         ("memory", "compress" | "panel") => "state-dir",
-        ("attempt", "start") => "state-dir packet project task-class worktree",
+        ("attempt", "start") => "state-dir packet project task-class worktree profile",
+        ("attempt", "close-checked") => "state-dir attempt-id profile output receipt outcome verified-bugs paranoia-cut campaign-id wave-id incident-id",
         ("attempt", "recover" | "status") => "state-dir attempt-id",
         ("attempt", "finish") => return Args::parse(tokens, &format!("state-dir attempt-id outcome receipt telemetry-event {}", memory::TELEMETRY), Tail::None),
         ("report", "synthesize" | "coverage") => "state-dir project format out",
@@ -134,7 +136,7 @@ fn dispatch(key: (&str, &str), a: &Args) -> Result<(Value, u8)> {
         ("ambition", "scan") => (inspect::scan(a)?, 0),
         ("ambition", "advance") => (ambition::advance(a)?, 0),
         ("memory", sub) => (memory::run(sub, a)?, 0),
-        ("attempt", sub) => (attempt::run(sub, a)?, 0),
+        ("attempt", sub) => attempt::run(sub, a)?,
         ("pin", "run") => pin::run(a)?,
         ("pin", "verify") => (pin::verify(a)?, 0),
         ("packet", "check") => (packet::check(a)?, 0),
@@ -168,6 +170,9 @@ pub fn run(tokens: impl Iterator<Item = OsString>) -> Result<u8> {
     }
     if key == ("gate", "qualify-output") {
         return output_contract::run(&a);
+    }
+    if key == ("attempt", "close-checked") {
+        return attempt::run_close_checked(&a);
     }
     let (value, code) = dispatch(key, &a)?;
     let mut out = io::stdout().lock();
@@ -214,11 +219,17 @@ memory record --state-dir DIR --event FILE
 memory query --state-dir DIR [--project P] [--model M] [--coordinator C] [--effort E] [--role R] [--failure-class C] [--outcome O]
 memory compress --state-dir DIR
 memory panel --state-dir DIR
-attempt start --state-dir DIR --packet FILE --project P [--task-class C] [--worktree PATH]
+attempt start --state-dir DIR --packet FILE --project P [--task-class C] [--worktree PATH] [--profile FILE]
 attempt recover --state-dir DIR --attempt-id ID
 attempt finish --state-dir DIR --attempt-id ID --outcome OUTCOME [--receipt FILE] [--telemetry-event FILE]
   Accepts --telemetry-event FILE (full Event JSON) or the telemetry options above except --attempt-id.
   Outcomes: verified, falsified_honest, rework, blocked, crashed, failed.
+  Profile-bound verified and falsified_honest outcomes require close-checked.
+attempt close-checked --state-dir DIR --attempt-id ID --profile FILE --output FILE
+  [--receipt FILE] [--outcome verified|falsified_honest] [--verified-bugs N] [--paranoia-cut M]
+  [--campaign-id C] [--wave-id W] [--incident-id I]
+  Default outcome is verified, which requires a passing receipt.
+  Exit 0 for qualified output, 1 for FC-4 quarantine, 2 for input or state errors.
 attempt status --state-dir DIR [--attempt-id ID]
 report synthesize --state-dir DIR [--project P] [--format json|md] [--out FILE]
 report coverage --state-dir DIR [--project P] [--format json|md] [--out FILE]

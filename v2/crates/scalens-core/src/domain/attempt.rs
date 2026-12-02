@@ -2,12 +2,13 @@ use super::{
     ledger::{Event, Role},
     packet::CompiledPacket,
     receipt::{GateReceipt, VerifiedGateReceipt},
-    types::{AttemptId, InputDigest, Millis, NonNegativeFinite, PacketDigest, ReceiptDigest},
+    types::{AttemptId, InputDigest, Millis, NonNegativeFinite, PacketDigest, ProfileDigest, ReceiptDigest},
 };
 use serde::{Deserialize, Serialize};
 use std::{ops::Deref, str::FromStr, time::Duration};
 
 mod pending;
+pub mod profile;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -89,6 +90,8 @@ pub struct Details {
     pub attempt_id: AttemptId,
     pub project: String,
     pub task_class: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub profile_sha256: Option<ProfileDigest>,
     pub packet_sha256: PacketDigest,
     pub input_sha256: InputDigest,
     pub model: String,
@@ -129,16 +132,13 @@ impl TryFrom<RawAttemptRecord> for AttemptRecord {
         {
             (Status::Started, None, None, None, None) => Phase::Started,
             (Status::Ambiguous, None, None, Some("pending_reconciliation"), None) => Phase::Ambiguous,
-            (
-                status @ (Status::Completed | Status::Quarantined),
-                Some(finished_unix_ms),
-                Some(wall_secs),
-                Some(outcome),
-                receipt_sha256,
-            ) => {
+            (status @ (Status::Completed | Status::Quarantined), Some(finished_unix_ms), Some(wall_secs), Some(outcome), receipt_sha256) => {
                 let outcome: AttemptOutcome = outcome.parse()?;
                 if outcome.status() != status {
                     return Err("attempt outcome does not match status".into());
+                }
+                if d.profile_sha256.is_some() && outcome == AttemptOutcome::Verified && receipt_sha256.is_none() {
+                    return Err("profile-bound verified attempt requires receipt_sha256".into());
                 }
                 // Legacy verified journals can predate the receipt requirement.
                 let terminal = Terminal { finished_unix_ms, wall_secs, outcome, receipt_sha256 };
@@ -176,11 +176,14 @@ impl Deref for AttemptRecord {
     }
 }
 
+#[derive(Deserialize, Serialize)]
 pub struct Start {
     pub project: String,
     pub task_class: Option<String>,
     pub worktree: Option<String>,
     pub started_unix_ms: Millis,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub profile_sha256: Option<ProfileDigest>,
 }
 
 pub fn start(packet: CompiledPacket, input: Start) -> Result<AttemptRecord, String> {
@@ -193,6 +196,7 @@ pub fn start(packet: CompiledPacket, input: Start) -> Result<AttemptRecord, Stri
         attempt_id: packet.attempt_id,
         project: input.project,
         task_class: input.task_class,
+        profile_sha256: input.profile_sha256,
         packet_sha256,
         input_sha256: packet.input_sha256,
         model: packet.route.model.into(),
@@ -283,6 +287,16 @@ impl AttemptRecord {
 }
 
 pub fn finish(
+    record: AttemptRecord,
+    event: Event,
+    finished_unix_ms: Millis,
+    evidence: FinishEvidence,
+) -> Result<(AttemptRecord, Event), String> {
+    record.check_unchecked_outcome(evidence.binding().0)?;
+    finish_record(record, event, finished_unix_ms, evidence)
+}
+
+fn finish_record(
     mut record: AttemptRecord,
     mut event: Event,
     finished_unix_ms: Millis,
@@ -296,6 +310,9 @@ pub fn finish(
     // checked against the original class before calling finish.
     if !record.matches_event(&event, outcome) {
         return Err("telemetry-event identity or outcome mismatches open attempt".into());
+    }
+    if record.profile_sha256.is_some() && event.task_class != record.task_class {
+        return Err("cannot change task class on a profile-bound attempt".into());
     }
     if gate.is_some_and(|g| {
         g.attempt_id != record.attempt_id
