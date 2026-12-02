@@ -3,7 +3,7 @@
     "PreInvocation": [
       {
         "type": "command",
-        "command": "scalens-v3 hook pre-invocation",
+        "command": "PATH=\"$HOME/.local/bin:$HOME/.cargo/bin:$PATH\" scalens-v3 hook pre-invocation",
         "timeout": 10
       }
     ],
@@ -13,7 +13,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "scalens-v3 hook pre-tool",
+            "command": "PATH=\"$HOME/.local/bin:$HOME/.cargo/bin:$PATH\" scalens-v3 hook pre-tool",
             "timeout": 10
           }
         ]
@@ -25,7 +25,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "scalens-v3 hook post-tool",
+            "command": "PATH=\"$HOME/.local/bin:$HOME/.cargo/bin:$PATH\" scalens-v3 hook post-tool",
             "timeout": 5
           }
         ]
@@ -34,7 +34,7 @@
     "Stop": [
       {
         "type": "command",
-        "command": "scalens-v3 hook stop",
+        "command": "PATH=\"$HOME/.local/bin:$HOME/.cargo/bin:$PATH\" scalens-v3 hook stop",
         "timeout": 5
       }
     ]

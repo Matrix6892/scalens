@@ -9,18 +9,24 @@ use serde::{Deserialize, Serialize};
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct PreInvocationInput {
+    #[serde(default)]
     pub conversation_id: String,
     #[serde(default)]
     pub workspace_paths: Vec<String>,
+    #[serde(default)]
     pub cwd: Option<String>,
+    #[serde(default)]
     pub model_name: Option<String>,
+    #[serde(default)]
     pub last_user_input: String,
+    #[serde(default)]
     pub invocation_num: u64,
 }
 
 #[derive(Deserialize)]
 pub struct ToolCall<A> {
     pub id: Option<String>,
+    #[serde(default)]
     pub name: String,
     pub args: Option<A>,
 }
@@ -35,6 +41,7 @@ pub struct PreToolUseInput<A> {
 #[serde(rename_all = "camelCase")]
 pub struct PostToolUseInput<A, E> {
     pub tool_call: ToolCall<A>,
+    #[serde(default)]
     pub conversation_id: String,
     pub error: Option<E>,
 }
@@ -42,9 +49,13 @@ pub struct PostToolUseInput<A, E> {
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct StopInput {
+    #[serde(default)]
     pub conversation_id: String,
+    #[serde(default)]
     pub termination_reason: String,
+    #[serde(default)]
     pub continuation_active: bool,
+    #[serde(default)]
     pub fully_idle: bool,
 }
 
@@ -60,16 +71,17 @@ pub struct Policy {
 }
 
 pub fn is_ambition_trigger(text: &str) -> bool {
-    let mut words = text
-        .trim_matches(|c: char| c.is_whitespace() || "«»\"'“”‘’`".contains(c))
-        .split_whitespace();
-    words
-        .next()
-        .is_some_and(|w| matches!(w.to_ascii_lowercase().as_str(), "$scalens" | "scalens"))
-        && words
-            .next()
-            .is_some_and(|w| matches!(w.to_lowercase().as_str(), "амбициозно" | "ambitious"))
-        && words.next().is_none()
+    let mut words = text.split_whitespace();
+    let Some(first) = words.next() else {
+        return false;
+    };
+    let Some(second) = words.next() else {
+        return false;
+    };
+    let w1 = first.trim_start_matches(|c: char| "«»\"'“”‘’`([".contains(c));
+    let w2 = second.trim_end_matches(|c: char| "«»\"'“”‘’`.,:;!?—–-)]".contains(c));
+    matches!(w1.to_ascii_lowercase().as_str(), "$scalens" | "scalens")
+        && matches!(w2.to_lowercase().as_str(), "амбициозно" | "ambitious")
 }
 
 pub fn session_key(conversation: &str) -> String {
@@ -235,20 +247,22 @@ mod tests {
     use super::*;
 
     #[test]
-    fn trigger_matches_whole_prompt() {
+    fn trigger_matches_prompt_prefix_and_rejects_meta_mentions() {
         for text in [
             "«$scalens Амбициозно»",
             "scalens \tАМБИЦИОЗНО",
             "\"$Scalens ambitious\"",
             "Scalens ambitious",
+            "«$scalens Амбициозно» — ускорь ядро в 100 раз",
+            "$scalens амбициозно: найди потолок проекта",
         ] {
             assert!(is_ambition_trigger(text), "{text}");
         }
         for text in [
             "Explain scalens ambitious",
+            "Когда запускаю «$scalens Амбициозно» — что происходит?",
             "scalens ambitiously",
             "$ scalens ambitious",
-            "scalens ambitious one day",
         ] {
             assert!(!is_ambition_trigger(text), "{text}");
         }
