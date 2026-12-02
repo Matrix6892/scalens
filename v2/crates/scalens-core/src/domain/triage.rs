@@ -175,3 +175,79 @@ pub fn triage(mut findings: Vec<Finding>, max: usize) -> Result<TriageReport, St
     let discretionary_cap_count = cuts.len() - paranoia_cut_count;
     Ok(TriageReport { kept, cut: cuts, merged, verified_regressions, paranoia_cut_count, discretionary_cap_count })
 }
+
+fn de_some_string<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<String>, D::Error> {
+    String::deserialize(d).map(Some)
+}
+
+fn de_some_findings<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<Vec<RawFinding>>, D::Error> {
+    Vec::<RawFinding>::deserialize(d).map(Some)
+}
+
+#[derive(Deserialize)]
+struct RawFinding {
+    #[serde(default, deserialize_with = "de_some_string")]
+    id: Option<String>,
+    severity: Severity,
+    #[serde(alias = "location")]
+    file_line: Option<String>,
+    counterexample: Option<String>,
+    #[serde(default)]
+    evidence: Option<String>,
+    #[serde(default)]
+    quote: Option<String>,
+    repro_cmd: Option<String>,
+    decision_changed: Option<Impact>,
+    root_cause: Option<String>,
+    fix_cost_mins: Option<u64>,
+    value_score: Option<f64>,
+    criterion_id: Option<String>,
+    fixture_hash: Option<String>,
+    proof_receipt_sha256: Option<String>,
+}
+
+#[derive(Deserialize)]
+struct ReviewObject {
+    #[serde(default, deserialize_with = "de_some_findings")]
+    findings: Option<Vec<RawFinding>>,
+    #[serde(default, deserialize_with = "de_some_findings")]
+    defects: Option<Vec<RawFinding>>,
+}
+
+#[derive(Deserialize)]
+#[serde(untagged)]
+enum ReviewInput {
+    Array(Vec<RawFinding>),
+    Object(ReviewObject),
+}
+
+pub fn parse_review(bytes: &[u8]) -> Result<Vec<Finding>, String> {
+    let raw = match serde_json::from_slice::<ReviewInput>(bytes).map_err(|e| e.to_string())? {
+        ReviewInput::Array(rows) => rows,
+        ReviewInput::Object(obj) => obj.findings.or(obj.defects).ok_or("missing findings")?,
+    };
+    Ok(raw
+        .into_iter()
+        .enumerate()
+        .map(|(i, r)| Finding {
+            id: r.id.unwrap_or_else(|| format!("F-{:02}", i + 1)),
+            severity: r.severity,
+            file_line: r.file_line,
+            counterexample: r.counterexample,
+            evidence: r.evidence,
+            quote: r.quote,
+            repro_cmd: r.repro_cmd,
+            decision_changed: r.decision_changed,
+            root_cause: r.root_cause,
+            fix_cost_mins: r.fix_cost_mins,
+            value_score: r.value_score,
+            criterion_id: r.criterion_id,
+            fixture_hash: r.fixture_hash,
+            proof_receipt_sha256: r.proof_receipt_sha256,
+        })
+        .collect())
+}
+
+pub fn validate_review(bytes: &[u8]) -> Result<(), String> {
+    triage(parse_review(bytes)?, 0).map(|_| ())
+}

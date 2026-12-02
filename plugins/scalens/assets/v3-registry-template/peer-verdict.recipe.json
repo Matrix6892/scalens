@@ -8,6 +8,7 @@
     "require_object_items": true,
     "required_arrays": ["/findings"],
     "required_pointers": ["/schema", "/verdict", "/replay"],
+    "validate_triage_review": true,
     "version": 1
   },
   "project": "trading-research",

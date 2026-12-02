@@ -12,6 +12,7 @@ use serde_json::{Value, json};
 use std::{
     collections::BTreeSet,
     fs,
+    os::unix::fs::MetadataExt,
     path::{Path, PathBuf},
     process::Output,
 };
@@ -70,6 +71,16 @@ fn snapshot_output(a: &Args) -> Result<Option<(PathBuf, Vec<u8>)>> {
     a.opt("output").map(|raw| {
         let path = PathBuf::from(raw);
         let bytes = disk::read_regular(&path)?.ok_or_else(|| format!("missing --output {}", path.display()))?;
+        if let Some(out) = a.opt("out") {
+            let out_path = Path::new(out);
+            disk::reject_symlinks(out_path)?;
+            let same_path = disk::resolved(out_path)? == disk::resolved(&path)?;
+            let same_inode = fs::symlink_metadata(out_path).ok().zip(fs::symlink_metadata(&path).ok())
+                .is_some_and(|(o, i)| (o.dev(), o.ino()) == (i.dev(), i.ino()));
+            if same_path || same_inode {
+                return Err("refusing to write gate receipt over --output artifact".into());
+            }
+        }
         Ok((path, bytes))
     }).transpose()
 }

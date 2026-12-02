@@ -22,6 +22,8 @@ struct RawOutputContract {
     required_pointers: Vec<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     required_true: Vec<String>,
+    #[serde(default, skip_serializing_if = "is_false")]
+    validate_triage_review: bool,
     version: u32,
 }
 
@@ -272,6 +274,10 @@ pub fn qualify(compiled: &CompiledOutputContract, sample_bytes: &[u8]) -> Qualif
     }
     if let Some(reason) = check_required(contract, &doc, &mut verdict) {
         return verdict.fail(reason);
+    }
+    if contract.validate_triage_review && super::triage::validate_review(sample_bytes).is_err() {
+        verdict.failed_pointer = Some("/findings".into());
+        return verdict.fail("invalid_triage_review");
     }
     verdict
 }

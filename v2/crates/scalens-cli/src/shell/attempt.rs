@@ -123,10 +123,14 @@ fn finalize(dir: &Path, ledger: Ledger, intent: &Intent, staged: StagedCommit) -
     inbox::persist(staged.inbox)?;
     fs::remove_file(dir.join(INTENT))?;
     fs::File::open(dir)?.sync_all()?;
-    disk::sweep_temp(dir)?;
-    disk::sweep_temp(disk::parent(dir))?;
-    disk::sweep_temp(&disk::parent(dir).join("inbox/pending"))?;
+    sweep_state(disk::parent(dir));
     Ok(())
+}
+
+fn sweep_state(state: &Path) {
+    disk::sweep_temp(state);
+    disk::sweep_temp(&state.join("attempts"));
+    disk::sweep_temp(&state.join("inbox/pending"));
 }
 
 // Called with the state lock held. The ledger row index makes replay idempotent.
@@ -143,6 +147,8 @@ pub fn replay(state: &Path) -> Result<()> {
         let ledger = Ledger::load(state)?;
         let inbox = if intent.3 { inbox::project(state, &intent.1, &ledger)?.0 } else { None };
         finalize(&dir, ledger, &intent, StagedCommit { inbox, ..StagedCommit::default() })?;
+    } else {
+        sweep_state(state);
     }
     Ok(())
 }
@@ -182,14 +188,13 @@ fn finish(dir: &Path, state: &Path, args: &Args, record: AttemptRecord) -> Resul
     let gate = receipt(args)?;
     let (record, event) = attempt::finish(record, event, now()?, FinishEvidence::new(outcome, gate)?)?;
     let value = serde_json::to_value(&record)?;
-    commit(dir, state, record, event, None)?;
+    commit(dir, state, record, event, false)?;
     Ok(value)
 }
 
 fn commit(
-    dir: &Path, state: &Path, record: AttemptRecord, event: Event,
-    reply: Option<(&Args, Value)>,
-) -> Result<()> {
+    dir: &Path, state: &Path, record: AttemptRecord, event: Event, emit: bool,
+) -> Result<Option<Value>> {
     let path = dir.join(INTENT);
     disk::reject_symlinks(&path)?;
     if path.try_exists()? {
@@ -197,7 +202,6 @@ fn commit(
     }
     let ledger = Ledger::load(state)?;
     let inbox_match = inbox::check_ledger_event(state, &event)?;
-    let emit = reply.as_ref().is_some_and(|(args, _)| args.has("emit-inbox"));
     let projection = emit.then(|| inbox::project(state, &event, &ledger)).transpose()?;
     let offset = if inbox_match || emit {
         ledger.rows.iter().position(|row| row == &event).unwrap_or(ledger.rows.len())
@@ -211,17 +215,13 @@ fn commit(
     let staged_ledger = (ledger.rows.len() == offset).then(|| ledger.stage_append(&intent.1)).transpose()?;
     let record_path = self::path(dir, &intent.0.attempt_id)?;
     let staged_record = Some((record_path.clone(), disk::stage(&record_path, &serde_json::to_vec(&intent.0)?)?));
-    let mut staged_inbox = None;
-    if let Some((args, mut value)) = reply {
-        if let Some((file, response)) = projection {
-            staged_inbox = file;
-            value.as_object_mut().ok_or("expected checked close response")?
-                .insert("inbox".into(), response);
-        }
-        super::write_stdout(args, &value)?;
-    }
+    let (staged_inbox, inbox_reply) = match projection {
+        Some((file, response)) => (file, Some(response)),
+        None => (None, None),
+    };
     disk::persist(&path, staged)?;
-    finalize(dir, ledger, &intent, StagedCommit { ledger: staged_ledger, record: staged_record, inbox: staged_inbox })
+    finalize(dir, ledger, &intent, StagedCommit { ledger: staged_ledger, record: staged_record, inbox: staged_inbox })?;
+    Ok(inbox_reply)
 }
 
 pub fn run_close_checked(args: &Args) -> Result<u8> {
@@ -234,8 +234,11 @@ pub fn run_close_checked(args: &Args) -> Result<u8> {
     let (record, event, verdict) = close_checked::prepare(&dir, args, existing.clone())?;
     record.check_pending_intent(&event, Some(&existing))?;
     close_checked::check_ledger_writable(&state)?;
-    let value = json!({"attempt": record, "event": event, "qualification": verdict});
-    commit(&dir, &state, record, event, Some((args, value)))?;
+    let mut value = json!({"attempt": record, "event": event, "qualification": verdict});
+    if let Some(response) = commit(&dir, &state, record, event, args.has("emit-inbox"))? {
+        value.as_object_mut().ok_or("expected checked close response")?.insert("inbox".into(), response);
+    }
+    super::write_stdout(args, &value)?;
     Ok(u8::from(!verdict.passed()))
 }
 

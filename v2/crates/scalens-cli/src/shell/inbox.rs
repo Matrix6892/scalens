@@ -274,7 +274,7 @@ fn move_to_processed(state: &Path, incidents: &[Incident]) -> Result<()> {
     for (src, dest) in moves {
         fs::rename(src, dest)?;
     }
-    disk::sweep_temp(&pending)?;
+    disk::sweep_temp(&pending);
     fs::File::open(pending)?.sync_all()?;
     fs::File::open(processed)?.sync_all()?;
     Ok(())

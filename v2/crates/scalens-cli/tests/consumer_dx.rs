@@ -126,17 +126,21 @@ fn checked_projection_validates_recipe_and_replays_after_an_interrupted_commit()
     let journal = fs::read(state.join(JOURNAL))?;
     let incident = state.join("inbox/pending/explicit.json");
     let args = &[CLOSE, &["--incident-id", "explicit"]].concat();
-    if Path::new("/dev/full").exists() {
+    let (closed_attempt, closed_event) = if Path::new("/dev/full").exists() {
         let full = fs::OpenOptions::new().write(true).open("/dev/full")?;
         assert_eq!(isolated(dir).args(args).stdout(full).status()?.code(), Some(2));
-        assert_eq!(fs::read(state.join(JOURNAL))?, journal);
-        assert!(!incident.exists() && !state.join(WAL).exists() && !state.join(LEDGER).exists());
-    }
-    let closed = invoke(dir, args, 0)?;
+        assert!(incident.is_file() && !state.join(WAL).exists() && state.join(LEDGER).is_file());
+        let status = invoke(dir, &["attempt", "status", "--attempt-id", "a"], 0)?;
+        let event: Value = serde_json::from_str(fs::read_to_string(state.join(LEDGER))?.trim())?;
+        (status, event)
+    } else {
+        let closed = invoke(dir, args, 0)?;
+        (closed["attempt"].clone(), closed["event"].clone())
+    };
     let ledger = fs::read(state.join(LEDGER))?;
     fs::remove_file(&incident)?;
     fs::write(state.join(JOURNAL), journal)?;
-    write(&state, WAL, &json!([closed["attempt"], closed["event"], 0, true]))?;
+    write(&state, WAL, &json!([closed_attempt, closed_event, 0, true]))?;
     assert_eq!(invoke(dir, &["inbox", "drain", "--apply"], 0)?["pending_count"], 1);
     assert_eq!(fs::read(state.join(LEDGER))?, ledger);
     assert!(state.join("inbox/processed/explicit.json").is_file());

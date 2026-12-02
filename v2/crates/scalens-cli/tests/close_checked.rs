@@ -260,17 +260,6 @@ fn bad_close_inputs_and_retries_leave_the_journal_and_ledger_intact() -> Result 
     assert_eq!(fs::read(p.join(JOURNAL))?, original);
     assert!(!p.join(LEDGER).exists());
     assert!(!p.join(INTENT).exists());
-    if Path::new("/dev/full").exists() {
-        let full = fs::OpenOptions::new().write(true).open("/dev/full")?;
-        let st = Command::new(env!("CARGO_BIN_EXE_scalens-v2")).current_dir(p)
-            .args(["attempt", "close-checked", "--state-dir", "state", "--attempt-id", "a",
-                "--profile", PROFILE, "--output", "output", "--receipt", "receipt"])
-            .stdout(full).status()?;
-        assert_eq!(st.code(), Some(2));
-        assert_eq!(fs::read(p.join(JOURNAL))?, original);
-        assert!(!p.join(LEDGER).exists());
-        assert!(!p.join(INTENT).exists());
-    }
     assert!(Command::new("mkfifo").arg(p.join("state/attempts/fifo.json")).status()?.success());
     close(p, "fifo", PROFILE, &["--receipt", "receipt"], 2)?;
     fs::remove_file(p.join("state/attempts/fifo.json"))?;
@@ -286,7 +275,18 @@ fn bad_close_inputs_and_retries_leave_the_journal_and_ledger_intact() -> Result 
     assert_eq!(fs::read(p.join(LEDGER))?, b"");
     assert!(!p.join(INTENT).exists());
     fs::remove_file(p.join(LEDGER))?;
-    close(p, "a", PROFILE, &["--receipt", "receipt"], 0)?;
+    if Path::new("/dev/full").exists() {
+        let full = fs::OpenOptions::new().write(true).open("/dev/full")?;
+        let st = Command::new(env!("CARGO_BIN_EXE_scalens-v2")).current_dir(p)
+            .args(["attempt", "close-checked", "--state-dir", "state", "--attempt-id", "a",
+                "--profile", PROFILE, "--output", "output", "--receipt", "receipt"])
+            .stdout(full).status()?;
+        assert_eq!(st.code(), Some(2));
+        assert_eq!(attempt(p, "status", &["--attempt-id", "a"], 0)?["status"], "completed");
+        assert!(!p.join(INTENT).exists());
+    } else {
+        close(p, "a", PROFILE, &["--receipt", "receipt"], 0)?;
+    }
     let finished = fs::read(p.join(JOURNAL))?;
     let ledger = fs::read(p.join(LEDGER))?;
     close(p, "a", PROFILE, &["--receipt", "receipt"], 2)?;

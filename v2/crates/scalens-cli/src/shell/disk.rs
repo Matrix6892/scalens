@@ -68,6 +68,7 @@ pub fn stage(path: &Path, bytes: &[u8]) -> Result<tempfile::NamedTempFile> {
     mkdir(dir)?;
     let mut f = tempfile::Builder::new()
         .prefix(".scalens-tmp-")
+        .suffix(".tmp")
         .permissions(Permissions::from_mode(0o666))
         .tempfile_in(dir)?;
     if let Ok(meta) = path.metadata() {
@@ -78,20 +79,16 @@ pub fn stage(path: &Path, bytes: &[u8]) -> Result<tempfile::NamedTempFile> {
     Ok(f)
 }
 
-pub fn sweep_temp(dir: &Path) -> Result<()> {
-    if !dir.try_exists()? { return Ok(()); }
-    for entry in fs::read_dir(dir)? {
-        let entry = entry?;
+pub fn sweep_temp(dir: &Path) {
+    let Ok(entries) = fs::read_dir(dir) else { return; };
+    for entry in entries.flatten() {
         let path = entry.path();
-        if entry.file_name().to_str().is_some_and(|n| n.starts_with(".scalens-tmp-"))
+        if entry.file_name().to_str().is_some_and(|n| n.starts_with(".scalens-tmp-") && n.ends_with(".tmp"))
             && fs::symlink_metadata(&path).is_ok_and(|m| m.is_file())
-            && let Err(e) = fs::remove_file(path)
-            && e.kind() != ErrorKind::NotFound
         {
-            return Err(e.into());
+            fs::remove_file(path).ok();
         }
     }
-    Ok(())
 }
 
 pub fn persist(path: &Path, staged: tempfile::NamedTempFile) -> Result<()> {

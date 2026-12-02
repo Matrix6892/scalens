@@ -1,6 +1,6 @@
 use scalens_core::domain::receipt::sha256;
 use serde_json::{Value, json};
-use std::{fs, path::{Path, PathBuf}, process::Command};
+use std::{fs, os::unix::fs::PermissionsExt, path::{Path, PathBuf}, process::Command};
 
 type Result<T = ()> = std::result::Result<T, Box<dyn std::error::Error>>;
 
@@ -130,8 +130,20 @@ fn shipped_peer_verdict_recipes_reject_null_items_and_enter_triage() -> Result {
     let recipe_str = r1.to_str().ok_or("utf8 recipe")?;
 
     let nulls = json!({"schema":"v1","verdict":"ACCEPT_CLEAN","replay":true,"checks":[null,null,null,null,null,null,null,null,null,null],"findings":[]});
-    let no_findings = json!({"schema":"v1","verdict":"ACCEPT_CLEAN","replay":true,"checks":(0..10).map(|i| json!({"id":i})).collect::<Vec<_>>()});
-    for (aid, file, doc) in [("pv-null", "nulls.json", nulls), ("pv-nofind", "nofind.json", no_findings)] {
+    let ok_checks: Vec<_> = (0..10).map(|i| json!({"id": i})).collect();
+    let no_findings = json!({"schema":"v1","verdict":"ACCEPT_CLEAN","replay":true,"checks":ok_checks});
+    let null_finding = json!({"schema":"v1","verdict":"NO-GO","replay":true,"checks":ok_checks,"findings":[null]});
+    let dup_finding = json!({"schema":"v1","verdict":"NO-GO","replay":true,"checks":ok_checks,"findings":[
+        {"id":"F-1","severity":"P1"},{"id":"F-1","severity":"P1"}
+    ]});
+    let null_id = json!({"schema":"v1","verdict":"NO-GO","replay":true,"checks":ok_checks,"findings":[{"id":null,"severity":"P1"}]});
+    for (aid, file, doc) in [
+        ("pv-null", "nulls.json", nulls),
+        ("pv-nofind", "nofind.json", no_findings),
+        ("pv-fnull", "fnull.json", null_finding),
+        ("pv-fdup", "fdup.json", dup_finding),
+        ("pv-idnull", "idnull.json", null_id),
+    ] {
         fs::write(d.join(file), serde_json::to_vec(&doc)?)?;
         write_packet(d, "pkt_bad.json", aid)?;
         cli(d, &["attempt", "start", "--packet", "pkt_bad.json", "--recipe", recipe_str], 0)?;
@@ -177,18 +189,46 @@ fn inbox_id_collision_frozen_recipe_bytes_temp_sweep_and_rlimit_fsize() -> Resul
     let state = d.join(".local/state/scalens-v2");
     assert_eq!(fs::read_dir(state.join("inbox/pending"))?.count(), 2);
 
-    // T2-08: stale .scalens-tmp-* files are swept in state/, attempts/, and inbox/pending/ on finalize.
+    // T2-08: stale .scalens-tmp-*.tmp files are swept even WITHOUT pending intent on status & drain.
     let stale = [
-        state.join(".scalens-tmp-stale"),
-        state.join("attempts/.scalens-tmp-stale"),
-        state.join("inbox/pending/.scalens-tmp-stale"),
+        state.join(".scalens-tmp-stale.tmp"),
+        state.join("attempts/.scalens-tmp-stale.tmp"),
+        state.join("inbox/pending/.scalens-tmp-stale.tmp"),
     ];
     for p in &stale { fs::write(p, b"orphan")?; }
+    cli(d, &["attempt", "status"], 0)?;
+    for p in &stale { assert!(!p.exists(), "stale tempfile survived status: {}", p.display()); }
+    for p in &stale { fs::write(p, b"orphan")?; }
+    cli(d, &["inbox", "drain"], 0)?;
+    for p in &stale { assert!(!p.exists(), "stale tempfile survived drain: {}", p.display()); }
+
+    // Durable records named .scalens-tmp-* MUST NOT be deleted by sweep, and 0111 inbox/pending must not fail commit.
+    write_packet(d, "pkt_wd.json", ".scalens-tmp-watchdog")?;
+    cli(d, &["attempt", "start", "--packet", "pkt_wd.json", "--recipe", recipe_str], 0)?;
     write_packet(d, "pkt3.json", "sweep")?;
     cli(d, &["attempt", "start", "--packet", "pkt3.json", "--recipe", recipe_str], 0)?;
     run_gate(d, "pkt3.json", "good.json", "rcpt3.json")?;
-    cli(d, &["attempt", "close-checked", "--attempt-id", "sweep", "--output", "good.json", "--receipt", "rcpt3.json"], 0)?;
-    for p in &stale { assert!(!p.exists(), "stale tempfile survived: {}", p.display()); }
+    cli(d, &["attempt", "close-checked", "--attempt-id", "sweep", "--output", "good.json", "--receipt", "rcpt3.json",
+        "--emit-inbox", "--incident-id", ".scalens-tmp-alert"], 0)?;
+    assert_eq!(cli(d, &["attempt", "status", "--attempt-id", ".scalens-tmp-watchdog"], 0)?["status"], "started");
+    assert!(state.join("inbox/pending/.scalens-tmp-alert.json").exists());
+
+    write_packet(d, "pkt_ro.json", "ro-inbox")?;
+    cli(d, &["attempt", "start", "--packet", "pkt_ro.json", "--recipe", recipe_str], 0)?;
+    run_gate(d, "pkt_ro.json", "good.json", "rcpt_ro.json")?;
+    fs::set_permissions(state.join("inbox/pending"), fs::Permissions::from_mode(0o111))?;
+    let ro_res = cli(d, &["attempt", "close-checked", "--attempt-id", "ro-inbox", "--output", "good.json", "--receipt", "rcpt_ro.json"], 0);
+    fs::set_permissions(state.join("inbox/pending"), fs::Permissions::from_mode(0o755))?;
+    assert_eq!(ro_res?["attempt"]["outcome"], "verified");
+
+    // Gate must refuse --output and --out pointing to the same file or hardlink.
+    let before_out = fs::read(d.join("good.json"))?;
+    cli(d, &["gate", "run", "--packet", "pkt3.json", "--tool", "checker", "--criterion", "shape",
+        "--pins", "pins.json", "--output", "good.json", "--out", "good.json"], 2)?;
+    fs::hard_link(d.join("good.json"), d.join("good_hl.json"))?;
+    cli(d, &["gate", "run", "--packet", "pkt3.json", "--tool", "checker", "--criterion", "shape",
+        "--pins", "pins.json", "--output", "good.json", "--out", "good_hl.json"], 2)?;
+    assert_eq!(fs::read(d.join("good.json"))?, before_out);
 
     // T2-07: byte-modified frozen recipe (trailing newline) must fail closed.
     write_packet(d, "pkt4.json", "tamper")?;

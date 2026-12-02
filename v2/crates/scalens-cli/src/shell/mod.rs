@@ -26,23 +26,9 @@ use std::{
 type Error = Box<dyn std::error::Error>;
 type Result<T> = std::result::Result<T, Error>;
 
-fn read_json(file: &str) -> Result<Value> {
-    Ok(serde_json::from_slice(&fs::read(file)?)?)
-}
-
 fn review(a: &Args) -> Result<Value> {
-    let mut value = read_json(a.get("review")?)?;
-    let mut rows = if let Some(obj) = value.as_object_mut() {
-        obj.remove("findings").or_else(|| obj.remove("defects")).ok_or("missing findings")?
-    } else { value };
-    if let Some(items) = rows.as_array_mut() {
-        for (i, item) in items.iter_mut().enumerate() {
-            if let Some(obj) = item.as_object_mut() && !obj.contains_key("id") {
-                obj.insert("id".into(), serde_json::json!(format!("F-{:02}", i + 1)));
-            }
-        }
-    }
-    Ok(serde_json::to_value(triage::triage(serde_json::from_value(rows)?, a.opt("max-findings").unwrap_or("2").parse()?)?)?)
+    let findings = triage::parse_review(&fs::read(a.get("review")?)?)?;
+    Ok(serde_json::to_value(triage::triage(findings, a.opt("max-findings").unwrap_or("2").parse()?)?)?)
 }
 
 // Options marked ! are switches; @ expands the shared telemetry fields.
