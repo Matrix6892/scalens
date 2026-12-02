@@ -1,4 +1,50 @@
-# Current: Scalens v3.1 Product Breakthrough, Agent-DX & Code-Subtraction Wave, 2026-12-02
+# Current: Scalens v3.2 Deterministic Hook-Driven `$scalens Амбициозно` + Ambition Engine v2, 2026-12-02
+
+Local delivery branches `main` and `feat/scalens-v2` (synced at `ce2560e` + this `continue.md` update, ahead of merged PR #4 `origin/main` `b22e17f`; **no remote push or PR created yet**) complete **Scalens v3.2**: turning `$scalens Амбициозно` from LLM prose recall into a deterministic Antigravity lifecycle hook + compiled Rust `scalens-v3 kickoff` & `hook` engine, upgraded with **Ambition Engine v2**.
+
+## Delivered in 2026-12-02 Scalens v3.2 Campaign (`63c3e55` → `4ea2816` → `58a2739` → `c1bc756` → `59d7db2` → `ce2560e`)
+
+1. **Deterministic Rust `kickoff` & Lifecycle Hook Engine (`domain/{kickoff,hook,admit}.rs`, `shell/{kickoff,hook,hook/tool,disk}.rs`):**
+   - `scalens-v3 kickoff --project . [--mode ambition|standard] --open-attempt`: freezes canonical scan + coverage baseline in 1 call (defaulting `--mode` to `ambition` / `ambition-stage0`), hashes `(project, &scan, &coverage)` into `input_sha256`, binds auto-generated attempt IDs and existing-record reuse to the canonical project root, and prints a ready `attempt finish` command.
+   - `scalens-v3 hook pre-invocation`: fires before LLM token #1 on `$scalens Амбициозно` / `scalens амбициозно` / `$scalens ambitious` prompt prefixes (rejecting meta-questions), injects frozen Stage 0 baseline + unforgeable inline UI receipt (`metadata.user_markdown`), deduplicates same-turn retries, allocates turn-scoped attempt IDs on repeated triggers, falls back cleanly on read-only state (`invocationNum == 0` only), and keeps active-session ordinary prompts fast (**1.937 ms** median across 30 prompts; **~1.5 ms** inactive).
+   - `scalens-v3 hook pre-tool` & `post-tool`: matches direct `delegate_task` / `mcp_t3-code_delegate_task` and wrapped `mcp_tool` / `mcp_tool_use` / `call_mcp_tool` (`ToolName`/`Arguments`, object or stringified JSON) while ignoring explicitly named unrelated wrapped tools; enforces `admit::preflight` (`FC-17` dead endpoints, `FC-31` Terra `max`, `FC-30`), host-local `hook-policy.json` / `SCALENS_DENY_PROVIDERS` / `--deny-providers`, OpenCode `variant` vs `reasoningEffort`, `FC-28` training-route privacy, `FC-8` Codex phrasing, and unshared-file confinement (`nlink == 1`, no symlinks/FIFOs); `post-tool` logs boolean `"error": bool` only (zero task/error text leakage).
+   - `scalens-v3 hook stop [--enforce-close]`: enforces unclosed wave attempts on idle `NO_TOOL_CALL` across basename, absolute-path, external-worktree, and legacy `58a2739` hydrated markers while isolating independent same-basename project roots.
+2. **Ambition Engine v2, Native Antigravity 3.2.0 Plugin & Portability (`plugins/scalens/{plugin.json,hooks.json}`, `ambition-engine.md`, `SKILL.md`, `pair-playbooks.md`, `flash-fleet-protocol.md`, `evals.xml`, `README.md`, `capability-profiles.json`):**
+   - Codified **Anti-RL-Incrementalism Law**, **Stage 0 First-Principles Physical-Limit Ceiling Map** (`AT_CEILING` vs `MODERATE_HEADROOM` vs `EXTREME_HEADROOM` up to `50,000×`), **Strategic Compounding Graph (`Profit × Unlock-Multiplier`)**, and **Anti-Hype Empiricism Lock**.
+   - Crystallized morning blind 2×2 & fleet calibration (`Sol` `fs.exists` path/URL gate, `Astra max` vs `xhigh`, off-peak `DeepSeek Flash max`, OpenCode `variant: "max"`, `python3 -B` in uv-less sandboxes).
+   - Scrubbed all remaining personal/Homebrew host paths across all 44 files in `plugins/`; validated with `agy plugin validate` (`skills 1 · hooks 1 · ✔ Validation passed`) and `180/180` unique eval IDs.
+3. **Multi-Round Independent `GPT-6.2 Astra` QA (`QA-01..QA-14` ALL CLOSED → `Verdict: GO` on `ce2560e`):**
+   - Closed all 14 empirical QA findings across `ASTRA62-MAX-V32-QA`, `ASTRA62-MAX-V32-RECHECK`, `ASTRA62-MAX-V32-FINAL`, and `ASTRA62-XHIGH-V32-GO` via isolated `GPT-6.2 Sol` worktrees (`codex-pro20` only).
+
+## Verification on Vint Hill (Linux x86_64, 2026-12-02, `ce2560e`)
+
+- **`v2/` workspace (Linux-verified):**
+  - Pinned `fplint-v0.3.1 --pure domain v2/crates -- --manifest-path v2/Cargo.toml`: **`fplint: чисто`** (0 new `fplint: allow`, max `.rs` file = `350` lines across 101 Rust files).
+  - `cargo clippy --manifest-path v2/Cargo.toml --all-targets --locked -- -D warnings`: **0 warnings**.
+  - `cargo test --manifest-path v2/Cargo.toml --locked`: **154 passed, 0 failed** (including 11 compile-fail doctests and new `hooks_kickoff` + `hooks_qa_regressions` suites).
+  - **`scalens-gate --mode full --cases 1000 --seed 20261201 --repo-root v2 --scalens-bin <release> --json`:** **exit `0`**, Layers **A–F ALL `passed: true`**, **11,000** generated property cases (`6,000` B + `5,000` E), **1,020** fault-injected simulation steps (C), exhaustive BFS (D), **29/29** mutants detected (`0` missed, `0` false positives, `0` build/control errors), `cli_build_source_sha256 == gate_build_product_sha256` (`91ebba6f3aa2138eccfe1ab383b973b0a632fe3042e7cc06a869e56c01d96691`).
+  - `evals.xml`: **180/180** unique eval IDs; whole-tree `plugins/` (44 files) portability scan: clean; `agy plugin validate` + `agy plugin list`: `scalens (enabled, 3.2.0) — 1 skill, 1 hook`.
+  - **Live minimal-`PATH` (`/usr/bin:/bin`) replay smoke:** `PreToolUse` denied `codex-plus` via live `~/.local/state/scalens-v2/hook-policy.json` and allowed `codex-pro20`; `PreInvocation` injected inline UI card `**Scalens v3.2 Active (Ambition Engine v2)**` and deduped invocation `1`; `PostToolUse` wrote audit row on `call_mcp_tool`; `Stop` returned `allow`.
+- **macOS-only checks left unrun until explicit owner approval:** `./scripts/check.sh`, `sandbox-exec` Seatbelt bridge tests, Keychain/darwin vendor binaries, `--features gui` (`eframe`), and `scalens activate --check`.
+
+## Installed Host Artifacts on Vint Hill (2026-12-02)
+
+- `scalens-v2` (+ symlink `scalens-v3 -> scalens-v2`): `/srv/agents/agent-home/.local/bin/scalens-v2` (`2,918,048` bytes, SHA-256 `eeb92c332bc5b99dd307acfb0505e1d47be86fa13346143f066c39f266cbf4c2`).
+- `scalens-gate`: `/srv/agents/agent-home/.local/bin/scalens-gate` (`3,846,712` bytes, SHA-256 `722735e3a4656863f1f5b14c811f0a9524e3de53ac87ba89974a37ec9d0062a5`).
+- Root-pinned `fplint-v0.3.1`: `/srv/agents/agent-home/.local/share/scalens-v2/bin/fplint-v0.3.1` (`779,152` bytes, SHA-256 `0b97e4ef39455585c01488e09fa51ac846e55d47b42afb18ed26ea02d5f625d6`).
+- Digest pin manifest: `/srv/agents/agent-home/.local/share/scalens-v2/pins.json` (`scalens-v3 pin verify` = `{"ok": true}`).
+- Host-local hook policy (mode `0600`, outside Git): `/srv/agents/agent-home/.local/state/scalens-v2/hook-policy.json` (`{"deny_providers": ["codex-plus"]}`).
+- Native Antigravity plugin enabled globally: `~/.gemini/config/plugins/scalens` + `~/.t3-vint/.../config/plugins -> ~/.gemini/config/plugins`, `"scalens": {"enabled": true}` in both `config.json` files.
+
+## Next Safe Action
+
+1. Test `$scalens Амбициозно` live in a user turn to verify the native Antigravity `PreInvocation` inline card (`**Scalens v3.2 Active (Ambition Engine v2)**`) in the chat UI.
+2. On explicit owner confirmation, push local `main` / `feat/scalens-v2` to `origin` (PR #5).
+3. On macOS (only when owner authorizes local darwin checks), run `./scripts/check.sh`.
+
+---
+
+# Previous: Scalens v3.1 Product Breakthrough, Agent-DX & Code-Subtraction Wave, 2026-12-02 (MERGED via PR #4 `b22e17f`)
 
 Local delivery branches `main` and `feat/scalens-v2` (synced at `6450455` + this `continue.md` update; **no remote push or PR created**) complete the full Product Breakthrough + Engineering Ceiling & Code-Subtraction campaign executed via parallel `GPT-6.2 Astra xhigh` ceiling/DX planning, three disjoint parallel `GPT-6.2 Sol xhigh` implementation tracks, and ruthless multi-round `GPT-6.2 Astra max` QA (`codex-pro20` only).
 
