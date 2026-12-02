@@ -1,5 +1,5 @@
-use super::{Result, args::Args};
-use scalens_core::domain::pin::{Manifest, Tool};
+use super::{Result, args::Args, disk};
+use scalens_core::domain::{pin::{Manifest, Tool}, types::ToolDigest};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use std::{
@@ -10,14 +10,13 @@ use std::{
     time::{Duration, Instant},
 };
 
-fn load(a: &Args) -> Result<BTreeMap<String, Tool>> {
-    let file = a.get("pins")?;
+fn load(file: &str) -> Result<BTreeMap<String, Tool>> {
     let read = || -> Result<_> {
         if fs::symlink_metadata(file)?.file_type().is_symlink() {
             return Err("refusing symlink pin manifest".into());
         }
         let manifest: Manifest = serde_json::from_slice(&fs::read(file)?)?;
-        Ok(manifest.validate()?)
+        Ok(manifest.into_tools())
     };
     read().map_err(|err| format!("{file}: {err}").into())
 }
@@ -55,8 +54,32 @@ fn verified(name: &str, pin: &Tool) -> Result<(String, u64)> {
     check(pin).map_err(|err| format!("{name} ({}): {err}", pin.path).into())
 }
 
+pub fn verify_all(file: &str) -> Result<()> {
+    disk::check_path(Path::new(file))?;
+    if !Path::new(file).is_file() {
+        return Err("expected a regular pin manifest file".into());
+    }
+    let tools = load(file)?;
+    for (name, pin) in &tools {
+        verified(name, pin)?;
+    }
+    Ok(())
+}
+
+pub fn verify_names(file: &str, names: &str) -> Result<()> {
+    disk::check_path(Path::new(file))?;
+    if !Path::new(file).is_file() {
+        return Err("expected a regular pin manifest file".into());
+    }
+    let tools = load(file)?;
+    for name in names.split(',').map(str::trim) {
+        verified(name, lookup(&tools, name)?)?;
+    }
+    Ok(())
+}
+
 pub fn verify(a: &Args) -> Result<Value> {
-    let tools = load(a)?;
+    let tools = load(a.get("pins")?)?;
     let selected = match a.opt("tool") {
         Some(name) => vec![(name, lookup(&tools, name)?)],
         None => tools.iter().map(|(name, pin)| (name.as_str(), pin)).collect(),
@@ -69,12 +92,12 @@ pub fn verify(a: &Args) -> Result<Value> {
     Ok(json!({"ok":true,"tools":rows}))
 }
 
-pub fn selected(a: &Args) -> Result<(Tool, String)> {
+pub fn selected(a: &Args) -> Result<(Tool, ToolDigest)> {
     let name = a.get("tool")?;
-    let mut tools = load(a)?;
+    let mut tools = load(a.get("pins")?)?;
     let pin = tools.remove(name).ok_or_else(|| format!("tool {name:?} is not pinned"))?;
     let (sha256, _) = verified(name, &pin)?;
-    Ok((pin, sha256))
+    Ok((pin, sha256.parse()?))
 }
 
 pub fn execute(pin: &Tool, a: &Args, dir: Option<&Path>) -> Result<(Output, Duration)> {

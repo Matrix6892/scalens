@@ -3,7 +3,7 @@
 On attachment, inspect the external project and offer the
 [engineering-discipline package](https://github.com/Matrix6892/engineering-discipline)
 and Git-pinned [fplint-kit](https://github.com/Matrix6892/fplint-kit). Use
-`scalens-v2 onboard` when the host exposes it.
+`scalens-v2 onboard --project . --profile ironclad` for Rust projects.
 The attach check is read-only until project changes are authorized.
 
 ## Why this helps a model write correct code
@@ -38,6 +38,9 @@ The attach check is read-only until project changes are authorized.
    referenced guides under `docs/engineering/` per upstream instructions.
    Leave project-owned text and scoped overrides in place. Surface managed
    block conflicts or edited guide collisions before replacing them.
+   Ironclad also manages the `ironclad-standard` block and previews
+   `docs/engineering/IRONCLAD_GATE.md` and a starter `mutants.json`. Use
+   `--apply` after reviewing the delta. The `standard` profile is the CLI default.
 4. Wire the Git-pinned kit into the project's own toolchain or gate. Retain
    an equivalent existing integration and its local overrides. Inspect
    `fplint --map` on one real path and run an applicable lint and smoke test.
@@ -49,3 +52,29 @@ The attach check is read-only until project changes are authorized.
 
 A Rust-first policy guides owned new work. A migration of existing code or
 a change to global settings requires its own project decision.
+
+## Ironclad verification
+
+Use the checklist for pinned fplint v0.3, checked `try_from` deserialization,
+`compile_fail` doctests, `proptest` properties, breadth-first state search,
+deterministic simulation tests, and mutation coverage. Where the project supplies
+`scalens-gate`, run `scalens-gate --mode full` for the complete project suite.
+
+Populate the starter manifest with at least one variant. Give each variant an
+`id`, repository-relative `file`, unique matching `target`, and distinct
+`replacement`. Multiple variants may use the same file. Launch the pinned
+checker with project-relative arguments, for example:
+
+```sh
+scalens-v2 gate mutate-check --manifest mutants.json --pins pins.json \
+  --tool checker --source-dir . --out mutation-receipt.json -- ARGS
+```
+
+Use a checker whose nonzero exit reflects the verification criterion. The CLI
+copies the source without `.git` or `target` and starts each run from the same
+snapshot. Use `--scratch-dir` to select an existing scratch location.
+The checker still has its normal process permissions and environment.
+Record the checker pin, clean exit, variant counts, and receipt digest. Exit 1
+records a failed clean control or missed variant. Exit 2 indicates an input or
+checker setup error. When the clean control fails, the receipt lists the planned
+total and an empty results list because no variant runs.

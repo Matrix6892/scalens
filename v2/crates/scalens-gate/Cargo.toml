@@ -1,0 +1,20 @@
+[package]
+name = "scalens-gate"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[[bin]]
+name = "scalens-gate"
+path = "src/main.rs"
+
+[dependencies]
+scalens-core = { path = "../scalens-core" }
+serde.workspace = true
+serde_json.workspace = true
+sha2 = "0.10"
+tempfile = "3"
+proptest = "1"
+
+[build-dependencies]
+sha2 = "0.10"

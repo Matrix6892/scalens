@@ -1,6 +1,7 @@
 //! Оболочка: читает файлы, запускает `cargo clippy` и `git diff`, печатает отчёт или карту типов.
 //! Все решения принимает чистый код в `domain`.
 
+mod crate_source;
 mod domain;
 
 use domain::args::{self, Command, Config};
@@ -10,10 +11,9 @@ use domain::lexer;
 use domain::lints;
 use domain::map;
 use domain::report::{self, Notice, Report, Verdict};
-use domain::rules::{self, Options};
+use domain::rules::Options;
 use domain::scope::{
-    git_paths, is_excluded_test_module, path_in_set, selection, test_module_targets,
-    with_git_prefix, Selection,
+    git_paths, is_excluded_test_module, selection, test_module_targets, with_git_prefix, Selection,
 };
 use std::collections::BTreeSet;
 use std::path::Path;
@@ -71,21 +71,12 @@ fn run(config: &Config) -> Result<ExitCode, String> {
         let prefix = git_show_prefix().unwrap_or_default();
         with_git_prefix(set, &prefix)
     });
-    let mut files = production_rust_files(&config.paths)?;
-    if let Some(set) = &changed {
-        let cwd = std::env::current_dir().ok();
-        let canon_cwd = cwd.as_ref().and_then(|dir| dir.canonicalize().ok());
-        files.retain(|file| path_in_set(&rel_to_cwd(file, cwd.as_deref(), canon_cwd.as_deref()), set));
-    }
-
-    for file in &files {
-        match std::fs::read_to_string(file) {
-            Ok(src) => report.findings.extend(rules::check(file, &src, &options)),
-            Err(problem) => report
-                .tool_problems
-                .push(format!("не удалось прочитать {file}: {problem}")),
-        }
-    }
+    crate_source::check_sources(
+        &mut report,
+        production_rust_files(&config.paths)?,
+        &options,
+        changed.as_ref(),
+    );
     if config.run_clippy {
         check_clippy(&mut report, &config.cargo_args, clippy_changed.as_ref());
     }
@@ -109,7 +100,7 @@ fn run(config: &Config) -> Result<ExitCode, String> {
 }
 
 fn check_clippy(report: &mut Report, cargo_args: &[String], changed: Option<&BTreeSet<String>>) {
-    if !has_clippy_config() {
+    if !has_clippy_config(cargo_args) {
         report.notices.push(Notice {
             file: "clippy.toml".to_string(),
             message: "файл не найден рядом с проектом → запреты P2/P5 и пороги P3/P7 не активны".to_string(),
@@ -117,14 +108,14 @@ fn check_clippy(report: &mut Report, cargo_args: &[String], changed: Option<&BTr
     }
     match clippy_output(cargo_args) {
         Ok(output) => {
-            let saw_error_level = report::add_diagnostics(
+            let saw_denied_lint = report::add_diagnostics(
                 report,
                 &String::from_utf8_lossy(&output.stdout),
                 changed,
             );
             if let Some(problem) = report::clippy_failure(
                 output.status.success(),
-                saw_error_level,
+                saw_denied_lint,
                 report,
                 &String::from_utf8_lossy(&output.stderr),
             ) {
@@ -179,16 +170,21 @@ fn git_show_prefix() -> Option<String> {
         .map(|raw| String::from_utf8_lossy(&raw).trim().to_owned())
 }
 
-fn has_clippy_config() -> bool {
-    let candidates = [
-        "clippy.toml",
-        ".clippy.toml",
-        "../clippy.toml",
-        "../.clippy.toml",
-        "../../clippy.toml",
-        "../../.clippy.toml",
-    ];
-    candidates.iter().any(|path| Path::new(path).exists())
+fn has_clippy_config(cargo_args: &[String]) -> bool {
+    let manifest = cargo_args.iter().enumerate().find_map(|(at, arg)| {
+        if arg == "--manifest-path" {
+            cargo_args.get(at + 1).map(String::as_str)
+        } else {
+            arg.strip_prefix("--manifest-path=")
+        }
+    });
+    let has_config = |dir: &Path| {
+        ["clippy.toml", ".clippy.toml"].iter().any(|name| dir.join(name).is_file())
+    };
+    manifest
+        .and_then(|path| Path::new(path).parent())
+        .is_some_and(|dir| dir.ancestors().take(3).any(has_config))
+        || [".", "..", "../.."].iter().any(|dir| has_config(Path::new(dir)))
 }
 
 /// Все `.rs` под заданными путями, кроме сборочных и тестовых каталогов.
@@ -227,7 +223,7 @@ fn rust_files(roots: &[String]) -> Result<Vec<String>, String> {
     Ok(files)
 }
 
-/// Вывод `cargo clippy` в JSON. Ошибка — только если clippy не запустился или упал без диагностик.
+/// Вывод `cargo clippy` в JSON. Ошибка здесь означает, что вывод не удалось получить.
 fn clippy_output(cargo_args: &[String]) -> Result<std::process::Output, String> {
     std::process::Command::new("cargo")
         .arg("clippy")

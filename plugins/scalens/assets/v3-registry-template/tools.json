@@ -1,0 +1,34 @@
+{
+  "version": 1,
+  "tools": [
+    {
+      "id": "broxy",
+      "binary": "broxy",
+      "primitives": [
+        "hash_provenance",
+        "json_schema_syntax",
+        "file_diff_verify",
+        "log_slice_noise"
+      ],
+      "domains": ["all"],
+      "pin_tool": null,
+      "invoke_hint": "Broxy-first context compression ($PATH or ~/.local/bin/broxy): run noisy builds/tests/replays via `broxy run -- <cmd>` and read targeted lines via `broxy log grep`/`broxy log slice`; use `broxy validate <json|yaml|toml|sql>`, `broxy diff`/`broxy eq`, `broxy verify-file`, and `broxy snapshot`/`broxy rollback`."
+    },
+    {
+      "id": "fplint",
+      "binary": "fplint",
+      "primitives": ["rust_fp_lint"],
+      "domains": ["rust", "all"],
+      "pin_tool": "fplint",
+      "invoke_hint": "Run fplint v0.3 via `scalens-v2 pin run` with `--pure domain` for the `pure-untyped-container` and `serde-bypass` rules. Use at most 350 lines per Rust source file and run Clippy with `-D warnings`."
+    },
+    {
+      "id": "scalens-gate",
+      "binary": "scalens-gate",
+      "primitives": ["rust_ironclad", "mutation_coverage"],
+      "domains": ["rust"],
+      "pin_tool": null,
+      "invoke_hint": "Run a project's `scalens-gate --mode full` for Rust Ironclad Layers A–F. Use `scalens-v2 gate mutate-check` with a SHA-256-pinned checker for the clean control and per-variant mutation coverage receipt."
+    }
+  ]
+}

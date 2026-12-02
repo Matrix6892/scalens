@@ -4,6 +4,14 @@ Use for «амбициозно» or project policy `ambition: high`. The multipl
 a question about the original baseline. Optimize the consumer outcome and
 count full cost, including preparation, verification, recovery, and review.
 
+For Rust, review the quality floor with
+`scalens-v2 onboard --project . --profile ironclad`. Freeze the project inputs,
+checker pin, and variant manifest before comparison. Capture the clean control
+and variant results from `scalens-v2 gate mutate-check` and the results of
+`scalens-gate --mode full` when the project supplies it. Record coverage as
+detected variants over planned variants and retain the receipt digest and
+observable consumer outputs at each accepted transition.
+
 ## Stage 0 — Project-First Frontier Goal Synthesis
 
 Never treat the starter operators below as a closed checklist or limit goals

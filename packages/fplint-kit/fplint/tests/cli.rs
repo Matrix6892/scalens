@@ -139,6 +139,15 @@ exit 101
 }
 
 #[test]
+fn failed_cargo_with_static_finding_reports_both_diagnostics() {
+    let repo = Repo::new("cargo-static-finding");
+    repo.write("src/domain/x.rs", "fn f() { println!(); }");
+    let out = repo.run(&["src", "--", "--manifest-path", "missing/Cargo.toml"], 2);
+    assert!(out.contains("pure-io"), "{out}");
+    assert!(out.contains("cargo clippy failed") && out.contains("missing/Cargo.toml"), "{out}");
+}
+
+#[test]
 fn external_cfg_test_module_is_excluded_from_lint_and_map() {
     let repo = Repo::new("ext-test-mod");
     repo.write("src/domain/x.rs", "pub fn ok() {}\n#[cfg(test)]\nmod tests;\n");
@@ -175,4 +184,179 @@ fn changed_accepts_absolute_unicode_path() {
     let abs_str = abs.to_string_lossy().into_owned();
     let out = repo.run(&["--changed", "--no-clippy", &abs_str], 1);
     assert!(out.contains("pure-io"), "{out}");
+}
+
+#[test]
+fn pure_domain_reports_both_p3_violations() {
+    let repo = Repo::new("static-positive");
+    repo.write(
+        "src/domain/checked.rs",
+        "use serde_json::Value;\ntype Dynamic = Value;\n#[derive(Deserialize)]\nstruct Checked(String);\nimpl Checked { fn verify(&self) {} }",
+    );
+    let out = repo.run(&["--no-clippy", "--pure", "domain"], 1);
+    assert!(out.contains("src/domain/checked.rs:2 P3 pure-untyped-container"), "{out}");
+    assert!(out.contains("src/domain/checked.rs:4 P3 serde-bypass"), "{out}");
+}
+
+#[test]
+fn pure_core_clean_control_skips_dto_and_external_test_items() {
+    let repo = Repo::new("static-negative");
+    repo.write(
+        "src/core/record.rs",
+        "struct Value;\n#[derive(Deserialize)]\nstruct Dto(Value);\n#[cfg(test)] mod fixtures;",
+    );
+    repo.write(
+        "src/core/record/fixtures.rs",
+        "type T = serde_json::Value;\n#[derive(Deserialize)]\nstruct Checked;\nimpl Checked { fn verify(&self) {} }",
+    );
+    repo.write("src/other/version.rs", "type T = serde_json::Value;");
+    let out = repo.run(&["--no-clippy", "--pure", "core"], 0);
+    assert_eq!(out.trim(), "fplint: чисто");
+}
+
+#[cfg(unix)]
+#[test]
+fn clippy_config_found_near_forwarded_manifest() {
+    use std::os::unix::fs::PermissionsExt;
+    let repo = Repo::new("manifest-clippy-config");
+    repo.write("tools/kit/clippy.toml", "");
+    repo.write("tools/kit/fplint/Cargo.toml", "");
+    repo.write("cargo", "#!/bin/sh\nexit 0\n");
+    fs::set_permissions(repo.0.join("cargo"), fs::Permissions::from_mode(0o700)).unwrap();
+    let path = std::env::var_os("PATH").unwrap();
+    let paths = std::iter::once(repo.0.clone()).chain(std::env::split_paths(&path));
+    let path = std::env::join_paths(paths).unwrap();
+    for args in [
+        vec!["--manifest-path", "tools/kit/fplint/Cargo.toml"],
+        vec!["--manifest-path=tools/kit/fplint/Cargo.toml"],
+    ] {
+        let out = check(repo.command().env("PATH", &path).arg("--").args(args).output().unwrap(), 0);
+        assert_eq!(out.trim(), "fplint: чисто");
+    }
+}
+
+#[test]
+fn scans_chained_imports_and_derives_with_generic_shadowing() {
+    let repo = Repo::new("lexical");
+    repo.write(
+        "src/domain/lexical.rs",
+        "use serde_json as sj; use sj::Value;\n\
+         fn take(_: Value) {}\n\
+         fn id<Value>(value: Value) -> Value { value }\n\
+         use serde::Deserialize as De;\n\
+         #[derive(De)]\n\
+         struct Checked;\n\
+         impl Checked { fn validate() {} }",
+    );
+    let output = repo.run(&["--no-clippy", "--pure", "domain", "src"], 1);
+    assert!(
+        output.contains("lexical.rs:2 P3 pure-untyped-container"),
+        "{output}"
+    );
+    assert!(output.contains("lexical.rs:6 P3 serde-bypass"), "{output}");
+    assert_eq!(output.matches(" P3 ").count(), 2, "{output}");
+}
+
+#[test]
+fn finds_sibling_constructors_with_crate_and_module_isolation() {
+    let repo = Repo::new("sibling");
+    for package in ["domain-crate", "other-crate"] {
+        repo.write(
+            &format!("{package}/Cargo.toml"),
+            &format!("[package]\nname = \"{package}\"\nversion = \"0.0.0\"\nedition = \"2021\""),
+        );
+        repo.write(&format!("{package}/src/lib.rs"), "mod domain;");
+    }
+    repo.write(
+        "domain-crate/src/domain/mod.rs",
+        "mod a; mod b; mod unrelated;",
+    );
+    repo.write("other-crate/src/domain/mod.rs", "mod a;");
+    let declarations =
+        "#[derive(Deserialize)]\npub struct Pos(u32);\n#[derive(Deserialize)]\npub struct Other(u32);";
+    repo.write("domain-crate/src/domain/a.rs", declarations);
+    repo.write("other-crate/src/domain/a.rs", declarations);
+    repo.write("domain-crate/src/domain/unrelated.rs", declarations);
+    repo.write(
+        "domain-crate/src/domain/b.rs",
+        "use super::a::Pos as Positive; use crate::domain::a as types;\n\
+         impl Positive { pub fn new(v: u32) -> Result<Self, E> { make(v) } }\n\
+         impl TryFrom<u32> for types::Other {}\n\
+         struct NoDerive; impl TryFrom<u32> for NoDerive {}",
+    );
+    let output = repo.run(
+        &[
+            "--no-clippy",
+            "--pure",
+            "domain",
+            "domain-crate",
+            "other-crate",
+        ],
+        1,
+    );
+    assert!(
+        output.contains("domain-crate/src/domain/a.rs:2 P3 serde-bypass"),
+        "{output}"
+    );
+    assert!(
+        output.contains("domain-crate/src/domain/a.rs:4 P3 serde-bypass"),
+        "{output}"
+    );
+    assert_eq!(output.matches(" P3 ").count(), 2, "{output}");
+}
+
+#[test]
+fn changed_binary_declaration_uses_unchanged_sibling_impl() {
+    let repo = Repo::new("binary-context");
+    repo.git(&["init", "-q"]);
+    repo.write("Cargo.toml", "[package]\nname = \"fixture\"\nversion = \"0.0.0\"");
+    repo.write("src/lib.rs", "#[derive(Deserialize)]\nstruct Pos;");
+    repo.write("src/main.rs", "mod checks;\nfn main() {}\nstruct Pos;");
+    repo.write("src/checks.rs", "use super::Pos; impl TryFrom<u32> for Pos {}");
+    repo.git(&["add", "."]);
+    repo.git(&["commit", "-qm", "fixture"]);
+    repo.write("src/main.rs", "mod checks;\nfn main() {}\n#[derive(Deserialize)]\nstruct Pos;");
+    let out = repo.run(&["--no-clippy", "--changed", "--base", "HEAD", "src"], 1);
+    assert!(out.contains("src/main.rs:4 P3 serde-bypass"), "{out}");
+    let out = repo.run(&["--no-clippy", "src"], 1);
+    assert_eq!(out.matches(" P3 ").count(), 1, "{out}");
+}
+
+#[test]
+fn workspace_keep_going_denied_lint_plus_build_script_failure_exits_2() {
+    let repo = Repo::new("ws-keep-going-build-fail");
+    repo.write(
+        "Cargo.toml",
+        "[workspace]\nmembers = [\"lint-fail\", \"build-fail\"]\nresolver = \"2\"\n",
+    );
+    repo.write(
+        "lint-fail/Cargo.toml",
+        "[package]\nname = \"lint-fail\"\nversion = \"0.1.0\"\nedition = \"2021\"\n",
+    );
+    repo.write(
+        "lint-fail/src/lib.rs",
+        "#![deny(clippy::todo)]\npub fn f() { todo!(); }\n",
+    );
+    repo.write(
+        "build-fail/Cargo.toml",
+        "[package]\nname = \"build-fail\"\nversion = \"0.1.0\"\nedition = \"2021\"\n",
+    );
+    repo.write(
+        "build-fail/build.rs",
+        "fn main() { eprintln!(\"FPLINT_QA2_BUILD_SENTINEL\"); std::process::exit(1); }\n",
+    );
+    repo.write("build-fail/src/lib.rs", "pub fn ok() -> u32 { 1 }\n");
+    let out = repo.run(
+        &[
+            "lint-fail/src",
+            "--",
+            "--manifest-path",
+            "Cargo.toml",
+            "--workspace",
+            "--keep-going",
+        ],
+        2,
+    );
+    assert!(out.contains("lint-fail/src/lib.rs:2 P1 todo"), "{out}");
+    assert!(out.contains("FPLINT_QA2_BUILD_SENTINEL"), "{out}");
 }

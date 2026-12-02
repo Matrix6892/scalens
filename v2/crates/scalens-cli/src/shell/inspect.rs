@@ -1,6 +1,7 @@
 use super::{Result, args::Args, disk};
 use scalens_core::domain::{
     brief::{self, Diagnostic},
+    hygiene::HygieneConfig,
     portfolio::{Inventory, is_generated},
     scope,
 };
@@ -58,20 +59,75 @@ pub fn canonical_scope(raw: &str) -> Result<PathBuf> {
     Ok(absolute)
 }
 
+pub fn load_privacy_terms(a: &Args, state: Option<&Path>) -> Result<Vec<String>> {
+    if let Some(file) = a.opt("privacy-terms") {
+        let raw = disk::read_regular(Path::new(file))?.ok_or("missing --privacy-terms file")?;
+        return parse_terms(&String::from_utf8(raw)?);
+    }
+    if let Ok(val) = env::var("SCALENS_PII_TERMS")
+        && !val.trim().is_empty()
+    {
+        return Ok(val.split(',').map(|s| s.trim().to_owned()).filter(|s| !s.is_empty()).collect());
+    }
+    if env::var("SCALENS_PRIVACY_TERMS_DISABLE").ok().as_deref() == Some("1") {
+        return Ok(Vec::new());
+    }
+    let dir = state.map(Path::to_path_buf).or_else(|| {
+        env::var("SCALENS_CANONICAL_STATE_DIR")
+            .ok()
+            .filter(|v| !v.trim().is_empty())
+            .map(PathBuf::from)
+            .or_else(|| {
+                env::var("XDG_STATE_HOME")
+                    .ok()
+                    .filter(|v| !v.trim().is_empty())
+                    .map(|v| PathBuf::from(v).join("scalens-v2"))
+            })
+            .or_else(|| env::var("HOME").ok().map(|h| PathBuf::from(h).join(".local/state/scalens-v2")))
+    });
+    if let Some(path) = dir.map(|d| d.join("privacy-terms.txt"))
+        && let Some(raw) = disk::read_regular(&path)?
+    {
+        return parse_terms(&String::from_utf8(raw)?);
+    }
+    Ok(Vec::new())
+}
+
+fn parse_terms(text: &str) -> Result<Vec<String>> {
+    Ok(text
+        .lines()
+        .map(str::trim)
+        .filter(|l| !l.is_empty() && !l.starts_with('#'))
+        .map(str::to_owned)
+        .collect())
+}
+
 pub fn brief(a: &Args) -> Result<(Value, u8)> {
     let kind = a.get("kind")?;
     if !matches!(
         kind,
-        "t3-review" | "t3-delegate" | "ambition-wave" | "docs-only" | "bridge-job" | "codex-cell"
+        "t3-review"
+            | "t3-delegate"
+            | "ambition-wave"
+            | "docs-only"
+            | "bridge-job"
+            | "codex-cell"
+            | "fast-fleet"
+            | "public-only"
     ) || a.files.is_empty()
     {
         return Err("provide a valid --kind and at least one brief".into());
     }
+    let cfg = HygieneConfig {
+        strict_public: matches!(kind, "fast-fleet" | "public-only"),
+        allow_network_ip: a.has("allow-network-ip"),
+        extra_terms: load_privacy_terms(a, None)?,
+    };
     let mut findings = Vec::new();
     let mut scopes: Vec<(usize, PathBuf)> = Vec::new();
     for (index, file) in a.files.iter().enumerate() {
         let body = fs::read_to_string(file)?;
-        findings.extend(brief::lint(kind, file, &body));
+        findings.extend(brief::lint_configured(kind, file, &body, &cfg));
         if a.files.len() < 2 {
             continue;
         }
@@ -163,5 +219,5 @@ pub fn scan(a: &Args) -> Result<Value> {
             .map(str::to_owned)
             .collect();
     }
-    Ok(inventory.report(fixes))
+    Ok(serde_json::to_value(inventory.report(fixes))?)
 }

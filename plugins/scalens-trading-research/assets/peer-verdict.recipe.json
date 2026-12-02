@@ -1,0 +1,17 @@
+{
+  "coordinator": "gemini-4-neon",
+  "eligible_failure_classes": ["FC-4"],
+  "output_contract": {
+    "id": "peer-verdict-v1",
+    "min_items": 10,
+    "pointer": "/checks",
+    "require_object_items": true,
+    "required_arrays": ["/findings"],
+    "required_pointers": ["/schema", "/verdict", "/replay"],
+    "validate_triage_review": true,
+    "version": 1
+  },
+  "project": "trading-research",
+  "task_class": "forensic-qa-verdict",
+  "version": 1
+}

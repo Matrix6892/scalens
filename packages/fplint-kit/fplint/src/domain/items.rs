@@ -91,16 +91,28 @@ fn requires_test(expr: &[Token]) -> bool {
 pub(crate) fn without_test_code(tokens: Vec<Token>) -> Vec<Token> {
     let mut kept: Vec<Token> = Vec::new();
     let mut at = 0;
-    while let Some(token) = tokens.get(at) {
-        match test_attr_len(&tokens, at) {
-            Some(attr_len) => at = item_end(&tokens, at + attr_len),
-            None => {
-                kept.push(token.clone());
-                at += 1;
+    while at < tokens.len() {
+        let start = at;
+        let mut is_test = false;
+        while let Some(close) = attribute_close(&tokens, at) {
+            is_test |= test_attr_len(&tokens, at).is_some();
+            at = close + 1;
+        }
+        if is_test {
+            at = item_end(&tokens, at);
+        } else {
+            at = at.max(start + 1);
+            if let Some(kept_tokens) = tokens.get(start..at) {
+                kept.extend_from_slice(kept_tokens);
             }
         }
     }
     kept
+}
+
+pub(super) fn attribute_close(tokens: &[Token], at: usize) -> Option<usize> {
+    let opens = tokens.get(at)?.is_punct('#') && tokens.get(at + 1)?.is_punct('[');
+    opens.then(|| matching_close(tokens, at + 1))
 }
 
 /// Позиция после элемента, начинающегося на `from`: для объявлений верхнего уровня —
@@ -116,12 +128,10 @@ fn item_end(tokens: &[Token], from: usize) -> usize {
     member_end(tokens, head)
 }
 
-fn skip_attrs_and_vis(tokens: &[Token], mut at: usize) -> usize {
+pub(super) fn skip_attrs_and_vis(tokens: &[Token], mut at: usize) -> usize {
     loop {
-        let is_attr = tokens.get(at).is_some_and(|t| t.is_punct('#'))
-            && tokens.get(at + 1).is_some_and(|t| t.is_punct('['));
-        if is_attr {
-            at = matching_close(tokens, at + 1) + 1;
+        if let Some(close) = attribute_close(tokens, at) {
+            at = close + 1;
             continue;
         }
         if tokens.get(at).is_some_and(|t| t.is_ident("pub")) {
@@ -144,9 +154,14 @@ fn is_item_keyword(token: Option<&Token>) -> bool {
 }
 
 fn top_item_end(tokens: &[Token], mut at: usize) -> usize {
+    let semicolon_item = tokens.get(at).and_then(Token::ident).is_some_and(|word| {
+        matches!(word, "type" | "static" | "use")
+            || word == "const" && !tokens.get(at + 1).is_some_and(|next| next.is_ident("fn"))
+    });
     while let Some(token) = tokens.get(at) {
         match token.punct() {
             Some('(' | '[') => at = matching_close(tokens, at),
+            Some('{') if semicolon_item => at = matching_close(tokens, at),
             Some('{') => return matching_close(tokens, at) + 1,
             Some(';') => return at + 1,
             _ => {}

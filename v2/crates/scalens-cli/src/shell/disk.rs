@@ -1,9 +1,11 @@
 use super::Result;
 use std::{
+    env,
+    ffi::OsStr,
     fs::{self, File, Permissions},
     io::{ErrorKind, Write},
     os::unix::fs::PermissionsExt,
-    path::{Path, PathBuf},
+    path::{Component, Path, PathBuf},
 };
 
 pub fn parent(path: &Path) -> &Path {
@@ -36,11 +38,37 @@ pub fn reject_symlinks(path: &Path) -> Result<()> {
     Ok(())
 }
 
-pub fn replace(path: &Path, bytes: &[u8]) -> Result<()> {
+pub fn check_path(path: &Path) -> Result<()> {
+    if path.as_os_str().is_empty() || path.components().any(|c| c == Component::ParentDir) {
+        return Err(format!("invalid path {}", path.display()).into());
+    }
+    reject_symlinks(path)
+}
+
+pub fn read_regular(path: &Path) -> Result<Option<Vec<u8>>> {
+    check_path(path)?;
+    match fs::symlink_metadata(path) {
+        Ok(meta) if meta.is_file() => read(path),
+        Ok(_) => Err(format!("expected regular file {}", path.display()).into()),
+        Err(e) if e.kind() == ErrorKind::NotFound => Ok(None),
+        Err(e) => Err(e.into()),
+    }
+}
+
+pub fn stage(path: &Path, bytes: &[u8]) -> Result<tempfile::NamedTempFile> {
+    match fs::symlink_metadata(path) {
+        Ok(meta) if !meta.is_file() && !meta.file_type().is_symlink() => {
+            return Err(format!("refusing to overwrite non-regular {}", path.display()).into());
+        }
+        Ok(_) => (),
+        Err(e) if e.kind() == ErrorKind::NotFound => (),
+        Err(e) => return Err(e.into()),
+    }
     let dir = parent(path);
-    fs::create_dir_all(dir)?;
+    mkdir(dir)?;
     let mut f = tempfile::Builder::new()
         .prefix(".scalens-tmp-")
+        .suffix(".tmp")
         .permissions(Permissions::from_mode(0o666))
         .tempfile_in(dir)?;
     if let Ok(meta) = path.metadata() {
@@ -48,9 +76,39 @@ pub fn replace(path: &Path, bytes: &[u8]) -> Result<()> {
     }
     f.write_all(bytes)?;
     f.as_file().sync_all()?;
-    f.persist(path)?;
-    File::open(dir)?.sync_all()?;
+    Ok(f)
+}
+
+pub fn sweep_temp(root: &Path, dir: &Path) {
+    let Ok(rel) = dir.strip_prefix(root) else { return; };
+    if !fs::symlink_metadata(root).is_ok_and(|m| m.is_dir()) { return; }
+    let mut cur = root.to_path_buf();
+    for comp in rel.components() {
+        let Component::Normal(part) = comp else { return; };
+        cur.push(part);
+        if !fs::symlink_metadata(&cur).is_ok_and(|m| m.is_dir()) { return; }
+    }
+    let (Ok(canon_root), Ok(canon_dir)) = (root.canonicalize(), cur.canonicalize()) else { return; };
+    if !canon_dir.starts_with(&canon_root) { return; }
+    let Ok(entries) = fs::read_dir(&canon_dir) else { return; };
+    for entry in entries.flatten() {
+        let path = entry.path();
+        if entry.file_name().to_str().is_some_and(|n| n.starts_with(".scalens-tmp-") && n.ends_with(".tmp"))
+            && fs::symlink_metadata(&path).is_ok_and(|m| m.is_file())
+        {
+            fs::remove_file(path).ok();
+        }
+    }
+}
+
+pub fn persist(path: &Path, staged: tempfile::NamedTempFile) -> Result<()> {
+    staged.persist(path)?;
+    File::open(parent(path))?.sync_all()?;
     Ok(())
+}
+
+pub fn replace(path: &Path, bytes: &[u8]) -> Result<()> {
+    persist(path, stage(path, bytes)?)
 }
 
 pub fn mkdir(path: &Path) -> Result<()> {
@@ -76,6 +134,57 @@ pub fn resolved(path: &Path) -> Result<PathBuf> {
     }
     let name = path.file_name().ok_or("invalid path")?;
     Ok(resolved(parent(path))?.join(name))
+}
+
+fn check_clean_dir(raw: &str, require_abs: bool) -> Result<PathBuf> {
+    if raw.trim().is_empty() {
+        return Err("empty --state-dir".into());
+    }
+    let path = Path::new(raw);
+    if require_abs && !path.is_absolute() {
+        return Err(format!("state-dir {raw} must be an absolute path").into());
+    }
+    if path.components().any(|c| matches!(c, Component::ParentDir)) {
+        return Err(format!("refusing parent traversal in state-dir {raw}").into());
+    }
+    reject_symlinks(path)?;
+    resolved(path)
+}
+
+pub fn state_root_opt(raw: Option<&str>) -> Result<PathBuf> {
+    let canonical = env::var("SCALENS_CANONICAL_STATE_DIR").ok().filter(|v| !v.trim().is_empty());
+    let fallback;
+    let raw = if let Some(path) = raw.or(canonical.as_deref()) { path } else {
+        fallback = env::var("XDG_STATE_HOME").ok().filter(|s| Path::new(s).is_absolute())
+            .map(|dir| Path::new(&dir).join("scalens-v2"))
+            .or_else(|| env::var("HOME").ok().filter(|s| Path::new(s).is_absolute())
+                .map(|home| Path::new(&home).join(".local/state/scalens-v2")))
+            .ok_or("set --state-dir or an absolute HOME")?;
+        fallback.to_str().ok_or("expected UTF-8 state directory")?
+    };
+    let target = check_clean_dir(raw, canonical.is_some())?;
+    if let Some(expected_raw) = canonical {
+        let expected = check_clean_dir(&expected_raw, true)?;
+        if target != expected {
+            return Err(format!(
+                "state-dir {} does not match SCALENS_CANONICAL_STATE_DIR {}",
+                target.display(),
+                expected.display()
+            )
+            .into());
+        }
+    }
+    if target.file_name() == Some(OsStr::new("memory"))
+        && target.parent().is_some_and(|p| p.join("events.jsonl").exists())
+    {
+        return Err(format!(
+            "refusing nested memory state-dir {}; use canonical parent {}",
+            target.display(),
+            parent(&target).display()
+        )
+        .into());
+    }
+    Ok(target)
 }
 
 pub fn git_root(path: &Path) -> Result<Option<PathBuf>> {

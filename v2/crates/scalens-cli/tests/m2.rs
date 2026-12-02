@@ -43,6 +43,13 @@ fn gate(started: &Value, passed: bool) -> Value {
         "quality_floor_passed":passed})
 }
 
+// Build the pre-refactor sorted-key payload independently of GateReceipt.
+fn seal_gate_fixture(mut payload: Value) -> Result<Value> {
+    let digest = receipt::sha256(&serde_json::to_vec(&payload)?);
+    payload["receipt_sha256"] = json!(digest);
+    Ok(payload)
+}
+
 fn finish(p: &Path, outcome: &str, code: i32) -> Result<Value> {
     attempt(p, "finish", &["--attempt-id","a","--outcome",outcome,"--receipt","receipt",
         "--rework-count","3","--pending-questions","2","--fplint-clean","false","--end-to-end-verified","true"], code)
@@ -55,6 +62,8 @@ fn lifecycle_and_bound_receipts() -> Result {
     packet(p)?;
     let started = attempt(p, "start", START, 0)?;
     attempt(p, "start", START, 2)?;
+    attempt(p, "finish", &["--attempt-id", "a", "--outcome", "verified"], 2)?;
+    assert_eq!(attempt(p, "status", &["--attempt-id", "a"], 0)?, started);
     let recovered = attempt(p, "recover", &["--attempt-id", "a"], 0)?;
     assert_eq!(at(&recovered, "/status"), "ambiguous");
     assert_eq!(at(&recovered, "/outcome"), "pending_reconciliation");
@@ -65,12 +74,12 @@ fn lifecycle_and_bound_receipts() -> Result {
     for (field, bad) in [("attempt_id",json!("other")),("packet_sha256",json!("b".repeat(64)))] {
         let mut wrong = gate(&started, true);
         wrong.as_object_mut().ok_or("expected gate object")?.insert(field.into(), bad);
-        write(p,"receipt",&receipt::seal(wrong)?)?;
+        write(p,"receipt",&seal_gate_fixture(wrong)?)?;
         finish(p,"verified",2)?;
     }
-    write(p, "receipt", &receipt::seal(gate(&started, false))?)?;
+    write(p, "receipt", &seal_gate_fixture(gate(&started, false))?)?;
     finish(p, "verified", 2)?;
-    let sealed = receipt::seal(gate(&started, true))?;
+    let sealed = seal_gate_fixture(gate(&started, true))?;
     write(p, "receipt", &sealed)?;
     let done = finish(p, "verified", 0)?;
     assert_eq!(at(&done, "/status"), "completed");
@@ -119,19 +128,20 @@ fn interrupted_finish_replays_once() -> Result {
     let p = tmp.path();
     packet(p)?;
     let started = attempt(p, "start", START, 0)?;
-    write(p, "receipt", &receipt::seal(gate(&started, false))?)?;
+    write(p, "receipt", &seal_gate_fixture(gate(&started, false))?)?;
     let done = finish(p, "blocked", 0)?;
     assert_eq!(at(&done, "/status"), "quarantined");
     let ledger = p.join("state/events.jsonl");
     let event: Value = serde_json::from_slice(&fs::read(&ledger)?)?;
-    for append_happened in [false, true] {
+    for (append_happened, journal_written) in [(false, false), (true, false), (true, true)] {
         if !append_happened {
             fs::remove_file(&ledger)?;
         }
-        write(p, "state/attempts/a.json", &started)?;
+        write(p, "state/attempts/a.json", if journal_written { &done } else { &started })?;
         write(p, "state/attempts/.finish.json.pending", &json!([done, event, 0]))?;
         assert_eq!(at(&cmd(p, "memory", "query", &[], 0)?, "/events"), json!([event]));
         assert_eq!(attempt(p,"status",&["--attempt-id","a"],0)?,done);
+        assert!(!p.join("state/attempts/.finish.json.pending").exists());
     }
     fs::rename(p.join("state/attempts/a.json"), p.join("saved"))?;
     symlink("../../saved", p.join("state/attempts/a.json"))?;
@@ -140,11 +150,61 @@ fn interrupted_finish_replays_once() -> Result {
 }
 
 #[test]
+fn invalid_finish_intents_leave_all_persistent_state_untouched() -> Result {
+    let tmp = tempdir()?;
+    let p = tmp.path();
+    let journal = "state/attempts/a.json";
+    let intent = "state/attempts/.finish.json.pending";
+    packet(p)?;
+    let started = attempt(p, "start", START, 0)?;
+    let blocked = attempt(
+        p, "finish", &["--attempt-id", "a", "--outcome", "blocked", "--wall-secs", "4"], 0,
+    )?;
+    let ledger = p.join("state/events.jsonl");
+    let original = fs::read(&ledger)?;
+    let event: Value = serde_json::from_slice(&original)?;
+    let mut rework = blocked.clone();
+    rework["status"] = json!("completed");
+    rework["outcome"] = json!("rework");
+    let mut rework_event = event.clone();
+    rework_event["outcome"] = json!("rework");
+    let mut bad_wall = event.clone();
+    bad_wall["wall_secs"] = json!(5);
+    let mut bad_questions = blocked.clone();
+    bad_questions["pending_questions"] = json!(1);
+    let mut bad_start = blocked.clone();
+    bad_start["started_unix_ms"] = json!(0);
+    for (prior, terminal, row) in [
+        (Some(&blocked), &rework, &rework_event),
+        (Some(&started), &blocked, &bad_wall),
+        (Some(&started), &bad_questions, &event),
+        (Some(&started), &bad_start, &event),
+        (None, &blocked, &event),
+    ] {
+        if let Some(prior) = prior {
+            write(p, journal, prior)?;
+        } else {
+            fs::remove_file(p.join(journal))?;
+        }
+        let pending = json!([terminal, row, 1]);
+        write(p, intent, &pending)?;
+        cmd(p, "memory", "query", &[], 2)?;
+        assert_eq!(fs::read(&ledger)?, original);
+        assert_eq!(fs::read(p.join(intent))?, serde_json::to_vec(&pending)?);
+        assert_eq!(
+            fs::read(p.join(journal)).ok(),
+            prior.map(serde_json::to_vec).transpose()?
+        );
+    }
+    Ok(())
+}
+
+#[test]
 fn empirical_reports_include_legacy_rows_and_unique_incidents() -> Result {
     let tmp = tempdir()?;
     let p = tmp.path();
     let record = |args: &[&str]| cmd(p,"memory","record",&[
-        &["--model","sol","--effort","high","--role","reviewer","--task-class","qa","--failure-class","FC-9"][..],
+        &["--model","sol","--effort","high","--role","reviewer","--task-class","qa","--failure-class","FC-9","--eligible-failure-classes","FC-9"][..],
         args].concat(),0);
     record(&["--project","alpha","--attempt-id","a","--outcome","verified","--wall-secs","1",
         "--verified-bugs","2","--paranoia-cut","1","--pending-questions","2","--multiplier","2",

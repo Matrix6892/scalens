@@ -1,0 +1,23 @@
+{
+  "name": "scalens-trading-research",
+  "version": "0.1.0",
+  "description": "Quantitative trading, options/risk, and backtest research extension for Scalens: narrow cheap-model roles over deterministic desk_lab/ and compiled Rust engines, autonomous 4-step cheap QA acceptance loop, WATCHDOG-5 mid-flight drift correction, and closed-loop anti-rake verification.",
+  "author": {
+    "name": "Scalens project"
+  },
+  "skills": "./skills/",
+  "interface": {
+    "displayName": "Scalens Trading Research",
+    "shortDescription": "Deterministic quant & risk research orchestration for cheap + frontier model fleets.",
+    "longDescription": "Extends core Scalens for quantitative trading, derivatives, and backtest research without polluting non-trading projects. Enforces zero live orders, staged_loader ingestion, compiled Rust engine calls (quant-okx, quant-shock, empirical-mc) with resultSha256 receipts, offline bubblewrap lab_verify.py gates, narrow cheap-model roles, autonomous 4-step cheap QA acceptance loops, and Terra/Luna/Sol/Astra frontier routing.",
+    "developerName": "Scalens project",
+    "category": "Research",
+    "capabilities": [
+      "Quantitative Research",
+      "Delegation",
+      "Forensic QA",
+      "Verification"
+    ],
+    "brandColor": "#1F7A5A"
+  }
+}

@@ -44,9 +44,11 @@
 Luna на `max`, но отдельный маршрут ревью ещё требует квалификации;
 Luna на `high`, Flash-ревьюеры и MiMo через OpenCode Go на `high`
 подключаются только по явному запросу. Muse/xhigh через OpenCode Zen
-разрешён только для явно публичных данных. Управляющий контур продукта собран
-в одном Rust-бинарнике
-`apps/session-command-center-preview/target/release/scalens`. Модели, harness'ы и
+разрешён только для явно публичных данных. Управляющий контур legacy-моста собран в Rust-бинарнике
+`apps/session-command-center-preview/target/release/scalens`, а автономный
+контур Scalens v2/v3 (`admit`, `attempt`, `brief`, `gate`, `inbox`, `report`,
+`rule`, `tool`, `onboard`) — в отдельном бинарнике `scalens-v2` / `scalens-v3`
+из `v2/Cargo.toml` (см. раздел ниже). Модели, harness'ы и
 внешние CLI (командные программы) остаются сменными адаптерами, а не
 семантическими ролями, зашитыми навсегда.
 
@@ -471,8 +473,9 @@ authority уже была отдельно выдана и использова�
   Journal/registry — локальное runtime state (состояние выполнения), они не
   хранятся в репозитории. Старые события без namespace остаются отдельной
   исторической группой до миграции с сохранением происхождения.
-- Все команды продукта находятся в одном бинарнике
-  `apps/session-command-center-preview/target/release/scalens`. Основные точки
+- У Scalens есть два CLI. Бинарник
+  `apps/session-command-center-preview/target/release/scalens` обслуживает
+  legacy bridge. Его основные точки
   входа: `scalens cycle ...`, `scalens route select`, `scalens brief ...`,
   `scalens learning ...`, `scalens opus mcp`, `scalens worker luna`,
   `scalens worker opencode`, `scalens worker deepseek` (текущий Rust-контроллер
@@ -481,6 +484,10 @@ authority уже была отдельно выдана и использова�
   `scalens storage plan|enforce`, `scalens storage cells plan|enforce` и
   `scalens p00 ...`. `scalens --help` показывает краткий список групп команд;
   подробные примеры находятся в [руководстве разработчика](docs/DEVELOPMENT.md).
+  Новый CLI собирается из `v2/Cargo.toml` как `scalens-v2` и доступен также
+  через ссылку `scalens-v3`. Его команды включают `admit`, `brief compile`,
+  `attempt`, `report`, `inbox` и `rule audit`. Команда
+  `scalens-v2 <команда> --help` показывает параметры подкоманды в версии v3.
 - Обслуживание Scalens subscription bridge:
   [AGENTS.md](AGENTS.md), затем [development guide](docs/DEVELOPMENT.md) и
   [runtime skill contract](plugins/scalens/skills/scalens/SKILL.md).

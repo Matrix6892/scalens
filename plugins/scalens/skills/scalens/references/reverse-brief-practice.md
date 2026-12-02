@@ -96,21 +96,7 @@ proof. Reuse is limited to the same validated envelope; changing a bound source,
 skill, contract or route requires fresh preparation and acceptance. This is
 targeted packet construction, not a new incremental semantic cache.
 
-- Write the public behavior check before the implementation when the behavior is
-  material. A check written after the fact can freeze a wrong reading.
-- Use a property test only for a true invariant with an explicit input domain,
-  stated exceptions, units, an independent oracle and a reproducible
-  counterexample. "balance is never negative" is not an invariant of every
-  account. A deterministic example or consumer test is enough when it catches the
-  defect.
-- Check the next real step, not only the local component. Cache eviction must
-  preserve source and receipts **and** still permit an actual cell reopen and
-  rebuild; the surviving directory shape proves nothing about the worker's real
-  permissions or path accounting.
-- Prefer an existing real boundary and a narrow interface. No interface per
-  struct, no mandatory layer and no target-project refactor.
-- Run only the public checks the Brief assigns and report their exact commands
-  and exit codes. Root owns the independent final oracle.
+Use the [proportional behavior, property, and consumer checks](boundary-and-terminology.md#proportional-checks). Run only the public checks in the Brief and report their exact commands and exits. Root runs the independent final oracle.
 
 ## What the runtime does and does not do
 

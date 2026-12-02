@@ -1,17 +1,18 @@
 use super::{
     Result,
     args::{self, Args},
-    disk, packet, pin,
+    disk, mutate, packet, pin,
 };
 use scalens_core::domain::{
-    ambition::Direction,
-    packet::Criterion,
-    receipt::{self, GateReceipt, positive, sha256},
+    packet::is_ms_unit,
+    receipt::{self, UnsealedGateReceipt},
+    types::{LogDigest, Millis, ReceiptDigest},
 };
 use serde_json::{Value, json};
 use std::{
     collections::BTreeSet,
     fs,
+    os::unix::fs::MetadataExt,
     path::{Path, PathBuf},
     process::Output,
 };
@@ -53,7 +54,7 @@ impl Metric {
     }
 }
 
-fn argv(a: &Args) -> Result<Vec<String>> {
+pub(super) fn argv(a: &Args) -> Result<Vec<String>> {
     a.forwarded.iter().cloned().map(args::text).collect()
 }
 
@@ -66,43 +67,38 @@ fn finish(a: &Args, value: Value, passed: bool) -> Result<(Value, u8)> {
     Ok((value, u8::from(!passed)))
 }
 
-fn is_ms_unit(unit: &str) -> bool {
-    matches!(
-        unit.trim().to_ascii_lowercase().as_str(),
-        "ms" | "millis" | "millisecond" | "milliseconds"
-    )
+fn snapshot_output(a: &Args) -> Result<Option<(PathBuf, Vec<u8>)>> {
+    a.opt("output").map(|raw| {
+        let path = PathBuf::from(raw);
+        let bytes = disk::read_regular(&path)?.ok_or_else(|| format!("missing --output {}", path.display()))?;
+        if let Some(out) = a.opt("out") {
+            let out_path = Path::new(out);
+            disk::reject_symlinks(out_path)?;
+            let same_path = disk::resolved(out_path)? == disk::resolved(&path)?;
+            let same_inode = fs::symlink_metadata(out_path).ok().zip(fs::symlink_metadata(&path).ok())
+                .is_some_and(|(o, i)| (o.dev(), o.ino()) == (i.dev(), i.ino()));
+            if same_path || same_inode {
+                return Err("refusing to write gate receipt over --output artifact".into());
+            }
+        }
+        Ok((path, bytes))
+    }).transpose()
 }
 
-fn checked_baseline(a: &Args, c: &Criterion) -> Result<f64> {
-    let baseline = a.opt("baseline").map(str::parse).transpose()?.unwrap_or(c.floor);
-    if !positive(baseline) {
-        return Err("baseline must be finite and positive".into());
-    }
-    let loosened = match c.direction {
-        Direction::Lower => baseline > c.floor,
-        Direction::Higher => baseline < c.floor,
-    };
-    if loosened {
-        return Err("baseline override cannot loosen packet criterion floor".into());
-    }
-    Ok(baseline)
-}
-
-fn meets_floor(c: &Criterion, observed: f64) -> bool {
-    match c.direction {
-        Direction::Lower => observed.is_finite() && observed >= 0. && observed <= c.floor,
-        Direction::Higher => observed.is_finite() && observed >= c.floor,
-    }
+fn verify_output(pre: Option<(PathBuf, Vec<u8>)>) -> Result<Option<LogDigest>> {
+    pre.map(|(path, before)| {
+        let after = disk::read_regular(&path)?.ok_or_else(|| format!("missing --output {}", path.display()))?;
+        if after != before { return Err("gate --output changed during checker execution".into()); }
+        Ok(LogDigest::hash(&after))
+    }).transpose()
 }
 
 pub fn run(a: &Args) -> Result<(Value, u8)> {
-    let (packet, packet_sha256, _) = packet::load(a.get("packet")?)?;
+    let (compiled, _) = packet::load(a.get("packet")?)?;
+    let packet = compiled.packet();
     let tool = a.get("tool")?;
     let id = a.get("criterion")?;
-    let criterion = packet
-        .criteria
-        .iter()
-        .find(|c| c.id == id)
+    let criterion = packet.criteria.iter().find(|c| c.id == id)
         .ok_or_else(|| format!("unknown criterion {id:?}"))?;
     if criterion.gate_tool != tool {
         return Err(format!("criterion {id:?} does not authorize tool {tool:?}").into());
@@ -111,45 +107,55 @@ pub fn run(a: &Args) -> Result<(Value, u8)> {
     if matches!(metric, Metric::WallMs) && !is_ms_unit(&criterion.unit) {
         return Err(format!("--metric-from wall_ms requires ms unit, got {:?}", criterion.unit).into());
     }
-    let baseline = checked_baseline(a, criterion)?;
+    let baseline = criterion.checked_baseline(a.opt("baseline").map(str::parse).transpose()?)?;
     let argv = argv(a)?;
     let (pin, tool_sha256) = pin::selected(a)?;
+    let pre_output = snapshot_output(a)?;
     let (output, elapsed) = pin::execute(&pin, a, None)?;
+    let output_sha256 = verify_output(pre_output)?;
     let exit_code = output.status.code().ok_or("gate terminated without an exit code")?;
     let wall_ms = u64::try_from(elapsed.as_nanos().div_ceil(1_000_000))?.max(1);
     let observed = metric.measure(&output, wall_ms)?;
-    let quality_floor_passed = exit_code == 0 && meets_floor(criterion, observed);
-    let receipt = GateReceipt {
+    let quality_floor_passed = exit_code == 0 && criterion.meets_floor(observed);
+    let receipt = UnsealedGateReceipt {
         version: 1,
         kind: "gate_run".into(),
-        attempt_id: packet.attempt_id,
-        packet_sha256,
+        attempt_id: packet.attempt_id.clone(),
+        output_sha256,
+        packet_sha256: compiled.digest().clone(),
         criterion_id: id.into(),
-        input_sha256: packet.input_sha256,
+        input_sha256: packet.input_sha256.clone(),
         tool: tool.into(),
         tool_sha256,
         argv,
         exit_code,
-        wall_ms,
-        stdout_sha256: sha256(&output.stdout),
-        stderr_sha256: sha256(&output.stderr),
+        wall_ms: Millis(wall_ms),
+        stdout_sha256: LogDigest::hash(&output.stdout),
+        stderr_sha256: LogDigest::hash(&output.stderr),
         baseline,
         observed,
         unit: criterion.unit.clone(),
-        direction: criterion.direction.clone(),
+        direction: criterion.direction,
         quality_floor_passed,
-        receipt_sha256: String::new(),
     };
-    finish(a, receipt.seal()?, quality_floor_passed)
+    finish(a, serde_json::to_value(receipt.seal()?)?, quality_floor_passed)
 }
 
-fn directory(raw: &str) -> Result<PathBuf> {
+pub(super) fn directory(raw: &str) -> Result<PathBuf> {
     let path = Path::new(raw);
     disk::reject_symlinks(path)?;
     if !fs::symlink_metadata(path)?.is_dir() {
         return Err(format!("expected a directory at {raw:?}").into());
     }
     Ok(path.canonicalize()?)
+}
+
+pub fn mutate_check(a: &Args) -> Result<(Value, u8)> {
+    if let Some(out) = a.opt("out") {
+        disk::check_path(Path::new(out))?;
+    }
+    let report = mutate::run(a)?;
+    finish(a, serde_json::to_value(&report)?, report.passed())
 }
 
 fn collect_files(root: &Path, dir: &Path, out: &mut BTreeSet<PathBuf>) -> Result<()> {
@@ -166,18 +172,19 @@ fn collect_files(root: &Path, dir: &Path, out: &mut BTreeSet<PathBuf>) -> Result
     Ok(())
 }
 
+pub(super) fn source_files(dir: &Path) -> Result<BTreeSet<PathBuf>> {
+    let mut set = BTreeSet::new();
+    collect_files(dir, dir, &mut set)?;
+    Ok(set)
+}
+
 fn check_fixtures(before: &Path, after: &Path, mutant: Option<&Path>) -> Result<()> {
-    let list = |dir: &Path| -> Result<BTreeSet<PathBuf>> {
-        let mut set = BTreeSet::new();
-        collect_files(dir, dir, &mut set)?;
-        Ok(set)
-    };
-    let (bf, af) = (list(before)?, list(after)?);
+    let (bf, af) = (source_files(before)?, source_files(after)?);
     if bf.is_empty() || af.is_empty() || bf.is_disjoint(&af) {
         return Err("before-dir and after-dir must be non-empty and share at least one file".into());
     }
     if let Some(m) = mutant {
-        let mf = list(m)?;
+        let mf = source_files(m)?;
         if mf.is_empty() || mf.is_disjoint(&af) {
             return Err("mutant-dir must be non-empty and share at least one file with after-dir".into());
         }
@@ -204,17 +211,15 @@ pub fn verify_fix(a: &Args) -> Result<(Value, u8)> {
     let (before_exit, before_text) = run_in(&before)?;
     let (after_exit, _) = run_in(&after)?;
     let mutant_res = mutant.as_deref().map(run_in).transpose()?;
-    let red_ok = |code: i32, text: &str| {
-        code != 0 && !matches!(code, 126 | 127) && a.opt("expect-red-contains").is_none_or(|sub| text.contains(sub))
-    };
-    let verified = red_ok(before_exit, &before_text)
-        && after_exit == 0
-        && mutant_res.as_ref().is_none_or(|(code, text)| red_ok(*code, text));
+    let verified = receipt::verify_fix((before_exit, &before_text), after_exit,
+        mutant_res.as_ref().map(|(code, text)| (*code, text.as_str())), a.opt("expect-red-contains"));
     let mutant_exit = mutant_res.map(|(code, _)| code);
-    let value = receipt::seal(json!({
+    let mut value = json!({
         "version": 1, "kind": "fix_verification", "tool": a.get("tool")?, "tool_sha256": tool_sha256,
         "argv": argv, "before_exit": before_exit, "after_exit": after_exit,
         "mutant_exit": mutant_exit, "verified": verified
-    }))?;
+    });
+    let digest = ReceiptDigest::hash(&serde_json::to_vec(&value)?);
+    value.as_object_mut().ok_or("expected fix receipt object")?.insert("receipt_sha256".into(), json!(digest));
     finish(a, value, verified)
 }

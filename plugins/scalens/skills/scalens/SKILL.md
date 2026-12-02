@@ -1,96 +1,49 @@
 ---
 name: scalens
-description: "Orchestrate T3 work from Gemini Neon Root to Astra/Sol Workers and QA. Trigger immediately on «$scalens Амбициозно» / «scalens амбициозно» (case-insensitive: Stage 0 domain-first goal synthesis, principal-specialist elevation, ceiling probe, empirical Wave 1 with mandatory subagent empirical-proof directive, dry-run onboard), Rust-first FP onboarding with engineering-discipline and fplint-kit, Neon paranoia triage, and cross-project failure-class learning."
+description: "Scalens v3 Failure-to-Tool Compiler & Multi-Model Orchestrator. Orchestrates T3 work across Neon, Sol, Astra, Luna, Terra, and fast fleets (DeepSeek Flash, free QA, WATCHDOG-5, TRACE-5) using zero-token preflight (admit), <=250-token version/pair-scoped brief compilation (brief compile), Struggle-to-Tool crystallization (tool suggest -> broxy/fplint/Toolsmith), Canary rule retirement (rule audit), Pair Playbooks (Neon->Sol/Astra/Luna/Terra/DeepSeek, Astra->Luna/DeepSeek, Sol->Flash/Free QA), and automatic cross-project inbox reporting. Trigger immediately on «$scalens Амбициозно» / «scalens амбициозно»."
 ---
 
-# Scalens
+# Scalens v3 (Failure-to-Tool Compiler)
 
-Root owns intent, scope, dispatch, integration, and final acceptance. A Worker
-gets one bounded outcome and returns evidence. [IA-0006](../../../../docs/product/worker-orchestration-intent-amendment-0006-neon-root-and-ambition-engine.md)
-sets the v2 policy. Check actual host capabilities and project authority first.
+Root owns intent, scope, dispatch, integration, and final acceptance. A Worker gets one bounded outcome and returns evidence. [IA-0006](../../../../docs/product/worker-orchestration-intent-amendment-0006-neon-root-and-ambition-engine.md) sets the policy. **Core v3 principle:** recurring deterministic worker mistakes migrate out of prose prompts into **pinned deterministic tools** (`broxy`, `fplint`, compiled domain oracles) while residual prose rules stay version/pair-scoped (`<= 250` tokens `L2+L3`) and auto-retire via Canary Holdout on model upgrades.
 
 ## Fast trigger: «$scalens Амбициозно» / «scalens амбициозно»
 
-When the user says **`$scalens Амбициозно`** or **`scalens амбициозно`**
-(case-insensitive, even with no extra prompt) or a project sets `ambition: high`,
-load [Ambition × Empiricism Engine](references/ambition-engine.md) and
-immediately execute this read-only Stage 0 sequence before asking questions:
+When the user says **`$scalens Амбициозно`** or **`scalens амбициозно`** (case-insensitive, even with no extra prompt) or a project sets `ambition: high`, load [Ambition × Empiricism Engine](references/ambition-engine.md) and immediately execute this read-only Stage 0 sequence before asking questions:
 
-1. Run `scalens-v2 ambition scan --project .` (plus `fplint --map` for Rust)
-   and inspect the real codebase, manifests, hot paths, tests, benchmarks, and
-   consumer entrypoints.
-2. Synthesize **5–8 project-native & principal-specialist goals** above the
-   user's current domain vocabulary (the six generic operators are only a
-   starter floor, never a closed list).
-3. Rank goals by real consumer impact and ceiling (**Oracle-Substitution
-   Ceiling Probe**), explaining the concrete mechanism and expected delta.
-4. Propose **Wave 1** with a frozen baseline (`input_sha256`), strict
-   falsifiable empirical acceptance criteria, budget, kill/revert trigger, and
-   the mandatory **Be Empirical & Prove Empirically** subagent directive from
-   [Neon protocol](references/neon-astra-protocol.md) (checked via
-   `scalens-v2 brief lint --kind ambition-wave` + `packet check`).
-5. If the project fits [engineering-discipline](https://github.com/Matrix6892/engineering-discipline)
-   + [fplint-kit](https://github.com/Matrix6892/fplint-kit), also show a
-   read-only dry-run of `scalens-v2 onboard` (apply nothing without approval).
+1. Run `scalens-v2 ambition scan --project .` (plus `fplint --map` for Rust) and inspect the real codebase, manifests, hot paths, tests, benchmarks, and consumer entrypoints.
+2. Synthesize **5–8 project-native & principal-specialist goals** above the user's current domain vocabulary (the six generic operators are only a starter floor, never a closed list).
+3. Rank goals by real consumer impact and ceiling (**Oracle-Substitution Ceiling Probe**), explaining the concrete mechanism and expected delta.
+4. Propose **Wave 1** with a frozen baseline (`input_sha256`), strict falsifiable empirical acceptance criteria, budget, kill/revert trigger, and the mandatory **Be Empirical & Prove Empirically** subagent directive from [Neon protocol](references/neon-astra-protocol.md) (compiled & checked via `scalens-v2 admit` + `brief compile --kind ambition-wave` + `packet check`).
+5. For a Rust project, preview `scalens-v2 onboard --project . --profile ironclad` and review the proposed verification checklist. Apply only the authorized changes.
 
-| T3 role | Model and effort | Job |
-| --- | --- | --- |
-| Root | Gemini 4 Neon High / XHigh | Stage 0 goal synthesis, pre-override stale `AGENTS.md`, adjudicate, integrate |
-| Default Worker & Mandatory QA | GPT-6.2 Sol High | 3×–5× faster implementation, applied breakthroughs, UX/E2E, and mandatory `Expectation-First` QA before merging Astra |
-| Specialist Critic / Formal Proofs | GPT-6.2 Astra High / XHigh | Hard formal proofs, mathematical bounds, and deep oracle/security critique (requires split build/bench locks & explicit delete-list) |
-| Exploration or triage | Neon subagent at cheapest admitted effort | Read-only exploration and ranking when authorized |
+## Roles & Pair Routing (Full Matrix: [Pair Playbooks](references/pair-playbooks.md))
 
-Reserve XHigh for consequential math, recovery, or security decisions. Neon
-supplies Google-versus-OpenAI oversight. Sol ↔ Astra is same-lab adversarial
-QA. Root verifies the exact result through a deterministic oracle. Route IDs
-and exact model IDs come from the registry or the host's admitted capabilities.
+[Pair Playbooks](references/pair-playbooks.md) owns the pair matrix. Use Astra `xhigh` for strategic, architecture, and statistics sweeps (about 402 s in the 2026-12-02 blind A/B). Reserve `max` (about 1,237 s) for R2 cross-crate financial invariants and paid-compute GO/STOP. DeepSeek Flash runs at up to 10 admitted slots off-peak (04:00–06:00 and 10:00–01:00 UTC weekdays, plus weekends). Use GPT-6 Luna during weekday peaks (01:00–04:00 and 06:00–10:00 UTC).
 
-## Task loop
+For quantitative trading, options, derivatives risk, or backtests, load [Scalens Trading Research](../../../scalens-trading-research/skills/scalens-trading-research/SKILL.md).
+Resolve provider instance IDs via live `orchestrator_capabilities`. Keep reusable plugin files free of personal names, absolute host or home paths, and concrete provider instance IDs.
 
-1. **On external project attach**, inventory local rules and offer
-   [engineering-discipline](https://github.com/Matrix6892/engineering-discipline)
-   and Git-pinned fplint-kit via the [Rust FP onboarding](references/rust-fp-onboarding.md)
-   flow. Use `scalens-v2 onboard` where available and apply only the authorized delta.
-2. **When the user says «$scalens Амбициозно» / «scalens амбициозно» / «амбициозно» or sets `ambition: high`**,
-   run the Fast Trigger above, then drive compounding waves
-   (`Baseline → R1 10× → R2 100× → R3 1000×`) via [Ambition × Empiricism Engine](references/ambition-engine.md)
-   under the strict Empiricism Lock. Otherwise use the same empirical method at
-   the smallest useful scale.
-3. **Before dispatching Astra or Sol**, apply the [Neon protocol](references/neon-astra-protocol.md),
-   embed the mandatory **Be Empirical & Prove Empirically** subagent block, and
-   run `scalens-v2 brief lint` on the frozen brief where available. Bind the
-   consumer outcome, versions, write paths, resource budget, two-sided quality
-   corridor, and acceptance checks. Give each mutable resource one writer.
-4. **After every result**, run Neon Paranoia Triage against the frozen
-   expectations. Exercise the real consumer on the pinned result. Record
-   `accept`, `bounded rework`, or `cannot verify` with expected and observed facts.
-5. **After triage**, close the attempt and collect telemetry via
-   `scalens-v2 attempt finish`, `scalens-v2 memory compress`, and
-   `scalens-v2 report synthesize` where available. Keep sanitized cross-project
-   evidence (timings, outcomes, failure classes `FC-1..FC-14`) so every wave
-   automatically updates the empirical routing playbook.
+## v3 Task Loop (Zero-Token Preflight → Compiled Brief → Auto-Inbox → Crystallize)
+
+1. **Onboard and preflight.** Apply local rules and use [Rust FP onboarding](references/rust-fp-onboarding.md) for Git-pinned `fplint` and Ironclad. Before dispatch, `scalens-v2 admit` checks the route and `scalens-v2 brief compile` binds tools, empirical checks, receiver-first privacy, neutral FC-8 phrasing, and the 250-token L2+L3 cap. Stop on failed admission. Use `scalens-v2 <command> --help` for command-specific flags.
+2. **Open and close structured work in two calls.** Pick a portable [peer verdict](../../assets/v3-registry-template/peer-verdict.recipe.json) or [verification gate](../../assets/v3-registry-template/verification-gate.recipe.json) recipe. Start before dispatch, then run the consumer oracle on the returned output, retain its receipt, and close using the bound attempt ID.
+   ```bash
+   scalens-v2 attempt start --recipe FILE --packet FILE
+   scalens-v2 attempt close-checked --attempt-id ID --output FILE --receipt FILE [--fplint-scopes FILE] [--emit-inbox]
+   ```
+   Omit `--state-dir` to use `SCALENS_CANONICAL_STATE_DIR`, then `${XDG_STATE_HOME:-$HOME/.local/state}/scalens-v2`. Close writes the ledger event and can emit an inbox incident in the same call. Provide the module, changed-file, and full-crate lint results via `--fplint-scopes` when measured. Exit 0 qualifies output, exit 1 records FC-4 quarantine, and exit 2 signals an input or state error. A manual check carries its own evidence and cannot supply a CLI receipt.
+3. **Inspect and report.** Use expectation-first triage and verify the actual consumer. On long fast-fleet runs (40 items or 20 minutes), consider WATCHDOG-5 in advisory mode during A/B. Use `report coverage` for attribution and explicit eligibility. When reporting directly, include coordinator and use `scalens-v2 inbox emit --ts now --protocol-version v3 --record-ledger` with the command's project, model, role, effort, and outcome flags. For reviews include both `--verified-bugs` and `--paranoia-cut`. Quiet clean runs stay in the ledger. When an emit requests notification and returns `notify_thread`, queue one compact message using its sanitized `suggested_ping`.
+4. **Crystallize and retire.** Use `inbox drain`, `tool suggest`, `rule audit`, and `report synthesize`. Bind installed tools or commission a Toolsmith with positive and mutant checks plus a SHA-256 pin. Roll back regressing rules and retire a canary rule after all three holdout probes pass.
 
 | Risk | Required ritual |
 | --- | --- |
-| R0 read-only | Inline reverse brief, expectation-first review |
-| R1 ordinary reversible change | Inline reverse brief, isolated change, Root-owned consumer check |
-| R2 consequential or shared state | Freeze evidence and recovery, apply the protocol's economic gate, verify the failure path |
-
-If a v2 command is unavailable, apply the corresponding review or read-only
-preflight and record the gap. Report it before dispatch when a required gate
-cannot run. Never claim a CLI receipt for a manual review.
+| R0 read-only | Inline reverse brief and expectation-first review |
+| R1 ordinary reversible change | Admission, compiled brief, isolated change, and Root-owned consumer check |
+| R2 consequential or shared state | Freeze evidence and recovery, check economics and the failure path, and report to the inbox |
 
 ## Host and bridge boundaries
 
-- Use the [T3 Code host reference](references/t3-code.md) for skill discovery
-  and the legacy transport. Check live provider capabilities before dispatch.
-- Use the [legacy bridge reference](references/legacy-bridge-reference.md)
-  and [route policy](references/route-policy.md) for existing Rust CLI/MCP
-  commands, leases, exact hash domains and IDs, receipts, and admission.
-  The existing `scalens brief lint` is scoped to the legacy contract.
-- Keep provider, credentials, billing, quota, data and sandbox within the
-  authorized route. Resolve unknown authority before acting. A model or registry
-  entry alone grants no execution or write admission.
-- Stop the affected path on access refusal or unknown external effects. After
-  a timeout, inspect the original ID before retrying. Keep unrelated safe
-  work moving and disclose missing evidence.
+- Use [T3 Code host reference](references/t3-code.md) for skill discovery and legacy transport; check live `orchestrator_capabilities` before dispatch.
+- Use [legacy bridge reference](references/legacy-bridge-reference.md) and [route policy](references/route-policy.md) for legacy `scalens` CLI/MCP commands, leases, exact hash domains, receipts, and admission.
+- Keep provider, credentials, billing, quota, data, and sandbox within authorized routes. Stop on access refusal or unknown external effects; after a timeout, inspect the original ID before retrying.
