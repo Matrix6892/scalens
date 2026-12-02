@@ -13,6 +13,7 @@ use scalens_core::domain::{
 use serde_json::Value;
 use std::{ffi::OsString, fs, io::ErrorKind, path::Path};
 
+#[derive(Clone)]
 pub(super) struct Request {
     pub project: String,
     pub mode: Mode,
@@ -119,10 +120,10 @@ fn baseline(project: &Path, name: &str, state: Option<&Path>) -> Result<Baseline
 }
 
 // State is locked by the caller, in the same order as attempt start and finish.
-fn open_record(state: &Path, request: &Request, receipt: &Receipt) -> Result<()> {
+fn open_record(state: &Path, project: &Path, request: &Request, receipt: &Receipt) -> Result<()> {
     let dir = state.join("attempts");
     let path = dir.join(format!("{}.json", receipt.attempt_id));
-    if let Some(bytes) = disk::read_regular(&path)? {
+    if let Some(bytes) = disk::read_unshared_regular(&path)? {
         let record: AttemptRecord = serde_json::from_slice(&bytes)?;
         if record.attempt_id != receipt.attempt_id
             || record.input_sha256 != receipt.baseline.input_sha256
@@ -143,7 +144,12 @@ fn open_record(state: &Path, request: &Request, receipt: &Receipt) -> Result<()>
         Start {
             project: receipt.project.clone(),
             task_class: Some(request.mode.task_class().into()),
-            worktree: None,
+            worktree: Some(
+                project
+                    .to_str()
+                    .ok_or("expected UTF-8 project path")?
+                    .into(),
+            ),
             started_unix_ms: attempt::now()?,
             profile_sha256: None,
         },
@@ -209,8 +215,7 @@ pub(super) fn execute(request: &Request, state: Option<&Path>) -> Result<Receipt
     execute_locked(request, state, can_open)
 }
 
-pub(super) fn project_name(raw: &str) -> Result<String> {
-    let project = fs::canonicalize(raw)?;
+pub(super) fn project_name(project: &Path) -> Result<String> {
     project
         .file_name()
         .and_then(|name| name.to_str())
@@ -225,7 +230,7 @@ pub(super) fn execute_locked(
     can_open: bool,
 ) -> Result<Receipt> {
     let project = fs::canonicalize(&request.project)?;
-    let name = project_name(&request.project)?;
+    let name = project_name(&project)?;
     if request
         .model
         .as_deref()
@@ -237,7 +242,7 @@ pub(super) fn execute_locked(
     if let Some(state) = state
         && can_open
     {
-        match open_record(state, request, &receipt) {
+        match open_record(state, &project, request, &receipt) {
             Ok(()) => {
                 receipt.attempt_opened = true;
                 receipt.close_command = Some(close_command(

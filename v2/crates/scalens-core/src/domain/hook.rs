@@ -58,14 +58,21 @@ pub struct StopInput {
     pub continuation_active: bool,
     #[serde(default)]
     pub fully_idle: bool,
+    #[serde(default)]
+    pub cwd: Option<String>,
+    #[serde(default)]
+    pub workspace_paths: Vec<String>,
 }
 
 #[derive(Deserialize, Serialize)]
 pub struct Session {
-    pub last_input_sha256: InputDigest,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub last_input_sha256: Option<InputDigest>,
     pub attempt_id: AttemptId,
     #[serde(default)]
     pub project: String,
+    #[serde(default)]
+    pub project_root: String,
     #[serde(default)]
     pub started_unix_ms: u64,
     #[serde(default)]
@@ -264,8 +271,24 @@ pub struct StopRecord {
     #[serde(default)]
     pub project: String,
     pub task_class: Option<String>,
+    pub worktree: Option<String>,
     #[serde(default)]
     pub started_unix_ms: u64,
+}
+
+fn matches_session_project(session: &Session, record: &StopRecord) -> bool {
+    if record.task_class.as_deref() == Some("kickoff")
+        && let Some(worktree) = record.worktree.as_deref().filter(|path| !path.is_empty())
+        && !session.project_root.is_empty()
+        && worktree != session.project_root
+    {
+        return false;
+    }
+    if record.project.contains('/') {
+        record.project == session.project_root
+    } else {
+        !session.project.is_empty() && record.project == session.project
+    }
 }
 
 pub fn stop(session: &Session, records: &[StopRecord]) -> Decision {
@@ -275,8 +298,7 @@ pub fn stop(session: &Session, records: &[StopRecord]) -> Decision {
             record.status == "started"
                 && record.task_class.as_deref() != Some(STAGE0)
                 && (record.attempt_id == session.attempt_id
-                    || (!session.project.is_empty()
-                        && record.project == session.project
+                    || (matches_session_project(session, record)
                         && record.started_unix_ms >= session.started_unix_ms))
         })
         .map(|record| &record.attempt_id)

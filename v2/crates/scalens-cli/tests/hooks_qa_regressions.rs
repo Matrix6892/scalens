@@ -1,4 +1,6 @@
 mod support;
+#[path = "hooks_qa_regressions/state.rs"]
+mod state;
 
 use scalens_core::domain::{kickoff, types::InputDigest};
 use serde_json::{Value, json};
@@ -7,7 +9,7 @@ use std::{
     io::Write,
     os::unix::fs::PermissionsExt,
     path::Path,
-    process::Stdio,
+    process::{Child, Stdio},
 };
 use support::Result;
 use tempfile::tempdir;
@@ -16,7 +18,7 @@ fn cli(p: &Path, args: &[&str], expected: i32) -> Result<Value> {
     support::cli(p, args, expected)
 }
 
-fn hook(p: &Path, event: &str, args: &[&str], input: &Value) -> Result<Value> {
+fn start_hook(p: &Path, event: &str, args: &[&str], input: &Value) -> Result<Child> {
     let mut cmd = support::command(p);
     cmd.env_remove("SCALENS_CANONICAL_STATE_DIR")
         .args(["hook", event, "--state-dir", "state", "--json"])
@@ -30,9 +32,17 @@ fn hook(p: &Path, event: &str, args: &[&str], input: &Value) -> Result<Value> {
         .take()
         .unwrap()
         .write_all(&serde_json::to_vec(input)?)?;
+    Ok(child)
+}
+
+fn hook_output(child: Child) -> Result<Value> {
     let out = child.wait_with_output()?;
     assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
     Ok(serde_json::from_slice(&out.stdout)?)
+}
+
+fn hook(p: &Path, event: &str, args: &[&str], input: &Value) -> Result<Value> {
+    hook_output(start_hook(p, event, args, input)?)
 }
 
 fn tool(name: &str, args: Value) -> Value {
@@ -143,17 +153,42 @@ fn qa03_qa04_qa07_pre_and_post_tool_cover_admit_call_mcp_tool_and_unrelated_wrap
     assert_eq!(hook(p, "pre-tool", &[], &terra_max)?, json!({"decision": "allow"}));
 
     // QA-04: Default Antigravity call_mcp_tool format writes audit row in post-tool.
-    let call_mcp = tool(
+    let mut call_mcp = tool(
         "call_mcp_tool",
         json!({"ServerName": "t3-code", "ToolName": "delegate_task", "Arguments": {"task": "Review the public fixture.", "target": {"providerInstanceId": "fixture", "model": "local"}}}),
     );
     assert_eq!(hook(p, "pre-tool", &[], &call_mcp)?, json!({"decision": "allow"}));
     assert_eq!(hook(p, "post-tool", &[], &call_mcp)?, json!({}));
-    let log = fs::read_to_string(p.join("state/hooks/dispatch-log.jsonl"))?;
+    let path = p.join("state/hooks/dispatch-log.jsonl");
+    let log = fs::read_to_string(&path)?;
     assert_eq!(log.lines().count(), 1);
     let row: Value = serde_json::from_str(log.trim())?;
     assert_eq!(row["provider"], "fixture");
     assert_eq!(row["model"], "local");
+    assert_eq!(row["error"], false);
+    let errors = [
+        (Value::Null, false),
+        (json!(false), false),
+        (json!(true), true),
+        (json!(" \t"), false),
+        (json!("Review the public fixture."), true),
+        (json!({"message": "Review the public fixture."}), true),
+        (json!([]), true),
+        (json!(0), true),
+    ];
+    for (error, _) in &errors {
+        call_mcp["error"] = error.clone();
+        assert_eq!(hook(p, "post-tool", &[], &call_mcp)?, json!({}));
+    }
+    let log = fs::read_to_string(path)?;
+    assert!(!log.contains("Review the public fixture."));
+    assert_eq!(log.lines().count(), errors.len() + 1);
+    for (line, (_, expected)) in log.lines().skip(1).zip(errors) {
+        let row: Value = serde_json::from_str(line)?;
+        assert_eq!(row["provider"], "fixture");
+        assert_eq!(row["model"], "local");
+        assert_eq!(row["error"], expected);
+    }
     Ok(())
 }
 

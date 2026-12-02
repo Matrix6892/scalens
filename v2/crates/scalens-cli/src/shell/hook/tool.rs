@@ -6,7 +6,7 @@ use scalens_core::domain::{
 use serde_json::{Value, json};
 use std::{
     env,
-    fs::{self, OpenOptions},
+    fs::OpenOptions,
     io::Write,
     os::unix::fs::{MetadataExt, OpenOptionsExt},
     path::Path,
@@ -138,7 +138,7 @@ fn delegate(sources: [&Value; 4]) -> std::result::Result<Delegate, String> {
 }
 
 fn policy(args: &Args, state: &Path) -> Result<Vec<String>> {
-    let mut denied = disk::read_regular(&state.join("hook-policy.json"))?
+    let mut denied = disk::read_unshared_regular(&state.join("hook-policy.json"))?
         .map(|bytes| serde_json::from_slice::<Policy>(&bytes))
         .transpose()?
         .map_or_else(Vec::new, |policy| policy.deny_providers);
@@ -159,7 +159,7 @@ fn policy(args: &Args, state: &Path) -> Result<Vec<String>> {
 }
 
 fn privacy_terms(state: &Path) -> Result<Vec<String>> {
-    let bytes = disk::read_regular(&state.join("privacy-terms.txt"))?.unwrap_or_default();
+    let bytes = disk::read_unshared_regular(&state.join("privacy-terms.txt"))?.unwrap_or_default();
     Ok(std::str::from_utf8(&bytes)?
         .lines()
         .map(str::trim)
@@ -194,6 +194,15 @@ pub(super) fn pre_tool(input: PreToolUseInput<Value>, args: &Args) -> Decision {
     }
 }
 
+fn error_flag(error: Option<&Value>) -> bool {
+    match error {
+        None | Some(Value::Null) => false,
+        Some(Value::Bool(value)) => *value,
+        Some(Value::String(text)) => !text.trim().is_empty(),
+        Some(Value::Number(_) | Value::Array(_) | Value::Object(_)) => true,
+    }
+}
+
 pub(super) fn post_tool(input: PostToolUseInput<Value, Value>, args: &Args) -> Result<()> {
     let Some(parsed) = extract_delegate(&input.tool_call) else {
         return Ok(());
@@ -207,7 +216,7 @@ pub(super) fn post_tool(input: PostToolUseInput<Value, Value>, args: &Args) -> R
         "provider": delegate.provider,
         "model": delegate.model,
         "effort": delegate.effort,
-        "error": input.error,
+        "error": error_flag(input.error.as_ref()),
     });
     let mut bytes = serde_json::to_vec(&row)?;
     bytes.push(b'\n');
@@ -220,22 +229,15 @@ fn append_audit(state: &Path, row: &[u8]) -> Result<()> {
     disk::check_path(&path)?;
     disk::mkdir(&dir)?;
     let _lock = disk::lock(state)?;
-    disk::check_path(&path)?;
-    if path.try_exists()? {
-        let meta = fs::symlink_metadata(&path)?;
-        if !meta.is_file() || meta.nlink() != 1 {
-            return Err("expected an unshared regular hook audit file".into());
-        }
-    }
+    disk::check_unshared_regular(&path)?;
     let mut file = OpenOptions::new()
         .create(true)
         .append(true)
         .mode(0o600)
         .open(&path)?;
     let opened = file.metadata()?;
-    let current = fs::symlink_metadata(&path)?;
-    disk::check_path(&path)?;
-    if !current.is_file()
+    let current = disk::check_unshared_regular(&path)?.ok_or("missing hook audit file")?;
+    if !opened.is_file()
         || opened.nlink() != 1
         || (opened.dev(), opened.ino()) != (current.dev(), current.ino())
     {
