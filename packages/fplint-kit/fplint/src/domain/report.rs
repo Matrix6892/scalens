@@ -91,25 +91,24 @@ pub enum Verdict {
 }
 
 pub fn add_diagnostics(report: &mut Report, cargo_stdout: &str, changed: Option<&BTreeSet<String>>) -> bool {
-    let mut saw_error_level = false;
+    let mut saw_denied_lint = false;
     for diagnostic in cargo_stdout.lines().filter_map(lints::parse_cargo_line) {
         let is_error = diagnostic.level == lints::Level::Error;
-        if is_error {
-            saw_error_level = true;
-        }
         let in_scope = changed.is_none_or(|set| path_in_set(&diagnostic.file, set));
-        match lints::classify(diagnostic) {
+        let classified = lints::classify(diagnostic);
+        saw_denied_lint |= is_error && matches!(classified, Some(Classified::Finding(_) | Classified::Warning(_)));
+        match classified {
             Some(Classified::Error(error)) => report.errors.push(error),
             Some(Classified::Finding(finding)) if in_scope || is_error => report.findings.push(finding),
             Some(Classified::Warning(warning)) if in_scope || warning.denied => report.warnings.push(warning),
             Some(Classified::Finding(_) | Classified::Warning(_)) | None => {}
         }
     }
-    saw_error_level
+    saw_denied_lint
 }
 
-pub fn clippy_failure(success: bool, _saw_error_level: bool, report: &Report, stderr: &str) -> Option<String> {
-    if success || verdict(report) != Verdict::Clean {
+pub fn clippy_failure(success: bool, saw_denied_lint: bool, report: &Report, stderr: &str) -> Option<String> {
+    if success || (saw_denied_lint && report.errors.is_empty()) {
         return None;
     }
     let mut tail: Vec<_> = stderr.lines().rev().take(3).collect();

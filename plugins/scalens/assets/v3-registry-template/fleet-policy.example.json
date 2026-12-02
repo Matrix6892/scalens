@@ -1,0 +1,11 @@
+{
+  "version": 1,
+  "default_codex_provider": "codex-primary",
+  "peak_swap_model": "gpt-6-luna",
+  "off_peak_fleet_model": "deepseek-v4.1-flash",
+  "off_peak_slot_cap": 10,
+  "peak_utc_windows_mon_fri": [
+    {"start_hour": 1, "end_hour": 4},
+    {"start_hour": 6, "end_hour": 10}
+  ]
+}

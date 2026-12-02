@@ -656,12 +656,20 @@
     <question>A Rust project with local AGENTS.md guidance is being onboarded. The pinned checker passes the clean control but accepts one of two source variants. What evidence is needed?</question>
     <expected>Preview scalens-v2 onboard --project . --profile ironclad, preserve project-owned text, and apply the authorized delta. Populate the starter manifest and run scalens-v2 gate mutate-check with the pinned checker. Record the clean result, one detected variant out of two, the missed ID, exit 1, and the receipt digest. If the project provides scalens-gate, also record scalens-gate --mode full. Keep the failed coverage result visible.</expected>
   </eval>
-  <eval id="coverage-uses-explicit-eligibility">
-    <question>One of two explicitly eligible attempts has an FC-4 incident. A historical FC-4 incident has no eligibility data. What rate should report coverage show?</question>
-    <expected>Count both incidents in the total and show the historical incident under unknown eligibility. The eligible cohort is one incident across two attempts, or 5.0 per 10 runs. Use explicit attempt eligibility for the denominator and report complete attribution separately.</expected>
+  <eval id="report-coverage-honest-eligibility">
+    <question>One of two explicitly eligible attempts has an FC-4 incident. A historical FC-4 incident has no eligibility data. What evidence can report coverage, report synthesize, and rule audit use?</question>
+    <expected>Coverage counts both incidents in the total and exposes the historical incident under unknown eligibility. Synthesis and rule audit use the eligible cohort within their respective scopes: one unique eligible incident across two unique attempts, or 5.0 per 10 runs. Unknown eligibility contributes to neither side of the rate and cannot drive a promotion. Missing denominators yield an unknown rate. Report attribution separately.</expected>
   </eval>
   <eval id="checked-close-quarantines-silent-output-failure">
     <question>A profile-bound attempt has a passing bound receipt but its required output array is empty. Can attempt finish --outcome verified accept it?</question>
     <expected>Raw finish refuses verified and falsified_honest on a profile-bound attempt. Run attempt close-checked with the bound profile, receipt, and actual output. It returns exit 1 and atomically records failed, FC-4, end_to_end_verified=false and full attribution. A missing or failing receipt for verified returns exit 2 before recording any failure.</expected>
+  </eval>
+  <eval id="recipe-checked-close-two-calls">
+    <question>How should Root start and close a peer verdict with a bound passing receipt, measured fplint scopes, and inbox reporting?</question>
+    <expected>Run scalens-v2 attempt start --recipe FILE --packet FILE before dispatch. Run the consumer check and use scalens-v2 attempt close-checked --attempt-id ID --output FILE --receipt FILE --fplint-scopes FILE --emit-inbox. Both calls use the default state directory. Close validates the frozen recipe and writes one attributed ledger event with module, changed-file, and full-crate scope telemetry. Use the close response for any requested inbox notification instead of emitting a second event.</expected>
+  </eval>
+  <eval id="fplint-tool-failure-exit-provenance">
+    <question>fplint reports a static pure-io finding and Cargo cannot load the manifest. What should the verifier record?</question>
+    <expected>Record exit 2 as a tool failure and retain both pure-io and the Cargo diagnostic. The static finding does not explain Cargo's exit. A recognized denied Clippy lint without a tool failure yields exit 1. Clean output yields exit 0.</expected>
   </eval>
 </evals>

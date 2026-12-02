@@ -108,14 +108,14 @@ fn check_clippy(report: &mut Report, cargo_args: &[String], changed: Option<&BTr
     }
     match clippy_output(cargo_args) {
         Ok(output) => {
-            let saw_error_level = report::add_diagnostics(
+            let saw_denied_lint = report::add_diagnostics(
                 report,
                 &String::from_utf8_lossy(&output.stdout),
                 changed,
             );
             if let Some(problem) = report::clippy_failure(
                 output.status.success(),
-                saw_error_level,
+                saw_denied_lint,
                 report,
                 &String::from_utf8_lossy(&output.stderr),
             ) {
@@ -223,7 +223,7 @@ fn rust_files(roots: &[String]) -> Result<Vec<String>, String> {
     Ok(files)
 }
 
-/// Вывод `cargo clippy` в JSON. Ошибка — только если clippy не запустился или упал без диагностик.
+/// Вывод `cargo clippy` в JSON. Ошибка здесь означает, что вывод не удалось получить.
 fn clippy_output(cargo_args: &[String]) -> Result<std::process::Output, String> {
     std::process::Command::new("cargo")
         .arg("clippy")

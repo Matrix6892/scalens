@@ -1,0 +1,14 @@
+{
+  "version": 1,
+  "project": "ops-verification",
+  "task_class": "verification-gate",
+  "coordinator": "gemini-4-neon",
+  "eligible_failure_classes": ["FC-4"],
+  "output_contract": {
+    "version": 1,
+    "id": "verification-gate-v1",
+    "pointer": "/layers/A/report/failures",
+    "min_items": 0,
+    "required_pointers": ["/input_sha256", "/layers/A/passed", "/layers/F/passed"]
+  }
+}

@@ -37,18 +37,7 @@ and implementation/QA subagent brief (enforced by `scalens-v2 brief lint --kind 
 
 ## Reverse-Brief Economic Rule
 
-R0 and R1 use zero extra turns. The Worker includes these three lines in its
-normal response or kickoff and proceeds within the brief.
-
-1. Consumer outcome and pinned input.
-2. Expected pass and failure plus the command that distinguishes them.
-3. Write boundary, budget and stop condition.
-
-Use a separate pre-execution turn only when
-`P(catch) * rework_cost > turn_cost`. For example, when rework costs twenty
-turn-equivalents the threshold is above 5%. Estimate this for R2 money,
-irreversible effects or multi-writer boundaries. Use one or two distinguishing
-cases to correct misunderstandings before release of authorized execution.
+R0 and R1 use an inline reverse brief with outcome, pinned input, distinguishing check, scope, budget and stop. Buy a separate R2 turn when `P(catch) * rework_cost > turn_cost`. Use one or two distinguishing cases from [reverse brief practice](reverse-brief-practice.md).
 
 ## Expectation-First Oracle and Neon Paranoia Triage
 
@@ -69,40 +58,7 @@ cases to correct misunderstandings before release of authorized execution.
 
 ## Empirical Astra / Sol Dispatch Guardrails (50+ Live Delegates)
 
-1. **Pre-override stale `AGENTS.md` before wave launch (`FC-9`):** Sol infers
-   priority from the latest instruction, while Astra treats stale prohibitions
-   in `AGENTS.md` literally and stalls in `pending_request`. Update or place an
-   explicit `Latest User Instruction Wins` override in the top 20 lines of
-   `AGENTS.md` before spawning a wave.
-2. **Split build and benchmark locks + isolated build arena (`FC-10`, `FC-14`):** Hold
-   `.cargo.lock` ONLY for `cargo`/`fplint`. Copy the SHA-256-verified binary
-   into a private `<slug>/bin/` (or run via `scalens-v2 pin run`), release
-   `.cargo.lock`, and run benchmarks under a separate `.bench.lock` yielding
-   between balanced blocks. Keep heavy build targets and scratch files off slow
-   shared disks — use `${SCALENS_BUILD_ARENA:-${TMPDIR:-/tmp}/scalens-arena}/<project>/{target,tmp}`
-   (pointing `SCALENS_BUILD_ARENA` at a RAM disk when the host provides one, e.g. tmpfs)
-   with bounded parallelism (`CARGO_BUILD_JOBS=3`, `RAYON_NUM_THREADS=4`), and clean scratch on exit.
-3. **Never revive crashed Codex workers via `t3_thread_send` (`FC-11`):**
-   `thread/resume` hung 9/9 times after `codex app-server` crashes. Mark the
-   attempt `ambiguous` via `scalens-v2 attempt recover` and spawn a fresh
-   `delegate_task` referencing the preserved worktree files/commits on disk.
-4. **End-to-End Consumer Gate & Explicit Delete-List (`FC-12`, `FC-13`):**
-   Every algorithmic brief requires full-pipeline / mirrored end-to-end
-   evaluation (paired stats across strata), never local micro-benchmarks alone.
-   Every compression brief must list explicitly what legacy code/wrappers are
-   authorized for deletion plus a hard LOC ceiling, and Root steers to stop
-   micro-refactoring once the product floor is met.
-5. **Mandatory Sol QA before merging Astra:** Always run an independent
-   `GPT-6.2 Sol High` `Expectation-First` review on Astra deliverables across
-   crate/API seams; reserve `Astra High/XHigh` for hard proofs and deep oracle
-   or trust-boundary critique.
-6. **Two-Layer Report Architecture:** Every finished attempt records one
-   machine-readable receipt (`attempt_id`, `task_class`, phase `wall_secs`,
-   `binary_sha256`, `fplint_clean`, `verified_bugs`, `paranoia_cut`,
-   `failure_classes`, `end_to_end_verified`, `outcome` including
-   `falsified_honest`) plus a ≤400-word operator summary (delta table,
-   provenance line, TOP-5 `decision_changed` findings only). Synthesize the
-   cross-project playbook via `scalens-v2 report synthesize`.
+Use the [pair playbooks](pair-playbooks.md) for effort and [core task loop](../SKILL.md) for preflight and reporting. Resolve stale project instructions before dispatch (FC-9). Hold build and benchmark locks separately, pin the benchmark binary, and use an isolated build arena (FC-10, FC-14). After a crashed worker, preserve its worktree and recover the attempt before starting a fresh delegate (FC-11). Require a mirrored consumer check on algorithmic work and specify authorized deletions on compression work (FC-12, FC-13). Review Astra crate/API seams with an expectation-first Sol pass. Pair each machine receipt with a short operator summary of the decisions and evidence.
 
 ## Astra → Luna Hierarchical Delegation Default (Owner Policy 2026-12-01)
 
@@ -148,9 +104,9 @@ Maximize the receiver model's reasoning signal while minimizing unnecessary cont
    - Cut coordinator stream-of-consciousness, chat-history recaps (*"earlier the user said..."*, *"in the last wave we tried..."*), and facts that change **zero lines of code or math** for the receiver. Ask: *"If I remove this detail, does the receiver's code/math correctness change?"* If no — delete it.
    - Pass bulky logs and artifacts via file paths or `broxy` (`log slice` / `validate`), never raw walls of text inside the prompt (enforced by `scalens-v2 brief lint` rule `receiver-first-hygiene`).
 2. **Pragmatic PII & Host Hygiene (No Fanaticism):**
-   - **Strip by default when irrelevant to execution:** personal owner names (never in thread titles, crate/module names, track slugs, or briefs — use neutral domain names like `bb15_trend_tp_lab_rs`, `owner`/`operator`), personal device names, exchange/account UIDs, emails, non-loopback IPv4 addresses (opt-in `--allow-network-ip` or `network-ip-required` ONLY for genuine networking tasks), and personal OS home paths (`/Users/<name>/`, `/home/<name>/`). Users may list personal names/handles in host-local `chmod 600 ${SCALENS_STATE_DIR}/privacy-terms.txt` (outside Git) for automatic detection by `brief lint` / `brief compile` (`pragmatic-pii-hygiene`).
+   - Strip unnecessary personal names, device names, account identifiers, emails, non-loopback addresses and absolute host paths. Use neutral domain names and repo-relative paths. Opt into `--allow-network-ip` or `network-ip-required` only for genuine networking tasks. Configure private terms in host-local `${SCALENS_STATE_DIR}/privacy-terms.txt` for `brief lint` and `brief compile`.
    - **Keep intact (never over-redact domain signal):** asset tickers/instruments (`BTC`, `SPCX`, `ANTHROPIC`, `GOOGL`), synthetic/test deposit sizes (`$1k`, `$2k`, `$4k`), fees, strategy parameters, technical specs, loopback `127.0.0.1`, and repo-relative paths.
-   - **Strict `Zero-PII / Public-Market-Only` mode (`FC-28+`) for `DeepSeek` / `fast-fleet` / `public-only`:** hard fail on ANY personal name, live balance/UID/position, external IP (no opt-in), personal device name, or host/home absolute path (`/Users/`, `/home/`, `/srv/`, `/mnt/`), plus `<= 1,000`-word prompt ceiling. Enforced automatically by `scalens-v2 brief lint --kind fast-fleet` and `brief compile --model deepseek*`.
+   - Strict public-only routes reject any of those identifiers, live balances and positions and cap briefs at 1,000 words. See [fast-fleet protocol](flash-fleet-protocol.md) for FC-28 admission.
 3. **Broxy-First Context Compression & Precision Exoskeleton (when `broxy` is available on host, `$PATH` or `~/.local/bin/broxy`):**
    - Wrap noisy commands (`cargo build/test/clippy`, long backtests, replays) via `broxy run -- <cmd...>` and inspect targeted lines via `broxy log grep <ref> <pattern>` / `broxy log slice <ref> <start..end>` instead of dumping hundreds of log lines into model context.
    - Use deterministic Broxy precision tools instead of LLM char/hash/diff guessing: `broxy validate <json|yaml|toml|sql> [file]`, `broxy diff <a_file> <b_file>`, `broxy eq <a_or_ref> <b_or_ref>`, `broxy verify-file <path> <sha256_or_ref>`, and `broxy snapshot <path>` / `broxy rollback [tx_id]` before risky edits.

@@ -139,6 +139,15 @@ exit 101
 }
 
 #[test]
+fn failed_cargo_with_static_finding_reports_both_diagnostics() {
+    let repo = Repo::new("cargo-static-finding");
+    repo.write("src/domain/x.rs", "fn f() { println!(); }");
+    let out = repo.run(&["src", "--", "--manifest-path", "missing/Cargo.toml"], 2);
+    assert!(out.contains("pure-io"), "{out}");
+    assert!(out.contains("cargo clippy failed") && out.contains("missing/Cargo.toml"), "{out}");
+}
+
+#[test]
 fn external_cfg_test_module_is_excluded_from_lint_and_map() {
     let repo = Repo::new("ext-test-mod");
     repo.write("src/domain/x.rs", "pub fn ok() {}\n#[cfg(test)]\nmod tests;\n");

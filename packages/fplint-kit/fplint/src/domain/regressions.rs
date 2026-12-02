@@ -103,10 +103,10 @@ fn failed_clippy(line: u32, stderr: &str) {
         r#"{{"reason":"compiler-message","message":{{"level":"warning","message":"unused","spans":[{{"is_primary":true,"file_name":"src/x.rs","line_start":{line}}}]}}}}"#
     );
     let mut report = Report::default();
-    let saw_error = add_diagnostics(&mut report, &json, None);
-    assert!(!saw_error);
+    let saw_denied_lint = add_diagnostics(&mut report, &json, None);
+    assert!(!saw_denied_lint);
     assert_eq!(report.warnings.len(), 1);
-    let failure = clippy_failure(false, saw_error, &report, stderr).unwrap();
+    let failure = clippy_failure(false, saw_denied_lint, &report, stderr).unwrap();
     assert!(failure.contains(stderr.lines().last().unwrap()));
     report.tool_problems.push(failure);
     assert_eq!(verdict(&report), Verdict::ToolFailure);
@@ -116,11 +116,16 @@ fn failed_clippy(line: u32, stderr: &str) {
 fn denied_table_lint_exits_violations_not_tool_failure() {
     let json = r#"{"reason":"compiler-message","message":{"level":"error","code":{"code":"clippy::todo"},"message":"not yet implemented","spans":[{"is_primary":true,"file_name":"src/x.rs","line_start":3}]}}"#;
     let mut report = Report::default();
-    let saw_error = add_diagnostics(&mut report, json, None);
-    assert!(saw_error);
-    assert!(clippy_failure(false, saw_error, &report, "aborting due to 1 previous error").is_none());
+    let saw_denied_lint = add_diagnostics(&mut report, json, None);
+    assert!(saw_denied_lint);
+    assert!(clippy_failure(false, saw_denied_lint, &report, "aborting due to 1 previous error").is_none());
     assert_eq!(report.findings.len(), 1);
     assert_eq!(verdict(&report), Verdict::Violations);
+
+    let compile_error = json.replace("clippy::todo", "E0308");
+    let saw_denied_lint = add_diagnostics(&mut report, &format!("{json}\n{compile_error}"), None);
+    assert!(saw_denied_lint);
+    assert!(clippy_failure(false, saw_denied_lint, &report, "compiler failure").is_some());
 }
 
 #[test]
@@ -237,11 +242,10 @@ fn seeded_attributes_and_arrays_preserve_production_code() {
 fn denied_non_exhaustive_wildcard_is_not_silently_dropped() {
     let json = r#"{"reason":"compiler-message","message":{"rendered":"E","level":"error","code":{"code":"clippy::wildcard_enum_match_arm"},"message":"wildcard matches known variants and will also match future added variants","children":[],"spans":[{"file_name":"src/a.rs","line_start":3,"is_primary":true}]}}"#;
     let mut report = Report::default();
-    add_diagnostics(&mut report, json, None);
+    let saw_denied_lint = add_diagnostics(&mut report, json, None);
     assert_eq!(report.findings.len(), 1);
     assert_eq!(verdict(&report), Verdict::Violations);
-    let empty = Report::default();
-    assert!(clippy_failure(false, true, &empty, "clippy failed").is_some());
+    assert!(clippy_failure(false, saw_denied_lint, &report, "clippy failed").is_none());
 }
 
 #[test]

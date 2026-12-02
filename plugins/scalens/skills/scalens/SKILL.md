@@ -19,48 +19,28 @@ When the user says **`$scalens Амбициозно`** or **`scalens амбиц�
 
 ## Roles & Pair Routing (Full Matrix: [Pair Playbooks](references/pair-playbooks.md))
 
-| T3 role / pair | Model and effort | Job |
-| --- | --- | --- |
-| Root | Gemini 4 Neon High / XHigh | Stage 0 synthesis, preflight/compile, pair routing, adjudication, integration |
-| Default Builder & Mandatory QA (`Neon → Sol`) | GPT-6.2 Sol High (or `Sol → Flash/Free QA` depth=1) | `3×–5×` faster implementation, UX/E2E, mandatory `Expectation-First` QA before merging Astra |
-| Specialist Architect / Critic (`Neon → Astra`, auto `Astra → Luna` / `Astra → DeepSeek`) | GPT-6.2 Astra High (R1/arch/toolsmith/QA) / XHigh (proofs) / **Max (R2 multi-stage GO/STOP pre-flight)** | Architecture, math, strict invariants, deterministic toolsmithing, deep critique (`max` earns `2.18×` time specifically on R2 paid-compute / cross-stage GO/STOP gates; `high` is default `<0.5×` time). **Owner default (2026-12-01):** auto-evaluate spawning bounded leaf `GPT-6 Luna` (`high`/`xhigh`, `<= 2`) for volume Rust/scaffolding OR leaf `DeepSeek Flash` (`high`, `<= 4`) for pinned-oracle sweeps without asking the user; bind exact clauses from [Neon protocol](references/neon-astra-protocol.md). |
-| Heavy Rust Engine (`Neon → Luna`) | GPT-6 Luna XHigh (`2.6×` faster than `max`, identical `fplint`-clean Rust) | Standalone Rust engines & high-volume implementation in isolated build arena |
-| Controlled Deep Pilot (`Neon → Terra`) | **GPT-6.1 Terra Max ONLY** (`FC-31`) | Strict `max` effort + 6 receipted DoD checkpoints + explicit missing-field fallback |
-| High-Concurrency Fast Fleet (`Neon/Astra/Sol → DeepSeek / Free QA`) | `big-pickle` / `hy4-flash-free` (`opencode/*` QA burst) → `deepseek-v4.1-flash` (`high`/`max`, `<= 8–10` adaptive slots `FC-21`), `muse-spark-1.3` (public-only `FC-28`) | Narrow `SCOPED-5` roles over bound deterministic tools (`broxy` + compiled oracles), 4-step zero-frontier QA loop, `TRACE-5`, `WATCHDOG-5` ([Flash Fleet Protocol](references/flash-fleet-protocol.md)) |
+[Pair Playbooks](references/pair-playbooks.md) owns the pair matrix. Use Astra `xhigh` for strategic, architecture, and statistics sweeps (about 402 s in the 2026-12-02 blind A/B). Reserve `max` (about 1,237 s) for R2 cross-crate financial invariants and paid-compute GO/STOP. DeepSeek Flash runs at up to 10 admitted slots off-peak (04:00–06:00 and 10:00–01:00 UTC weekdays, plus weekends). Use GPT-6 Luna during weekday peaks (01:00–04:00 and 06:00–10:00 UTC).
 
-> **Domain Extension Packs:** Keep core `scalens` domain-clean. For quantitative trading, derivatives/options risk, or backtest campaigns, load sibling **`scalens-trading-research`** (`plugins/scalens-trading-research/skills/scalens-trading-research/SKILL.md`). Resolve all `providerInstanceId` values dynamically via `orchestrator_capabilities`.
+For quantitative trading, options, derivatives risk, or backtests, load [Scalens Trading Research](../../../scalens-trading-research/skills/scalens-trading-research/SKILL.md).
+Resolve provider instance IDs via live `orchestrator_capabilities`. Keep reusable plugin files free of personal names, absolute host or home paths, and concrete provider instance IDs.
 
 ## v3 Task Loop (Zero-Token Preflight → Compiled Brief → Auto-Inbox → Crystallize)
 
-1. **On external project attach**, inventory local rules and use [Rust FP onboarding](references/rust-fp-onboarding.md) for Git-pinned fplint v0.3 and the Ironclad profile. Record evidence from `scalens-v2 gate mutate-check` and, when the project supplies it, `scalens-gate --mode full`.
-2. **Preflight & Compile BEFORE EVERY dispatch (`< 50 ms`, 0 tokens):**
-   - Run `scalens-v2 admit --coordinator <coord> --model <worker> --effort <eff> --role <role> --data-class <public|private> ...` — fail closed on `FC-14/17/21/25/28/30/31` or `depth > 1`.
-   - Run `scalens-v2 brief compile --coordinator <coord> --model <worker> --release <rel> --effort <eff> --task-class <cls> --domain <dom> --state-dir "${SCALENS_CANONICAL_STATE_DIR:-${XDG_STATE_HOME:-$HOME/.local/state}/scalens-v2}" --base-brief <file> --kind <kind>` to bind `L1` deterministic tools (`broxy`, `fplint`, domain oracles), enforce the `<= 250` token `L2+L3` cap, and require empirical evidence. Use receiver-first briefs with only necessary identifiers, strict `fast-fleet` / `public-only` privacy for external endpoints, and neutral `FC-8` terms such as negative compilation, deserialization invariants, and mutation coverage.
-3. **Run & Triage:** Optionally attach `WATCHDOG-5` (`advisory` during A/B `FC-19`) on long fast-fleet runs (`items >= 40` or `wall >= 20m`), then run Neon Paranoia Triage against frozen expectations and verify the real consumer.
-4. **Checked close and cross-project reporting:**
-   - For structured output, Root freezes a JSON task profile with `version: 1`, `project`, `task_class`, `coordinator`, `eligible_failure_classes` (including `FC-4`), `output_contract_path` (relative to the profile), and `output_contract_sha256` from `scalens-v2 gate qualify-output --contract FILE --sample FILE`. Bind it with `attempt start --profile FILE`, then run `attempt close-checked --profile FILE --output FILE --receipt FILE` with the state directory and attempt ID. The default `verified` outcome requires a passing bound receipt. Exit 1 records an `FC-4` quarantine and exit 2 reports an input or state error.
-   - Read `scalens-v2 report coverage --state-dir DIR` for complete attribution, explicitly eligible attempts and incidents with unknown eligibility. Checked close already writes the ledger event.
-   - For runs reported directly through the inbox, use:
+1. **Onboard and preflight.** Apply local rules and use [Rust FP onboarding](references/rust-fp-onboarding.md) for Git-pinned `fplint` and Ironclad. Before dispatch, `scalens-v2 admit` checks the route and `scalens-v2 brief compile` binds tools, empirical checks, receiver-first privacy, neutral FC-8 phrasing, and the 250-token L2+L3 cap. Stop on failed admission. Use `scalens-v2 <command> --help` for command-specific flags.
+2. **Open and close structured work in two calls.** Pick a portable [peer verdict](../../assets/v3-registry-template/peer-verdict.recipe.json) or [verification gate](../../assets/v3-registry-template/verification-gate.recipe.json) recipe. Start before dispatch, then run the consumer oracle on the returned output, retain its receipt, and close using the bound attempt ID.
    ```bash
-   scalens-v2 inbox emit --state-dir "${SCALENS_CANONICAL_STATE_DIR:-${XDG_STATE_HOME:-$HOME/.local/state}/scalens-v2}" \
-     --project <proj> --coordinator <coord_model> --model <worker_model> --effort <eff> --role <role> \
-     --outcome <outcome> [--failure-class FC-X] [--summary "1-line sanitized root cause"] [--novel] --record-ledger
+   scalens-v2 attempt start --recipe FILE --packet FILE
+   scalens-v2 attempt close-checked --attempt-id ID --output FILE --receipt FILE [--fplint-scopes FILE] [--emit-inbox]
    ```
-   - Clean routine runs append silently to `events.jsonl` (`should_notify: false`, zero spam).
-   - When `inbox emit` returns `"should_notify": true` AND `"notify_thread"` is non-null (from host-local `coordinator.json`), immediately send **ONE compact 5-line `t3_thread_send`** (`mode: "queue"`) to `notify_thread` using `suggested_ping` (never include secrets or raw credentials).
-5. **Crystallize & Retire (Scalens Coordinator):**
-   Run `scalens-v2 inbox drain --state-dir "$STATE" --apply`, `scalens-v2 tool suggest --state-dir "$STATE" [--verdicts-dir DIR]`, `scalens-v2 rule audit --state-dir "$STATE" [--new-release MODEL:REL]`, and `scalens-v2 report synthesize --state-dir "$STATE"`:
-   - `bind_existing` → bind installed tool (`broxy`, `fplint`, domain oracle) into `registry/tools.json` and delete redundant prose.
-   - `toolsmith_proposal` → dispatch a 6-minute `Astra high` / `Luna xhigh` Toolsmith (positive + negative mutant test + SHA-256 pin) and delete prose once pinned.
-   - `ROLLBACK_RULE` → disable regressing rule immediately; `CANARY_RETIREMENT_DUE` → run 3-probe Canary Holdout and retire `L3` crutch if `3/3` pass.
+   Omit `--state-dir` to use `SCALENS_CANONICAL_STATE_DIR`, then `${XDG_STATE_HOME:-$HOME/.local/state}/scalens-v2`. Close writes the ledger event and can emit an inbox incident in the same call. Provide the module, changed-file, and full-crate lint results via `--fplint-scopes` when measured. Exit 0 qualifies output, exit 1 records FC-4 quarantine, and exit 2 signals an input or state error. A manual check carries its own evidence and cannot supply a CLI receipt.
+3. **Inspect and report.** Use expectation-first triage and verify the actual consumer. On long fast-fleet runs (40 items or 20 minutes), consider WATCHDOG-5 in advisory mode during A/B. Use `report coverage` for attribution and explicit eligibility. When reporting directly, include coordinator and use `scalens-v2 inbox emit --ts now --protocol-version v3 --record-ledger` with the command's project, model, role, effort, and outcome flags. For reviews include both `--verified-bugs` and `--paranoia-cut`. Quiet clean runs stay in the ledger. When an emit requests notification and returns `notify_thread`, queue one compact message using its sanitized `suggested_ping`.
+4. **Crystallize and retire.** Use `inbox drain`, `tool suggest`, `rule audit`, and `report synthesize`. Bind installed tools or commission a Toolsmith with positive and mutant checks plus a SHA-256 pin. Roll back regressing rules and retire a canary rule after all three holdout probes pass.
 
 | Risk | Required ritual |
 | --- | --- |
-| R0 read-only | Inline reverse brief, expectation-first review |
-| R1 ordinary reversible change | `admit` + `brief compile`, isolated change, Root-owned consumer check |
-| R2 consequential or shared state | Freeze evidence and recovery, economic gate, verify failure path, `inbox emit` |
-
-If a v3/v2 CLI command is unavailable, apply the corresponding manual preflight and disclose the gap; never claim a CLI receipt for a manual check.
+| R0 read-only | Inline reverse brief and expectation-first review |
+| R1 ordinary reversible change | Admission, compiled brief, isolated change, and Root-owned consumer check |
+| R2 consequential or shared state | Freeze evidence and recovery, check economics and the failure path, and report to the inbox |
 
 ## Host and bridge boundaries
 
