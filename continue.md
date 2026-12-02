@@ -1,4 +1,53 @@
-# Current: Scalens v3 Overnight Closed-Loop Upgrade (Waves 1–3), 2026-12-02
+# Current: Scalens v3.1 Product Breakthrough, Agent-DX & Code-Subtraction Wave, 2026-12-02
+
+Local delivery branches `main` and `feat/scalens-v2` (synced at `6450455` + this `continue.md` update; **no remote push or PR created**) complete the full Product Breakthrough + Engineering Ceiling & Code-Subtraction campaign executed via parallel `GPT-6.2 Astra xhigh` ceiling/DX planning, three disjoint parallel `GPT-6.2 Sol xhigh` implementation tracks, and ruthless multi-round `GPT-6.2 Astra max` QA (`codex-pro20` only).
+
+## Delivered in 2026-12-02 Product-DX & Subtraction Campaign (`ab41759` → `997ca1b` → `f2f3284` → `fb88397` → `ff4f2d3` → `ba9a8cc` → `6450455`)
+
+1. **Track 1 — Unified Evidence Accounting & Oracles (`ab41759`, `-25` net prod LOC in `scalens-core`):**
+   - Unified explicit failure-evidence accounting across `report synthesize`, `report coverage`, and `rule audit` (`report.rs`, `coverage.rs`, `audit.rs`, `ledger.rs`), closing `FC-9` synthesis/coverage rate mismatch (`20.0` → `5.0`), false `CRYSTALLIZE_TO_TOOL` / `failure_promotions` on unattributed legacy rows, and `incident_id` vs fallback `attempt_id` collisions (`IncidentId` 3-variant separation).
+   - Removed false-positive bare `"option"` trigger in `compiler.rs` (keeping real option-pricing terms `bsm`/`put payoff`), and aligned `scalens-gate/src/oracles/{reporting.rs,rule.rs}`.
+2. **Track 2 — Agent-DX Breakthrough & Shell Subtraction (`997ca1b`, subtracted `-52` prod / `-16` test shell LOC before adding features):**
+   - **2-call Recipe Workflow:** `attempt start --packet FILE --recipe FILE` freezes content-addressed `.recipes/<sha256>.json` (strict byte-exact check on start & close); `attempt close-checked --attempt-id ID --output FILE --receipt FILE [--emit-inbox]` runs `qualify-output` + digest-bound receipt verification + auto-attribution + atomic inbox projection with injective `SHA-256(project\0attempt_id)` incident IDs.
+   - **Zero-friction CLI UX:** Default `--state-dir` resolver (`SCALENS_CANONICAL_STATE_DIR` → absolute `XDG_STATE_HOME/scalens-v2` → `$HOME/.local/state/scalens-v2`), command-local `--help` (`66` → `9` lines), `--ts now` shorthand with clock-tick idempotent retries per `(project, incident_id, attempt_id)` while preserving multi-attempt incident rows (`watchdog` + `autofix`), verified `--fplint-scopes FILE` (`fplint_policy_version: 2`, object-only JSON), `deepseek` fail-closed `BLOCKED_PRIVACY` (`FC-28`), and opt-in `admit --fleet-policy FILE [--utc-ts TS]` UTC peak/off-peak windows (`off_peak_fleet_provider`, provider-qualified model matching).
+3. **Track 3 — `fplint` Exit-2 Provenance, Portable Recipes & Skill Slimming (`f2f3284`, `-402` net lines of skill prose):**
+   - Fixed `packages/fplint-kit/fplint` exit-code provenance (`report.rs`, `args.rs`, `README.md`): compiler errors and `--workspace --keep-going` mixed denied-lint + failing `build.rs` now exit **`2`** while retaining both diagnostics.
+   - Shipped 4 portable JSON assets under `plugins/scalens/assets/v3-registry-template/` (`peer-verdict.recipe.json` [synced byte-for-byte with `plugins/scalens-trading-research/assets/peer-verdict.recipe.json`], `verification-gate.recipe.json`, `fleet-policy.example.json`) and slimmed active skill references (`-402` net prose lines, `172` unique eval IDs in `evals.xml`, zero host/owner/provider hardcodes).
+4. **Ruthless `GPT-6.2 Astra max` QA Remediation (`fb88397` → `ff4f2d3` → `ba9a8cc` → `6450455` — all 22 real findings closed):**
+   - Bound `gate run --output FILE` SHA-256 (pre+post execution) into `UnsealedGateReceipt::output_sha256` and enforced `receipt.output_sha256 == Some(verdict.sample_sha256())` in `close_checked`; refused `gate run --output` == `--out` (path & hardlink inode).
+   - Shared typed `triage::parse_review` / `validate_review` between `triage --review` and `OutputContract` (`validate_triage_review: true` in both peer-verdict recipes) plus `max_items`, `require_object_items`, `required_arrays`, `required_true` so every qualified peer verdict enters `triage --review` cleanly and `verification-gate.recipe.json` rejects failed layers.
+   - Enforced strict **Commit-Before-Ack** in `attempt::run_close_checked`, ignored `SIGXFSZ` at process startup (`main.rs`, mirroring `std` `SIGPIPE`) so `RLIMIT_FSIZE` returns `EFBIG` and exact exit **`2`** with `0` stdout bytes, rejected overwriting non-regular targets (FIFOs/dirs/sockets) in `disk::stage`, and confined best-effort `.scalens-tmp-*.tmp` cleanup to verified non-symlink directories strictly under locked `state/` (never touching durable `.json` records or failing committed closes on `0111 inbox/pending`).
+
+## Verification on Vint Hill (Linux x86_64, `rustc 1.100.1`, 2026-12-02)
+
+- **`packages/fplint-kit/fplint` (`6450455`, Linux-verified):** `115` unit + `15` CLI = **130 passed, 0 failed**; `clippy --all-targets -- -D warnings` clean; release built.
+- **`v2/` workspace (`6450455`, Linux-verified):**
+  - Fresh release `fplint --pure domain v2/crates -- --manifest-path v2/Cargo.toml`: **`fplint: чисто`** (max `.rs` file `<= 350` lines).
+  - `cargo clippy --manifest-path v2/Cargo.toml --all-targets --locked -- -D warnings`: **0 warnings**.
+  - `cargo test --manifest-path v2/Cargo.toml --locked`: **122 passed, 0 failed** (`111` tests across 20 suites + `11` compile-fail doctests).
+  - **`scalens-gate --mode full --cases 1000 --seed 20261201 --repo-root v2 --scalens-bin <release> --json`:** **exit `0`**, Layers **A–F ALL `passed: true`**, **6,000** Layer B + **5,000** Layer E generated cases, **29/29 mutants detected** (`0` false positives, `0` build errors), `cli_build_source_sha256 == gate_build_product_sha256` (`2b6a037f88ee5313aef0d4be71fa119b13cd9484d6498f3723dc245534302bc1`).
+  - `evals.xml`: **172/172** unique eval IDs; portability scan on changed `plugins/` files: clean.
+  - **Live installed `scalens-v3` 2-call consumer pilot:** `verification-gate.recipe.json` verified real 6-layer `gate-full.json` (`verified=true`, `qualified=true`); `peer-verdict.recipe.json` verified 10-check `PEER_VERDICT` and passed cleanly into `triage --review` (`kept=1`, `verified_regressions=1`).
+- **macOS-only checks left unrun until explicit owner approval:** `./scripts/check.sh`, `sandbox-exec` Seatbelt bridge tests, Keychain/darwin vendor binaries, `--features gui` (`eframe`), and `scalens activate --check`.
+
+## Installed Host Artifacts on Vint Hill (2026-12-02)
+
+- `scalens-v2` (+ symlink `scalens-v3 -> scalens-v2`): `/srv/agents/agent-home/.local/bin/scalens-v2` (`2,668,712` bytes, SHA-256 `f725f74bd2bb500c1669ae74e19c237a1921568cea2fb15554f4a1fee30bc708`).
+- `scalens-gate`: `/srv/agents/agent-home/.local/bin/scalens-gate` (`3,839,832` bytes, SHA-256 `0c145b1c03c31f28e5615267d913153e8f723b7ed37f6267ae060a47b7c2c387`).
+- Root-pinned `fplint-v0.3.1` & `~/.cargo/bin/fplint`: `/srv/agents/agent-home/.local/share/scalens-v2/bin/fplint-v0.3.1` (`779,152` bytes, SHA-256 `0b97e4ef39455585c01488e09fa51ac846e55d47b42afb18ed26ea02d5f625d6`).
+- Digest pin manifest: `/srv/agents/agent-home/.local/share/scalens-v2/pins.json` (`scalens-v3 pin verify` = `{"ok": true}`).
+- Skill symlinks: `~/.t3-vint/.../config/skills/{scalens,scalens-trading-research}` point live to canonical `plugins/` sources.
+- Live host inbox (`~/.local/state/scalens-v2/inbox/pending/`): `55` active pending cross-project items (`43` `ops-vinthill`, `10` `bur`, `2` `okx-tradekit`, recent through `10:56Z`) left intact for their active sessions; wave telemetry recorded (`ts: 2026-12-02T11:04:49Z`).
+
+## Next Safe Action
+
+1. Roll out the 2-call `--recipe` workflow (`peer-verdict.recipe.json`, `verification-gate.recipe.json`) and opt-in `--fleet-policy` across active consumer repos (`okx-tradekit`, `ops-vinthill`, `bur`).
+2. On owner approval, push `main` / `feat/scalens-v2` and open/update PR.
+3. On macOS (only when owner authorizes local darwin checks), run `./scripts/check.sh`.
+
+---
+
+# Previous: Scalens v3 Overnight Closed-Loop Upgrade (Waves 1–3), 2026-12-02
 
 Local delivery branches `main` and `feat/scalens-v2` (synced at `ce4a55e`, with `continue.md` updated next; **no remote push or PR created**) complete the 3-wave overnight upgrade closing the empirical gap identified by Stage 0 audit on `0448289`: proving that a recurring failure class (`FC-4` = silent exit-0 empty/unusable output, `21/52 = 40.4%` of classified live-ledger failures) moves from honest measurement → executable contract gate → profile-bound checked attempt close with 100% automatic attribution in a single close command.
 
