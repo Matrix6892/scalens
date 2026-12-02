@@ -126,6 +126,15 @@ fn denied_table_lint_exits_violations_not_tool_failure() {
     let saw_denied_lint = add_diagnostics(&mut report, &format!("{json}\n{compile_error}"), None);
     assert!(saw_denied_lint);
     assert!(clippy_failure(false, saw_denied_lint, &report, "compiler failure").is_some());
+
+    let mut mixed = Report::default();
+    let saw = add_diagnostics(&mut mixed, json, None);
+    let build_err = "error: failed to run custom build command for `b v0.1.0`\nBUILD_SENTINEL_13\nerror: could not compile `a` (lib) due to 1 previous error";
+    let problem = clippy_failure(false, saw, &mixed, build_err).unwrap();
+    assert!(problem.contains("BUILD_SENTINEL_13"), "{problem}");
+    mixed.tool_problems.push(problem);
+    assert_eq!(verdict(&mixed), Verdict::ToolFailure);
+    assert_eq!(mixed.findings.len(), 1);
 }
 
 #[test]

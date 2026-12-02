@@ -107,12 +107,35 @@ pub fn add_diagnostics(report: &mut Report, cargo_stdout: &str, changed: Option<
     saw_denied_lint
 }
 
+fn unexplained_stderr(stderr: &str) -> bool {
+    stderr.lines().any(|line| {
+        let trimmed = line.trim_start();
+        trimmed.starts_with("error:")
+            && !trimmed.starts_with("error: could not compile ")
+            && !trimmed.starts_with("error: aborting due to ")
+            && !trimmed.starts_with("error: build failed, waiting for other jobs")
+    })
+}
+
 pub fn clippy_failure(success: bool, saw_denied_lint: bool, report: &Report, stderr: &str) -> Option<String> {
-    if success || (saw_denied_lint && report.errors.is_empty()) {
+    if success || (saw_denied_lint && report.errors.is_empty() && !unexplained_stderr(stderr)) {
         return None;
     }
-    let mut tail: Vec<_> = stderr.lines().rev().take(3).collect();
-    tail.reverse();
+    let notable: Vec<_> = stderr
+        .lines()
+        .filter(|line| {
+            let trimmed = line.trim_start();
+            !trimmed.is_empty()
+                && !trimmed.starts_with("error: could not compile ")
+                && !trimmed.starts_with("error: aborting due to ")
+                && !trimmed.starts_with("warning:")
+        })
+        .collect();
+    let tail: Vec<_> = if notable.is_empty() {
+        stderr.lines().rev().take(3).collect::<Vec<_>>().into_iter().rev().collect()
+    } else {
+        notable.into_iter().rev().take(3).collect::<Vec<_>>().into_iter().rev().collect()
+    };
     Some(format!("cargo clippy failed: {}", tail.join(" | ")))
 }
 

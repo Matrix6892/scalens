@@ -44,9 +44,11 @@
 Luna на `max`, но отдельный маршрут ревью ещё требует квалификации;
 Luna на `high`, Flash-ревьюеры и MiMo через OpenCode Go на `high`
 подключаются только по явному запросу. Muse/xhigh через OpenCode Zen
-разрешён только для явно публичных данных. Управляющий контур продукта собран
-в одном Rust-бинарнике
-`apps/session-command-center-preview/target/release/scalens`. Модели, harness'ы и
+разрешён только для явно публичных данных. Управляющий контур legacy-моста собран в Rust-бинарнике
+`apps/session-command-center-preview/target/release/scalens`, а автономный
+контур Scalens v2/v3 (`admit`, `attempt`, `brief`, `gate`, `inbox`, `report`,
+`rule`, `tool`, `onboard`) — в отдельном бинарнике `scalens-v2` / `scalens-v3`
+из `v2/Cargo.toml` (см. раздел ниже). Модели, harness'ы и
 внешние CLI (командные программы) остаются сменными адаптерами, а не
 семантическими ролями, зашитыми навсегда.
 

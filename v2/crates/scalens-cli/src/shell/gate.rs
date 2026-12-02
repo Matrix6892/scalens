@@ -66,15 +66,28 @@ fn finish(a: &Args, value: Value, passed: bool) -> Result<(Value, u8)> {
     Ok((value, u8::from(!passed)))
 }
 
+fn snapshot_output(a: &Args) -> Result<Option<(PathBuf, Vec<u8>)>> {
+    a.opt("output").map(|raw| {
+        let path = PathBuf::from(raw);
+        let bytes = disk::read_regular(&path)?.ok_or_else(|| format!("missing --output {}", path.display()))?;
+        Ok((path, bytes))
+    }).transpose()
+}
+
+fn verify_output(pre: Option<(PathBuf, Vec<u8>)>) -> Result<Option<LogDigest>> {
+    pre.map(|(path, before)| {
+        let after = disk::read_regular(&path)?.ok_or_else(|| format!("missing --output {}", path.display()))?;
+        if after != before { return Err("gate --output changed during checker execution".into()); }
+        Ok(LogDigest::hash(&after))
+    }).transpose()
+}
+
 pub fn run(a: &Args) -> Result<(Value, u8)> {
     let (compiled, _) = packet::load(a.get("packet")?)?;
     let packet = compiled.packet();
     let tool = a.get("tool")?;
     let id = a.get("criterion")?;
-    let criterion = packet
-        .criteria
-        .iter()
-        .find(|c| c.id == id)
+    let criterion = packet.criteria.iter().find(|c| c.id == id)
         .ok_or_else(|| format!("unknown criterion {id:?}"))?;
     if criterion.gate_tool != tool {
         return Err(format!("criterion {id:?} does not authorize tool {tool:?}").into());
@@ -86,7 +99,9 @@ pub fn run(a: &Args) -> Result<(Value, u8)> {
     let baseline = criterion.checked_baseline(a.opt("baseline").map(str::parse).transpose()?)?;
     let argv = argv(a)?;
     let (pin, tool_sha256) = pin::selected(a)?;
+    let pre_output = snapshot_output(a)?;
     let (output, elapsed) = pin::execute(&pin, a, None)?;
+    let output_sha256 = verify_output(pre_output)?;
     let exit_code = output.status.code().ok_or("gate terminated without an exit code")?;
     let wall_ms = u64::try_from(elapsed.as_nanos().div_ceil(1_000_000))?.max(1);
     let observed = metric.measure(&output, wall_ms)?;
@@ -95,6 +110,7 @@ pub fn run(a: &Args) -> Result<(Value, u8)> {
         version: 1,
         kind: "gate_run".into(),
         attempt_id: packet.attempt_id.clone(),
+        output_sha256,
         packet_sha256: compiled.digest().clone(),
         criterion_id: id.into(),
         input_sha256: packet.input_sha256.clone(),

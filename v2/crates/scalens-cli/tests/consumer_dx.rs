@@ -80,8 +80,9 @@ fn recipe_runs_in_two_calls_and_projects_one_ledger_event() -> Result {
     fs::remove_file(dir.join("recipe"))?;
 
     let reply = invoke(dir, &[CLOSE, &["--fplint-scopes", "scopes"]].concat(), 0)?;
+    let expected_id = format!("attempt-{}", sha256(b"demo\0a"));
     assert_eq!(reply["event"]["outcome"], "falsified_honest");
-    assert_eq!(reply["inbox"], json!({"incident_id":"attempt-demo-a","should_notify":false,
+    assert_eq!(reply["inbox"], json!({"incident_id":expected_id,"should_notify":false,
         "notify_thread":null,"suggested_ping":null}));
     check_scopes(&reply["event"]);
     let listed = invoke(dir, &["inbox", "list"], 0)?;
@@ -113,6 +114,8 @@ fn checked_projection_validates_recipe_and_replays_after_an_interrupted_commit()
     let digest = open["profile_sha256"].as_str().ok_or("missing recipe digest")?;
     let snapshot = state.join(format!("attempts/.recipes/{digest}.json"));
     let bytes = fs::read(&snapshot)?;
+    fs::write(&snapshot, [bytes.as_slice(), b"\n"].concat())?;
+    invoke(dir, CLOSE, 2)?;
     let mut tampered: Value = serde_json::from_slice(&bytes)?;
     tampered["coordinator"] = json!("other");
     fs::write(&snapshot, serde_json::to_vec(&tampered)?)?;
@@ -216,13 +219,19 @@ fn raw_telemetry_uses_now_and_retries_with_the_original_timestamp() -> Result {
     assert_eq!(first, second);
     let explicit = args.iter().map(|&arg| if arg == "now" { "2026-11-30T00:00:00Z" } else { arg }).collect::<Vec<_>>();
     invoke(dir, &explicit, 2)?;
-    let recorded = invoke(dir, &[&memory[..], ROW, &["--ts", "now", "--fplint-scopes", "scopes"]].concat(), 0)?;
+    let recorded = invoke(dir, &[&memory[..], ROW, &["--incident-id", "two", "--ts", "now", "--fplint-scopes", "scopes"]].concat(), 0)?;
     check_scopes(&recorded["recorded"]);
     let ts = recorded["recorded"]["ts"].as_str().ok_or("missing now timestamp")?;
     assert!(ts.ends_with('Z') && ts > first["ts"].as_str().ok_or("missing original timestamp")?);
+    thread::sleep(Duration::from_millis(1100));
+    let retried = invoke(dir, &[&memory[..], ROW, &["--incident-id", "two", "--ts", "now", "--fplint-scopes", "scopes"]].concat(), 0)?;
+    assert_eq!(retried["recorded"], recorded["recorded"]);
+    invoke(dir, &[&memory[..], ROW, &["--incident-id", "two", "--ts", "2026-11-30T00:00:00Z", "--fplint-scopes", "scopes"]].concat(), 2)?;
     for base in [&memory[..], &["inbox", "emit"][..]] {
         invoke(dir, &[base, ROW, &["--fplint-scopes", "scopes", "--fplint-clean", "true"]].concat(), 2)?;
     }
+    write(dir, "arr_scopes", &json!([{}, {}, {}]))?;
+    invoke(dir, &[&memory[..], ROW, &["--fplint-scopes", "arr_scopes"]].concat(), 2)?;
     let ledger = fs::read_to_string(dir.join(".local/state/scalens-v2").join(LEDGER))?;
     assert_eq!(ledger.lines().count(), 3);
     Ok(())
@@ -235,8 +244,8 @@ fn admission_blocks_private_deepseek_and_applies_utc_window_boundaries() -> Resu
     let blocked = support::cli(dir, &["admit", "--model", "deepseek-v4.1-flash", "--data-class", "private"], 1)?;
     assert_eq!(blocked["block_reason"], "BLOCKED_PRIVACY");
     assert!(blocked["checks"].as_array().ok_or("missing checks")?.iter().any(|c| c["failure_class"] == "FC-28"));
-    let mut policy = json!({"version":1,"default_codex_provider":"configured-provider","peak_swap_model":"peak-worker",
-        "off_peak_fleet_model":"fleet","off_peak_slot_cap":3,"peak_utc_windows_mon_fri":[
+    let mut policy = json!({"version":1,"default_codex_provider":"configured-provider","off_peak_fleet_provider":"fleet-provider",
+        "peak_swap_model":"peak-worker","off_peak_fleet_model":"fleet","off_peak_slot_cap":3,"peak_utc_windows_mon_fri":[
             {"start_hour":8,"end_hour":24},{"start_hour":0,"end_hour":2}
         ]});
     write(dir, "policy", &policy)?;
@@ -253,14 +262,47 @@ fn admission_blocks_private_deepseek_and_applies_utc_window_boundaries() -> Resu
         assert_eq!(reply["routing_window"], json!({
             "window":if peak {"peak"} else {"off_peak"},
             "recommended_model":if peak {"peak-worker"} else {"fleet"},
-            "recommended_provider":"configured-provider", "effective_slot_cap":if peak {5} else {3},
-            "next_boundary_utc":next
+            "recommended_provider":if peak {"configured-provider"} else {"fleet-provider"},
+            "effective_slot_cap":if peak {5} else {3}, "next_boundary_utc":next
         }));
         if !peak { assert_eq!(reply["block_reason"], "RATE_LIMITED"); }
     }
+    let qualified = invoke(dir, &["admit", "--model", "provider/fleet", "--slot-cap", "5", "--active-slots", "3",
+        "--fleet-policy", "policy", "--utc-ts", "2026-11-30T07:59:59Z"], 1)?;
+    assert_eq!(qualified["block_reason"], "RATE_LIMITED");
     invoke(dir, &[&base[..], &["--utc-ts", "2026-11-31T08:00:00Z"]].concat(), 2)?;
+    write(dir, "arr_policy", &json!([1,"configured-provider",null,"peak-worker","fleet",3,[[1,4]]]))?;
+    invoke(dir, &["admit", "--model", "fleet", "--fleet-policy", "arr_policy", "--utc-ts", "2026-11-30T07:59:59Z"], 2)?;
     policy["peak_utc_windows_mon_fri"][1]["end_hour"] = json!(9);
     write(dir, "policy", &policy)?;
     invoke(dir, base, 2)?;
+    Ok(())
+}
+
+#[test]
+fn qa_regressions_fifo_report_unattributed_promotions_and_id_separation() -> Result {
+    let temp = tempfile::tempdir()?;
+    let dir = temp.path();
+    assert!(Command::new("mkfifo").arg(dir.join("out.fifo")).status()?.success());
+    invoke(dir, &["report", "coverage", "--out", "out.fifo"], 2)?;
+    let state = dir.join(".local/state/scalens-v2");
+    fs::create_dir_all(&state)?;
+    let unattr = [
+        json!({"project":"p1","model":"m","effort":"high","role":"reviewer","outcome":"failed","failure_class":"FC-9"}),
+        json!({"project":"p2","model":"m","effort":"high","role":"reviewer","outcome":"failed","failure_class":"FC-9"}),
+    ];
+    fs::write(state.join(LEDGER), format!("{}\n{}\n", unattr[0], unattr[1]))?;
+    assert_eq!(invoke(dir, &["report", "synthesize"], 0)?["failure_promotions"], json!([]));
+    let distinct = [
+        json!({"project":"p1","model":"m","effort":"high","role":"reviewer","outcome":"failed","attempt_id":"a","incident_id":"x","failure_class":"FC-9","eligible_failure_classes":["FC-9"]}),
+        json!({"project":"p1","model":"m","effort":"high","role":"reviewer","outcome":"failed","attempt_id":"x","failure_class":"FC-9","eligible_failure_classes":["FC-9"]}),
+    ];
+    fs::write(state.join(LEDGER), format!("{}\n{}\n", distinct[0], distinct[1]))?;
+    let cov = invoke(dir, &["report", "coverage"], 0)?;
+    assert_eq!(cov["eligible_by_fc"][0]["eligible_incidents"], 2);
+    assert_eq!(cov["eligible_by_fc"][0]["repeat_fc_rate_per_10_runs"], 10.0);
+    let syn = invoke(dir, &["report", "synthesize"], 0)?;
+    assert_eq!(syn["repeat_rates"][0]["incidents"], 2);
+    assert_eq!(syn["repeat_rates"][0]["repeat_fc_rate_per_10_runs"], 10.0);
     Ok(())
 }

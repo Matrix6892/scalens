@@ -52,11 +52,12 @@ fn start(p: &Path, id: &str, bound: bool) -> Result<Value> {
     attempt(p, "start", &args, 0)
 }
 
-fn receipt(p: &Path, file: &str, record: &Value, passes: bool) -> Result {
+fn receipt(p: &Path, file: &str, record: &Value, passes: bool, output: &[u8]) -> Result {
     let digest = "a".repeat(64);
     let mut doc = json!({
         "version":1,"kind":"gate_run","attempt_id":record["attempt_id"],
         "packet_sha256":record["packet_sha256"],"input_sha256":record["input_sha256"],
+        "output_sha256":sha256(output),
         "criterion_id":"time","tool":"checker","tool_sha256":digest,"argv":[],
         "exit_code":i32::from(!passes),"wall_ms":25,"stdout_sha256":digest,"stderr_sha256":digest,
         "baseline":1000.0,"observed":if passes {25.0} else {1200.0},
@@ -93,7 +94,7 @@ fn checked_close_records_an_eligible_incident_and_success_for_coverage() -> Resu
         assert_eq!(open["task_class"], "qa");
         // Formatting is excluded from the canonical profile digest.
         fs::write(p.join(PROFILE), serde_json::to_vec_pretty(&task)?)?;
-        receipt(p, "receipt", &open, true)?;
+        receipt(p, "receipt", &open, true, sample.as_bytes())?;
         fs::write(p.join("output"), sample)?;
         let done = close(p, id, PROFILE, &[
             "--receipt", "receipt", "--verified-bugs", "2", "--paranoia-cut", "3",
@@ -150,7 +151,7 @@ fn raw_finish_refuses_acceptance_on_bound_attempts_but_allows_operational_failur
     profile(p)?;
     for (id, outcome) in [("a", "blocked"), ("b", "crashed")] {
         let open = start(p, id, true)?;
-        receipt(p, "receipt", &open, true)?;
+        receipt(p, "receipt", &open, true, GOOD_OUTPUT.as_bytes())?;
         for rejected in ["verified", "falsified_honest"] {
             attempt(p, "finish", &["--attempt-id", id, "--outcome", rejected, "--receipt", "receipt"], 2)?;
             assert_eq!(attempt(p, "status", &["--attempt-id", id], 0)?, open);
@@ -220,9 +221,10 @@ fn bad_close_inputs_and_retries_leave_the_journal_and_ledger_intact() -> Result 
     let legacy = start(p, "legacy", false)?;
     assert!(legacy.get("profile_sha256").is_none());
     let original = fs::read(p.join(JOURNAL))?;
-    receipt(p, "receipt", &open, true)?;
-    receipt(p, "other_receipt", &legacy, true)?;
-    receipt(p, "failed_receipt", &open, false)?;
+    receipt(p, "receipt", &open, true, b"")?;
+    receipt(p, "other_receipt", &legacy, true, b"")?;
+    receipt(p, "failed_receipt", &open, false, b"")?;
+    receipt(p, "good_receipt", &open, true, GOOD_OUTPUT.as_bytes())?;
     fs::write(p.join("output"), "")?;
     for (id, task, extra) in [
         ("legacy", PROFILE, vec!["--receipt", "other_receipt"]),
@@ -230,6 +232,7 @@ fn bad_close_inputs_and_retries_leave_the_journal_and_ledger_intact() -> Result 
         ("a", PROFILE, vec!["--receipt", "other_receipt"]),
         ("a", PROFILE, vec!["--receipt", "missing"]),
         ("a", PROFILE, vec!["--receipt", "failed_receipt"]),
+        ("a", PROFILE, vec!["--receipt", "good_receipt"]),
         ("a", PROFILE, vec![]),
         ("a", PROFILE, vec!["--outcome", "blocked"]),
         ("a", PROFILE, vec!["--verified-bugs", "-1"]),
@@ -250,6 +253,7 @@ fn bad_close_inputs_and_retries_leave_the_journal_and_ledger_intact() -> Result 
     assert!(!p.join(INTENT).exists());
     fs::write(p.join(CONTRACT_FILE), CONTRACT)?;
     fs::write(p.join("output"), GOOD_OUTPUT)?;
+    receipt(p, "receipt", &open, true, GOOD_OUTPUT.as_bytes())?;
     cli(p, &["inbox", "emit", "--state-dir", "state", "--project", "alpha", "--model", "worker",
         "--effort", "high", "--role", "reviewer", "--outcome", "failed", "--incident-id", "taken"], 0)?;
     close(p, "a", PROFILE, &["--receipt", "receipt", "--incident-id", "taken"], 2)?;
@@ -319,7 +323,7 @@ fn crash_after_append_replays_once_and_rejects_altered_profile_binding() -> Resu
     profile(p)?;
     let open = start(p, "a", true)?;
     let journal = fs::read(p.join(JOURNAL))?;
-    receipt(p, "receipt", &open, true)?;
+    receipt(p, "receipt", &open, true, GOOD_OUTPUT.as_bytes())?;
     fs::write(p.join("output"), GOOD_OUTPUT)?;
     let done = close(p, "a", PROFILE, &["--receipt", "receipt"], 0)?;
     let ledger = fs::read(p.join(LEDGER))?;

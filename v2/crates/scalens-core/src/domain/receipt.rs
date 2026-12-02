@@ -22,6 +22,8 @@ pub struct UnsealedGateReceipt {
     pub input_sha256: InputDigest,
     pub kind: String,
     pub observed: f64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub output_sha256: Option<LogDigest>,
     pub packet_sha256: PacketDigest,
     pub quality_floor_passed: bool,
     pub stderr_sha256: LogDigest,

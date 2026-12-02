@@ -1,5 +1,6 @@
 use super::attempt::profile::format_utc;
-use serde::{Deserialize, Serialize};
+use super::output_contract::UniqueJson;
+use serde::{Deserialize, Deserializer, Serialize, de};
 
 #[derive(Clone, Copy)]
 pub enum DataClass { Public, Private }
@@ -167,13 +168,33 @@ pub fn preflight(request: &Request) -> Admission {
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
-pub struct FleetPolicy {
+struct RawFleetPolicy {
     version: u32,
     default_codex_provider: String,
+    #[serde(default)]
+    off_peak_fleet_provider: Option<String>,
     peak_swap_model: String,
     off_peak_fleet_model: String,
     off_peak_slot_cap: u32,
     peak_utc_windows_mon_fri: Vec<Window>,
+}
+
+pub struct FleetPolicy(RawFleetPolicy);
+
+impl<'de> Deserialize<'de> for FleetPolicy {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let UniqueJson(doc) = UniqueJson::deserialize(deserializer)?;
+        if !doc.is_object() {
+            return Err(de::Error::custom("fleet policy must be a JSON object"));
+        }
+        if let Some(windows) = doc.get("peak_utc_windows_mon_fri").and_then(|v| v.as_array())
+            && windows.iter().any(|w| !w.is_object())
+        {
+            return Err(de::Error::custom("each peak window must be a JSON object"));
+        }
+        let raw: RawFleetPolicy = serde_json::from_value(doc).map_err(de::Error::custom)?;
+        Ok(Self(raw))
+    }
 }
 
 #[derive(Deserialize)]
@@ -184,20 +205,26 @@ struct Window { start_hour: u8, end_hour: u8 }
 pub struct RoutingWindow {
     window: &'static str,
     recommended_model: String,
-    recommended_provider: String,
+    recommended_provider: Option<String>,
     effective_slot_cap: u32,
     next_boundary_utc: String,
 }
 
+fn bare_model(model: &str) -> &str {
+    model.rsplit_once('/').map_or(model, |(_, tail)| tail)
+}
+
 impl FleetPolicy {
     pub fn route(&mut self, request: &mut Request, ts: &str) -> Result<RoutingWindow, String> {
-        let windows = &mut self.peak_utc_windows_mon_fri;
+        let p = &mut self.0;
+        let windows = &mut p.peak_utc_windows_mon_fri;
         windows.sort_unstable_by_key(|w| w.start_hour);
-        if self.version != 1 || self.off_peak_slot_cap == 0 || windows.is_empty()
+        let bad_id = |s: &str| s.is_empty() || s.chars().any(|c| c.is_whitespace() || c.is_control());
+        if p.version != 1 || p.off_peak_slot_cap == 0 || windows.is_empty()
             || windows.iter().any(|w| w.start_hour >= w.end_hour || w.end_hour > 24)
             || windows.iter().zip(windows.iter().skip(1)).any(|(a, b)| a.end_hour > b.start_hour)
-            || [&self.default_codex_provider, &self.peak_swap_model, &self.off_peak_fleet_model]
-                .iter().any(|s| s.is_empty() || s.chars().any(|c| c.is_whitespace() || c.is_control()))
+            || [&p.default_codex_provider, &p.peak_swap_model, &p.off_peak_fleet_model].iter().any(|s| bad_id(s))
+            || p.off_peak_fleet_provider.as_deref().is_some_and(bad_id)
         {
             return Err("invalid fleet policy version, IDs, cap or weekday windows".into());
         }
@@ -210,14 +237,14 @@ impl FleetPolicy {
         let peak = is_peak(hour);
         let boundary = (hour + 1..=hour + 168).find(|&h| is_peak(h) != peak)
             .ok_or("missing fleet window boundary")?;
-        let effective_slot_cap = if peak { slot_cap(request) } else { slot_cap(request).min(self.off_peak_slot_cap) };
-        if !peak && request.model.eq_ignore_ascii_case(&self.off_peak_fleet_model) {
+        let effective_slot_cap = if peak { slot_cap(request) } else { slot_cap(request).min(p.off_peak_slot_cap) };
+        if !peak && bare_model(&request.model).eq_ignore_ascii_case(bare_model(&p.off_peak_fleet_model)) {
             request.slot_cap = Some(effective_slot_cap);
         }
         Ok(RoutingWindow {
             window: if peak { "peak" } else { "off_peak" },
-            recommended_model: if peak { &self.peak_swap_model } else { &self.off_peak_fleet_model }.clone(),
-            recommended_provider: self.default_codex_provider.clone(),
+            recommended_model: if peak { &p.peak_swap_model } else { &p.off_peak_fleet_model }.clone(),
+            recommended_provider: if peak { Some(p.default_codex_provider.clone()) } else { p.off_peak_fleet_provider.clone() },
             effective_slot_cap, next_boundary_utc: format_utc(boundary * 3600)?,
         })
     }

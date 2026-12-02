@@ -3,15 +3,25 @@ use serde::{Deserialize, Deserializer, Serialize, de};
 use serde_json::{Map, Value};
 use std::{collections::BTreeSet, fmt};
 
+fn is_false(value: &bool) -> bool { !*value }
+
 #[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 struct RawOutputContract {
     #[serde(default)]
     id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    max_items: Option<u64>,
     min_items: u64,
     pointer: String,
+    #[serde(default, skip_serializing_if = "is_false")]
+    require_object_items: bool,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    required_arrays: Vec<String>,
     #[serde(default)]
     required_pointers: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    required_true: Vec<String>,
     version: u32,
 }
 
@@ -71,13 +81,18 @@ impl TryFrom<RawOutputContract> for OutputContract {
         if !valid_pointer(&raw.pointer) {
             return Err("invalid output contract pointer".into());
         }
-        let mut seen = BTreeSet::new();
-        for pointer in &raw.required_pointers {
-            if !valid_pointer(pointer) {
-                return Err(format!("invalid required pointer {pointer:?}"));
-            }
-            if !seen.insert(pointer) {
-                return Err(format!("duplicate required pointer {pointer:?}"));
+        if raw.max_items.is_some_and(|max| max < raw.min_items) {
+            return Err("output contract max_items must be >= min_items".into());
+        }
+        for list in [&raw.required_pointers, &raw.required_arrays, &raw.required_true] {
+            let mut seen = BTreeSet::new();
+            for pointer in list {
+                if !valid_pointer(pointer) {
+                    return Err(format!("invalid required pointer {pointer:?}"));
+                }
+                if !seen.insert(pointer) {
+                    return Err(format!("duplicate required pointer {pointer:?}"));
+                }
             }
         }
         Ok(Self(raw))
@@ -173,6 +188,10 @@ impl QualificationVerdict {
         &self.contract_sha256
     }
 
+    pub fn sample_sha256(&self) -> &str {
+        &self.sample_sha256
+    }
+
     fn fail(self, reason: &'static str) -> Self {
         Self { passed: false, failure_class: Some("FC-4"), reason: Some(reason), ..self }
     }
@@ -185,6 +204,29 @@ fn non_empty(value: &Value) -> bool {
     if let Some(fields) = value.as_object() { return !fields.is_empty(); }
     if let Some(number) = value.as_number() { return number.as_f64().is_none_or(f64::is_finite); }
     value.is_boolean()
+}
+
+// fplint: allow(pure-untyped-container): RFC 6901 pointer checks on arbitrary JSON documents.
+fn check_required(contract: &RawOutputContract, doc: &Value, verdict: &mut QualificationVerdict) -> Option<&'static str> {
+    for pointer in &contract.required_arrays {
+        if !doc.pointer(pointer).is_some_and(|v| v.is_array()) {
+            verdict.failed_pointer = Some(pointer.clone());
+            return Some("missing_required_array");
+        }
+    }
+    for pointer in &contract.required_true {
+        if doc.pointer(pointer).and_then(|v| v.as_bool()) != Some(true) {
+            verdict.failed_pointer = Some(pointer.clone());
+            return Some("required_pointer_not_true");
+        }
+    }
+    for pointer in &contract.required_pointers {
+        if !doc.pointer(pointer).is_some_and(non_empty) {
+            verdict.failed_pointer = Some(pointer.clone());
+            return Some("missing_required_pointer");
+        }
+    }
+    None
 }
 
 pub fn qualify(compiled: &CompiledOutputContract, sample_bytes: &[u8]) -> QualificationVerdict {
@@ -220,11 +262,16 @@ pub fn qualify(compiled: &CompiledOutputContract, sample_bytes: &[u8]) -> Qualif
     if count < contract.min_items {
         return verdict.fail("too_few_items");
     }
-    for pointer in &contract.required_pointers {
-        if !doc.pointer(pointer).is_some_and(non_empty) {
-            verdict.failed_pointer = Some(pointer.clone());
-            return verdict.fail("missing_required_pointer");
-        }
+    if contract.max_items.is_some_and(|max| count > max) {
+        return verdict.fail("too_many_items");
+    }
+    if contract.require_object_items
+        && !items.iter().all(|v| v.as_object().is_some_and(|o| !o.is_empty()))
+    {
+        return verdict.fail("invalid_item");
+    }
+    if let Some(reason) = check_required(contract, &doc, &mut verdict) {
+        return verdict.fail(reason);
     }
     verdict
 }

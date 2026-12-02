@@ -91,6 +91,10 @@ fn find_incident(state: &Path, id: &str) -> Result<Option<Incident>> {
     load(&incident_path(&pending, id)?)
 }
 
+pub(super) fn find_event(state: &Path, id: &str) -> Result<Option<Event>> {
+    Ok(find_incident(state, id)?.map(|incident| incident.event.clone()))
+}
+
 pub(super) fn check_ledger_event(state: &Path, event: &Event) -> Result<bool> {
     if let Some(id) = &event.incident_id
         && let Some(existing) = find_incident(state, id)?
@@ -105,11 +109,20 @@ pub(super) fn check_ledger_event(state: &Path, event: &Event) -> Result<bool> {
 }
 
 fn emit(state: &Path, a: &Args) -> Result<Value> {
-    let prior = match a.opt("incident-id") {
-        Some(id) if a.opt("ts") == Some("now") => find_incident(state, id)?,
+    let ledger = Ledger::load(state)?;
+    let prior = match (a.opt("project"), a.opt("incident-id")) {
+        (Some(project), Some(id)) if a.opt("ts") == Some("now") => find_event(state, id)?
+            .filter(|e| e.project == project)
+            .or_else(|| {
+                ledger.rows.iter().find(|r| {
+                    r.project == project
+                        && r.incident_id.as_deref() == Some(id)
+                        && r.attempt_id.as_deref() == a.opt("attempt-id")
+                }).cloned()
+            }),
         _ => None,
     };
-    let mut event = memory::record(a, prior.as_ref().map(|incident| &incident.event))?;
+    let mut event = memory::record(a, prior.as_ref())?;
     let id = match event.incident_id.clone() {
         Some(id) => id,
         None => {
@@ -121,7 +134,6 @@ fn emit(state: &Path, a: &Args) -> Result<Value> {
         }
     };
     event.set_incident_id(id.clone());
-    let ledger = Ledger::load(state)?;
     let candidate = Incident::new(
         event, a.opt("summary").map(inbox::sanitize_summary),
         a.has("novel"), a.has("record-ledger"),
@@ -262,6 +274,7 @@ fn move_to_processed(state: &Path, incidents: &[Incident]) -> Result<()> {
     for (src, dest) in moves {
         fs::rename(src, dest)?;
     }
+    disk::sweep_temp(&pending)?;
     fs::File::open(pending)?.sync_all()?;
     fs::File::open(processed)?.sync_all()?;
     Ok(())

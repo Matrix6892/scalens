@@ -91,23 +91,41 @@ fn status(dir: &Path, args: &Args) -> Result<Value> {
 
 type Intent = (AttemptRecord, Event, usize, bool);
 
-fn finalize(dir: &Path, ledger: Ledger, intent: &Intent, staged: inbox::Staged) -> Result<()> {
+type StagedFile = (PathBuf, tempfile::NamedTempFile);
+
+#[derive(Default)]
+struct StagedCommit {
+    ledger: Option<StagedFile>,
+    record: Option<StagedFile>,
+    inbox: inbox::Staged,
+}
+
+fn finalize(dir: &Path, ledger: Ledger, intent: &Intent, staged: StagedCommit) -> Result<()> {
     let (record, event, offset, _) = intent;
     let path = path(dir, &record.attempt_id)?;
     let existing = path.try_exists()?.then(|| load(dir, &record.attempt_id)).transpose()?;
     record.check_pending_intent(event, existing.as_ref())?;
     inbox::check_ledger_event(disk::parent(dir), event)?;
     match ledger.rows.get(*offset) {
-        None if ledger.rows.len() == *offset => ledger.append(event)?,
+        None if ledger.rows.len() == *offset => match staged.ledger {
+            Some((dest, file)) => disk::persist(&dest, file)?,
+            None => ledger.append(event)?,
+        },
         Some(existing) if existing == event => fs::File::open(disk::parent(dir))?.sync_all()?,
         _ => return Err("pending finish conflicts with ledger".into()),
     }
     if existing.as_ref() != Some(record) {
-        disk::replace(&path, &serde_json::to_vec(record)?)?;
+        match staged.record {
+            Some((dest, file)) => disk::persist(&dest, file)?,
+            None => disk::replace(&path, &serde_json::to_vec(record)?)?,
+        }
     }
-    inbox::persist(staged)?;
+    inbox::persist(staged.inbox)?;
     fs::remove_file(dir.join(INTENT))?;
     fs::File::open(dir)?.sync_all()?;
+    disk::sweep_temp(dir)?;
+    disk::sweep_temp(disk::parent(dir))?;
+    disk::sweep_temp(&disk::parent(dir).join("inbox/pending"))?;
     Ok(())
 }
 
@@ -123,8 +141,8 @@ pub fn replay(state: &Path) -> Result<()> {
             serde_json::from_slice(&bytes).map(|(record, event, offset)| (record, event, offset, false))
         })?;
         let ledger = Ledger::load(state)?;
-        let staged = if intent.3 { inbox::project(state, &intent.1, &ledger)?.0 } else { None };
-        finalize(&dir, ledger, &intent, staged)?;
+        let inbox = if intent.3 { inbox::project(state, &intent.1, &ledger)?.0 } else { None };
+        finalize(&dir, ledger, &intent, StagedCommit { inbox, ..StagedCommit::default() })?;
     }
     Ok(())
 }
@@ -190,6 +208,9 @@ fn commit(
     let bytes = if emit { serde_json::to_vec(&intent)? }
         else { serde_json::to_vec(&(&intent.0, &intent.1, offset))? };
     let staged = disk::stage(&path, &bytes)?;
+    let staged_ledger = (ledger.rows.len() == offset).then(|| ledger.stage_append(&intent.1)).transpose()?;
+    let record_path = self::path(dir, &intent.0.attempt_id)?;
+    let staged_record = Some((record_path.clone(), disk::stage(&record_path, &serde_json::to_vec(&intent.0)?)?));
     let mut staged_inbox = None;
     if let Some((args, mut value)) = reply {
         if let Some((file, response)) = projection {
@@ -200,7 +221,7 @@ fn commit(
         super::write_stdout(args, &value)?;
     }
     disk::persist(&path, staged)?;
-    finalize(dir, ledger, &intent, staged_inbox)
+    finalize(dir, ledger, &intent, StagedCommit { ledger: staged_ledger, record: staged_record, inbox: staged_inbox })
 }
 
 pub fn run_close_checked(args: &Args) -> Result<u8> {

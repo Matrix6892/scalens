@@ -56,6 +56,14 @@ pub fn read_regular(path: &Path) -> Result<Option<Vec<u8>>> {
 }
 
 pub fn stage(path: &Path, bytes: &[u8]) -> Result<tempfile::NamedTempFile> {
+    match fs::symlink_metadata(path) {
+        Ok(meta) if !meta.is_file() => {
+            return Err(format!("refusing to overwrite non-regular {}", path.display()).into());
+        }
+        Ok(_) => (),
+        Err(e) if e.kind() == ErrorKind::NotFound => (),
+        Err(e) => return Err(e.into()),
+    }
     let dir = parent(path);
     mkdir(dir)?;
     let mut f = tempfile::Builder::new()
@@ -68,6 +76,22 @@ pub fn stage(path: &Path, bytes: &[u8]) -> Result<tempfile::NamedTempFile> {
     f.write_all(bytes)?;
     f.as_file().sync_all()?;
     Ok(f)
+}
+
+pub fn sweep_temp(dir: &Path) -> Result<()> {
+    if !dir.try_exists()? { return Ok(()); }
+    for entry in fs::read_dir(dir)? {
+        let entry = entry?;
+        let path = entry.path();
+        if entry.file_name().to_str().is_some_and(|n| n.starts_with(".scalens-tmp-"))
+            && fs::symlink_metadata(&path).is_ok_and(|m| m.is_file())
+            && let Err(e) = fs::remove_file(path)
+            && e.kind() != ErrorKind::NotFound
+        {
+            return Err(e.into());
+        }
+    }
+    Ok(())
 }
 
 pub fn persist(path: &Path, staged: tempfile::NamedTempFile) -> Result<()> {

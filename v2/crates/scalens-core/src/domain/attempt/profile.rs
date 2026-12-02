@@ -1,6 +1,7 @@
 use super::{AttemptOutcome, AttemptRecord, Event, FinishEvidence, GateReceipt, finish_record};
+pub use crate::domain::fplint::FplintScopes;
 use crate::domain::{
-    ledger::{FplintScope, RawEvent},
+    ledger::RawEvent,
     output_contract::{CompiledOutputContract, OutputContract, QualificationVerdict, UniqueJson},
     types::{AttemptId, ContractDigest, Millis, ProfileDigest},
 };
@@ -170,29 +171,6 @@ pub(in crate::domain) fn format_utc(seconds: i64) -> Result<String, String> {
     Ok(format!("{year:04}-{month:02}-{day:02}T{hour:02}:{minute:02}:{second:02}Z"))
 }
 
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct FplintScopes {
-    module_fplint: FplintScope,
-    changed_fplint: FplintScope,
-    full_crate_fplint: FplintScope,
-}
-
-impl FplintScopes {
-    pub fn apply(self, event: &mut RawEvent) -> Result<(), String> {
-        let clean = self.full_crate_fplint.passed();
-        if event.fplint_clean.is_some() && event.fplint_clean != clean {
-            return Err("--fplint-clean must match full_crate_fplint.status".into());
-        }
-        event.fplint_clean = clean;
-        event.fplint_policy_version = Some(2);
-        event.module_fplint = Some(self.module_fplint);
-        event.changed_fplint = Some(self.changed_fplint);
-        event.full_crate_fplint = Some(self.full_crate_fplint);
-        Ok(())
-    }
-}
-
 #[derive(Default)]
 pub struct CloseTelemetry {
     pub verified_bugs: Option<u32>,
@@ -258,6 +236,14 @@ pub fn close_checked(
         id.parse::<AttemptId>().map_err(|_| "invalid incident_id".to_owned())?;
     }
     let evidence = FinishEvidence::new(input.requested_outcome, input.receipt)?;
+    if let Some(receipt) = evidence.binding().1 {
+        let bound = receipt.output_sha256.as_ref().map(|d| d.as_str());
+        if (input.requested_outcome == AttemptOutcome::Verified && bound != Some(verdict.sample_sha256()))
+            || bound.is_some_and(|sha| sha != verdict.sample_sha256())
+        {
+            return Err("receipt output_sha256 missing or mismatches qualified output".into());
+        }
+    }
     let evidence = if verdict.passed() {
         evidence
     } else {

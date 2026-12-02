@@ -87,14 +87,21 @@ impl Ledger {
         Ok(Self { path, bytes, rows })
     }
 
-    pub fn append(mut self, event: &Event) -> Result<()> {
+    pub fn stage_append(&self, event: &Event) -> Result<(PathBuf, tempfile::NamedTempFile)> {
         inbox::check_ledger_event(disk::parent(&self.path), event)?;
-        if !self.bytes.is_empty() && !self.bytes.ends_with(b"\n") {
-            self.bytes.push(b'\n');
+        let mut bytes = self.bytes.clone();
+        if !bytes.is_empty() && !bytes.ends_with(b"\n") {
+            bytes.push(b'\n');
         }
-        serde_json::to_writer(&mut self.bytes, event)?;
-        self.bytes.push(b'\n');
-        disk::replace(&self.path, &self.bytes)
+        serde_json::to_writer(&mut bytes, event)?;
+        bytes.push(b'\n');
+        let staged = disk::stage(&self.path, &bytes)?;
+        Ok((self.path.clone(), staged))
+    }
+
+    pub fn append(self, event: &Event) -> Result<()> {
+        let (path, staged) = self.stage_append(event)?;
+        disk::persist(&path, staged)
     }
 }
 
@@ -108,12 +115,35 @@ pub fn read_events(dir: &Path) -> Result<Vec<Event>> {
 pub fn run(sub: &str, args: &Args) -> Result<Value> {
     let dir = disk::state_root_opt(args.opt("state-dir"))?;
     if sub == "record" {
-        let event = record(args, None)?;
+        let _validate = record(args, None)?;
         disk::mkdir(&dir)?;
         let _lock = disk::lock(&dir)?;
         attempt::replay(&dir)?;
         let ledger = Ledger::load(&dir)?;
-        if inbox::check_ledger_event(&dir, &event)? && ledger.rows.contains(&event) {
+        let prior = match (args.opt("project"), args.opt("incident-id")) {
+            (Some(project), Some(id)) => inbox::find_event(&dir, id)?
+                .filter(|e| e.project == project && e.attempt_id.as_deref() == args.opt("attempt-id"))
+                .or_else(|| {
+                    ledger.rows.iter().find(|r| {
+                        r.project == project
+                            && r.incident_id.as_deref() == Some(id)
+                            && r.attempt_id.as_deref() == args.opt("attempt-id")
+                    }).cloned()
+                }),
+            _ => None,
+        };
+        let event = record(args, prior.as_ref())?;
+        inbox::check_ledger_event(&dir, &event)?;
+        if let Some(id) = event.incident_id.as_deref()
+            && let Some(existing) = ledger.rows.iter().find(|r| {
+                r.project == event.project
+                    && r.incident_id.as_deref() == Some(id)
+                    && r.attempt_id == event.attempt_id
+            })
+        {
+            if existing != &event {
+                return Err("incident id conflicts with existing ledger event".into());
+            }
             std::fs::File::open(&dir)?.sync_all()?;
             return Ok(json!({"recorded":event}));
         }

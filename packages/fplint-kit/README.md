@@ -32,7 +32,7 @@ fplint --pure domain src -- --manifest-path Cargo.toml
 | `--` | Forward remaining arguments to Cargo. |
 | `-h`, `--help` | Print usage. |
 
-Exit **0** means clean or map completed, **1** means findings, denied lints or compiler errors, and **2** means invalid arguments, incomplete input or tool failure. An ordinary compiler warning alone permits exit 0.
+Exit **0** means clean or map completed, **1** means findings or denied lints, and **2** means invalid arguments, incomplete input, compiler errors or tool failure. An ordinary compiler warning alone permits exit 0.
 
 Source rules operate on tokens and skip recognized test items. To document an exception, put `// fplint: allow(rule): reason` on the finding line or directly above it. Run the project's behavior tests separately.
 

@@ -73,7 +73,7 @@ const COMMANDS: &[(&str, &str, &str)] = &[
     ("report coverage", "state-dir project format out", ""),
     ("packet check", "", "packet.json"),
     ("gate qualify-output", "contract sample out", "--contract contract.json --sample output.json"),
-    ("gate run", "pins packet tool criterion metric-from baseline out", "--pins pins.json --packet packet.json --tool checker --criterion example"),
+    ("gate run", "pins packet tool criterion metric-from baseline output out", "--pins pins.json --packet packet.json --tool checker --criterion example --output output.json"),
     ("gate verify-fix", "pins tool before-dir after-dir mutant-dir out", "--pins pins.json --tool checker --before-dir before --after-dir after"),
     ("gate mutate-check", "manifest pins tool source-dir scratch-dir out expect-failure-contains", "--manifest mutants.json --pins pins.json --tool checker --source-dir src"),
     ("pin verify", "pins tool", "--pins pins.json"),

@@ -108,7 +108,8 @@ pub(super) fn recommendations<'a>(events: impl IntoIterator<Item = &'a Event>) -
     let mut groups: BTreeMap<&str, Vec<&Event>> = BTreeMap::new();
     let mut seen = BTreeSet::new();
     for e in events {
-        let key = e.incident_id.as_deref().or(e.attempt_id.as_deref());
+        let key = e.incident_id.as_deref().map(|id| (true, id))
+            .or_else(|| e.attempt_id.as_deref().map(|id| (false, id)));
         if let Some(class) = e.failure_class.as_deref()
             && key.is_none_or(|id| seen.insert((class, e.project.as_str(), id)))
         {

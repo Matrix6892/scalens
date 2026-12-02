@@ -321,3 +321,42 @@ fn changed_binary_declaration_uses_unchanged_sibling_impl() {
     let out = repo.run(&["--no-clippy", "src"], 1);
     assert_eq!(out.matches(" P3 ").count(), 1, "{out}");
 }
+
+#[test]
+fn workspace_keep_going_denied_lint_plus_build_script_failure_exits_2() {
+    let repo = Repo::new("ws-keep-going-build-fail");
+    repo.write(
+        "Cargo.toml",
+        "[workspace]\nmembers = [\"lint-fail\", \"build-fail\"]\nresolver = \"2\"\n",
+    );
+    repo.write(
+        "lint-fail/Cargo.toml",
+        "[package]\nname = \"lint-fail\"\nversion = \"0.1.0\"\nedition = \"2021\"\n",
+    );
+    repo.write(
+        "lint-fail/src/lib.rs",
+        "#![deny(clippy::todo)]\npub fn f() { todo!(); }\n",
+    );
+    repo.write(
+        "build-fail/Cargo.toml",
+        "[package]\nname = \"build-fail\"\nversion = \"0.1.0\"\nedition = \"2021\"\n",
+    );
+    repo.write(
+        "build-fail/build.rs",
+        "fn main() { eprintln!(\"FPLINT_QA2_BUILD_SENTINEL\"); std::process::exit(1); }\n",
+    );
+    repo.write("build-fail/src/lib.rs", "pub fn ok() -> u32 { 1 }\n");
+    let out = repo.run(
+        &[
+            "lint-fail/src",
+            "--",
+            "--manifest-path",
+            "Cargo.toml",
+            "--workspace",
+            "--keep-going",
+        ],
+        2,
+    );
+    assert!(out.contains("lint-fail/src/lib.rs:2 P1 todo"), "{out}");
+    assert!(out.contains("FPLINT_QA2_BUILD_SENTINEL"), "{out}");
+}

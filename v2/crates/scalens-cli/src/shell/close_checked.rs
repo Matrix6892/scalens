@@ -37,7 +37,12 @@ pub(super) fn prepare(
         load_profile(file)?
     } else {
         let digest = record.profile_sha256.as_ref().ok_or("attempt has no recipe binding")?;
-        let (profile, contract, _) = load_recipe(&recipe_path(dir, digest))?;
+        let path = recipe_path(dir, digest);
+        let bytes = disk::read_regular(&path)?.ok_or("missing frozen task recipe")?;
+        let (profile, contract, canonical) = parse_recipe(&bytes)?;
+        if bytes != canonical {
+            return Err("frozen task recipe differs from canonical bytes".into());
+        }
         (profile, contract)
     };
     let incident_id = args.opt("incident-id").map(str::to_owned)
@@ -62,9 +67,8 @@ pub(super) fn prepare(
 }
 
 fn inbox_id(record: &AttemptRecord) -> String {
-    let id = format!("attempt-{}-{}", record.project, record.attempt_id);
-    if id.parse::<scalens_core::domain::types::AttemptId>().is_ok() { id }
-    else { format!("attempt-{}", scalens_core::domain::receipt::sha256(id.as_bytes())) }
+    let key = format!("{}\0{}", record.project, record.attempt_id);
+    format!("attempt-{}", scalens_core::domain::receipt::sha256(key.as_bytes()))
 }
 
 pub(super) fn check_ledger_writable(state: &Path) -> Result<()> {

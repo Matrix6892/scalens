@@ -1,5 +1,5 @@
-use super::types::LogDigest;
-use serde::{Deserialize, Serialize};
+use super::{ledger::RawEvent, output_contract::UniqueJson, types::LogDigest};
+use serde::{Deserialize, Deserializer, Serialize, de};
 use std::collections::BTreeMap;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -99,5 +99,48 @@ impl From<FplintScope> for RawFplintScope {
             FplintScope::NotRun(Skipped(raw)) => Self { status: Status::NotRun, ..raw },
             FplintScope::NotApplicable(Skipped(raw)) => Self { status: Status::NotApplicable, ..raw },
         }
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RawFplintScopes {
+    module_fplint: FplintScope,
+    changed_fplint: FplintScope,
+    full_crate_fplint: FplintScope,
+}
+
+pub struct FplintScopes(RawFplintScopes);
+
+impl<'de> Deserialize<'de> for FplintScopes {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let UniqueJson(doc) = UniqueJson::deserialize(deserializer)?;
+        let Some(map) = doc.as_object() else {
+            return Err(de::Error::custom("fplint scopes must be a JSON object"));
+        };
+        for key in ["module_fplint", "changed_fplint", "full_crate_fplint"] {
+            if let Some(val) = map.get(key)
+                && !val.is_object()
+            {
+                return Err(de::Error::custom(format!("{key} must be a JSON object")));
+            }
+        }
+        Ok(Self(serde_json::from_value(doc).map_err(de::Error::custom)?))
+    }
+}
+
+impl FplintScopes {
+    pub fn apply(self, event: &mut RawEvent) -> Result<(), String> {
+        let s = self.0;
+        let clean = s.full_crate_fplint.passed();
+        if event.fplint_clean.is_some() && event.fplint_clean != clean {
+            return Err("--fplint-clean must match full_crate_fplint.status".into());
+        }
+        event.fplint_clean = clean;
+        event.fplint_policy_version = Some(2);
+        event.module_fplint = Some(s.module_fplint);
+        event.changed_fplint = Some(s.changed_fplint);
+        event.full_crate_fplint = Some(s.full_crate_fplint);
+        Ok(())
     }
 }

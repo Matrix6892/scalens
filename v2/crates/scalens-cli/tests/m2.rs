@@ -204,7 +204,7 @@ fn empirical_reports_include_legacy_rows_and_unique_incidents() -> Result {
     let tmp = tempdir()?;
     let p = tmp.path();
     let record = |args: &[&str]| cmd(p,"memory","record",&[
-        &["--model","sol","--effort","high","--role","reviewer","--task-class","qa","--failure-class","FC-9"][..],
+        &["--model","sol","--effort","high","--role","reviewer","--task-class","qa","--failure-class","FC-9","--eligible-failure-classes","FC-9"][..],
         args].concat(),0);
     record(&["--project","alpha","--attempt-id","a","--outcome","verified","--wall-secs","1",
         "--verified-bugs","2","--paranoia-cut","1","--pending-questions","2","--multiplier","2",

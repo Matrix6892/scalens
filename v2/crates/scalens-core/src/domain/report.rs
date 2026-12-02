@@ -153,7 +153,14 @@ pub(super) fn labels(values: &Option<Vec<String>>) -> impl Iterator<Item = &str>
     values.iter().flatten().map(String::as_str).filter(|value| !value.trim().is_empty())
 }
 
-type IncidentKey = (String, Result<String, usize>);
+#[derive(Clone, PartialEq, Eq, PartialOrd, Ord)]
+pub(super) enum IncidentId {
+    Incident(String),
+    Attempt(String),
+    Row(usize),
+}
+
+type IncidentKey = (String, IncidentId);
 
 #[derive(Default)]
 pub(super) struct Evidence {
@@ -170,7 +177,11 @@ impl Evidence {
 
     pub(super) fn observe_incident(&mut self, index: usize, event: &Event, listed: bool) {
         let attempt = nonblank(&event.attempt_id);
-        let key = (event.project.clone(), nonblank(&event.incident_id).or(attempt).map(str::to_owned).ok_or(index));
+        let id = nonblank(&event.incident_id)
+            .map(|s| IncidentId::Incident(s.into()))
+            .or_else(|| attempt.map(|s| IncidentId::Attempt(s.into())))
+            .unwrap_or(IncidentId::Row(index));
+        let key = (event.project.clone(), id);
         if listed && attempt.is_some() {
             self.eligible.insert(key.clone());
         } else {
@@ -242,7 +253,10 @@ pub fn synthesize(events: &[Event], project: Option<&str>) -> SynthesizedReport 
             models: rows.iter().map(|e| e.model.clone()).collect() },
         model_matrix: matrix(rows.iter().copied()).collect(), pair_matrix: pairs(&rows),
         task_class_routing: routing(classes), has_attributed_pairs: rows.iter().any(|e| e.coordinator.is_some()),
-        failure_promotions: ledger::recommendations(rows.iter().copied()), repeat_rates: repeat_rates(&rows),
+        failure_promotions: ledger::recommendations(rows.iter().copied().filter(|e| {
+            nonblank(&e.attempt_id).is_some()
+                && e.failure_class.as_deref().is_some_and(|fc| labels(&e.eligible_failure_classes).any(|el| el == fc))
+        })), repeat_rates: repeat_rates(&rows),
     }
 }
 
