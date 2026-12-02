@@ -1,0 +1,264 @@
+use super::{
+    brief,
+    hygiene::{self, HygieneConfig},
+    kickoff::{Receipt, STAGE0},
+    types::{AttemptId, InputDigest},
+};
+use serde::{Deserialize, Serialize};
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PreInvocationInput {
+    pub conversation_id: String,
+    #[serde(default)]
+    pub workspace_paths: Vec<String>,
+    pub cwd: Option<String>,
+    pub model_name: Option<String>,
+    pub last_user_input: String,
+    pub invocation_num: u64,
+}
+
+#[derive(Deserialize)]
+pub struct ToolCall<A> {
+    pub id: Option<String>,
+    pub name: String,
+    pub args: Option<A>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PreToolUseInput<A> {
+    pub tool_call: ToolCall<A>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PostToolUseInput<A, E> {
+    pub tool_call: ToolCall<A>,
+    pub conversation_id: String,
+    pub error: Option<E>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct StopInput {
+    pub conversation_id: String,
+    pub termination_reason: String,
+    pub continuation_active: bool,
+    pub fully_idle: bool,
+}
+
+#[derive(Deserialize, Serialize)]
+pub struct Session {
+    pub last_input_sha256: InputDigest,
+    pub attempt_id: AttemptId,
+}
+
+#[derive(Deserialize)]
+pub struct Policy {
+    pub deny_providers: Vec<String>,
+}
+
+pub fn is_ambition_trigger(text: &str) -> bool {
+    let mut words = text
+        .trim_matches(|c: char| c.is_whitespace() || "«»\"'“”‘’`".contains(c))
+        .split_whitespace();
+    words
+        .next()
+        .is_some_and(|w| matches!(w.to_ascii_lowercase().as_str(), "$scalens" | "scalens"))
+        && words
+            .next()
+            .is_some_and(|w| matches!(w.to_lowercase().as_str(), "амбициозно" | "ambitious"))
+        && words.next().is_none()
+}
+
+pub fn session_key(conversation: &str) -> String {
+    if !conversation.starts_with("hashed-") && conversation.parse::<AttemptId>().is_ok() {
+        conversation.into()
+    } else {
+        format!("hashed-{}", InputDigest::hash(conversation.as_bytes()))
+    }
+}
+
+pub fn injection(receipt: &Receipt) -> serde_json::Result<(String, String)> {
+    let baseline = &receipt.baseline;
+    let fields = baseline.receipt_fields(&receipt.attempt_id, " · ", "`");
+    let close = receipt
+        .close_command
+        .as_deref()
+        .unwrap_or("No durable attempt was opened.");
+    let frozen = serde_json::to_string(baseline)?;
+    let message = format!(
+        "{}\n{}\nFrozen baseline: {frozen}\n{close}",
+        receipt.stage0_directive, receipt.receipt_line
+    );
+    let markdown = format!("**Scalens v3.2 Active (Ambition Engine v2)** · {fields}");
+    Ok((message, markdown))
+}
+
+pub struct Delegate {
+    pub provider: Option<String>,
+    pub model: Option<String>,
+    pub task: Option<String>,
+    pub effort: Option<String>,
+    pub has_reasoning_effort: bool,
+}
+
+impl Delegate {
+    pub fn training(&self) -> bool {
+        self.model.iter().chain(&self.provider).any(|route| {
+            let route = route.to_ascii_lowercase();
+            ["deepseek", "-free", "big-pickle", "muse", "flint", "mimo"]
+                .iter()
+                .any(|name| route.contains(name))
+        })
+    }
+
+    pub fn check(&self, denied: &[String], extra_terms: Vec<String>) -> Decision {
+        match self.deny_reason(denied, extra_terms) {
+            Some(reason) => Decision::Deny(reason),
+            None => Decision::Allow,
+        }
+    }
+
+    fn deny_reason(&self, denied: &[String], extra_terms: Vec<String>) -> Option<String> {
+        let provider = self.provider.as_deref().unwrap_or_default();
+        let model = self.model.as_deref().unwrap_or_default();
+        if denied
+            .iter()
+            .any(|name| name.eq_ignore_ascii_case(provider))
+        {
+            return Some("Provider is denied by Scalens hook policy".into());
+        }
+        let provider = provider.to_ascii_lowercase();
+        let model = model.to_ascii_lowercase();
+        if (provider.contains("opencode") || model.starts_with("opencode"))
+            && self.has_reasoning_effort
+        {
+            return Some(
+                "Use options.variant instead of options.reasoningEffort on OpenCode providers"
+                    .into(),
+            );
+        }
+        let Some(task) = self.task.as_deref().filter(|task| !task.trim().is_empty()) else {
+            return Some("Malformed delegate_task payload: missing task string".into());
+        };
+        if self.training() && private_brief(task, extra_terms) {
+            return Some("FC-28: Training and fast-fleet routes require public, PII-free briefs without host identifiers or chat history.".into());
+        }
+        if codex(&model) || codex(&provider) {
+            return brief::lint("t3-delegate", "task", task)
+                .into_iter()
+                .find(|finding| finding.rule == "codex-neutral-qa-phrasing")
+                .map(|finding| format!("FC-8: {}", finding.message));
+        }
+        None
+    }
+}
+
+fn codex(route: &str) -> bool {
+    route.contains("gpt-")
+        || route
+            .split(|c: char| !c.is_ascii_alphanumeric())
+            .any(|part| matches!(part, "codex" | "sol" | "astra" | "luna" | "terra"))
+}
+
+fn private_brief(task: &str, extra_terms: Vec<String>) -> bool {
+    let mut findings = Vec::new();
+    let cfg = HygieneConfig {
+        strict_public: true,
+        extra_terms,
+        ..HygieneConfig::default()
+    };
+    hygiene::check("fast-fleet", "task", task, &cfg, &mut findings);
+    !findings.is_empty() || claims_private_data(task)
+}
+
+fn claims_private_data(task: &str) -> bool {
+    const DATA: &str = "data information records logs files dataset customer company repository material project inputs";
+    let data = |word: &str| DATA.split_ascii_whitespace().any(|noun| noun == word);
+    let text = task.to_lowercase();
+    let words: Vec<_> = text
+        .split(|c: char| !c.is_alphanumeric() && c != '_')
+        .filter(|word| !word.is_empty())
+        .collect();
+    words.contains(&"confidential")
+        || words.windows(2).any(|w| match w {
+            ["private", noun] => data(noun),
+            ["data" | "data_class" | "classification", "private"] => true,
+            _ => false,
+        })
+        || words
+            .windows(3)
+            .any(|w| matches!(w, [noun, "is" | "are", "private"] if data(noun)))
+}
+
+#[derive(Serialize)]
+#[serde(tag = "decision", content = "reason", rename_all = "snake_case")]
+pub enum Decision {
+    Allow,
+    Deny(String),
+    Continue(String),
+}
+
+impl StopInput {
+    pub fn should_enforce(&self, enabled: bool) -> bool {
+        enabled
+            && self.fully_idle
+            && !self.continuation_active
+            && self.termination_reason == "NO_TOOL_CALL"
+    }
+}
+
+#[derive(Deserialize)]
+pub struct StopRecord {
+    pub attempt_id: AttemptId,
+    pub status: String,
+    pub task_class: Option<String>,
+}
+
+pub fn stop(id: &AttemptId, record: &StopRecord) -> Decision {
+    if record.attempt_id == *id
+        && record.status == "started"
+        && record.task_class.as_deref() != Some(STAGE0)
+    {
+        Decision::Continue(format!(
+            "Open Scalens attempt {id} is still unclosed; run close-checked or attempt finish before stopping."
+        ))
+    } else {
+        Decision::Allow
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn trigger_matches_whole_prompt() {
+        for text in [
+            "«$scalens Амбициозно»",
+            "scalens \tАМБИЦИОЗНО",
+            "\"$Scalens ambitious\"",
+            "Scalens ambitious",
+        ] {
+            assert!(is_ambition_trigger(text), "{text}");
+        }
+        for text in [
+            "Explain scalens ambitious",
+            "scalens ambitiously",
+            "$ scalens ambitious",
+            "scalens ambitious one day",
+        ] {
+            assert!(!is_ambition_trigger(text), "{text}");
+        }
+    }
+
+    #[test]
+    fn conversation_keys_are_safe_and_do_not_alias_literal_keys() {
+        let key = session_key("../another-conversation");
+        assert!(key.parse::<AttemptId>().is_ok());
+        assert_ne!(key, session_key(&key));
+        assert_eq!(session_key("normal-id"), "normal-id");
+    }
+}
