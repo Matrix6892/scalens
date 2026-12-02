@@ -8,7 +8,7 @@ use scalens_core::domain::{
     attempt::{self as journal, AttemptRecord, Start},
     kickoff::{self, Baseline, Coverage, Mode, Receipt, Scan},
     report::coverage,
-    types::AttemptId,
+    types::{AttemptId, InputDigest},
 };
 use serde_json::Value;
 use std::{ffi::OsString, fs, io::ErrorKind, path::Path};
@@ -120,11 +120,14 @@ fn baseline(project: &Path, name: &str, state: Option<&Path>) -> Result<Baseline
 }
 
 // State is locked by the caller, in the same order as attempt start and finish.
-fn open_record(state: &Path, project: &Path, request: &Request, receipt: &Receipt) -> Result<()> {
+fn open_record(state: &Path, project_root: &str, request: &Request, receipt: &Receipt) -> Result<()> {
     let dir = state.join("attempts");
     let path = dir.join(format!("{}.json", receipt.attempt_id));
     if let Some(bytes) = disk::read_unshared_regular(&path)? {
         let record: AttemptRecord = serde_json::from_slice(&bytes)?;
+        if record.worktree.as_deref() != Some(project_root) {
+            return Err("attempt_id is already bound to a different project root".into());
+        }
         if record.attempt_id != receipt.attempt_id
             || record.input_sha256 != receipt.baseline.input_sha256
         {
@@ -144,12 +147,7 @@ fn open_record(state: &Path, project: &Path, request: &Request, receipt: &Receip
         Start {
             project: receipt.project.clone(),
             task_class: Some(request.mode.task_class().into()),
-            worktree: Some(
-                project
-                    .to_str()
-                    .ok_or("expected UTF-8 project path")?
-                    .into(),
-            ),
+            worktree: Some(project_root.into()),
             started_unix_ms: attempt::now()?,
             profile_sha256: None,
         },
@@ -179,15 +177,14 @@ fn state_lock(state: Option<&Path>, open: bool) -> Result<(Option<fs::File>, boo
     }
 }
 
-fn receipt(request: &Request, name: &str, baseline: Baseline) -> Result<Receipt> {
+fn receipt(request: &Request, name: &str, project_root: &str, baseline: Baseline) -> Result<Receipt> {
     let attempt_id = match request.attempt_id.clone() {
         Some(id) => id,
-        None => format!(
-            "{}-{}",
-            request.mode.task_class(),
-            baseline.short_digest(24)
-        )
-        .parse()?,
+        None => {
+            let digest =
+                InputDigest::hash(&serde_json::to_vec(&(project_root, &baseline.input_sha256))?);
+            format!("{}-{}", request.mode.task_class(), &digest.as_str()[..24]).parse()?
+        }
     };
     let receipt_line = format!(
         "[Scalens v3.2 · {}]",
@@ -231,6 +228,7 @@ pub(super) fn execute_locked(
 ) -> Result<Receipt> {
     let project = fs::canonicalize(&request.project)?;
     let name = project_name(&project)?;
+    let project_root = project.to_str().ok_or("expected UTF-8 project path")?;
     if request
         .model
         .as_deref()
@@ -238,11 +236,12 @@ pub(super) fn execute_locked(
     {
         return Err("empty --model".into());
     }
-    let mut receipt = receipt(request, &name, baseline(&project, &name, state)?)?;
+    let baseline = baseline(&project, &name, state)?;
+    let mut receipt = receipt(request, &name, project_root, baseline)?;
     if let Some(state) = state
         && can_open
     {
-        match open_record(state, &project, request, &receipt) {
+        match open_record(state, project_root, request, &receipt) {
             Ok(()) => {
                 receipt.attempt_opened = true;
                 receipt.close_command = Some(close_command(

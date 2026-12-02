@@ -154,6 +154,69 @@ fn qa10_same_name_kickoff_projects_remain_independent() -> Result {
 }
 
 #[test]
+fn qa14_standard_kickoff_ids_are_bound_to_canonical_project_roots() -> Result {
+    let tmp = tempdir()?;
+    let p = tmp.path();
+    let a = p.join("dir_a/fixture");
+    let b = p.join("dir_b/fixture");
+    fs::create_dir_all(&a)?;
+    fs::create_dir_all(&b)?;
+    hook(p, "pre-invocation", &[], &trigger(&a, "conv-a"))?;
+    hook(p, "pre-invocation", &[], &trigger(&b, "conv-b"))?;
+
+    let args = |project| {
+        [
+            "kickoff",
+            "--project",
+            project,
+            "--mode",
+            "standard",
+            "--state-dir",
+            "state",
+            "--open-attempt",
+        ]
+    };
+    let receipt_a = cli(p, &args("dir_a/fixture"), 0)?;
+    let receipt_b = cli(p, &args("dir_b/fixture"), 0)?;
+    assert_eq!(receipt_a["input_sha256"], receipt_b["input_sha256"]);
+    assert_eq!(receipt_a["attempt_opened"], true);
+    assert_eq!(receipt_b["attempt_opened"], true);
+    let id_a = receipt_a["attempt_id"].as_str().unwrap();
+    let id_b = receipt_b["attempt_id"].as_str().unwrap();
+    assert_ne!(id_a, id_b);
+    symlink(&a, p.join("alias"))?;
+    assert_eq!(cli(p, &args("alias"), 0)?, receipt_a);
+
+    // The two baselines still match, so the project root must reject explicit reuse.
+    let path_a = p.join("state/attempts").join(format!("{id_a}.json"));
+    let original_a = fs::read(&path_a)?;
+    let mut reuse = args("dir_b/fixture").to_vec();
+    reuse.extend(["--attempt-id", id_a]);
+    cli(p, &reuse, 2)?;
+    assert_eq!(fs::read(&path_a)?, original_a);
+
+    cli(
+        p,
+        &[
+            "attempt",
+            "finish",
+            "--state-dir",
+            "state",
+            "--attempt-id",
+            id_a,
+            "--outcome",
+            "falsified_honest",
+        ],
+        0,
+    )?;
+    assert_eq!(stop(p, "conv-a")?, json!({"decision": "allow"}));
+    let result = stop(p, "conv-b")?;
+    assert_eq!(result["decision"], "continue");
+    assert!(result["reason"].as_str().unwrap().contains(id_b));
+    Ok(())
+}
+
+#[test]
 fn qa11_pre_tool_rejects_hardlinked_policy_and_privacy_terms() -> Result {
     let tmp = tempdir()?;
     let p = tmp.path();
