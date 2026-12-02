@@ -1,4 +1,5 @@
 use super::{
+    admit::{self, DataClass, Request as AdmitRequest},
     brief,
     hygiene::{self, HygieneConfig},
     kickoff::{Receipt, STAGE0},
@@ -63,6 +64,12 @@ pub struct StopInput {
 pub struct Session {
     pub last_input_sha256: InputDigest,
     pub attempt_id: AttemptId,
+    #[serde(default)]
+    pub project: String,
+    #[serde(default)]
+    pub started_unix_ms: u64,
+    #[serde(default)]
+    pub turn: u64,
 }
 
 #[derive(Deserialize)]
@@ -111,6 +118,7 @@ pub fn injection(receipt: &Receipt) -> serde_json::Result<(String, String)> {
 pub struct Delegate {
     pub provider: Option<String>,
     pub model: Option<String>,
+    pub role: Option<String>,
     pub task: Option<String>,
     pub effort: Option<String>,
     pub has_reasoning_effort: bool,
@@ -120,9 +128,17 @@ impl Delegate {
     pub fn training(&self) -> bool {
         self.model.iter().chain(&self.provider).any(|route| {
             let route = route.to_ascii_lowercase();
-            ["deepseek", "-free", "big-pickle", "muse", "flint", "mimo"]
-                .iter()
-                .any(|name| route.contains(name))
+            [
+                "deepseek",
+                "-free",
+                "big-pickle",
+                "muse",
+                "flint",
+                "mimo",
+                "contributor",
+            ]
+            .iter()
+            .any(|name| route.contains(name))
         })
     }
 
@@ -157,6 +173,25 @@ impl Delegate {
         };
         if self.training() && private_brief(task, extra_terms) {
             return Some("FC-28: Training and fast-fleet routes require public, PII-free briefs without host identifiers or chat history.".into());
+        }
+        if !model.is_empty() {
+            let admission = admit::preflight(&AdmitRequest {
+                model: model.clone(),
+                effort: self.effort.clone(),
+                role: self.role.clone(),
+                data_class: if self.training() {
+                    DataClass::Public
+                } else {
+                    DataClass::Private
+                },
+                active_slots: 0,
+                slot_cap: None,
+                free_qa_headroom: 0,
+                depth: 0,
+            });
+            if let Some(reason) = admission.deny_summary() {
+                return Some(reason);
+            }
         }
         if codex(&model) || codex(&provider) {
             return brief::lint("t3-delegate", "task", task)
@@ -226,19 +261,32 @@ impl StopInput {
 pub struct StopRecord {
     pub attempt_id: AttemptId,
     pub status: String,
+    #[serde(default)]
+    pub project: String,
     pub task_class: Option<String>,
+    #[serde(default)]
+    pub started_unix_ms: u64,
 }
 
-pub fn stop(id: &AttemptId, record: &StopRecord) -> Decision {
-    if record.attempt_id == *id
-        && record.status == "started"
-        && record.task_class.as_deref() != Some(STAGE0)
-    {
-        Decision::Continue(format!(
+pub fn stop(session: &Session, records: &[StopRecord]) -> Decision {
+    let mut open: Vec<&AttemptId> = records
+        .iter()
+        .filter(|record| {
+            record.status == "started"
+                && record.task_class.as_deref() != Some(STAGE0)
+                && (record.attempt_id == session.attempt_id
+                    || (!session.project.is_empty()
+                        && record.project == session.project
+                        && record.started_unix_ms >= session.started_unix_ms))
+        })
+        .map(|record| &record.attempt_id)
+        .collect();
+    open.sort();
+    match open.first() {
+        Some(id) => Decision::Continue(format!(
             "Open Scalens attempt {id} is still unclosed; run close-checked or attempt finish before stopping."
-        ))
-    } else {
-        Decision::Allow
+        )),
+        None => Decision::Allow,
     }
 }
 

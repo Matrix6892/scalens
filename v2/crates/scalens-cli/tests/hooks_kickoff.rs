@@ -83,7 +83,20 @@ fn kickoff_freezes_baseline_and_reuses_real_attempt() -> Result {
     assert_eq!(out["admission"]["admitted"], true);
     assert_eq!(out["scan_summary"]["top_monoliths"], json!([{"path":"big.rs","loc":351}]));
     assert_eq!(out["coverage_summary"], json!({"rows":1,"complete_attribution":0,"unknown_fc_count":1}));
-    let digest = InputDigest::hash(&serde_json::to_vec(&(project, 3, 1, 1, 0))?);
+    let digest = kickoff::Baseline::new(
+        project,
+        kickoff::Scan {
+            files: 3,
+            monoliths: [("big.rs".into(), 351)].into(),
+        }
+        .into(),
+        kickoff::CoverageSummary {
+            rows: 1,
+            complete_attribution: 0,
+            unknown_fc_count: 1,
+        },
+    )?
+    .input_sha256;
     assert_eq!(out["input_sha256"], digest.as_str());
     assert!(out["close_command"].as_str().unwrap().contains("--coordinator 'coordinator'"));
     let path = p.join("state/attempts/frozen.json");
@@ -163,9 +176,9 @@ fn read_only_hooks_use_invocation_number_and_concurrent_calls_deduplicate() -> R
         fs::remove_dir(&hooks)?;
         fs::write(&hooks, [])?;
     }
-    let mut input = prompt(p, "../escaped", "$scalens ambitious", 1);
+    let mut input = prompt(p, "../escaped", "$scalens ambitious", 0);
     let first = hook(p, "pre-invocation", &[], &input);
-    input["invocationNum"] = json!(2);
+    input["invocationNum"] = json!(1);
     let second = hook(p, "pre-invocation", &[], &input);
     if read_only {
         fs::set_permissions(&hooks, fs::Permissions::from_mode(0o700))?;

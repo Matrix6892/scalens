@@ -24,7 +24,7 @@ pub(super) struct Request {
 }
 
 pub fn run(args: &Args) -> Result<Value> {
-    let mode = match args.opt("mode").unwrap_or("standard") {
+    let mode = match args.opt("mode").unwrap_or("ambition") {
         "standard" => Mode::Standard,
         "ambition" => Mode::Ambition,
         _ => return Err("expected --mode ambition or standard".into()),
@@ -209,6 +209,15 @@ pub(super) fn execute(request: &Request, state: Option<&Path>) -> Result<Receipt
     execute_locked(request, state, can_open)
 }
 
+pub(super) fn project_name(raw: &str) -> Result<String> {
+    let project = fs::canonicalize(raw)?;
+    project
+        .file_name()
+        .and_then(|name| name.to_str())
+        .map(str::to_owned)
+        .ok_or_else(|| "expected a named UTF-8 project".into())
+}
+
 // The hook already holds the state lock across deduplication, kickoff and marker publication.
 pub(super) fn execute_locked(
     request: &Request,
@@ -216,10 +225,7 @@ pub(super) fn execute_locked(
     can_open: bool,
 ) -> Result<Receipt> {
     let project = fs::canonicalize(&request.project)?;
-    let name = project
-        .file_name()
-        .and_then(|name| name.to_str())
-        .ok_or("expected a named UTF-8 project")?;
+    let name = project_name(&request.project)?;
     if request
         .model
         .as_deref()
@@ -227,7 +233,7 @@ pub(super) fn execute_locked(
     {
         return Err("empty --model".into());
     }
-    let mut receipt = receipt(request, name, baseline(&project, name, state)?)?;
+    let mut receipt = receipt(request, &name, baseline(&project, &name, state)?)?;
     if let Some(state) = state
         && can_open
     {

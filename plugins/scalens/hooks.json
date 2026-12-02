@@ -9,7 +9,7 @@
     ],
     "PreToolUse": [
       {
-        "matcher": "mcp_tool|mcp_t3-code_delegate_task|delegate_task",
+        "matcher": "(.*[_:/.])?delegate_task|mcp_tool|mcp_tool_use|call_mcp_tool",
         "hooks": [
           {
             "type": "command",
@@ -21,7 +21,7 @@
     ],
     "PostToolUse": [
       {
-        "matcher": "mcp_tool|mcp_t3-code_delegate_task|delegate_task",
+        "matcher": "(.*[_:/.])?delegate_task|mcp_tool|mcp_tool_use|call_mcp_tool",
         "hooks": [
           {
             "type": "command",

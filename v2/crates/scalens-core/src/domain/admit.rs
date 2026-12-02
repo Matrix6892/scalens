@@ -97,6 +97,20 @@ impl Admission {
         self.checks.iter().all(|check| check.ok)
     }
 
+    pub fn deny_summary(&self) -> Option<String> {
+        let blocked = self.checks.iter().find(|check| !check.ok)?;
+        Some(match blocked.failure_class {
+            Some(fc) => format!(
+                "{fc}: admission check '{}' failed ({})",
+                blocked.name, blocked.block_reason
+            ),
+            None => format!(
+                "Admission check '{}' failed ({})",
+                blocked.name, blocked.block_reason
+            ),
+        })
+    }
+
     pub fn report(&self) -> AdmissionReport {
         let blocked = self.checks.iter().find(|c| !c.ok);
         let checks: Vec<_> = self

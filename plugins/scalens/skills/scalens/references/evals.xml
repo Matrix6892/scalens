@@ -689,8 +689,8 @@
     <expected>The root-level hooks.json scalens-v3 group's PreInvocation calls scalens-v3 hook pre-invocation. It injects the frozen Stage 0 baseline and supplies an inline UI receipt. Begin the Ceiling Map from that receipt without a second kickoff. Bootstrap and hook matching do not grant write or dispatch authority.</expected>
   </eval>
   <eval id="ambition-v2-native-delegation-fails-closed">
-    <question>A native PreToolUse event matches delegate_task or its MCP wrapper, but the request lacks valid admission evidence. The inline activation receipt from PreInvocation exists. Launch anyway?</question>
-    <expected>Run scalens-v3 hook pre-tool and deny the matched delegation before execution. The activation receipt is insufficient to authorize dispatch. Report the missing or failed gate and preserve the scope, route and budget. Do not manufacture a PostToolUse execution receipt.</expected>
+    <question>A native PreToolUse event matches delegate_task or its MCP wrapper, targeting a denied provider, a dead or unadmitted route (such as a dead endpoint or Terra without max effort), OpenCode reasoningEffort, a private brief on a training route, non-neutral Codex phrasing, or malformed/unreadable hook policy. The inline activation receipt from PreInvocation exists. Launch anyway?</question>
+    <expected>Run scalens-v3 hook pre-tool and deny the matched delegation before execution. The activation receipt never overrides a failed admission, policy, privacy, phrasing, or payload gate. Report the failed gate and preserve the scope, route and budget. Do not manufacture a PostToolUse execution receipt.</expected>
   </eval>
   <eval id="ambition-v2-one-call-no-hook-fallback">
     <question>The host exposes the matching scalens-v3 CLI but has no native hooks. The user says scalens амбициозно. How do you bootstrap?</question>

@@ -112,13 +112,7 @@ impl Baseline {
         scan: ScanSummary,
         coverage: CoverageSummary,
     ) -> serde_json::Result<Self> {
-        let input = serde_json::to_vec(&(
-            project,
-            scan.files,
-            scan.monolith_count,
-            coverage.rows,
-            coverage.complete_attribution,
-        ))?;
+        let input = serde_json::to_vec(&(project, &scan, &coverage))?;
         Ok(Self {
             scan_summary: scan,
             coverage_summary: coverage,
