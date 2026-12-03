@@ -11,6 +11,8 @@ Root owns intent, scope, dispatch, integration, and final acceptance. A Worker g
 
 When the user says **`$scalens Амбициозно`** or **`scalens амбициозно`** (case-insensitive, even with no extra prompt), or a project sets `ambition: high`, load [Ambition × Empiricism Engine](references/ambition-engine.md) and begin Stage 0 before asking questions.
 
+Tab-completable aliases are [scalens_amb](../scalens_amb/SKILL.md), [scalens_ambitious](../scalens_ambitious/SKILL.md), and [scalens-ambitious](../scalens-ambitious/SKILL.md). The native hook reads the leading user command and recognizes common English and Russian variants, typing errors, and keyboard layout swaps.
+
 1. On an enabled native Antigravity plugin with the matching CLI on `PATH`, `PreInvocation` runs `scalens-v3 hook pre-invocation` and injects the frozen Stage 0 baseline and the Stage 0 receipt line (echo it verbatim at the top of your reply without running a second kickoff). On hosts without hooks, run `scalens-v3 kickoff --project . --open-attempt` once from the project root. Carry the receipt into Stage 0. If bootstrap fails, stop before dispatch.
 2. Inspect consumer entrypoints, hot paths, tests and benchmarks (plus `fplint --map` for Rust). Apply the Anti-RL-Incrementalism Law and map every core domain from `AT_CEILING` through `EXTREME_HEADROOM` using the Ceiling Map and Oracle-Substitution Ceiling Probe.
 3. Synthesize **5–8 project-native specialist goals** where evidence supports them and order dependent waves by **Profit x Unlock-Multiplier**. Preserve existing scope and authority.

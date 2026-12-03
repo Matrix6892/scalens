@@ -2,6 +2,8 @@
 
 Use for «амбициозно» or project policy `ambition: high`. Optimize a real consumer outcome and compare against the original baseline. Root owns scope, budgets, and acceptance.
 
+The native hook accepts a leading Scalens ambition command and the Tab-completable aliases `scalens_amb`, `scalens_ambitious`, and `scalens-ambitious`. Mentions later in the prompt and questions about the command do not activate Stage 0.
+
 ## Anti-RL-Incrementalism Law
 
 Preference training can reward familiar, easy-to-review local patches. That bias can anchor a model on a safe human-era +5% even when changing an algorithm, representation, or I/O boundary permits +100%, +500%, or several orders of magnitude. Forbid +5% self-censorship when the first-principles headroom is orders of magnitude larger. A local patch may still be the right reversible probe or the best proven gain after a larger hypothesis fails.

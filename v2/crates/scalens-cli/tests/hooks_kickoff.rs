@@ -140,7 +140,7 @@ fn trigger_injects_frozen_receipt_once_and_opens_attempt() -> Result {
     let tmp = tempdir()?;
     let p = tmp.path();
     let mut samples = Vec::new();
-    for text in ["«$scalens Амбициозно»", "scalens амбициозно", "$scalens ambitious"] {
+    for text in ["«$scalens Амбициозно»", "/scalens_amb", "$scalnes fv,bwbjpyj"] {
         let mut input = prompt(p, "conversation", text, 1);
         input["cwd"] = Value::Null;
         let start = Instant::now();
