@@ -685,8 +685,12 @@
     <expected>The floor regression automatically triggers STOP and the pre-authorized rollback or isolated discard. Keep the counterexample. A high-multiplier claim requires the frozen input_sha256, reproducible before/after consumer commands on identical data, fresh holdout, independent correctness oracle, stronger scale and negative controls, and complete end-to-end cost accounting.</expected>
   </eval>
   <eval id="ambition-v2-native-hook-activation">
-    <question>On Antigravity with the 3.2.0 plugin enabled and the matching scalens-v3 on PATH, the only user message is $scalens Амбициозно. What happens before the model runs?</question>
+    <question>On Antigravity with the plugin enabled and the matching scalens-v3 on PATH, the user invokes $scalens Амбициозно, selects /scalens_amb with Tab, or types $scalnes fv,bwbjpyj. What happens before the model runs in each case?</question>
     <expected>The root-level hooks.json scalens-v3 group's PreInvocation calls scalens-v3 hook pre-invocation. It injects the frozen Stage 0 baseline and supplies the Stage 0 receipt line for the model to echo verbatim. Begin the Ceiling Map from that receipt without a second kickoff. Bootstrap and hook matching do not grant write or dispatch authority.</expected>
+  </eval>
+  <eval id="ambition-v2-native-hook-mentions">
+    <question>The user asks "Explain scalens ambitious" or runs "$scalens status". Does the native hook open Stage 0?</question>
+    <expected>Both prompts leave the hook idle. Stage 0 requires a leading Scalens ambition command or alias. Answer the question or handle the status request without opening an attempt.</expected>
   </eval>
   <eval id="ambition-v2-native-delegation-fails-closed">
     <question>A native PreToolUse event matches delegate_task or its MCP wrapper, targeting a denied provider, a dead or unadmitted route (such as a dead endpoint or Terra without max effort), OpenCode reasoningEffort, a private brief on a training route, non-neutral Codex phrasing, or malformed/unreadable hook policy. The inline activation receipt from PreInvocation exists. Launch anyway?</question>

@@ -84,37 +84,8 @@ pub struct Policy {
     pub deny_providers: Vec<String>,
 }
 
-pub fn is_ambition_trigger(text: &str) -> bool {
-    let text = text.trim_start();
-    let text = if text.starts_with("<t3_code_instructions>") || text.starts_with("<user_request>") {
-        let Some((_, request)) = text.split_once("<user_request>") else {
-            return false;
-        };
-        request.split("</user_request>").next().unwrap_or_default()
-    } else {
-        text
-    };
-    let text = text.trim_start();
-    let text = if text.starts_with("[T3 Code:") {
-        let Some((_, request)) = text.split_once('\n') else {
-            return false;
-        };
-        request.trim_start()
-    } else {
-        text
-    };
-    let mut words = text.split_whitespace();
-    let Some(first) = words.next() else {
-        return false;
-    };
-    let Some(second) = words.next() else {
-        return false;
-    };
-    let w1 = first.trim_start_matches(|c: char| "«»\"'“”‘’`([".contains(c));
-    let w2 = second.trim_end_matches(|c: char| "«»\"'“”‘’`.,:;!?—–-)]".contains(c));
-    matches!(w1.to_ascii_lowercase().as_str(), "$scalens" | "scalens")
-        && matches!(w2.to_lowercase().as_str(), "амбициозно" | "ambitious")
-}
+pub use trigger::is_ambition_trigger;
+mod trigger;
 
 pub fn session_key(conversation: &str) -> String {
     if !conversation.starts_with("hashed-") && conversation.parse::<AttemptId>().is_ok() {
