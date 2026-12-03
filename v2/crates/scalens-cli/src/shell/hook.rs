@@ -149,11 +149,15 @@ fn activate(
     Ok(Some(receipt))
 }
 
-fn injection(receipt: &Receipt) -> Result<Value> {
+fn injection(receipt: &Receipt, emit_user_markdown: bool) -> Result<Value> {
     let (message, markdown) = hook::injection(receipt)?;
-    Ok(json!({"injectSteps":[{"systemMessage":{
-        "systemMessage":message, "metadata":{"user_markdown":markdown}
-    }}]}))
+    // antigravity-acp can drop the injection when scrubbing string-map metadata.
+    let system_message = if emit_user_markdown {
+        json!({"systemMessage": message, "metadata": {"user_markdown": markdown}})
+    } else {
+        json!({"systemMessage": message})
+    };
+    Ok(json!({"injectSteps": [{"systemMessage": system_message}]}))
 }
 
 fn invocation(input: PreInvocationInput, args: &Args) -> Result<Value> {
@@ -166,12 +170,13 @@ fn invocation(input: PreInvocationInput, args: &Args) -> Result<Value> {
         }
         return Ok(json!({}));
     }
+    let emit_user_markdown = args.has("emit-user-markdown");
     let state = disk::state_root_opt(args.opt("state-dir")).ok();
     let mut request = build_request(&input);
     if let Some(state) = &state {
         let path = session_path(state, &input.conversation_id);
         match activate(state, &path, &input, request.clone()) {
-            Ok(Some(receipt)) => return injection(&receipt),
+            Ok(Some(receipt)) => return injection(&receipt, emit_user_markdown),
             Ok(None) => return Ok(json!({})),
             Err(error) if kickoff::read_only(&error) => (),
             Err(error) => return Err(error),
@@ -188,7 +193,7 @@ fn invocation(input: PreInvocationInput, args: &Args) -> Result<Value> {
         Err(error) if kickoff::read_only(&error) => kickoff::execute(&request, None)?,
         Err(error) => return Err(error),
     };
-    injection(&receipt)
+    injection(&receipt, emit_user_markdown)
 }
 
 fn canonicalize_existing(path: &str) -> Option<String> {

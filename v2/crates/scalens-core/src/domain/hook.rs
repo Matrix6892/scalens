@@ -115,7 +115,9 @@ pub fn injection(receipt: &Receipt) -> serde_json::Result<(String, String)> {
         .unwrap_or("No durable attempt was opened.");
     let frozen = serde_json::to_string(baseline)?;
     let message = format!(
-        "{}\n{}\nFrozen baseline: {frozen}\n{close}",
+        "{}\n{}\nFrozen baseline: {frozen}\n{close}\nStage 0 is already opened by PreInvocation; \
+         echo the exact [Scalens v3.2 · ...] receipt line at the top of your reply \
+         and do not run a second kickoff.",
         receipt.stage0_directive, receipt.receipt_line
     );
     let markdown = format!("**Scalens v3.2 Active (Ambition Engine v2)** · {fields}");

@@ -686,7 +686,7 @@
   </eval>
   <eval id="ambition-v2-native-hook-activation">
     <question>On Antigravity with the 3.2.0 plugin enabled and the matching scalens-v3 on PATH, the only user message is $scalens Амбициозно. What happens before the model runs?</question>
-    <expected>The root-level hooks.json scalens-v3 group's PreInvocation calls scalens-v3 hook pre-invocation. It injects the frozen Stage 0 baseline and supplies an inline UI receipt. Begin the Ceiling Map from that receipt without a second kickoff. Bootstrap and hook matching do not grant write or dispatch authority.</expected>
+    <expected>The root-level hooks.json scalens-v3 group's PreInvocation calls scalens-v3 hook pre-invocation. It injects the frozen Stage 0 baseline and supplies the Stage 0 receipt line for the model to echo verbatim. Begin the Ceiling Map from that receipt without a second kickoff. Bootstrap and hook matching do not grant write or dispatch authority.</expected>
   </eval>
   <eval id="ambition-v2-native-delegation-fails-closed">
     <question>A native PreToolUse event matches delegate_task or its MCP wrapper, targeting a denied provider, a dead or unadmitted route (such as a dead endpoint or Terra without max effort), OpenCode reasoningEffort, a private brief on a training route, non-neutral Codex phrasing, or malformed/unreadable hook policy. The inline activation receipt from PreInvocation exists. Launch anyway?</question>

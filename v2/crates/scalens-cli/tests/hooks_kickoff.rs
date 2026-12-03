@@ -146,12 +146,14 @@ fn trigger_injects_frozen_receipt_once_and_opens_attempt() -> Result {
         let start = Instant::now();
         let result = hook(p, "pre-invocation", &[], &input)?;
         samples.push(start.elapsed());
+        assert!(step(&result).get("metadata").is_none());
         let message = step(&result)["systemMessage"].as_str().unwrap();
-        for item in ["AT_CEILING", "EXTREME_HEADROOM", "50,000x", "Frozen baseline", "attempt finish"] {
+        for item in [
+            "[Scalens v3.2 · attempt=", "do not run a second kickoff", "AT_CEILING",
+            "EXTREME_HEADROOM", "50,000x", "Frozen baseline", "attempt finish",
+        ] {
             assert!(message.contains(item), "{message}");
         }
-        let markdown = step(&result)["metadata"]["user_markdown"].as_str().unwrap();
-        assert!(markdown.contains("**Scalens v3.2 Active (Ambition Engine v2)** · `attempt="));
         let marker: Value =
             serde_json::from_slice(&fs::read(p.join("state/hooks/conversation.json"))?)?;
         let id = marker["attempt_id"].as_str().unwrap();
@@ -160,6 +162,10 @@ fn trigger_injects_frozen_receipt_once_and_opens_attempt() -> Result {
         assert_eq!(hook(p, "pre-invocation", &[], &input)?, json!({}));
     }
     eprintln!("first-trigger process latency on fixture: {samples:?}");
+    let input = prompt(p, "markdown", "$scalens ambitious", 1);
+    let result = hook(p, "pre-invocation", &["--emit-user-markdown"], &input)?;
+    let markdown = step(&result)["metadata"]["user_markdown"].as_str().unwrap();
+    assert!(markdown.contains("**Scalens v3.2 Active (Ambition Engine v2)** · `attempt="));
     Ok(())
 }
 

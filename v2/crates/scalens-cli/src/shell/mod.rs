@@ -48,7 +48,7 @@ const COMMANDS: &[(&str, &str, &str)] = &[
     ("ambition scan", "project", "--project ."),
     ("ambition advance", "state observation receipt !write", "--state ambition.json --observation observation.json"),
     ("kickoff", "project state-dir mode coordinator model effort attempt-id !open-attempt", "--project . --mode ambition --open-attempt"),
-    ("hook pre-invocation", "state-dir", ""),
+    ("hook pre-invocation", "state-dir !emit-user-markdown", ""),
     ("hook pre-tool", "state-dir deny-providers", ""),
     ("hook post-tool", "state-dir", ""),
     ("hook stop", "state-dir !enforce-close", ""),
