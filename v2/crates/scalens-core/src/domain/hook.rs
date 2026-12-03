@@ -85,6 +85,24 @@ pub struct Policy {
 }
 
 pub fn is_ambition_trigger(text: &str) -> bool {
+    let text = text.trim_start();
+    let text = if text.starts_with("<t3_code_instructions>") || text.starts_with("<user_request>") {
+        let Some((_, request)) = text.split_once("<user_request>") else {
+            return false;
+        };
+        request.split("</user_request>").next().unwrap_or_default()
+    } else {
+        text
+    };
+    let text = text.trim_start();
+    let text = if text.starts_with("[T3 Code:") {
+        let Some((_, request)) = text.split_once('\n') else {
+            return false;
+        };
+        request.trim_start()
+    } else {
+        text
+    };
     let mut words = text.split_whitespace();
     let Some(first) = words.next() else {
         return false;
@@ -315,36 +333,4 @@ pub fn stop(session: &Session, records: &[StopRecord]) -> Decision {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn trigger_matches_prompt_prefix_and_rejects_meta_mentions() {
-        for text in [
-            "«$scalens Амбициозно»",
-            "scalens \tАМБИЦИОЗНО",
-            "\"$Scalens ambitious\"",
-            "Scalens ambitious",
-            "«$scalens Амбициозно» — ускорь ядро в 100 раз",
-            "$scalens амбициозно: найди потолок проекта",
-        ] {
-            assert!(is_ambition_trigger(text), "{text}");
-        }
-        for text in [
-            "Explain scalens ambitious",
-            "Когда запускаю «$scalens Амбициозно» — что происходит?",
-            "scalens ambitiously",
-            "$ scalens ambitious",
-        ] {
-            assert!(!is_ambition_trigger(text), "{text}");
-        }
-    }
-
-    #[test]
-    fn conversation_keys_are_safe_and_do_not_alias_literal_keys() {
-        let key = session_key("../another-conversation");
-        assert!(key.parse::<AttemptId>().is_ok());
-        assert_ne!(key, session_key(&key));
-        assert_eq!(session_key("normal-id"), "normal-id");
-    }
-}
+mod tests;
