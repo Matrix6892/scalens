@@ -1,101 +1,51 @@
-# Ambition × Empiricism Engine
+# Ambition × Empiricism Engine v2
 
-Use for «амбициозно» or project policy `ambition: high`. The multiplier is
-a question about the original baseline. Optimize the consumer outcome and
-count full cost, including preparation, verification, recovery, and review.
+Use for «амбициозно» or project policy `ambition: high`. Optimize a real consumer outcome and compare against the original baseline. Root owns scope, budgets, and acceptance.
 
-For Rust, review the quality floor with
-`scalens-v2 onboard --project . --profile ironclad`. Freeze the project inputs,
-checker pin, and variant manifest before comparison. Capture the clean control
-and variant results from `scalens-v2 gate mutate-check` and the results of
-`scalens-gate --mode full` when the project supplies it. Record coverage as
-detected variants over planned variants and retain the receipt digest and
-observable consumer outputs at each accepted transition.
+## Anti-RL-Incrementalism Law
 
-## Stage 0 — Project-First Frontier Goal Synthesis
+Preference training can reward familiar, easy-to-review local patches. That bias can anchor a model on a safe human-era +5% even when changing an algorithm, representation, or I/O boundary permits +100%, +500%, or several orders of magnitude. Forbid +5% self-censorship when the first-principles headroom is orders of magnitude larger. A local patch may still be the right reversible probe or the best proven gain after a larger hypothesis fails.
 
-Never treat the starter operators below as a closed checklist or limit goals
-to the words the user typed. Before picking any target, inspect the project
-itself and synthesize goals at the highest specialist depth the system rewards:
+> A 50,000x leap is not hubris — it is a measurement of how far the incumbent sits from the physical or mathematical limit.
 
-1. **Discover project-native quality axes.** Read the real artifact — code,
-   manifests, entrypoints, hot paths, I/O boundaries, tests, benchmarks, and
-   consumer outputs (`scalens-v2 ambition scan` plus `fplint --map` for Rust).
-   Derive 5–10 orthogonal product and engineering axes that actually govern
-   this project's value (for example: end-to-end throughput or tail latency,
-   memory/cache footprint, numerical or statistical fidelity, determinism and
-   reproducibility, crash durability and recovery, security and fail-closed
-   invariants, operational uptime, cognitive simplicity and smaller codebase
-   surface, ergonomics and time-to-first-value). Never hardcode a fixed domain
-   template; let the codebase and consumer decide which axes matter most.
-2. **Principal-specialist elevation (bridge expertise gaps).** Users often
-   know the desired product leap without knowing the deepest specialist levers
-   in the underlying stack. Translate product intent into staff/principal
-   engineering hypotheses using exact domain mechanisms (CPU microarchitecture,
-   cache locality, branch prediction, SIMD/data-oriented layout, zero-copy I/O,
-   OS/kernel syscalls, compiler/type-level state machines, lock-free or
-   deterministic concurrency, storage atomicity, numerical stability, formal
-   invariants, or domain-native algorithms). Name the concrete physical or
-   mathematical lever and its expected measurable delta — never empty jargon.
-3. **Compounding quality avalanche (Amdahl re-ranking).** Do not stop after
-   improving one axis. After every verified win, re-profile the whole system:
-   once one bottleneck shrinks 10×–100×, the next dominant constraint (safety,
-   simplicity, memory, reliability, UX, test fidelity, or a newly exposed hot
-   path) becomes the highest-leverage frontier. Re-rank axes in whatever order
-   compounds consumer value fastest so the product grows smaller, clearer,
-   faster, safer, and more reliable wave after wave.
-4. **Anti-hallucination anchor.** Higher ambition never lowers proof rigor.
-   Every synthesized specialist goal must pass the Empiricism Lock below
-   before implementation: observable metric and unit, frozen workload
-   (`input_sha256`), ceiling probe, real consumer check, and kill/revert rule.
+## Stage 0 — First-Principles Ceiling & Headroom Map
+
+1. **Freeze the baseline.** Use the activation receipt and inspect real consumer entrypoints, artifacts, hot paths, data, failure modes, tests, and benchmarks. Record the incumbent version, workload `input_sha256`, environment, consumer command, and quality floor. For Rust, include `fplint --map`.
+2. **Map every core domain before proposing a wave.** Derive the domains from the repository and consumer contract. Consider latency and throughput, memory and storage, fidelity, reproducibility, durability and recovery, safety, maintainability, and time to first value where they matter. For each domain capture baseline metric and units, limiting mechanism, lower bound on cost or upper bound on quality, remaining fixed work, headroom, evidence and uncertainty. Use a contract-specific gap or bound when a ratio has no meaning.
+3. **Calculate the speed-of-light bound.** Use measured memory/L1–L3/NVMe bandwidth, SIMD capacity and IPC, algorithmic lower bounds, minimum syscall/fsync count under required durability, Shannon entropy for the relevant coding problem, or formal type/invariant proof for impossible states. State the workload and assumptions. For cost, divide incumbent cost by the best admissible cost. For throughput, divide maximum feasible throughput by the incumbent. A formal guarantee requires proof over the supported domain.
+4. **Classify each row.** Mark an unmeasured bound as unresolved and name its cheapest discriminating probe before ranking it. Never infer a multiplier from model confidence.
+
+| Class | Evidence and action |
+| --- | --- |
+| `AT_CEILING` | The baseline is near the physical or architectural limit under the current contract. Record the remaining gap and protect the floor. Spend no wave budget on cosmetic churn. |
+| `MODERATE_HEADROOM` | Plausible 2x to below 10x room. Identify the mechanism and smallest decisive test. |
+| `EXTREME_HEADROOM` | Plausible 10x–50,000x room against a defensible bound. Name the change of algorithm, representation, ownership, or I/O contract that could reach it within existing authority. |
+
+**Oracle-Substitution Ceiling Probe.** In a bounded harness, replace a measured hotspot with known-correct outputs and preserve the rest of the consumer flow. If the hotspot consumes 50% of baseline time, eliminating it entirely bounds that mechanism at 2x end to end. Record local and end-to-end multipliers separately. A 50,000x local bound justifies a probe only where its consumer impact can be measured.
+
+## Strategic Compounding Graph — Profit x Unlock-Multiplier
+
+Derive a repository-specific dependency graph. For each open domain, name the concrete experiment or deliverable and the later waves it makes feasible, cheaper, or safer. Name the mechanism and the measurable change on each edge. Use prerequisites to build a feasible sequence and compare bundles when an enabling wave has little standalone value.
+
+Rank eligible waves by **Direct Consumer Profit x Downstream Unlock Multiplier**. Use one decision horizon and a common unit for expected net consumer value after full cost. For positive direct profit, estimate the multiplier as `1 + incremental downstream net value / direct profit`, with assumptions and confidence ranges. Discount downstream value by its chance of realization and count shared benefits once. For zero or negative direct profit, compare the enabler with its dependent wave as a bundle. Keep hard quality floors as constraints.
+
+An independent oracle and mutation harness can make a high-risk rewrite testable. Removing a proven redundant path can lower agent context, compile/test work, and defect exposure in every later wave. Deterministic replay and profiling can expose the actual next bottleneck. Inspect the repository to derive its own edges, quantify their effects, and justify Wave 1 against the strongest feasible alternative. After every verified win, remeasure the whole system and reorder the remaining graph.
 
 ## Six starter frontier operators (floor, not ceiling)
 
 | Operator | First discriminating experiment |
 | --- | --- |
-| 10× → 1000× speed or memory | Measure end-to-end runtime and peak RAM on a frozen workload. Replace the measured bottleneck with an oracle and compute the ceiling. |
-| 50–90% surgical demolition | Remove the redundant path in isolation. Compare bytes or lines deleted, consumer outputs, failure handling, and recovery. |
-| Bug → property test | Reduce a real regression to its smallest case. Generalize over the legal input domain and verify that the old behavior fails. |
-| Implicit invariant falsification | State a hidden assumption as a property. Try its boundary, reordering, repetition, and recovery against an independent oracle. |
-| O(1)-RAM / zero-blindspot | Stream bounded state. Check coverage with counts and conservation or round-trip evidence. Distinguish a proof from sampling. |
-| Paradigm reframe | Change representation, ownership, or algorithm class. Compare to the incumbent under the same observable contract and cost accounting. |
-
-## Three Level-100 mechanisms
-
-1. **Oracle-Substitution Ceiling Probe.** Before coding, replace the hotspot in
-   a bounded harness with cached correct outputs or estimate its zero-cost
-   limit from the profile. Preserve downstream work and quality. If 50% of
-   total latency disappears, the ceiling is 2×. Redirect the next probe if
-   that ceiling defeats the target.
-2. **Active Disagreement Discrimination.** Have incumbent and challenger name
-   the single smallest valid input where their predictions differ. Freeze
-   both predictions and units before running the independent oracle. If no
-   disagreement is testable within budget, close the round.
-3. **Review → Contract Mutation.** Convert a confirmed finding into a minimal
-   faulty variant of the contract's implementation. Keep the generalized
-   property only when correct behavior passes and the property catches that
-   real minimal mutant. For randomized checks, record seed and cases.
+| 10x–50,000x speed or memory | Measure end-to-end runtime and peak RAM on a frozen workload and compute the ceiling. |
+| 50–90% surgical demolition | Remove a redundant path in isolation and compare bytes or lines, consumer outputs, and recovery. |
+| Bug → property test | Reduce a real regression and demonstrate that a property catches it over the legal input domain. |
+| Implicit invariant falsification | Probe a stated property at boundaries, under reordering or repetition, and after recovery. |
+| O(1)-RAM / zero-blindspot | Stream bounded state and verify coverage with counts, conservation, or round trips. |
+| Paradigm reframe | Change representation, ownership, or algorithm class and compare under the same contract. |
 
 ## Empiricism Lock
 
-Before each round freeze the consumer command, exact baseline and candidate
-versions, workload and units, preserved quality floor, untouched holdout,
-budget, and kill/delete trigger. Specify the smallest falsifier and comparison
-conditions. Keep the incumbent reproducible. Use fresh holdout data after
-every round of tuning and record denominators, costs, and negative results.
-A sampled check establishes evidence only for the tested population.
+**Require stronger proof as the claimed gain grows.** Freeze the incumbent and candidate versions, exact `input_sha256`, metric and units, reproducible before/after commands on identical data and conditions, untouched holdout, budget, and kill/revert trigger. Run the real consumer and an independent Root-owned correctness oracle. Compare full end-to-end cost, including preparation, compute, I/O, tuning, verification, review, and recovery.
 
-## Auto-escalation FSM
+Select the smallest legal test where incumbent and challenger disagree and freeze their predictions. Replay the same holdout against both and use a fresh holdout after each tuning round. For high-multiplier claims, add scale and tail probes, repeated measurements with uncertainty, and negative controls or minimal mutants for the affected invariants. Record seeds, denominators, counterexamples, and receipts. For Rust, preview `scalens-v2 onboard --project . --profile ironclad`, freeze the checker pin and variant manifest, and retain clean-control, detected/planned variant counts, and receipt digest from `scalens-v2 gate mutate-check`. Run `scalens-gate --mode full` when supplied by the project.
 
-| State | Transition |
-| --- | --- |
-| Baseline | Replay the real consumer and verify the floor. Freeze inputs and investigate the total-system ceiling. |
-| R1 10× | Test the smallest reversible probe against baseline. |
-| R2 100× | Enter only with remaining budget, a new mechanism or removed constraint, a viable ceiling, and a fresh holdout. |
-| R3 1000× | Apply the same gate with a distinct mechanism and new holdout. |
-| Close | Trigger on falsification, floor regression, exhausted budget, missing discriminating probe, or completion of R3. |
-
-Apply the escalation gate at every transition. Retain a smaller verified gain
-when it clears the recorded acceptance threshold. On the kill/delete trigger,
-revert the candidate or discard only its authorized disposable outputs.
-Record the hypothesis, command, measured effect, counterexample, and verdict.
+Any floor regression trips the acceptance gate automatically. Stop the wave and execute the pre-authorized rollback or discard the isolated candidate outputs. Preserve the incumbent and failure evidence. Close on falsification, budget exhaustion, or lack of a discriminating probe. Keep a smaller verified gain only if it meets the frozen threshold. Escalate to the next wave only with a distinct mechanism or removed constraint, defensible headroom, remaining budget, and a fresh holdout.

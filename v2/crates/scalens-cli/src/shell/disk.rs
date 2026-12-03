@@ -2,9 +2,9 @@ use super::Result;
 use std::{
     env,
     ffi::OsStr,
-    fs::{self, File, Permissions},
-    io::{ErrorKind, Write},
-    os::unix::fs::PermissionsExt,
+    fs::{self, File, Metadata, Permissions},
+    io::{ErrorKind, Read, Write},
+    os::unix::fs::{MetadataExt, PermissionsExt},
     path::{Component, Path, PathBuf},
 };
 
@@ -55,7 +55,37 @@ pub fn read_regular(path: &Path) -> Result<Option<Vec<u8>>> {
     }
 }
 
-pub fn stage(path: &Path, bytes: &[u8]) -> Result<tempfile::NamedTempFile> {
+pub fn check_unshared_regular(path: &Path) -> Result<Option<Metadata>> {
+    check_path(path)?;
+    match fs::symlink_metadata(path) {
+        Ok(meta) if meta.is_file() && meta.nlink() == 1 => Ok(Some(meta)),
+        Ok(_) => Err(format!("expected unshared regular file {}", path.display()).into()),
+        Err(error) if error.kind() == ErrorKind::NotFound => Ok(None),
+        Err(error) => Err(error.into()),
+    }
+}
+
+pub fn read_unshared_regular(path: &Path) -> Result<Option<Vec<u8>>> {
+    let Some(expected) = check_unshared_regular(path)? else {
+        return Ok(None);
+    };
+    let mut file = File::open(path)?;
+    let opened = file.metadata()?;
+    let current = check_unshared_regular(path)?.ok_or("missing file after open")?;
+    let identity = |meta: &Metadata| (meta.dev(), meta.ino());
+    if !opened.is_file()
+        || opened.nlink() != 1
+        || identity(&opened) != identity(&expected)
+        || identity(&opened) != identity(&current)
+    {
+        return Err(format!("unshared file changed while opening {}", path.display()).into());
+    }
+    let mut bytes = Vec::new();
+    file.read_to_end(&mut bytes)?;
+    Ok(Some(bytes))
+}
+
+fn stage_bytes(path: &Path, bytes: &[u8]) -> Result<tempfile::NamedTempFile> {
     match fs::symlink_metadata(path) {
         Ok(meta) if !meta.is_file() && !meta.file_type().is_symlink() => {
             return Err(format!("refusing to overwrite non-regular {}", path.display()).into());
@@ -65,7 +95,6 @@ pub fn stage(path: &Path, bytes: &[u8]) -> Result<tempfile::NamedTempFile> {
         Err(e) => return Err(e.into()),
     }
     let dir = parent(path);
-    mkdir(dir)?;
     let mut f = tempfile::Builder::new()
         .prefix(".scalens-tmp-")
         .suffix(".tmp")
@@ -75,8 +104,22 @@ pub fn stage(path: &Path, bytes: &[u8]) -> Result<tempfile::NamedTempFile> {
         f.as_file().set_permissions(meta.permissions())?;
     }
     f.write_all(bytes)?;
-    f.as_file().sync_all()?;
     Ok(f)
+}
+
+pub fn stage(path: &Path, bytes: &[u8]) -> Result<tempfile::NamedTempFile> {
+    mkdir(parent(path))?;
+    let staged = stage_bytes(path, bytes)?;
+    staged.as_file().sync_all()?;
+    Ok(staged)
+}
+
+pub fn replace_nosync_unshared(path: &Path, bytes: &[u8]) -> Result<()> {
+    check_unshared_regular(path)?.ok_or("missing file before replacement")?;
+    let staged = stage_bytes(path, bytes)?;
+    check_unshared_regular(path)?.ok_or("missing file before replacement")?;
+    staged.persist(path)?;
+    Ok(())
 }
 
 pub fn sweep_temp(root: &Path, dir: &Path) {

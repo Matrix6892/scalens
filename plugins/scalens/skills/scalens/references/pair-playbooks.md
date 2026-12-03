@@ -20,9 +20,13 @@ Record the coordinator on direct telemetry so `report synthesize` can attribute 
 
 Use the [core task loop](../SKILL.md) and command-local `scalens-v2 <command> --help`. Structured tasks use `attempt start --recipe FILE --packet FILE` then `attempt close-checked --attempt-id ID --output FILE --receipt FILE [--fplint-scopes FILE] [--emit-inbox]`. Use the same default state directory throughout. Direct `inbox emit` uses `--ts now --protocol-version v3`.
 
-The 2026-12-02 blind A/B measured Astra `xhigh` at about 402 s versus `max` at about 1,237 s. Default to `xhigh` for strategic, architecture, and statistics sweeps. Reserve `max` for R2 cross-crate financial invariants and paid-compute GO/STOP.
+Apply the [fleet policy example](../../../assets/v3-registry-template/fleet-policy.example.json) in UTC. From Monday through Friday, swap to GPT-6 Luna during 01:00–04:00 and 06:00–10:00. DeepSeek Flash uses up to 10 slots during 04:00–06:00 and 10:00 until the next 01:00, plus weekends. Live availability, privacy, quota and admission still govern allocation. Resolve the policy's configured alias against the host's admitted provider.
 
-Apply the [fleet policy example](../../../assets/v3-registry-template/fleet-policy.example.json) in UTC. From Monday through Friday, swap to GPT-6 Luna during 01:00–04:00 and 06:00–10:00. DeepSeek Flash uses up to 10 slots during 04:00–06:00 and 10:00 until the next 01:00, plus weekends. Live availability, privacy, quota and admission still govern allocation. Resolve the `codex-primary` alias against the host's admitted provider.
+## Cross-Project Calibration
+
+- **Blind 2x2, 2026-12-02 (`{Sol, Astra} × {xhigh, max}`).** On this workload, `max` eliminated observed late-turn override blindness and dropped failure recall in both models. Compared with each model's `xhigh` arm, Sol `max` cost +41% wall time and Astra `max` cost +132%, with 0 factual errors and 0 fabrications observed for Astra `max`. A separate architecture A/B measured Astra at about 402 s on `xhigh` and 1,237 s on `max`. Keep `xhigh` for strategic, architecture, and statistics sweeps and reserve `max` for R2 gates such as cross-crate financial invariants and paid-compute GO/STOP.
+- **Sol citation gate.** Before accepting Sol output that cites paths or URLs, run a deterministic `fs.exists` gate backed by `stat` in the cited worktree and version, then verify each cited URL with an authorized fetch and check that the resolved resource supports the citation. Record results per citation. Reject missing paths, unrelated URLs, and unresolved or unverified citations. Plausible paths without a filesystem check do not qualify.
+- **DeepSeek Flash off-peak paired blind A/B.** `high` took 4,831 s and `max` took 5,407 s (+12% wall time, rounded). The `max` arm produced markedly deeper falsification on the paired workload. Use this evidence for deep falsification candidates and keep `high` for routine QA. Retain matched inputs, budgets and grading when testing transfer to another project.
 
 ## Pair Anti-Patterns (Fail Closed)
 

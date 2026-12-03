@@ -615,10 +615,10 @@
       "commitScope": "native vendor executable resolved from the launcher; evidence of the release Root observed, not a pin: the runner observes and records whatever release is installed",
       "connector": "scalens worker luna",
       "environmentEvidence": {
-        "launcher": "/Users/mshkurat/.local/bin/codex -> ../lib/node_modules/@openai/codex/bin/codex.js",
+        "launcher": "$HOME/.local/bin/codex -> ../lib/node_modules/@openai/codex/bin/codex.js",
         "note": "Root hashed the vendor executable read-only and ran one trivial read-only codex exec each on gpt-5.6-luna and gpt-6-luna outside the Scalens runner; an observation, not a route qualification",
         "observedAt": "2026-09-23",
-        "path": "/Users/mshkurat/.local/lib/node_modules/@openai/codex/node_modules/@openai/codex-darwin-arm64/vendor/aarch64-apple-darwin/bin/codex",
+        "path": "$HOME/.local/lib/node_modules/@openai/codex/node_modules/@openai/codex-darwin-arm64/vendor/aarch64-apple-darwin/bin/codex",
         "result": "sha256-matches-commit; --version prints codex-cli 0.156.1"
       },
       "harness": "codex-cli",
@@ -651,7 +651,7 @@
       "environmentEvidence": {
         "note": "Root-verified CLI behaviour and a read-only binary hash, not a live Scalens Worker qualification",
         "observedAt": "2026-09-23",
-        "path": "/opt/homebrew/Cellar/opencode-v2/2.0.14/bin/opencode",
+        "path": "$HOMEBREW_PREFIX/Cellar/opencode-v2/2.0.14/bin/opencode",
         "result": "agent-plan-read-only; variants high and max accepted; xhigh refused as Variant unavailable"
       },
       "harness": "opencode-cli",

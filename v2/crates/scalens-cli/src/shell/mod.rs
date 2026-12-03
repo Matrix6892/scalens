@@ -6,8 +6,10 @@ mod close_checked;
 mod compiler;
 mod disk;
 mod gate;
+mod hook;
 mod inbox;
 mod inspect;
+mod kickoff;
 mod memory;
 mod mutate;
 mod onboard;
@@ -45,6 +47,11 @@ const COMMANDS: &[(&str, &str, &str)] = &[
     ("onboard", "project profile !apply !rust-first engineering-dir fplint-dir backup-dir", "--project ."),
     ("ambition scan", "project", "--project ."),
     ("ambition advance", "state observation receipt !write", "--state ambition.json --observation observation.json"),
+    ("kickoff", "project state-dir mode coordinator model effort attempt-id !open-attempt", "--project . --mode ambition --open-attempt"),
+    ("hook pre-invocation", "state-dir !emit-user-markdown", ""),
+    ("hook pre-tool", "state-dir deny-providers", ""),
+    ("hook post-tool", "state-dir", ""),
+    ("hook stop", "state-dir !enforce-close", ""),
     ("triage", "review max-findings", "--review review.json"),
     ("memory record", "state-dir event project model effort role outcome attempt-id fplint-scopes @", "--event event.json"),
     ("memory query", "state-dir project model coordinator effort role failure-class outcome campaign-id block-reason", "--project demo"),
@@ -157,6 +164,8 @@ fn dispatch(key: (&str, &str), a: &Args) -> Result<(Value, u8)> {
         ("onboard", _) => (onboard::run(a)?, 0),
         ("ambition", "scan") => (inspect::scan(a)?, 0),
         ("ambition", "advance") => (ambition::advance(a)?, 0),
+        ("kickoff", _) => (kickoff::run(a)?, 0),
+        ("hook", sub) => (hook::run(sub, a)?, 0),
         ("memory", sub) => (memory::run(sub, a)?, 0),
         ("attempt", sub) => attempt::run(sub, a)?,
         ("pin", "run") => pin::run(a)?,
@@ -179,7 +188,7 @@ pub fn run(tokens: impl Iterator<Item = OsString>) -> Result<u8> {
     let command = args::text(tokens.next().ok_or("expected a command; see --help")?)?;
     let action = if matches!(
         command.as_str(),
-        "brief" | "ambition" | "memory" | "pin" | "packet" | "gate" | "attempt" | "report" | "tool" | "rule" | "inbox"
+        "brief" | "ambition" | "memory" | "pin" | "packet" | "gate" | "attempt" | "report" | "tool" | "rule" | "inbox" | "hook"
     ) {
         args::text(tokens.next().ok_or("missing subcommand")?)?
     } else {
